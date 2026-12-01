@@ -11,7 +11,7 @@ import { readConfig, nodeFs } from '../front-door/config.mjs';
 import { ideaPath } from '../front-door/cards-store.mjs';
 import { goIdea } from '../front-door/go.mjs';
 import { planCode } from '../front-door/idea-plan.mjs';
-import { HOME, ROOT, fakeAo, memFs, plan, productFs } from '../front-door/fakes.test-helper.mjs';
+import { HOME, ROOT, fakeAo, landHere, memFs, plan, productFs } from '../front-door/fakes.test-helper.mjs';
 import { parseArgs, receiptFor, tickRow } from './tick-row.mjs';
 import { ROW_FIELDS, ROW_STATUS, blueprintScripts, readRow, rowProblems, rowYaml } from './rows.mjs';
 
@@ -25,7 +25,7 @@ async function started({ fs = memFs(productFs()), root = ROOT, run = okRun } = {
   const config = readConfig(root, { fs, home: HOME }).config;
   const text = JSON.stringify(plan());
   const ao = fakeAo();
-  const r = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run });
+  const r = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run, land: landHere(root) });
   assert.equal(r.ok, true, r.text);
   ao.sessions['ao-1'].prs = [{ number: 12, repo: 'acme/shop', url: 'https://github.com/acme/shop/pull/12', state: 'merged', headSha: 'abc' }];
   return { fs, config, ao };
@@ -119,7 +119,7 @@ test('end to end on a copy of the Blueprint template: real row file, real render
   for (const c of p.cards) c.module = modules[0];
   const text = JSON.stringify(p);
   const ao = fakeAo();
-  const go = await goIdea({ planText: text, code: planCode(text), config, fs: nodeFs, ao, now: NOW });
+  const go = await goIdea({ planText: text, code: planCode(text), config, fs: nodeFs, ao, now: NOW, land: landHere(root) });
   assert.equal(go.ok, true, go.text);
   const rowId = `R-${modules[0]}-csv-export-C-1`;
   assert.equal(readRow(root, rowId, nodeFs).row.status, 'building');

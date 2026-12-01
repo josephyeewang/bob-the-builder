@@ -5,7 +5,7 @@
 //   node idea.mjs check    <plan file>          the plan's problems, or "ready to read back" and its code
 //   node idea.mjs readback <plan file>          the read-back the owner answers with Go, Change or Not now
 //   node idea.mjs go       <plan file> --code <code from the read-back>
-//                                               records the cards, adds their roadmap rows, starts each card in AO
+//                                               records the cards, starts each card in AO, lands their roadmap rows
 //   node idea.mjs status   [idea id]            "where are we?": every card, its AO status, pull request and stamp
 //   Options: --root <product folder> (default: here) · --config <file> (default: <root>/.bob/ao.json)
 //   Exit: 0 done · 1 refused (the reason is printed) · 2 usage or setup error
@@ -38,7 +38,7 @@ export function parseArgs(argv) {
 }
 
 /** Runs one command. → { code: exit code, text }. `io` carries fs, the AO client maker and the clock (tests pass fakes). */
-export async function runIdea(argv, { fs = nodeFs, makeAo = (url) => aoClient({ baseUrl: url }), now = () => new Date().toISOString(), stampOf } = {}) {
+export async function runIdea(argv, { fs = nodeFs, makeAo = (url) => aoClient({ baseUrl: url }), now = () => new Date().toISOString(), stampOf, land } = {}) {
   const o = parseArgs(argv);
   if (o.error) return { code: 2, text: `${o.error}\n${USAGE}` };
   if (o.cmd === 'wording') return { code: 0, text: PLANNER_WORDING.join('\n\n') };
@@ -57,7 +57,7 @@ export async function runIdea(argv, { fs = nodeFs, makeAo = (url) => aoClient({ 
   const planText = fs.read(planPath);
   if (o.cmd === 'go') {
     if (!o.code) return { code: 2, text: 'Go needs --code, the plan code the read-back showed.' };
-    const r = await goIdea({ planText, code: o.code, config, fs, ao: makeAo(config.aoUrl), now: now() });
+    const r = await goIdea({ planText, code: o.code, config, fs, ao: makeAo(config.aoUrl), now: now(), ...(land ? { land } : {}) });
     return { code: r.ok ? 0 : 1, text: r.text };
   }
   const parsed = parsePlan(planText);

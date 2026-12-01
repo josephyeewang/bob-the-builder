@@ -3,6 +3,7 @@
 // The settings live in the product's own folder, `.bob/ao.json` (project facts, no secrets):
 //   {
 //     "repo": "owner/name",                 the GitHub repo the cards' pull requests land in (required)
+//     "base": "main",                       the branch the cards merge into and Go lands roadmap rows on (default main)
 //     "aoProjectId": "<AO project id>",     the project as Orchestrator.inc (AO) knows it (required to start cards)
 //     "aoPort": 47100,                      AO's local control point; 47100 sits inside the builder wall's range
 //     "workerRulesFile": ".bob/worker-rules.md",  attached to every card AO starts (required to start cards)
@@ -47,12 +48,15 @@ export function readConfig(root, { fs = nodeFs, file = null, home = homedir() } 
   for (const [ai, mode] of Object.entries(permission)) {
     if (!SAFE_PERMISSIONS.includes(mode)) return { ok: false, reason: `${path}: the permission for ${ai} is "${mode}"; only ${SAFE_PERMISSIONS.join(' or ')} is allowed, because "default" and "bypass-permissions" can turn an AI's safety checks off` };
   }
+  const base = raw.base ?? 'main';
+  if (typeof base !== 'string' || !/^(?!.*\.\.)(?!\/)(?!.*\/$)[A-Za-z0-9._/-]{1,200}$/.test(base)) return { ok: false, reason: `${path}: "base" must be a branch name` };
   const at = (p) => (p == null ? null : isAbsolute(p) ? p : resolve(root, p));
   return {
     ok: true,
     config: {
       root,
       repo: raw.repo,
+      base,
       aoProjectId: typeof raw.aoProjectId === 'string' && raw.aoProjectId.trim() ? raw.aoProjectId.trim() : null,
       aoPort: port,
       aoUrl: `http://127.0.0.1:${port}/api/v1`,

@@ -14,7 +14,7 @@ import { PLAN_EXAMPLE, PLANNER_WORDING, checkIdeaPlan, planCode, readBackPlan, s
 import { goIdea } from './go.mjs';
 import { runIdea } from './idea.mjs';
 import { whereAreWe } from './status.mjs';
-import { HOME, ROOT, RULES, fakeAo, memFs, plan, productFs } from './fakes.test-helper.mjs';
+import { HOME, ROOT, RULES, fakeAo, landHere, memFs, plan, productFs } from './fakes.test-helper.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const NOW = '2026-11-30T10:00:00.000Z';
@@ -117,13 +117,13 @@ test('go: only the read-back plan starts; wave 1 starts with explicit settings, 
   const config = cfgOf(fs);
   const text = JSON.stringify(plan());
   const ao = fakeAo();
-  const wrong = await goIdea({ planText: text, code: '000000000000', config, fs, ao, now: NOW, run: okRun });
+  const wrong = await goIdea({ planText: text, code: '000000000000', config, fs, ao, now: NOW, run: okRun, land: landHere() });
   assert.equal(wrong.ok, false);
   assert.match(wrong.text, /changed after it was read back/);
   assert.equal(ao.calls.length, 0);
 
   const runs = [];
-  const r = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: (n, a) => { runs.push([n, ...a]); return okRun(); } });
+  const r = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: (n, a) => { runs.push([n, ...a]); return okRun(); }, land: landHere() });
   assert.equal(r.ok, true, r.text);
   assert.equal(ao.calls.length, 1, 'only wave 1 starts');
   for (const c of ao.calls) assert.ok(SAFE_PERMISSIONS.includes(c.body.approvalMode));
@@ -142,14 +142,14 @@ test('go: only the read-back plan starts; wave 1 starts with explicit settings, 
   assert.equal(st.cards['C-1'].doc.session, 'ao-1');
   assert.equal(st.cards['C-2'].doc.state, 'draft');
 
-  const again = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun });
+  const again = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere() });
   assert.equal(again.ok, true, again.text);
   assert.equal(ao.calls.length, 1, 'a started card is never started twice');
 
   // A changed brief on a started card refuses the whole plan.
   const changed = plan(); changed.cards[0].brief.goal = 'Something else.';
   const ct = JSON.stringify(changed);
-  const refused = await goIdea({ planText: ct, code: planCode(ct), config, fs, ao, now: NOW, run: okRun });
+  const refused = await goIdea({ planText: ct, code: planCode(ct), config, fs, ao, now: NOW, run: okRun, land: landHere() });
   assert.equal(refused.ok, false);
   assert.match(refused.text, /card C-1 has started, so its plan can't change/);
 });
@@ -159,32 +159,60 @@ test('go: a start AO refuses is kept and tried again; no rules file or project m
   const config = cfgOf(fs);
   const text = JSON.stringify(plan());
   const ao = fakeAo({ spawnFails: new Set(['C-1']) });
-  const r = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun });
+  const r = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere() });
   assert.equal(r.ok, false);
   assert.match(r.text, /Couldn't start 1 \(say Go again to retry\):\n- C-1: AO refused: harness not ready/);
   assert.equal(rowOf(fs, 'R-M1-csv-export-C-1').status, 'planned');
   ao.calls.length = 0;
   const ok = fakeAo();
-  const retry = await goIdea({ planText: text, code: planCode(text), config, fs, ao: ok, now: NOW, run: okRun });
+  const retry = await goIdea({ planText: text, code: planCode(text), config, fs, ao: ok, now: NOW, run: okRun, land: landHere() });
   assert.equal(retry.ok, true, retry.text);
   assert.equal(ok.calls[0].body.clientRequestId, 'bob-csv-export-C-1');
 
   const fs2 = memFs(productFs());
   fs2.remove(`${ROOT}/.bob/worker-rules.md`);
   const ao2 = fakeAo();
-  const none = await goIdea({ planText: text, code: planCode(text), config: cfgOf(fs2), fs: fs2, ao: ao2, now: NOW, run: okRun });
+  const none = await goIdea({ planText: text, code: planCode(text), config: cfgOf(fs2), fs: fs2, ao: ao2, now: NOW, run: okRun, land: landHere() });
   assert.match(none.text, /worker rules file .* isn't there/);
   const fs3 = memFs(productFs({ config: { aoProjectId: '' } }));
-  const none3 = await goIdea({ planText: text, code: planCode(text), config: cfgOf(fs3), fs: fs3, ao: ao2, now: NOW, run: okRun });
+  const none3 = await goIdea({ planText: text, code: planCode(text), config: cfgOf(fs3), fs: fs3, ao: ao2, now: NOW, run: okRun, land: landHere() });
   assert.match(none3.text, /no "aoProjectId"/);
   assert.equal(ao2.calls.length, 0);
+});
+
+test('go lands the rows on the base branch, never in the working copy; a landing that fails is redone by Go again', async () => {
+  const fs = memFs(productFs({ config: { base: 'trunk' } }));
+  const config = cfgOf(fs);
+  const text = JSON.stringify(plan());
+  const ao = fakeAo();
+  const failing = landHere(ROOT, { fail: 'trunk kept moving: the push was refused 4 times (stale info)' });
+  const r = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: failing });
+  assert.equal(r.ok, false);
+  assert.match(r.text, /Started 1:/);
+  assert.match(r.text, /The roadmap rows couldn't be put on trunk: trunk kept moving: the push was refused 4 times \(stale info\)\. The cards are recorded; say Go again on the same plan to try again\./);
+  assert.deepEqual({ repo: failing.calls[0].repo, base: failing.calls[0].base, message: failing.calls[0].message }, { repo: 'acme/shop', base: 'trunk', message: 'Roadmap: add rows for csv-export' });
+  assert.equal(fs.exists(`${ROOT}/docs/blueprint/rows`), false, 'nothing is written into the working copy');
+
+  // Go again: nothing new starts, and the rows land as they should be by now (C-1 building, C-2 planned).
+  const land = landHere();
+  const again = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land });
+  assert.equal(again.ok, true, again.text);
+  assert.equal(ao.calls.length, 1);
+  assert.equal(rowOf(fs, 'R-M1-csv-export-C-1').status, 'building');
+  assert.equal(rowOf(fs, 'R-M2-csv-export-C-2').status, 'planned');
+  assert.match(again.text, /Roadmap rows are on trunk \(commit ccccccc: docs\/blueprint\/rows\/R-M1-csv-export-C-1\.yaml, docs\/blueprint\/rows\/R-M2-csv-export-C-2\.yaml, docs\/blueprint\/BLUEPRINT\.md\)\. Pull trunk to see them here\./);
+  // And once more: the rows are already so, nothing to land.
+  const third = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: () => assert.fail('no rebuild when nothing changed'), land });
+  assert.equal(third.ok, true, third.text);
+  assert.equal(third.landed.already, true);
+  assert.doesNotMatch(third.text, /Roadmap rows are on/);
 });
 
 test('go without a Blueprint still starts cards and says no rows were added', async () => {
   const fs = memFs(productFs({ blueprint: false }));
   const text = JSON.stringify(plan());
   const ao = fakeAo();
-  const r = await goIdea({ planText: text, code: planCode(text), config: cfgOf(fs), fs, ao, now: NOW, run: () => assert.fail('no render without a Blueprint') });
+  const r = await goIdea({ planText: text, code: planCode(text), config: cfgOf(fs), fs, ao, now: NOW, run: () => assert.fail('no render without a Blueprint'), land: () => assert.fail('nothing to land without a Blueprint') });
   assert.equal(r.ok, true);
   assert.match(r.text, /no Blueprint \(docs\/blueprint\/\), so no roadmap rows were added/);
 });
@@ -194,7 +222,7 @@ test('where are we: AO status, pull request, stamp, waiting and AO down, in plai
   const config = cfgOf(fs);
   const text = JSON.stringify(plan());
   const ao = fakeAo();
-  await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun });
+  await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere() });
   ao.sessions['ao-1'] = { displayStatus: 'CI failing', prs: [{ number: 12, repo: 'acme/shop', state: 'open', headSha: 'abc1234def', ci: { state: 'failing' } }] };
   const asked = [];
   let saved = null;

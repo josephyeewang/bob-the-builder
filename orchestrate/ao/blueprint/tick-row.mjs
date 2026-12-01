@@ -11,7 +11,8 @@
 //
 //   import { tickRow } from './tick-row.mjs';
 //   await tickRow({ repo, number, sha, root, stateDir, fs, ao, now })
-//     → { ok: true, already?: true, changed: [paths], text } | { ok: false, reason, text }
+//     → { ok: true, already?: true, changed: [paths], text } | { ok: false, reason, text, unlinked?, missing? }
+//   (unlinked: no card started from /idea is linked to the pull request; missing: the card's row file isn't there.)
 //
 //   node orchestrate/ao/blueprint/tick-row.mjs --repo owner/name --pr 12 --sha <merge commit> --root <product checkout>
 //        [--now <ISO time>] [--state-dir <dir>] [--no-ao] [--json]
@@ -32,21 +33,25 @@ const prMatches = (repo, number) => (pr) => pr?.number === number
   && (String(pr.repo ?? '').toLowerCase() === repo.toLowerCase() || String(pr.url ?? '').toLowerCase().includes(`/${repo.toLowerCase()}/pull/${number}`));
 
 /** The one card the pull request belongs to. → { state, card } | { reason } */
-async function findCard({ repo, number, stateDir, fs, ao }) {
+export async function findCard({ repo, number, stateDir, fs, ao }) {
   const { ideas, unread } = loadAll({ stateDir, repo, fs });
   const hits = [];
   for (const state of ideas) for (const card of cardList(state)) {
     if ((card.doc.prs ?? []).includes(number) || card.doc.merged?.number === number) hits.push({ state, card });
   }
+  let unasked = 0;
   if (!hits.length && ao) {
     for (const state of ideas) for (const card of cardList(state)) {
       if (!card.doc.session) continue;
       const r = await ao.sessionPRs(card.doc.session);
+      if (!r.ok && card.doc.state !== 'merged') unasked += 1;
       if (r.ok && Array.isArray(r.body?.prs) && r.body.prs.some(prMatches(repo, number))) hits.push({ state, card });
     }
   }
   if (hits.length > 1) return { reason: `${repo}#${number} is linked to more than one card (${hits.map((h) => `${h.state.idea}/${h.card.id}`).join(', ')}), so which row to mark can't be told` };
-  if (!hits.length) return { reason: `${repo}#${number} isn't linked to any card started from /idea${unread.length ? ` (and ${unread.length} card file(s) couldn't be read: ${unread.join('; ').slice(0, 300)})` : ''}, so there is no row to mark done` };
+  // AO not answering for a card still building: the pull request may be that card's, so this isn't a plain "no card".
+  if (!hits.length && unasked) return { reason: `AO didn't answer for ${unasked} card(s) still building, so whether ${repo}#${number} belongs to one can't be told yet` };
+  if (!hits.length) return { unlinked: true, reason: `${repo}#${number} isn't linked to any card started from /idea${unread.length ? ` (and ${unread.length} card file(s) couldn't be read: ${unread.join('; ').slice(0, 300)})` : ''}, so there is no row to mark done` };
   return hits[0];
 }
 
@@ -57,7 +62,7 @@ export async function tickRow({ repo, number, sha, root, stateDir, fs = nodeFs, 
   if (!/^\d{4}-\d{2}-\d{2}T/.test(String(now ?? ''))) return refuse('the time of the merge must be an ISO time');
   const on = now.slice(0, 10);
   const found = await findCard({ repo, number, stateDir, fs, ao });
-  if (found.reason) return refuse(found.reason);
+  if (found.reason) return { ...refuse(found.reason), unlinked: found.unlinked === true };
   const { state, card } = found;
   const merged = () => {
     const c = state.cards[card.id];
@@ -70,7 +75,7 @@ export async function tickRow({ repo, number, sha, root, stateDir, fs = nodeFs, 
   const name = `${state.idea}/${card.id}`;
   if (!hasBlueprint(root, fs)) { merged(); return { ok: true, changed: [], text: `Card ${name} is marked merged. ${root} has no Blueprint (docs/blueprint/), so there is no roadmap row to mark.` }; }
   const cur = readRow(root, rowId, fs);
-  if (!cur.ok) { merged(); return refuse(`card ${name} is marked merged, but ${cur.reason}`); }
+  if (!cur.ok) { merged(); return { ...refuse(`card ${name} is marked merged, but ${cur.reason}`), missing: cur.missing === true }; }
   const receipt = receiptFor(repo, number, sha);
   const receipts = Array.isArray(cur.row.receipts) ? cur.row.receipts.map(String) : [];
   if (cur.row.status === 'done' && receipts.some((r) => r.startsWith(`merged ${repo}#${number} `))) {

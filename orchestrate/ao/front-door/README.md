@@ -7,13 +7,14 @@ The owner types an idea in a Claude Code tab. The session plans it as cards usin
 | `skill/idea/SKILL.md` | The `/idea` skill. Link it into `~/.claude/skills/idea`. |
 | `idea.mjs` | The command the skill runs: `wording`, `check`, `readback`, `go --code`, `status`. |
 | `idea-plan.mjs` | The plan's shape, its checks, the read-back text, and the card → AO start request. |
-| `go.mjs` | Go: records the cards, adds or updates Blueprint rows, and starts every card whose earlier cards have merged. |
+| `go.mjs` | Go: records the cards, starts every card whose earlier cards have merged, and lands their Blueprint rows on the base branch (`../blueprint/land-roadmap.mjs`). |
 | `status.mjs` | "Where are we?" |
 | `ao-client.mjs` | The three AO calls used: start a session, read a session, read a session's pull requests. |
 | `cards-store.mjs` | One file per idea linking each card to its AO session, pull requests and roadmap row. |
 | `config.mjs` | Reads `.bob/ao.json` (its shape is in the file header). Port 47100 by default. Permission is `auto` or `accept-edits` only. |
 | `../blueprint/rows.mjs` | Reads and writes Blueprint row files, then re-renders and re-checks with `scripts/blueprint/`. |
-| `../blueprint/tick-row.mjs` | After a merge, marks the card's row done (function `tickRow` plus a command line). The merge gate calls it. |
+| `../blueprint/tick-row.mjs` | After a merge, marks the card's row done (function `tickRow` plus a command line). The merge gate runs it after each merge (`../gate/roadmap.mjs`). |
+| `../blueprint/land-roadmap.mjs` | Puts roadmap files on the base branch: a fresh copy at its current head, one commit as the owner, a push leased on that head, three retries if it moved. Only files under `docs/blueprint/`. |
 
 **Register the product in AO first** (once per product). AO's local API takes the project and clones it as the builder
 user: `POST http://127.0.0.1:<aoPort>/api/v1/projects/clone` with `remoteUrl`, `destinationParent` (a folder builder
