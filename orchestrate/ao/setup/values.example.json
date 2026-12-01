@@ -1,0 +1,22 @@
+{
+  "$comment": "Example only. Copy, fill in this Mac's values, and keep the copy outside the repo. No secrets go here: the two token files hold them.",
+  "aoVersion": "0.15.8",
+  "appPath": "/Library/example/apps/Orchestrator.app",
+  "port": 47100,
+  "runUser": "builder",
+  "runHome": "/Library/example/home/builder",
+  "labelPrefix": "com.example",
+  "robotTokenFile": "/Library/example/robot/github-token",
+  "claudeSigninFile": "/Library/example/builder-signin/claude-signin",
+  "path": "/Library/example/apps/Orchestrator.app/Contents/Resources/tmux/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+  "nodePath": "/opt/homebrew/bin/node",
+  "doctorScript": "/Library/example/ao/setup/ao-setup.mjs",
+  "valuesFile": "/Library/example/ao/values.json",
+  "logDir": "/Library/example/logs",
+  "doctorTime": { "hour": 7, "minute": 30 },
+  "ownerHome": "/Users/example",
+  "guardFile": "/Library/Application Support/ClaudeCode/managed-settings.json",
+  "permissions": { "claude-code": "auto", "codex": "auto", "gemini": "auto" },
+  "repos": ["example/repo"],
+  "tokenWarnDays": 14
+}

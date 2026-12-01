@@ -1,0 +1,291 @@
+// Tests for the AO layer's setup and daily check (L1372 PR 1). Every check runs against a fake Mac (io below): a clean one
+// that must pass, then one planted fault at a time that must fail with a plain reason. Nothing here touches the real Mac.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { parseValues, projectConfig, daemonEnvironment, SWITCHES, optOutMarker, mobileConfig, managedCloudflared, daemonBinary } from './settings.mjs';
+import { toPlist, daemonJob, doctorJob, DAEMON_SCRIPT } from './launchd.mjs';
+import { runDoctor, report, checkToken, SERVICE_NAME } from './doctor.mjs';
+import { main, parseArgs, buildFiles } from './ao-setup.mjs';
+import { tempDir, removeAll } from '../../shared/test-tmp.mjs';
+
+test.after(() => removeAll());
+
+const here = (f) => fileURLToPath(new URL(f, import.meta.url));
+const EXAMPLE = JSON.parse(fs.readFileSync(here('values.example.json'), 'utf8'));
+const V = parseValues(EXAMPLE).values;
+const TOKEN = 'ghp_FAKEfakeFAKEfake0123456789';
+const PID = 4242;
+
+const errno = (code) => Object.assign(new Error(code), { code });
+const resp = (status, body = {}, headers = {}) => ({ status, header: (n) => headers[n.toLowerCase()] ?? null, json: async () => body });
+
+/** A clean, safe Mac. `over` changes one thing. */
+function fakeMac(over = {}) {
+  const job = JSON.parse(JSON.stringify(daemonJob(V)));
+  const files = {
+    [V.guardFile]: JSON.stringify({ hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: '/x' }] }] } }),
+    ...over.files,
+  };
+  const stats = {
+    [optOutMarker(V)]: { uid: 601, mode: 0o100600, isFile: true },
+    [V.guardFile]: { uid: 0, mode: 0o100644, isFile: true },
+    ...over.stats,
+  };
+  const comms = over.comms ?? [`${V.runUser} ${daemonBinary(V)}`, 'root /sbin/launchd'];
+  const project = over.project ?? projectConfig(V);
+  const gh = {
+    '/user': resp(200, { login: 'robot' }, { 'x-oauth-scopes': 'repo', 'github-authentication-token-expiration': '2027-03-01 00:00:00 UTC' }),
+    [`/repos/${V.repos[0]}`]: resp(200, { permissions: { admin: false, maintain: false, push: true } }),
+    [`/repos/${V.repos[0]}/actions/permissions`]: resp(403),
+    ...over.gh,
+  };
+  const local = {
+    '/healthz': resp(200, { status: 'ok', service: SERVICE_NAME, pid: PID, executablePath: daemonBinary(V) }),
+    '/api/v1/projects': resp(200, { projects: [{ id: 'p1' }] }),
+    '/api/v1/projects/p1': resp(200, { status: 'ok', project: { config: project } }),
+    ...over.local,
+  };
+  const seen = [];
+  const io = {
+    user: () => over.user ?? V.runUser,
+    readFile: (p) => { if (files[p] !== undefined) return files[p]; throw errno('ENOENT'); },
+    lstat: (p) => { if (stats[p]) return stats[p]; throw errno('ENOENT'); },
+    readdir: (p) => {
+      if (p === V.ownerHome) { if (over.ownerReadable) return ['Desktop']; throw errno('EACCES'); }
+      if (p === '/Applications') return over.apps ?? ['Safari.app'];
+      throw errno('ENOENT');
+    },
+    run: (cmd, args) => {
+      if (cmd === '/usr/bin/plutil' && args[0] === '-convert') return over.noJob ? { code: 1, stdout: '' } : { code: 0, stdout: JSON.stringify(over.job ? over.job(job) : job) };
+      if (cmd === '/usr/bin/plutil' && args[0] === '-extract') return over.version === null ? { code: 1, stdout: '' } : { code: 0, stdout: `${over.version ?? V.aoVersion}\n` };
+      if (cmd === '/bin/ps' && args[0] === '-o') return { code: 0, stdout: `${over.pidOwner ?? V.runUser}\n` };
+      if (cmd === '/bin/ps' && args[1] === 'user=,comm=') return { code: 0, stdout: comms.join('\n') };
+      return { code: 1, stdout: '' };
+    },
+    fetch: async (url, opts = {}) => {
+      seen.push({ url, opts });
+      const u = new URL(url);
+      if (u.hostname === '127.0.0.1') { if (over.down) throw new Error('refused'); return local[u.pathname] ?? resp(404); }
+      if (over.offline) throw new Error('offline');
+      return gh[u.pathname] ?? resp(404);
+    },
+    env: (n) => (n === V.robotTokenEnv ? (over.token === undefined ? TOKEN : over.token) : undefined),
+    now: () => Date.parse('2026-11-30T12:00:00Z'),
+    seen,
+  };
+  return io;
+}
+
+const fails = (rows) => rows.filter((r) => r.state === 'FAIL');
+const failing = async (over) => fails(await runDoctor(fakeMac(over), V));
+const oneFail = async (over, re) => {
+  const f = await failing(over);
+  assert.equal(f.length, 1, `expected one FAIL, got:\n${f.map((r) => `${r.what} — ${r.why}`).join('\n')}`);
+  assert.match(`${f[0].what} — ${f[0].why}`, re);
+};
+
+// ---- values ----
+
+test('the example values file is valid', () => {
+  assert.deepEqual(parseValues(EXAMPLE).problems, undefined);
+  assert.equal(V.robotTokenEnv, 'AO_GITHUB_TOKEN');
+});
+
+test('values: unsafe or missing permissions are refused, for every AI', () => {
+  for (const bad of [undefined, '', 'default', 'bypass-permissions', 'yolo']) {
+    for (const ai of ['claude-code', 'codex', 'gemini']) {
+      const r = parseValues({ ...EXAMPLE, permissions: { ...EXAMPLE.permissions, [ai]: bad } });
+      assert.ok(r.problems?.some((p) => p.startsWith(`permissions.${ai}`)), `${ai}=${bad}`);
+    }
+  }
+  assert.ok(parseValues({ ...EXAMPLE, permissions: undefined }).problems);
+});
+
+test('values: port must be inside the wall range and not a proxy port; app must not sit in /Applications', () => {
+  assert.ok(parseValues({ ...EXAMPLE, port: 3001 }).problems.some((p) => /range/.test(p)));
+  assert.ok(parseValues({ ...EXAMPLE, port: 47000 }).problems.some((p) => /proxy/.test(p)));
+  assert.ok(parseValues({ ...EXAMPLE, appPath: '/Applications/Orchestrator.app' }).problems.some((p) => /Applications/.test(p)));
+  assert.ok(parseValues({ ...EXAMPLE, appPath: '/Library/x/../y.app' }).problems.some((p) => /appPath/.test(p)));
+  assert.ok(parseValues({ ...EXAMPLE, surprise: 1 }).problems.some((p) => /unknown/.test(p)));
+  assert.ok(parseValues({ ...EXAMPLE, aoVersion: 'latest' }).problems.some((p) => /aoVersion/.test(p)));
+  assert.ok(parseValues([]).problems);
+});
+
+// ---- config writer ----
+
+test('the daemon job: every switch off (or on where safe), port set, runs as the run user, no secrets inside', () => {
+  const j = daemonJob(V);
+  assert.equal(j.UserName, 'builder');
+  assert.equal(j.EnvironmentVariables.AO_PORT, '47100');
+  for (const s of SWITCHES) assert.equal(j.EnvironmentVariables[s.name], s.value, s.name);
+  assert.equal(j.EnvironmentVariables.AO_CLOUDFLARED_PATH, '/usr/bin/false');
+  assert.ok(Object.keys(j.EnvironmentVariables).every((k) => !/TOKEN|SECRET|KEY|PASSWORD/.test(k)));
+  assert.equal(j.ProgramArguments.at(-1), daemonBinary(V));
+  assert.ok(j.ProgramArguments.includes(V.robotTokenFile) && j.ProgramArguments.includes(V.claudeSigninFile));
+  assert.match(DAEMON_SCRIPT, /exec "\$3" daemon$/);
+  assert.equal(j.Umask, 0o077);
+});
+
+test('every telemetry, cloud and update switch is off', () => {
+  const env = daemonEnvironment(V);
+  for (const k of Object.keys(env).filter((n) => /TELEMETRY|CLOUD_|UPDATE|VERSION_REFRESH|HARNESS|TRACKER/.test(n))) assert.equal(env[k], 'off', k);
+});
+
+test('the doctor job runs daily as the run user and gets the token by file, not in the plist', () => {
+  const j = doctorJob(V);
+  assert.equal(j.UserName, 'builder');
+  assert.deepEqual(j.StartCalendarInterval, { Hour: 7, Minute: 30 });
+  assert.ok(!JSON.stringify(j).includes(TOKEN));
+  assert.ok(j.ProgramArguments.includes(V.robotTokenFile));
+});
+
+test('plist text escapes &, <, > and is well formed', () => {
+  const t = toPlist({ A: 'x & <y>', B: [1, true], C: { D: 'e' } });
+  assert.match(t, /x &amp; &lt;y&gt;/);
+  assert.match(t, /<integer>1<\/integer>/);
+  assert.match(t, /<true\/>/);
+  assert.throws(() => toPlist({ A: 1.5 }));
+});
+
+test('project settings name a safe permission for every role; Codex is never empty', () => {
+  const c = projectConfig(V);
+  for (const m of [c.agentConfig.permissions, c.worker.agentConfig.permissions, c.orchestrator.agentConfig.permissions]) assert.equal(m, 'auto');
+  assert.equal(c.trackerIntake.enabled, false);
+  assert.equal(c.terminateOnPrMerge, true);
+  assert.equal(c.env, undefined);
+});
+
+test('write makes the two jobs and the settings files; doctor exits 1 on a fault', async () => {
+  const written = {};
+  const out = Object.assign((s) => { out.text += s; }, { text: '' });
+  const code = await main(['write', '--values', 'v.json', '--out', '/o'], {
+    readFile: () => JSON.stringify(EXAMPLE), writeFile: (p, t) => { written[p] = t; }, mkdir: () => {}, out, err: out,
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(Object.keys(written).sort(), ['/o/com.example.ao-daemon.plist', '/o/com.example.ao-doctor.plist', '/o/permissions.json', '/o/project-config.json']);
+  assert.deepEqual(Object.keys(buildFiles(V)).length, 4);
+  const bad = await main(['write', '--values', 'v.json', '--out', '/o'], { readFile: () => JSON.stringify({ ...EXAMPLE, permissions: { codex: 'default' } }), out, err: out });
+  assert.equal(bad, 2);
+  assert.match(out.text, /permissions\.codex/);
+  assert.ok(parseArgs(['doctor']).error);
+  assert.ok(parseArgs(['write', '--values', 'x']).error);
+  const d = Object.assign((s) => { d.text += s; }, { text: '' });
+  const dc = await main(['doctor', '--values', 'v.json'], { readFile: () => JSON.stringify(EXAMPLE), io: fakeMac({ version: '0.16.0' }), out: d, err: d });
+  assert.equal(dc, 1);
+  assert.match(d.text, /^FAIL  the installed AO is the pinned version 0\.15\.8 — it is 0\.16\.0$/m);
+});
+
+// ---- doctor: the clean Mac ----
+
+test('doctor: a clean Mac passes every check', async () => {
+  const rows = await runDoctor(fakeMac(), V);
+  assert.deepEqual(fails(rows), []);
+  const { text, code } = report(rows, 'today');
+  assert.equal(code, 0);
+  assert.match(text, /All clear\./);
+  for (const want of [/AO_TELEMETRY_REMOTE is off/, /port 47100/, /pinned version 0\.15\.8/, /cannot read the owner's home/, /cannot change workflow files/, /no admin scope/, /Claude guard is in place/, /no public tunnel \(cloudflared\) runs as builder/, /AO_CLOUDFLARED_PATH is \/usr\/bin\/false/]) {
+    assert.match(text, want);
+  }
+});
+
+test('doctor: the token is never printed, whatever happens', async () => {
+  for (const over of [{}, { gh: { '/user': resp(401) } }, { offline: true }, { gh: { '/user': resp(200, {}, { 'x-oauth-scopes': 'repo, workflow, admin:org' }) } }]) {
+    const io = fakeMac(over);
+    const { text } = report(await runDoctor(io, V), 'today');
+    assert.ok(!text.includes(TOKEN));
+    assert.ok(!text.includes(TOKEN.slice(4, 14)));
+  }
+  // It is only ever sent to GitHub, never to AO.
+  const io = fakeMac();
+  await runDoctor(io, V);
+  for (const s of io.seen) if (!s.url.startsWith('https://api.github.com/')) assert.ok(!JSON.stringify(s.opts).includes(TOKEN), s.url);
+});
+
+// ---- doctor: planted faults, one at a time ----
+
+test('fault: the check runs as the wrong user', () => oneFail({ user: 'owner' }, /runs as owner/));
+test('fault: a telemetry switch is on', () => oneFail({ job: (j) => { j.EnvironmentVariables.AO_TELEMETRY_REMOTE = 'on'; return j; } }, /AO_TELEMETRY_REMOTE.*"on"/));
+test('fault: an update switch is missing', () => oneFail({ job: (j) => { delete j.EnvironmentVariables.AO_UPDATE_WHEN_IDLE; return j; } }, /AO_UPDATE_WHEN_IDLE.*not set/));
+test('fault: the cloud switch is on', () => oneFail({ job: (j) => { j.EnvironmentVariables.AO_CLOUD_OFFERING = 'on'; return j; } }, /AO_CLOUD_OFFERING/));
+test('fault: the tunnel kill switch is removed', () => oneFail({ job: (j) => { delete j.EnvironmentVariables.AO_CLOUDFLARED_PATH; return j; } }, /AO_CLOUDFLARED_PATH.*not set/));
+test('fault: the port is unset', () => oneFail({ job: (j) => { delete j.EnvironmentVariables.AO_PORT; return j; } }, /3001/));
+test('fault: the job runs as root', () => oneFail({ job: (j) => { delete j.UserName; return j; } }, /root/));
+test('fault: the job starts another program', () => oneFail({ job: (j) => { j.ProgramArguments[j.ProgramArguments.length - 1] = '/tmp/ao'; return j; } }, /some other program/));
+test('fault: a token is in the job file', () => oneFail({ job: (j) => { j.EnvironmentVariables.GH_TOKEN = 'x'; return j; } }, /GH_TOKEN/));
+test('fault: the job is not installed', async () => { const f = await failing({ noJob: true }); assert.equal(f.length, 1); assert.match(f[0].what, /background job/); });
+test('fault: a different AO version', () => oneFail({ version: '0.16.0' }, /it is 0\.16\.0/));
+test('fault: no app at the path', () => oneFail({ version: null }, /no AO app/));
+test('fault: nothing answers on the port (and project checks are skipped)', () => oneFail({ down: true }, /nothing answers/));
+test('fault: something else answers on the port', () => oneFail({ local: { '/healthz': resp(200, { service: 'other' }) } }, /something else/));
+test('fault: AO answers but runs as the owner', async () => { const f = await failing({ pidOwner: 'owner' }); assert.ok(f.some((r) => /runs as owner/.test(r.why))); });
+test('fault: the running AO is another copy', () => oneFail({ local: { '/healthz': resp(200, { service: SERVICE_NAME, pid: PID, executablePath: '/Applications/Orchestrator.app/Contents/Resources/daemon/ao' }) } }, /runs from \/Applications/));
+test('fault: a second AO runs as the owner', () => oneFail({ comms: [`${V.runUser} ${daemonBinary(V)}`, 'owner /Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao'] }, /one runs as owner/));
+test('fault: an app copy in /Applications', () => oneFail({ apps: ['Orchestrator.app'] }, /Orchestrator\.app/));
+test('fault: the no-reporting marker is missing', () => oneFail({ stats: { [optOutMarker(V)]: undefined } }, /telemetry_opt_out is missing/));
+test('fault: remote access on with the public tunnel allowed', () => oneFail({ files: { [mobileConfig(V)]: JSON.stringify({ enabled: true, noPublicTunnel: false }) } }, /public tunnel allowed/));
+test('remote access on, home-network only, passes', async () => assert.deepEqual(await failing({ files: { [mobileConfig(V)]: JSON.stringify({ enabled: true, noPublicTunnel: true }) } }), []));
+test('fault: linked to an AO account', () => oneFail({ files: { [mobileConfig(V)]: JSON.stringify({ enabled: false, accountTokenHash: 'abc' }) } }, /linked to an account/));
+test('fault: a cloudflared process runs as the run user', () => oneFail({ comms: [`${V.runUser} ${daemonBinary(V)}`, `${V.runUser} /Library/x/Agent Orchestrator.app/Contents/Resources/cloudflared/cloudflared`] }, /1 running/));
+test('a cloudflared run by someone else is not this check\'s concern', async () => assert.deepEqual(await failing({ comms: ['other /usr/local/bin/cloudflared'] }), []));
+test('fault: AO downloaded its own cloudflared', () => oneFail({ stats: { [managedCloudflared(V)]: { uid: 601, mode: 0o100755, isFile: true } } }, /bin\/cloudflared exists/));
+test('fault: the run user can read the owner\'s home', () => oneFail({ ownerReadable: true }, /can list/));
+test('fault: a key in the run user\'s shell file', () => oneFail({ files: { [`${V.runHome}/.zshrc`]: 'export OPENAI_API_KEY=sk-1\n' } }, /\.zshrc/));
+test('fault: the run user has its own gh login', () => oneFail({ files: { [`${V.runHome}/.config/gh/hosts.yml`]: 'github.com:\n  oauth_token: x\n' } }, /gh auth logout/));
+test('fault: the guard file is missing', () => oneFail({ files: { [V.guardFile]: undefined }, stats: { [V.guardFile]: undefined } }, /guard.*missing/));
+test('fault: the guard file is writable by others', () => oneFail({ stats: { [V.guardFile]: { uid: 0, mode: 0o100666, isFile: true } } }, /read-only/));
+test('fault: the guard file is not root\'s', () => oneFail({ stats: { [V.guardFile]: { uid: 501, mode: 0o100644, isFile: true } } }, /root/));
+test('fault: the guard has no pre-tool check', () => oneFail({ files: { [V.guardFile]: '{"hooks":{}}' } }, /no check/));
+test('fault: the guard is not JSON', () => oneFail({ files: { [V.guardFile]: '{' } }, /not valid JSON/));
+
+test('fault: the token is empty', () => oneFail({ token: '' }, /AO_GITHUB_TOKEN is empty/));
+test('fault: GitHub refuses the token', () => oneFail({ gh: { '/user': resp(401) } }, /401/));
+test('fault: GitHub is offline', () => oneFail({ offline: true }, /could not be reached/));
+test('fault: the token has the workflow scope', () => oneFail({ gh: { '/user': resp(200, {}, { 'x-oauth-scopes': 'repo, workflow' }) } }, /"workflow" scope/));
+test('fault: the token has an admin scope', () => oneFail({ gh: { '/user': resp(200, {}, { 'x-oauth-scopes': 'repo, admin:org' }) } }, /admin:org/));
+test('fault: the robot is an admin of the repo', () => oneFail({ gh: { [`/repos/${V.repos[0]}`]: resp(200, { permissions: { admin: true } }) } }, /admin: make it Write/));
+test('fault: the robot cannot reach the repo', () => oneFail({ gh: { [`/repos/${V.repos[0]}`]: resp(404) } }, /said 404/));
+test('fault: the token ends soon', () => oneFail({ gh: { '/user': resp(200, {}, { 'x-oauth-scopes': 'repo', 'github-authentication-token-expiration': '2026-12-05 00:00:00 UTC' }) } }, /ends in 4 days/));
+
+test('a fine-grained token: admin is checked, workflows is a NOTE (GitHub does not show it)', async () => {
+  const fine = { '/user': resp(200, {}, { 'github-authentication-token-expiration': '2027-03-01 00:00:00 UTC' }) };
+  const rows = await checkToken(fakeMac({ gh: fine }), V);
+  assert.deepEqual(fails(rows), []);
+  assert.ok(rows.some((r) => r.state === 'NOTE' && /Workflows/.test(r.why)));
+  assert.ok(rows.some((r) => r.state === 'PASS' && /admin settings/.test(r.what)));
+  const admin = await checkToken(fakeMac({ gh: { ...fine, [`/repos/${V.repos[0]}/actions/permissions`]: resp(200, {}) } }), V);
+  assert.equal(fails(admin).length, 1);
+  assert.match(fails(admin)[0].why, /Administration access/);
+});
+
+test('fault: a project with no permission (the Codex trap)', () => oneFail({ project: { ...projectConfig(V), worker: { agentConfig: {} } } }, /worker is empty/));
+test('fault: a project set to "default"', () => oneFail({ project: { ...projectConfig(V), orchestrator: { agentConfig: { permissions: 'default' } } } }, /planner is "default"/));
+test('fault: a project forwards settings and links files', () => oneFail({ project: { ...projectConfig(V), env: { SECRET_THING: 'x' }, symlinks: ['.creds'] } }, /forwards SECRET_THING; links \.creds/));
+test('fault: a project starts workers from issues', () => oneFail({ project: { ...projectConfig(V), trackerIntake: { enabled: true } } }, /GitHub issues/));
+test('no projects yet passes', async () => assert.deepEqual(await failing({ local: { '/api/v1/projects': resp(200, { projects: [] }) } }), []));
+
+test('report: FAIL lines say why, and the count is right', () => {
+  const { text, code } = report([{ state: 'PASS', what: 'a' }, { state: 'FAIL', what: 'b', why: 'c' }, { state: 'NOTE', what: 'd', why: 'e' }], 't');
+  assert.equal(code, 1);
+  assert.match(text, /^FAIL  b — c$/m);
+  assert.match(text, /^NOTE  d — e$/m);
+  assert.match(text, /1 problem found\./);
+});
+
+test('the daemon start script hands both logins to AO and stops if one is missing', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const path = await import('node:path');
+  const dir = tempDir('orch-ao-start-');
+  const [t, s, bin] = ['t', 's', 'bin'].map((n) => path.join(dir, n));
+  fs.writeFileSync(t, 'robot-value'); fs.writeFileSync(s, 'signin-value');
+  fs.writeFileSync(bin, '#!/bin/sh\necho "$1 ${#AO_GITHUB_TOKEN} ${#GH_TOKEN} ${#CLAUDE_CODE_OAUTH_TOKEN} ${t-gone}"\n', { mode: 0o755 });
+  const sh = (a) => spawnSync('/bin/sh', ['-c', DAEMON_SCRIPT, 'ao-daemon', a, s, bin], { encoding: 'utf8' });
+  const ok = sh(t);
+  assert.equal(ok.status, 0);
+  assert.equal(ok.stdout.trim(), 'daemon 11 11 12 gone');
+  assert.equal(sh(path.join(dir, 'nope')).status, 78);
+  fs.writeFileSync(s, '');
+  assert.equal(sh(t).status, 78);
+});

@@ -2,6 +2,11 @@
  "I3": [],
  "I4": [
   {
+   "file": "ao/setup/doctor.mjs",
+   "line": "const days = Math.floor((Date.parse(expires.replace(' UTC', 'Z').replace(' ', 'T')) - io.now()) / 86400000);",
+   "why": "not a wait (L1372): the days left on the robot token, from GitHub's expiry header, shown in the daily check"
+  },
+  {
    "file": "modules/M1-front-door/fixtures.mjs",
    "line": "export const T0 = Date.parse('2026-11-03T09:00:00Z');",
    "why": "not a wait (L1157 d): a fixed time for tests"
@@ -1127,10 +1132,11 @@
    "kind": "definition",
    "copy": "VERSION = /^\\d+\\.\\d+\\.\\d+$/",
    "files": [
+    "ao/setup/settings.mjs",
     "modules/M10-rules/policy.mjs",
     "modules/M4-workshop/launcher/hooks-check.mjs"
    ],
-   "why": "baseline (L1078)"
+   "why": "baseline (L1078); ao/setup/settings.mjs (L1372): the AO pinned-version check; a hand-installed copy of ao/setup ships with shared/ only, not modules/"
   },
   {
    "kind": "text",
@@ -1349,11 +1355,12 @@
    "kind": "text",
    "copy": "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">",
    "files": [
+    "ao/setup/launchd.mjs",
     "modules/M11-dispatcher/login-job.mjs",
     "modules/M4-workshop/launcher/review-daemons.mjs",
     "setup/builder-wall.mjs"
    ],
-   "why": "baseline (L1078); setup/builder-wall.mjs (#556, R-0b-179): the wall's job file, written as review-daemons.mjs writes its own (whose plist helpers are not exported)"
+   "why": "baseline (L1078); ao/setup/launchd.mjs (L1372): the AO jobs, from a hand-installed copy of ao/setup that ships with shared/ only; setup/builder-wall.mjs (#556, R-0b-179): the wall's job file, written as review-daemons.mjs writes its own (whose plist helpers are not exported)"
   },
   {
    "kind": "text",
