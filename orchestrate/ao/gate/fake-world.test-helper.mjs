@@ -1,7 +1,7 @@
 // A fake GitHub, a fake reviewer and a config in a temp folder, for the reviewer's and the gate's tests.
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tempDir } from '../../shared/test-tmp.mjs';
 import { parseConfig } from '../review/config.mjs';
 import { runCmd, gitEnv } from '../review/io.mjs';
 
@@ -11,7 +11,7 @@ export const ALERTS = 'acme/alerts';
 export const sha = (c) => c.repeat(40).slice(0, 40);
 
 export function tempRoot() {
-  const root = mkdtempSync(join(tmpdir(), 'ao-layer-test-'));
+  const root = tempDir('orch-ao-layer-');
   return { root, done: () => rmSync(root, { recursive: true, force: true }) };
 }
 
@@ -129,7 +129,7 @@ export function fakeIo({ github, claude, fetch, clock }) {
     claude: claude ?? (async () => ({ code: 1, stdout: '', stderr: 'no reviewer in this test' })),
     fetch: fetch ?? (async () => { throw new Error('no fetch in this test'); }),
     now: () => new Date(time.t),
-    tmpdir: () => tmpdir(),
+    tmpdir: () => tempDir('orch-ao-review-'),
     log: (l) => lines.push(l),
     lines,
     clock: time,

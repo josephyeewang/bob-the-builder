@@ -43,7 +43,8 @@ test('config: refuses what is off, fills defaults', () => {
     assert.equal(c.repos[0].base, 'main');
     assert.equal(c.reviewer.model, 'opus');
     assert.equal(c.askTypes.length, 5);
-    for (const bad of [{ ownerLogin: '' }, { repos: [] }, { repos: ['not a repo'] }, { stampDir: 'relative' }, { alerts: {} }, { merge: { method: 'yolo' } }]) {
+    for (const bad of [{ ownerLogin: '' }, { repos: [] }, { repos: ['not a repo'] }, { stampDir: 'relative' }, { alerts: {} }, { merge: { method: 'yolo' } },
+      { gitUrl: 'https://x-access-token:abc@github.com/{repo}.git' }, { gitUrl: 'https://github.com/a/b.git' }]) {
       assert.throws(() => parseConfig({ ...base, ...bad }), /config:/);
     }
   } finally { t.done(); }

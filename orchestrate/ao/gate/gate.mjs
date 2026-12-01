@@ -16,6 +16,7 @@ import { readOwnerFile } from '../review/config.mjs';
 import { openPrs, readPr, checksGreen, removedAndPaths } from './github.mjs';
 import { alert } from './alert.mjs';
 import { registerSecret } from '../../shared/secret-guard.mjs';
+import { pastTime } from '../../shared/still-waiting.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 const linkOf = (repo, n) => `https://github.com/${repo}/pull/${n}`;
@@ -42,7 +43,7 @@ export async function askReasons({ cfg, io, repo, view, stamp }) {
   if (cfg.askTypes.some((t) => t.paths.length || t.removedFiles)) {
     let files;
     try { files = await removedAndPaths(io, repo, view.number); } catch { files = null; }
-    if (!files) add('unknown', 'its file list could not be read');
+    if (!files) add('unknown', 'the list of changed files could not be read');
     else for (const t of cfg.askTypes) {
       const hit = files.paths.find((p) => t.paths.some((g) => globMatch(g, p)));
       if (hit) add(t.name, `touches ${hit}`);
@@ -55,9 +56,10 @@ export async function askReasons({ cfg, io, repo, view, stamp }) {
 }
 
 /** The owner's "/merge": a comment by the owner's login, first line "/merge", made after the stamp. */
-export function ownerSaidMerge(comments, owner, stampTime) {
-  const after = Date.parse(stampTime);
-  return comments.some((c) => c.author === owner && /^\/merge\s*$/.test(c.body.trim().split('\n')[0].trim()) && Date.parse(c.at) > after);
+export function ownerSaidMerge(comments, owner, stampTime, now) {
+  const after = pastTime(stampTime, now);
+  if (after === null) return false;
+  return comments.some((c) => c.author === owner && /^\/merge\s*$/.test(c.body.trim().split('\n')[0].trim()) && (pastTime(c.at, now) ?? -Infinity) > after);
 }
 
 /** One pull request. → { action: 'merged'|'wait'|'refused'|'skip', why } */
@@ -67,17 +69,18 @@ export async function gatePr({ cfg, io, rc, n }) {
   if (view.state !== 'OPEN' || view.draft || view.base !== rc.base) return { action: 'skip', why: 'not an open pull request into the base branch' };
   const g = checksGreen(view.checks, { allowNoChecks: rc.allowNoChecks });
   if (!g.green) return { action: 'wait', why: g.why };
+  const now = io.now().getTime();
   const mine = listStamps(cfg.stampDir, repo).stamps.filter((s) => s.pr === n);
   const stamp = mine.find((s) => s.sha === view.head);
   if (!stamp) {
-    const old = mine.filter((s) => s.sha !== view.head).sort((a, b) => Date.parse(b.time) - Date.parse(a.time))[0];
+    const old = mine.filter((s) => s.sha !== view.head).sort((a, b) => (pastTime(b.time, now) ?? 0) - (pastTime(a.time, now) ?? 0))[0];
     if (!old) return { action: 'wait', why: 'not reviewed at this commit yet' };
     await alert(`${repo}#${n} changed after its review: the stamp is for ${short(old.sha)}, the pull request is now at ${short(view.head)}. Nothing merges until the new commit is reviewed: ${linkOf(repo, n)}`, `stamp-mismatch ${repo}#${n} ${short(view.head)}`, { cfg, io });
     return { action: 'refused', why: `stamp is for ${short(old.sha)}, head is ${short(view.head)}` };
   }
   if (view.mergeable === 'CONFLICTING') return { action: 'wait', why: 'it conflicts with the base branch' };
   const ask = await askReasons({ cfg, io, repo, view, stamp });
-  if (ask.length && !ownerSaidMerge(view.comments, cfg.ownerLogin, stamp.time)) {
+  if (ask.length && !ownerSaidMerge(view.comments, cfg.ownerLogin, stamp.time, now)) {
     await alert(`${repo}#${n} ("${view.title}") is reviewed with 0 Material at ${short(stamp.sha)} and waits for you, because: ${ask.join('; ')}. To merge it, comment /merge on the pull request (the GitHub app works): ${linkOf(repo, n)}`, `merge-wait ${repo}#${n} ${short(stamp.sha)}`, { cfg, io });
     return { action: 'wait', why: `waits for /merge: ${ask.join('; ')}` };
   }

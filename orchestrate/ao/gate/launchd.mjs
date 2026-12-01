@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Prints the launchd job for the merge gate (every 60 s) or the stamp reviewer (every 120 s), to save in the owner's
 // own LaunchAgents folder as <label>.plist. `node launchd.mjs --config <path> --job gate|review`
+import { realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadConfig } from '../review/config.mjs';
@@ -36,7 +37,7 @@ ${args}
 `;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const a = process.argv.slice(2);
   const at = (k) => (a.indexOf(k) >= 0 ? a[a.indexOf(k) + 1] : undefined);
   const configFile = resolve(at('--config') ?? '');

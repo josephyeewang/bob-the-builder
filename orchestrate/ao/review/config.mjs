@@ -73,7 +73,10 @@ export function parseConfig(c) {
     gitPath: c.gitPath === undefined ? 'git' : abs(c.gitPath, 'gitPath'),
     claudePath: c.claudePath === undefined ? 'claude' : abs(c.claudePath, 'claudePath'),
     // Where a repository is fetched from; {repo} is filled in. Tests point it at a local folder.
-    gitUrl: typeof c.gitUrl === 'string' && c.gitUrl.includes('{repo}') ? c.gitUrl : 'https://github.com/{repo}.git',
+    // The address goes on git's command line, so it may not carry a sign-in (user:token@host); gh's helper signs in.
+    gitUrl: c.gitUrl === undefined ? 'https://github.com/{repo}.git'
+      : typeof c.gitUrl === 'string' && c.gitUrl.includes('{repo}') && !/^[a-z+]+:\/\/[^/]*@/i.test(c.gitUrl) ? c.gitUrl
+        : no('gitUrl must hold {repo} and no user or token before the host'),
   };
 }
 

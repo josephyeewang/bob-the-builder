@@ -24,10 +24,11 @@ test('checksGreen: cancelled, timed out and action-required are not green', () =
 
 test('ownerSaidMerge: only the owner, only after the stamp, only a /merge line', () => {
   const t = '2026-11-30T12:00:00Z';
+  const now = Date.parse('2026-11-30T12:05:00Z');
   const c = (author, body, at) => ({ author, body, at });
-  assert.ok(gate.ownerSaidMerge([c('o', '/merge', '2026-11-30T12:01:00Z')], 'o', t));
-  assert.ok(!gate.ownerSaidMerge([c('o', '/merge', '2026-11-30T11:59:00Z')], 'o', t));
-  assert.ok(!gate.ownerSaidMerge([c('x', '/merge', '2026-11-30T12:01:00Z')], 'o', t));
-  assert.ok(!gate.ownerSaidMerge([c('o', 'please do not /merge', '2026-11-30T12:01:00Z')], 'o', t));
-  assert.ok(!gate.ownerSaidMerge([c('o', '/merged already?', '2026-11-30T12:01:00Z')], 'o', t));
+  assert.ok(gate.ownerSaidMerge([c('o', '/merge', '2026-11-30T12:01:00Z')], 'o', t, now));
+  assert.ok(!gate.ownerSaidMerge([c('o', '/merge', '2026-11-30T11:59:00Z')], 'o', t, now));
+  assert.ok(!gate.ownerSaidMerge([c('x', '/merge', '2026-11-30T12:01:00Z')], 'o', t, now));
+  assert.ok(!gate.ownerSaidMerge([c('o', 'please do not /merge', '2026-11-30T12:01:00Z')], 'o', t, now));
+  assert.ok(!gate.ownerSaidMerge([c('o', '/merged already?', '2026-11-30T12:01:00Z')], 'o', t, now));
 });

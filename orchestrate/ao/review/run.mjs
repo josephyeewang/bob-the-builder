@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // The stamp reviewer's launchd entry: one pass, then exit. `node run.mjs --config <path>` (or AO_LAYER_CONFIG).
+import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from './config.mjs';
 import { ownerDir } from './stamp.mjs';
@@ -22,6 +23,6 @@ export async function main(argv = process.argv.slice(2), vars = process.env) {
   for (const line of r.ran ? r.result : [r.why]) io.log(line);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   main().catch((e) => { console.error(`stamp reviewer: ${e.message}`); process.exitCode = 1; });
 }

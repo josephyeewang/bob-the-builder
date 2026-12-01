@@ -17,6 +17,8 @@ import { REPO } from './config.mjs';
 
 export const STATUS_CONTEXT = 'bob/review';
 export const HEX40 = /^[0-9a-f]{40}$/;
+// The form io.now().toISOString() writes; the gate reads the time through pastTime.
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
 const owned = (st) => st.uid === process.getuid() && (st.mode & 0o022) === 0;
 
@@ -39,7 +41,7 @@ export function stampProblem(s) {
   if (!REPO.test(s.repo ?? '')) return 'a stamp names its repository';
   if (!Number.isInteger(s.pr) || s.pr < 1) return 'a stamp names its pull request';
   if (!HEX40.test(s.sha ?? '')) return 'a stamp names the 40-hex commit reviewed';
-  if (typeof s.time !== 'string' || Number.isNaN(Date.parse(s.time))) return 'a stamp says when';
+  if (typeof s.time !== 'string' || !ISO_TIME.test(s.time)) return 'a stamp says when';
   if (typeof s.reviewerModel !== 'string' || !s.reviewerModel) return 'a stamp names the reviewer model';
   if (s.ask !== null && !(Array.isArray(s.ask) && s.ask.every((x) => typeof x === 'string'))) return 'a stamp\'s ask is a list or null';
   return null;

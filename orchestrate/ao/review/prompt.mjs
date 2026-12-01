@@ -20,7 +20,7 @@ export const cardOf = (pr) => `pr-${pr}`;
 /** → the prompt text. `pkg` is M5 reviewPackage's answer for this head. */
 export function stampReviewPrompt({ role, repo, pr, head, title, pkg, askTypes }) {
   if (!JOB[role]) throw new Error(`${role} has no review prompt`);
-  if (!pkg?.ok || pkg.head !== head) throw new Error('the review package is not for this head');
+  if (!pkg?.ok || pkg.head !== head) throw new Error(`no review package was made for ${head}`);
   plainNames(pkg.files.map((f) => f.path));
   const files = pkg.files.map((f) => `  ${JSON.stringify(f.status)} ${JSON.stringify(f.path)}`).join('\n') || '  (none)';
   const classes = askTypes.map((t) => JSON.stringify(t.name)).join(', ');
