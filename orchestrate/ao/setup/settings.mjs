@@ -71,7 +71,6 @@ export const managedCloudflared = (v) => `${dataDir(v)}/bin/cloudflared`;
 
 const isAbs = (p) => typeof p === 'string' && p.startsWith('/') && !p.split('/').includes('..') && !/[\0\n]/.test(p);
 const VERSION = /^\d+\.\d+\.\d+$/;
-const SHA256 = /^[0-9a-f]{64}$/;
 
 /** Read and check a values file's object. Returns { values } or { problems: [plain lines] }. Unknown keys are refused. */
 export function parseValues(raw) {
@@ -123,8 +122,6 @@ export function daemonEnvironment(v) {
   return env;
 }
 
-/** The SHA-256 is pinned beside the version in the install steps; kept here only so a test can check its shape. */
-export const isSha256 = (s) => SHA256.test(s);
 
 /**
  * AO's per-project settings (backend/internal/domain/projectconfig.go 20-95), for `ao project set-config --config-json`.

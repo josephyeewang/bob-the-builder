@@ -136,6 +136,13 @@ const NO_COPY_SCRIPT = Object.freeze({
   // The pf wall's LaunchDaemon runs /bin/sh with its own script text, as root, and loads no module of the copy.
   'setup/builder-wall.mjs': () => [wallPlist({ base: SAMPLE_BASE, label: LABEL })],
 });
+// L1372: the AO layer's job files. They are installed by hand from a root-owned copy of ao/setup (the AO install steps),
+// not by the updater from the copy, so nothing they start goes through the copy's link. Listed so a new job-file module
+// still fails the tripwire below until it is looked at.
+const OWN_COPY_JOBS = Object.freeze({
+  'ao/setup/launchd.mjs': 'builds the AO daemon job (starts AO\'s own pinned binary) and the AO daily-check job (starts the hand-installed ao-setup.mjs)',
+  'ao/setup/doctor.mjs': 'reads the installed AO daemon job through plutil to check its user, start command and settings; it builds none',
+});
 const READS_JOB_FILES = Object.freeze({
   'shared/credential-args.mjs': 'the no-credential-as-argument scan reads every job file\'s start command; it builds none',
 });
@@ -635,8 +642,9 @@ test('L136 m1: the programs to start come from every job-file builder of the cop
   const writers = tracked([SOURCE]).filter((f) => f.endsWith('.mjs')).map((f) => f.slice(SOURCE.length + 1))
     .filter((r) => !isTestCode(r) && /ProgramArguments/.test(readFileSync(join(REPO, SOURCE, r), 'utf8')));
   const direct = Object.keys(JOB_BUILDERS).filter((f) => !(f in BUILT_THROUGH));
-  assert.deepEqual(writers.sort(), [...new Set([...direct, ...Object.keys(NO_COPY_SCRIPT), ...Object.keys(READS_JOB_FILES), ...Object.keys(READS_JOB_FILES_PINNED)])].sort(),
+  assert.deepEqual(writers.sort(), [...new Set([...direct, ...Object.keys(NO_COPY_SCRIPT), ...Object.keys(READS_JOB_FILES), ...Object.keys(READS_JOB_FILES_PINNED), ...Object.keys(OWN_COPY_JOBS)])].sort(),
     'every module that builds a job file is on JOB_BUILDERS (or NO_COPY_SCRIPT), every other that names a start command is on READS_JOB_FILES, and only those');
+  for (const [f, why] of Object.entries(OWN_COPY_JOBS)) assert.ok(why.length > 20 && writers.includes(f), `${f} is on OWN_COPY_JOBS with a reason and still names a start command`);
   for (const [f, build] of Object.entries(NO_COPY_SCRIPT)) {
     const jobs = build();
     assert.ok(jobs.length >= 1, `${f} builds a job file`);

@@ -63,25 +63,26 @@ export function realIo() {
   };
 }
 
-export async function main(argv, { io = realIo(), out = process.stdout, err = process.stderr, readFile = (p) => fs.readFileSync(p, 'utf8'), writeFile = fs.writeFileSync, mkdir = fs.mkdirSync } = {}) {
+export async function main(argv, { io = realIo(), out = (s) => process.stdout.write(s), err = (s) => process.stderr.write(s), readFile = (p) => fs.readFileSync(p, 'utf8'), writeFile = fs.writeFileSync, mkdir = fs.mkdirSync } = {}) {
   const a = parseArgs(argv);
-  if (a.error) { err.write(`ao-setup: ${a.error}\n`); return 2; }
+  if (a.error) { err(`ao-setup: ${a.error}\n`); return 2; }
   const { values, problems } = loadValues(readFile, a.values);
-  if (problems) { err.write(`ao-setup: the values file needs fixing:\n${problems.map((p) => `  - ${p}`).join('\n')}\n`); return 2; }
+  if (problems) { err(`ao-setup: the values file needs fixing:\n${problems.map((p) => `  - ${p}`).join('\n')}\n`); return 2; }
   if (a.cmd === 'write') {
     mkdir(a.out, { recursive: true });
     for (const [name, text] of Object.entries(buildFiles(values))) {
       writeFile(path.join(a.out, name), text, { mode: 0o644 });
-      out.write(`wrote ${path.join(a.out, name)}\n`);
+      out(`wrote ${path.join(a.out, name)}\n`);
     }
     return 0;
   }
   const rows = await runDoctor(io, values);
   const { text, code } = report(rows, new Date(io.now()).toISOString());
-  out.write(`${text}\n`);
+  out(`${text}\n`);
   return code;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+const isMain = (() => { try { return Boolean(process.argv[1]) && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return false; } })();
+if (isMain) {
   main(process.argv.slice(2)).then((c) => { process.exitCode = c; }, (e) => { process.stderr.write(`ao-setup: ${e.message}\n`); process.exitCode = 2; });
 }

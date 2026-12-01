@@ -5,10 +5,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { parseValues, projectConfig, daemonEnvironment, SWITCHES, isSha256, optOutMarker, mobileConfig, managedCloudflared, daemonBinary } from './settings.mjs';
+import { parseValues, projectConfig, daemonEnvironment, SWITCHES, optOutMarker, mobileConfig, managedCloudflared, daemonBinary } from './settings.mjs';
 import { toPlist, daemonJob, doctorJob, DAEMON_SCRIPT } from './launchd.mjs';
 import { runDoctor, report, checkToken, SERVICE_NAME } from './doctor.mjs';
 import { main, parseArgs, buildFiles } from './ao-setup.mjs';
+import { tempDir, removeAll } from '../../shared/test-tmp.mjs';
+
+test.after(() => removeAll());
 
 const here = (f) => fileURLToPath(new URL(f, import.meta.url));
 const EXAMPLE = JSON.parse(fs.readFileSync(here('values.example.json'), 'utf8'));
@@ -111,11 +114,6 @@ test('values: port must be inside the wall range and not a proxy port; app must 
   assert.ok(parseValues([]).problems);
 });
 
-test('the pinned download fingerprint has the right shape', () => {
-  assert.ok(isSha256('cfe9bb2c16ab37f045a15cb45152be143d9dafdf6fc8d29073249f461ed6db14'));
-  assert.ok(!isSha256('sha256:cfe9'));
-});
-
 // ---- config writer ----
 
 test('the daemon job: every switch off (or on where safe), port set, runs as the run user, no secrets inside', () => {
@@ -162,7 +160,7 @@ test('project settings name a safe permission for every role; Codex is never emp
 
 test('write makes the two jobs and the settings files; doctor exits 1 on a fault', async () => {
   const written = {};
-  const out = { text: '', write(s) { this.text += s; } };
+  const out = Object.assign((s) => { out.text += s; }, { text: '' });
   const code = await main(['write', '--values', 'v.json', '--out', '/o'], {
     readFile: () => JSON.stringify(EXAMPLE), writeFile: (p, t) => { written[p] = t; }, mkdir: () => {}, out, err: out,
   });
@@ -174,7 +172,7 @@ test('write makes the two jobs and the settings files; doctor exits 1 on a fault
   assert.match(out.text, /permissions\.codex/);
   assert.ok(parseArgs(['doctor']).error);
   assert.ok(parseArgs(['write', '--values', 'x']).error);
-  const d = { text: '', write(s) { this.text += s; } };
+  const d = Object.assign((s) => { d.text += s; }, { text: '' });
   const dc = await main(['doctor', '--values', 'v.json'], { readFile: () => JSON.stringify(EXAMPLE), io: fakeMac({ version: '0.16.0' }), out: d, err: d });
   assert.equal(dc, 1);
   assert.match(d.text, /^FAIL  the installed AO is the pinned version 0\.15\.8 — it is 0\.16\.0$/m);
@@ -278,9 +276,8 @@ test('report: FAIL lines say why, and the count is right', () => {
 
 test('the daemon start script hands both logins to AO and stops if one is missing', async () => {
   const { spawnSync } = await import('node:child_process');
-  const os = await import('node:os');
   const path = await import('node:path');
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ao-start-'));
+  const dir = tempDir('orch-ao-start-');
   const [t, s, bin] = ['t', 's', 'bin'].map((n) => path.join(dir, n));
   fs.writeFileSync(t, 'robot-value'); fs.writeFileSync(s, 'signin-value');
   fs.writeFileSync(bin, '#!/bin/sh\necho "$1 ${#AO_GITHUB_TOKEN} ${#GH_TOKEN} ${#CLAUDE_CODE_OAUTH_TOKEN} ${t-gone}"\n', { mode: 0o755 });
@@ -291,5 +288,4 @@ test('the daemon start script hands both logins to AO and stops if one is missin
   assert.equal(sh(path.join(dir, 'nope')).status, 78);
   fs.writeFileSync(s, '');
   assert.equal(sh(t).status, 78);
-  fs.rmSync(dir, { recursive: true, force: true });
 });
