@@ -58,7 +58,7 @@ export class FakeGitHub {
     const [a, b] = args;
     if (a === 'api' && b === 'user') return args.includes('--jq') ? ok(`${this.login}\n`) : ok({ login: this.login, id: 4242, name: 'Owner Person' });
     if (a === 'pr' && b === 'list') {
-      return ok([...this.prs.values()].filter((p) => p.repo === opt('--repo') && p.state === 'OPEN').map((p) => ({ number: p.number, headRefOid: p.head, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })) })));
+      return ok([...this.prs.values()].filter((p) => p.repo === opt('--repo') && p.state === 'OPEN').map((p) => ({ number: p.number, headRefOid: p.head, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })), statusCheckRollup: p.checks })));
     }
     if (a === 'pr' && b === 'view') {
       const p = this.pr(opt('--repo'), Number(args[2]));
@@ -170,5 +170,16 @@ export async function localRemote(root, repo = REPO, n = 1) {
   const head = await git('rev-parse', 'HEAD');
   await git('update-ref', `refs/pull/${n}/head`, head);
   await git('checkout', '-q', 'main');
-  return { dir, head, gitUrl: join(root, 'remotes', '{repo}') };
+  /** Another pull request #m on its own branch from main, with its own head commit. → that head. */
+  const addPr = async (m) => {
+    await git('checkout', '-q', '-b', `feature-${m}`, 'main');
+    writeFileSync(join(dir, `pr-${m}.txt`), `pull request ${m}\n`);
+    await git('add', '.');
+    await git('commit', '-q', '-m', `change ${m}`);
+    const h = await git('rev-parse', 'HEAD');
+    await git('update-ref', `refs/pull/${m}/head`, h);
+    await git('checkout', '-q', 'main');
+    return h;
+  };
+  return { dir, head, gitUrl: join(root, 'remotes', '{repo}'), addPr };
 }

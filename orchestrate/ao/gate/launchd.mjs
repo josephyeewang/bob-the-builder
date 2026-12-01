@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Prints the launchd job for the merge gate (every 60 s), the stamp reviewer (every 120 s) or the weekly AO upstream
+// Prints the launchd job for the merge gate (every 60 s), the stamp reviewer (every 15 s; it also runs the gate after each stamp) or the weekly AO upstream
 // check (Mondays 09:00, ../upstream/check-update.mjs), to save in the owner's own LaunchAgents folder as <label>.plist.
 // Each runs as the owner (a LaunchAgent has no UserName), from this checkout.
 // `node launchd.mjs --config <path> --job gate|review|upstream`
@@ -11,7 +11,7 @@ import { loadConfig } from '../review/config.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const JOBS = Object.freeze({
   gate: { label: 'local.bob.ao-gate', script: join(HERE, 'run.mjs'), every: 60 },
-  review: { label: 'local.bob.ao-review', script: join(HERE, '..', 'review', 'run.mjs'), every: 120 },
+  review: { label: 'local.bob.ao-review', script: join(HERE, '..', 'review', 'run.mjs'), every: 15 },
   upstream: { label: 'local.bob.ao-upstream-check', script: join(HERE, '..', 'upstream', 'check-update.mjs'), weekly: { weekday: 1, hour: 9 } },
 });
 /**

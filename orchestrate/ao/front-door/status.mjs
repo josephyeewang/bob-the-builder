@@ -16,6 +16,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { cardList, loadAll, waitingOn } from './cards-store.mjs';
+import { isStopped, lastWords } from './ao-client.mjs';
 import { REPO_NAME } from './config.mjs';
 import { checkState, isStampStatus, readPr } from '../gate/github.mjs';
 import { ghEnv, runCmd } from '../review/io.mjs';
@@ -95,7 +96,11 @@ async function cardLine({ state, card, repo, ao, stampOf, prOf }) {
   const p = await ao.sessionPRs(d.session);
   const prs = p.ok && Array.isArray(p.body?.prs) ? p.body.prs : [];
   const grew = notePRs(card, prs);
-  if (!prs.length) return { text: `${head}: ${doing}; no pull request yet`, grew };
+  if (!prs.length) {
+    // A worker that stopped with no pull request: its own last words say why (a failed push, a question, a block).
+    const said = isStopped(s.body?.session) ? await lastWords(ao, d.session) : null;
+    return { text: `${head}: ${doing}; no pull request yet${said ? `; it last said: "${said}"` : ''}`, grew };
+  }
   const parts = [];
   for (const pr of prs) {
     const f = await prFacts(repo, pr, prOf);

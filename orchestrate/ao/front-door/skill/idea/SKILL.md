@@ -24,7 +24,7 @@ folders above this skill's real folder (the installed skill is a link into Bob):
 7. Report what `go` printed: which cards started in AO, which wait for an earlier card to merge, and which couldn't start.
    Go puts the cards' roadmap rows on the default branch itself, as the owner; your working copy is not changed (pull to see them). If it says the rows couldn't be put there, say Go again on the same plan.
 
-Later cards start when the owner says Go again after an earlier card merges: run the same `go` command with a fresh read-back code. A card already started is never started twice.
+Later cards start on their own: after a pull request merges, the merge gate starts each card whose earlier cards have all merged, the same way Go does. The owner's one Go covers the whole plan. A card already started is never started twice.
 
 ## "Where are we?"
 

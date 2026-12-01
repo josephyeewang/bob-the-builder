@@ -68,7 +68,7 @@ export function parseConfig(c) {
     reviewer: {
       model: typeof rv.model === 'string' && rv.model ? rv.model : 'opus',
       timeoutMin: posInt(rv.timeoutMin, 30, 'reviewer.timeoutMin'),
-      maxPerPass: posInt(rv.maxPerPass, 2, 'reviewer.maxPerPass'),
+      concurrency: posInt(rv.concurrency, 8, 'reviewer.concurrency'), // reviews at once; the old maxPerPass is ignored
       maxAttempts: posInt(rv.maxAttempts, 3, 'reviewer.maxAttempts'),
       tier1Labels: rv.tier1Labels === undefined ? ['tier-1'] : strList(rv.tier1Labels, 'reviewer.tier1Labels'),
     },

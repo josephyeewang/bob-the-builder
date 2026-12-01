@@ -160,8 +160,9 @@ test('go: only the read-back plan starts; wave 1 starts with explicit settings, 
   assert.equal(st.cards['C-1'].doc.state, 'started');
   assert.equal(st.cards['C-1'].doc.session, 'ao-1');
   assert.equal(st.cards['C-2'].doc.state, 'draft');
+  assert.deepEqual(st.go, { root: ROOT, configFile: null }, 'Go records where its settings are, so the gate can start wave 2 the same way');
 
-  const again = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere() });
+  const again =await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere() });
   assert.equal(again.ok, true, again.text);
   assert.equal(ao.calls.length, 1, 'a started card is never started twice');
 
@@ -260,6 +261,23 @@ test('where are we: AO status, pull request, stamp, waiting and AO down, in plai
   assert.match(nothing.text, /Nothing has been started from \/idea for acme\/other yet\./);
 });
 
+test('where are we: a worker that stopped with no pull request shows its own last words', async () => {
+  const fs = memFs(productFs());
+  const config = cfgOf(fs);
+  const text = JSON.stringify(plan());
+  const ao = fakeAo();
+  await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere() });
+  const long = `I'm blocked: git push failed (HTTP 500 from github.com) three times, so I stopped. ${'More detail. '.repeat(30)}`;
+  ao.sessions['ao-1'] = { displayStatus: 'Idle', activity: { state: 'idle' }, prs: [], turns: [{ userRequest: '', agentResponse: '' }, { userRequest: 'x', agentResponse: `  ${long}\n` }] };
+  const r = await whereAreWe({ config, fs, ao, stampOf: () => 'none', prOf: async () => ({ ok: false }) });
+  assert.match(r.text, /- C-1 Export button on the report page: Idle; no pull request yet; it last said: "I'm blocked: git push failed \(HTTP 500 from github\.com\) three times, so I stopped\. More detail\.[^"]*…"/);
+  assert.ok(/it last said: "([^"]*)"/.exec(r.text)[1].length <= 200, 'kept short');
+  // A worker still working is not asked for its words.
+  ao.sessions['ao-1'] = { displayStatus: 'Working', activity: { state: 'active' }, prs: [], turns: [{ agentResponse: 'thinking' }] };
+  const busy = await whereAreWe({ config, fs, ao, stampOf: () => 'none', prOf: async () => ({ ok: false }) });
+  assert.match(busy.text, /C-1 Export button on the report page: Working; no pull request yet\n/);
+});
+
 test('where are we: the pull request\'s state and checks come from GitHub, not AO\'s stale snapshot', async () => {
   const fs = memFs(productFs());
   const config = cfgOf(fs);
@@ -338,7 +356,16 @@ test('ao-client: posts JSON to /api/v1/sessions on the configured port and turns
   const g = await ao.session('a/b');
   assert.equal(seen[1].url, 'http://127.0.0.1:47100/api/v1/sessions/a%2Fb');
   assert.match(g.reason, /session not found \(SESSION_NOT_FOUND\)/);
-  const down = await aoClient({ baseUrl: 'http://127.0.0.1:47100/api/v1', fetchFn: async () => { throw new Error('ECONNREFUSED'); } }).sessionPRs('x');
+  // The worker's history and the one restart, at AO v0.15.8's own routes (conversations.go:172, sessions.go:285-286).
+  await ao.history('s1');
+  await ao.exitAgent('s1');
+  await ao.resumeAgent('s1');
+  assert.deepEqual(seen.slice(2).map((x) => `${x.init.method} ${x.url}`), [
+    'GET http://127.0.0.1:47100/api/v1/sessions/s1/history?limit=5',
+    'POST http://127.0.0.1:47100/api/v1/sessions/s1/exit-agent',
+    'POST http://127.0.0.1:47100/api/v1/sessions/s1/resume-agent',
+  ]);
+  const down =await aoClient({ baseUrl: 'http://127.0.0.1:47100/api/v1', fetchFn: async () => { throw new Error('ECONNREFUSED'); } }).sessionPRs('x');
   assert.match(down.reason, /AO isn't answering at http:\/\/127\.0\.0\.1:47100\/api\/v1/);
 });
 

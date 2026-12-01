@@ -19,6 +19,7 @@ import { stampReviewPrompt, readAnswer } from './prompt.mjs';
 import { listStamps, writeStamp, HEX40 } from './stamp.mjs';
 import { openPrs, readPr, checksGreen, postStatus } from '../gate/github.mjs';
 import { alert } from '../gate/alert.mjs';
+import { withLock } from '../gate/lock.mjs';
 
 export const REVIEW_TOOLS = 'Read,Grep,Glob';
 const short = (sha) => sha.slice(0, 7);
@@ -135,28 +136,63 @@ export async function settleReview({ cfg, io, repo, pr, res }) {
   return `review of ${repo}#${n} at ${short(head)} failed (try ${attempts}): ${res.reason}`;
 }
 
-/** One pass over every configured repository. → the log lines. */
-export async function reviewPass({ cfg, io }) {
+export const RESCAN_MS = 15_000;
+const done = (cfg, prev) => prev && (prev.result !== 'error' || prev.attempts >= cfg.reviewer.maxAttempts);
+
+/**
+ * One pass over every configured repository. Reviews run side by side, up to cfg.reviewer.concurrency at once, oldest
+ * pull request first (gh lists newest first); each time one ends, and every RESCAN_MS, the pass looks again for newly
+ * eligible pull requests, and it ends when nothing is running and nothing is left. Each head is claimed while it is
+ * reviewed (a folder under <stateDir>/reviewing, gate/lock.mjs), so two passes that overlap never review the same head
+ * twice. `onStamp()` runs after each stamp is written (run.mjs runs the merge gate then). → the log lines.
+ */
+export async function reviewPass({ cfg, io, onStamp = null }) {
   const said = [];
-  let done = 0;
-  for (const rc of cfg.repos) {
-    let prs;
-    try { prs = await openPrs(io, rc.repo); } catch (e) { said.push(e.message); continue; }
-    const stamped = new Set(listStamps(cfg.stampDir, rc.repo).stamps.map((s) => s.sha));
-    for (const p of prs) {
-      if (done >= cfg.reviewer.maxPerPass) return said;
-      if (p.draft || p.base !== rc.base || stamped.has(p.head)) continue;
-      const prev = readReviewed(cfg, rc.repo, p.head);
-      if (prev && (prev.result !== 'error' || prev.attempts >= cfg.reviewer.maxAttempts)) continue;
-      let view;
-      try { view = await readPr(io, rc.repo, p.number); } catch (e) { said.push(e.message); continue; }
-      if (view.head !== p.head || view.state !== 'OPEN' || view.draft) continue;
-      if (!checksGreen(view.checks, { allowNoChecks: rc.allowNoChecks }).green) continue;
-      done += 1;
-      const pr = { number: p.number, head: view.head, base: view.base, title: view.title, labels: view.labels };
+  const tried = new Set();
+  const running = new Set();
+  const claims = join(cfg.stateDir, 'reviewing');
+  mkdirSync(claims, { recursive: true, mode: 0o700 });
+  const reviewOne = async (rc, pr) => {
+    const r = await withLock(claims, `${rc.repo.replace('/', '__')}__${pr.head}`, 2 * cfg.reviewer.timeoutMin * 60_000, async () => {
+      // Read again under the claim: an overlapping pass may have just finished this head.
+      if (listStamps(cfg.stampDir, rc.repo).stamps.some((s) => s.sha === pr.head) || done(cfg, readReviewed(cfg, rc.repo, pr.head))) return null;
       const res = await reviewPr({ cfg, io, repo: rc.repo, pr });
       said.push(await settleReview({ cfg, io, repo: rc.repo, pr, res }));
+      return res.outcome;
+    });
+    if (r.ran && r.result === 'pass' && onStamp) {
+      try { await onStamp(); } catch (e) { said.push(`after the stamp of ${rc.repo}#${pr.number}: ${e.message}`); }
     }
+  };
+  const fill = async () => {
+    for (const rc of cfg.repos) {
+      if (running.size >= cfg.reviewer.concurrency) return;
+      let prs;
+      try { prs = await openPrs(io, rc.repo); } catch (e) { said.push(e.message); continue; }
+      const stamped = new Set(listStamps(cfg.stampDir, rc.repo).stamps.map((s) => s.sha));
+      for (const p of [...prs].sort((a, b) => a.number - b.number)) {
+        if (running.size >= cfg.reviewer.concurrency) return;
+        const key = `${rc.repo}@${p.head}`;
+        if (tried.has(key) || p.draft || p.base !== rc.base || stamped.has(p.head) || done(cfg, readReviewed(cfg, rc.repo, p.head))) continue;
+        // The list's own checks first, so a pull request still waiting on its checks costs no extra GitHub call.
+        if (!checksGreen(p.checks, { allowNoChecks: rc.allowNoChecks }).green) continue;
+        let view;
+        try { view = await readPr(io, rc.repo, p.number); } catch (e) { said.push(e.message); continue; }
+        if (view.head !== p.head || view.state !== 'OPEN' || view.draft) continue;
+        if (!checksGreen(view.checks, { allowNoChecks: rc.allowNoChecks }).green) continue;
+        tried.add(key);
+        const pr = { number: p.number, head: view.head, base: view.base, title: view.title, labels: view.labels };
+        const job = reviewOne(rc, pr).catch((e) => { said.push(`review of ${rc.repo}#${p.number}: ${e.message}`); }).finally(() => running.delete(job));
+        running.add(job);
+      }
+    }
+  };
+  await fill();
+  while (running.size) {
+    let timer;
+    await Promise.race([...running, new Promise((ok) => { timer = setTimeout(ok, RESCAN_MS); })]);
+    clearTimeout(timer);
+    await fill();
   }
   return said;
 }

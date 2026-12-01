@@ -19,6 +19,8 @@ import { alert } from './alert.mjs';
 import { tickPending } from './roadmap.mjs';
 import { registerSecret } from '../../shared/secret-guard.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
+import { withLock } from './lock.mjs';
+import { watchIdle } from './idle.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 const linkOf = (repo, n) => `https://github.com/${repo}/pull/${n}`;
@@ -139,5 +141,20 @@ export async function gatePass({ cfg, io, roadmap = {} }) {
     }
   }
   try { said.push(...await tickPending({ cfg, io, deps: roadmap })); } catch (e) { said.push(`roadmap rows: ${e.message}`); }
+  try { said.push(...await watchIdle({ cfg, io, deps: roadmap })); } catch (e) { said.push(`idle workers: ${e.message}`); }
   return said;
+}
+
+export const GATE_STALE_MS = 15 * 60_000;
+/**
+ * One gate pass under the gate's lock (launchd's minute pass and the reviewer's after-stamp pass share it). While another
+ * pass holds the lock it tries again `retries` times, `waitMs` apart. → the log lines.
+ */
+export async function gateOnce({ cfg, io, retries = 0, waitMs = 5_000 }) {
+  for (let i = 0; ; i += 1) {
+    const r = await withLock(cfg.stateDir, 'gate', GATE_STALE_MS, () => gatePass({ cfg, io }));
+    if (r.ran) return r.result;
+    if (i >= retries) return [r.why];
+    await new Promise((ok) => { setTimeout(ok, waitMs); });
+  }
 }

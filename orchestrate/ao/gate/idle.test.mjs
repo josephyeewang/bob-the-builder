@@ -1,0 +1,102 @@
+// A worker that stopped with no pull request is not silent (1 Dec timed test): after IDLE_ALERT_MS the gate alerts the
+// owner once, with the worker's last words, and tries one restart; the alert goes out even when AO refuses the restart.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { ideaPath } from '../front-door/cards-store.mjs';
+import { fakeAo } from '../front-door/fakes.test-helper.mjs';
+import { FakeGitHub, REPO, ALERTS, fakeIo, makeCfg, tempRoot } from './fake-world.test-helper.mjs';
+import { gatePass } from './gate.mjs';
+import { IDLE_ALERT_MS, watchIdle } from './idle.mjs';
+
+const T0 = Date.parse('2026-12-01T12:00:00Z');
+const ago = (ms) => new Date(T0 - ms).toISOString();
+
+function world(session) {
+  const t = tempRoot();
+  const cfg = makeCfg(t.root);
+  const file = ideaPath(cfg.frontDoor.stateDir, REPO, 'speed');
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ idea: 'speed', repo: REPO, said: 'x', plan_sha256: 'x', milestone: null, cards: {
+    'C-01': { rev: 2, doc: { state: 'started', depends_on: [], session: 'ao-1', started_at: ago(10 * 60_000), title: 'One line' } },
+  } }));
+  const github = new FakeGitHub();
+  const io = fakeIo({ github, clock: { t: T0 } });
+  const ao = fakeAo({ sessions: { 'ao-1': { displayStatus: 'Idle', activity: { state: 'idle', lastActivityAt: ago(5 * 60_000) }, prs: [],
+    turns: [{ userRequest: 'go on', agentResponse: 'Blocked: git push failed (HTTP 500), retried twice. Waiting for help.' }], ...session } } });
+  const deps = { makeAo: () => ao };
+  const alerts = () => github.issues.filter((i) => i.repo === ALERTS && i.title.includes('idle-worker'));
+  const posts = () => ao.calls.filter((c) => c.method === 'POST').map((c) => c.path);
+  return { t, cfg, io, ao, deps, file, alerts, posts };
+}
+
+test('stopped over 3 min with no pull request: one alert with its last words, one restart, then quiet', async () => {
+  const w = world();
+  try {
+    const said = await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps });
+    assert.deepEqual(w.posts(), ['/sessions/ao-1/exit-agent', '/sessions/ao-1/resume-agent']);
+    assert.equal(w.alerts().length, 1);
+    assert.equal(w.alerts()[0].title, 'Bob alert: idle-worker acme/app speed/C-01');
+    assert.match(w.alerts()[0].body, /Card speed\/C-01 in acme\/app has stopped for 5 min with no pull request \(AO says "Idle"\)\. It last said: "Blocked: git push failed \(HTTP 500\), retried twice\. Waiting for help\."/);
+    assert.match(w.alerts()[0].body, /One automatic restart: stopping it done, starting it again done\./);
+    assert.deepEqual(said, ['acme/app card speed/C-01: stopped with no pull request; owner alerted; restart: stopping it done, starting it again done']);
+    assert.equal(JSON.parse(readFileSync(w.file, 'utf8')).cards['C-01'].doc.idle_alerted, 'ao-1');
+    // Still stopped on the next passes: no second alert, no second restart.
+    w.io.clock.t += 24 * 3600_000;
+    assert.deepEqual(await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps }), []);
+    assert.equal(w.posts().length, 2);
+    assert.equal(w.alerts().length, 1);
+    assert.equal(w.alerts()[0].comments.length, 0);
+  } finally { w.t.done(); }
+});
+
+test('AO refuses the restart (SERVICE_UNAVAILABLE, no signal): the alert still goes out and says so', async () => {
+  const w = world({ refuse: ['exit', 'resume'], displayStatus: 'No signal', turns: [] });
+  try {
+    await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps });
+    assert.equal(w.alerts().length, 1);
+    assert.match(w.alerts()[0].body, /AO says "No signal"\)\. AO gave none of its last words\. One automatic restart: stopping it refused \(AO refused: agent not reachable \(SERVICE_UNAVAILABLE\)\), starting it again refused \(AO refused: no signal \(SERVICE_UNAVAILABLE\)\)/);
+    // A restart that throws outright: the alert still goes out.
+    const t = world();
+    t.ao.exitAgent = async () => { throw new Error('socket hang up'); };
+    t.ao.resumeAgent = async () => { throw new Error('socket hang up'); };
+    try {
+      await watchIdle({ cfg: t.cfg, io: t.io, deps: t.deps });
+      assert.equal(t.alerts().length, 1);
+      assert.match(t.alerts()[0].body, /stopping it failed \(socket hang up\), starting it again failed \(socket hang up\)/);
+    } finally { t.t.done(); }
+  } finally { w.t.done(); }
+});
+
+test('no alert while it works, has a pull request, or has been stopped under 3 min', async () => {
+  for (const s of [
+    { displayStatus: 'Working', activity: { state: 'active', lastActivityAt: ago(10 * 60_000) } },
+    { prs: [{ number: 4, repo: REPO, state: 'open' }] },
+    { activity: { state: 'idle', lastActivityAt: ago(IDLE_ALERT_MS - 1000) } },
+  ]) {
+    const w = world(s);
+    try {
+      assert.deepEqual(await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps }), []);
+      assert.equal(w.alerts().length, 0);
+      assert.deepEqual(w.posts(), []);
+    } finally { w.t.done(); }
+  }
+  // Idle since before the card started (AO's zero time, or an old session): counted from the start, not before it.
+  const w = world({ activity: { state: 'idle', lastActivityAt: '0001-01-01T00:00:00Z' } });
+  try {
+    const raw = JSON.parse(readFileSync(w.file, 'utf8'));
+    raw.cards['C-01'].doc.started_at = ago(60_000);
+    writeFileSync(w.file, JSON.stringify(raw));
+    assert.deepEqual(await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps }), []);
+  } finally { w.t.done(); }
+});
+
+test('the gate\'s every pass looks for stopped workers', async () => {
+  const w = world();
+  try {
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.ok(said.some((l) => l.startsWith('acme/app card speed/C-01: stopped with no pull request; owner alerted')), said.join('\n'));
+    assert.equal(w.alerts().length, 1);
+  } finally { w.t.done(); }
+});

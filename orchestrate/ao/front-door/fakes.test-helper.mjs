@@ -36,12 +36,25 @@ export function fakeAo({ sessions = {}, spawnFails = new Set(), down = false } =
     session: async (id) => {
       calls.push({ method: 'GET', path: `/sessions/${id}` });
       if (down) return { ok: false, status: 0, reason: 'AO isn\'t answering' };
-      return sessions[id] ? { ok: true, status: 200, body: { session: { id, displayStatus: sessions[id].displayStatus } } } : err(404, 'SESSION_NOT_FOUND', 'no such session');
+      return sessions[id] ? { ok: true, status: 200, body: { session: { id, displayStatus: sessions[id].displayStatus, ...(sessions[id].activity ? { activity: sessions[id].activity } : {}) } } } : err(404, 'SESSION_NOT_FOUND', 'no such session');
     },
     sessionPRs: async (id) => {
       calls.push({ method: 'GET', path: `/sessions/${id}/pr` });
       if (down) return { ok: false, status: 0, reason: 'AO isn\'t answering' };
       return sessions[id] ? { ok: true, status: 200, body: { sessionId: id, prs: sessions[id].prs ?? [], linkedPrs: [] } } : err(404, 'SESSION_NOT_FOUND', 'no such session');
+    },
+    // `turns` (newest first) as GET /sessions/{id}/history gives them; `refuse` lists the calls AO answers 503 to.
+    history: async (id) => {
+      calls.push({ method: 'GET', path: `/sessions/${id}/history` });
+      return sessions[id] ? { ok: true, status: 200, body: { turns: sessions[id].turns ?? [], total: (sessions[id].turns ?? []).length, offset: 0 } } : err(404, 'SESSION_NOT_FOUND', 'no such session');
+    },
+    exitAgent: async (id) => {
+      calls.push({ method: 'POST', path: `/sessions/${id}/exit-agent` });
+      return sessions[id]?.refuse?.includes('exit') ? err(503, 'SERVICE_UNAVAILABLE', 'agent not reachable') : { ok: true, status: 200, body: { ok: true } };
+    },
+    resumeAgent: async (id) => {
+      calls.push({ method: 'POST', path: `/sessions/${id}/resume-agent` });
+      return sessions[id]?.refuse?.includes('resume') ? err(503, 'SERVICE_UNAVAILABLE', 'no signal') : { ok: true, status: 200, body: { ok: true } };
     },
   };
 }
