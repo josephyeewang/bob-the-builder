@@ -1,0 +1,14 @@
+--- a/backend/internal/config/config.go
++++ b/backend/internal/config/config.go
+@@ -490,6 +490,11 @@
+ 		}
+ 		cfg.Telemetry.LocalRetention = d
+ 	}
++	// Patched (orchestrate/ao/upstream 01): this build never sends usage or error
++	// reports, whatever the environment says.
++	cfg.Telemetry.Remote = TelemetryRemoteOff
++	cfg.Telemetry.PostHogKey = ""
++	cfg.Telemetry.SentryDSN = ""
+ 
+ 	if raw, ok := os.LookupEnv("AO_GITLAB_ALLOWED_HOSTS"); ok && raw != "" {
+ 		hosts := make([]string, 0, 4)

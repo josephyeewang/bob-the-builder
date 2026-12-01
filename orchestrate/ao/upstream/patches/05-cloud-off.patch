@@ -1,0 +1,13 @@
+--- a/backend/internal/config/config.go
++++ b/backend/internal/config/config.go
+@@ -561,6 +561,10 @@
+ 		}
+ 		cfg.CloudControlPlaneURL = u
+ 	}
++	// Patched (orchestrate/ao/upstream 05): no AO cloud: no account link, fixed
++	// address, share links or cloud offers.
++	cfg.CloudOffering = false
++	cfg.CloudControlPlaneURL = ""
+ 
+ 	if raw := strings.TrimSpace(os.Getenv("AO_AGENT_BROWSER_URL")); raw != "" {
+ 		u, err := parseAgentBrowserURL(raw)

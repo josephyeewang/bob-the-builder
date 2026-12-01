@@ -27,7 +27,7 @@ export function fakeAo({ sessions = {}, spawnFails = new Set(), down = false } =
     sessions,
     spawn: async (req) => {
       calls.push({ method: 'POST', path: '/sessions', body: req });
-      if (down) return { ok: false, status: 0, reason: 'AO isn\'t answering at http://127.0.0.1:47100/api/v1. Is the Orchestrator app running on this Mac with AO_PORT set?' };
+      if (down) return { ok: false, status: 0, reason: 'AO isn\'t answering at http://127.0.0.1:47100/api/v1. Is AO\'s background job running? The AO safety check shows.' };
       if ([...spawnFails].some((p) => req.displayName.startsWith(p))) return err(400, 'HARNESS_UNAVAILABLE', 'harness not ready');
       const id = `ao-${++n}`;
       sessions[id] = sessions[id] ?? { displayStatus: 'Working', prs: [] };

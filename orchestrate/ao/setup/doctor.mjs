@@ -10,7 +10,8 @@
 //   readFile(path) -> string              throws { code } like fs
 //   lstat(path) -> { uid, mode, isFile }  throws { code }
 //   readdir(path) -> string[]             throws { code }
-//   run(cmd, args) -> { code, stdout }    a read-only program (plutil, ps)
+//   run(cmd, args) -> { code, stdout }    a read-only program (plutil, ps, mdfind, `ao version`, `tmux -V`)
+//   sha256(path) -> hex                   the file's sha256; throws { code }
 //   fetch(url, { headers }) -> Promise<{ status, header(name) -> string|null, json() -> Promise<any> }>   throws on no answer
 //   env(name) -> string|undefined
 //   now() -> ms since 1970
@@ -21,6 +22,8 @@ import {
 } from './settings.mjs';
 
 export const SERVICE_NAME = 'agent-orchestrator-daemon'; // backend/internal/daemonmeta/meta.go 6
+/** The desktop app's bundle id (frontend/forge.config.ts appBundleId), for finding a copy anywhere Spotlight can see. */
+export const APP_BUNDLE_ID = 'dev.agent-orchestrator.desktop';
 export const LAUNCH_DAEMONS = '/Library/LaunchDaemons';
 export const SHELL_FILES = ['.zshenv', '.zprofile', '.zshrc', '.zlogin', '.profile', '.bash_profile', '.bashrc'];
 /** Classic token scopes that could change workflows or settings. */
@@ -60,31 +63,63 @@ export function checkJob(io, v) {
   rows.push(env.AO_PORT === String(v.port) ? pass(`AO listens on port ${v.port}, inside the builder wall's range`) : fail(`AO listens on port ${v.port}`, env.AO_PORT === undefined ? 'AO_PORT is not set, so AO uses 3001, which the builder wall blocks' : `AO_PORT is "${env.AO_PORT}"`));
   rows.push(job.UserName === v.runUser ? pass(`AO runs as ${v.runUser}, not as the owner`) : fail(`AO runs as ${v.runUser}`, `the job runs as ${job.UserName ?? 'root (no user named)'}`));
   const args = job.ProgramArguments ?? [];
-  rows.push(args.includes(daemonBinary(v)) ? pass(`AO starts from the pinned copy at ${v.appPath}`) : fail(`AO starts from the pinned copy at ${v.appPath}`, 'the job starts some other program'));
+  rows.push(args.includes(daemonBinary(v)) ? pass(`AO starts from the pinned build at ${v.aoBinary}`) : fail(`AO starts from the pinned build at ${v.aoBinary}`, 'the job starts some other program'));
+  rows.push(env.AO_TMUX_BINARY === v.tmuxPath ? pass(`AO's workers use the tmux at ${v.tmuxPath}`) : fail(`AO's workers use the tmux at ${v.tmuxPath}`, env.AO_TMUX_BINARY === undefined ? 'AO_TMUX_BINARY is not set, so AO searches for one' : `AO_TMUX_BINARY is "${env.AO_TMUX_BINARY}"`));
   const bad = Object.keys(env).filter((k) => FORBIDDEN_ENV.includes(k) || SECRET_NAME.test(k));
   rows.push(bad.length === 0 ? pass('the job\'s settings hold no keys or tokens') : fail('the job\'s settings hold no keys or tokens', `it sets ${bad.join(', ')} (the file is readable by every user)`));
   return rows;
 }
 
-export function checkVersion(io, v) {
-  const r = io.run('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', `${v.appPath}/Contents/Info.plist`]);
-  const got = r.code === 0 ? r.stdout.trim() : null;
-  if (got === v.aoVersion) return [pass(`the installed AO is the pinned version ${v.aoVersion}`)];
-  return [fail(`the installed AO is the pinned version ${v.aoVersion}`, got ? `it is ${got}` : `no AO app found at ${v.appPath}`)];
+const shortSha = (h) => `${String(h).slice(0, 12)}…`;
+const sha = (io, path) => { try { return { hex: io.sha256(path) }; } catch (e) { return { error: codeOf(e) }; } };
+
+/**
+ * The installed build (L1376): root's own file in root's own folder, so no other user can swap it; the same bytes as the
+ * recorded build (its sha256); and the pinned version by its own word.
+ */
+export function checkBinary(io, v) {
+  const rows = [];
+  const bin = v.aoBinary;
+  const folder = bin.slice(0, bin.lastIndexOf('/'));
+  const owned = `AO's program ${bin} is root's own and no one else can change it`;
+  let st = null; try { st = io.lstat(bin); } catch (e) { return [fail(owned, codeOf(e) === 'ENOENT' ? 'there is no AO build at that path' : `it gave ${codeOf(e)}`)]; }
+  let fst = null; try { fst = io.lstat(folder); } catch { /* below */ }
+  rows.push(!st.isFile ? fail(owned, 'it is not a plain file')
+    : st.uid !== 0 || (st.mode & 0o022) ? fail(owned, 'the file is not root\'s read-only file')
+      : !fst || fst.uid !== 0 || (fst.mode & 0o022) ? fail(owned, `its folder ${folder} is not root's own, so another user could swap the file`)
+        : pass(owned));
+  const h = sha(io, bin);
+  const same = `AO's program is the recorded build (sha256 ${shortSha(v.aoSha256)})`;
+  rows.push(h.hex === v.aoSha256 ? pass(same) : fail(same, h.hex ? `its sha256 is ${shortSha(h.hex)}: rebuild, or copy the build again` : `it could not be read (${h.error})`));
+  const r = io.run(bin, ['version']);
+  const got = r.code === 0 ? r.stdout.trim().split(/\s+/)[0] : null;
+  rows.push(got === v.aoVersion ? pass(`the installed AO is the pinned version ${v.aoVersion}`) : fail(`the installed AO is the pinned version ${v.aoVersion}`, got ? `it is ${got}` : `the program at ${bin} does not run`));
+  return rows;
+}
+
+/** AO's workers run in tmux; without the desktop app it comes from Homebrew. A NOTE: the check cannot install it. */
+export function checkTmux(io, v) {
+  const r = io.run(v.tmuxPath, ['-V']);
+  return [r.code === 0 ? pass(`tmux is installed (${r.stdout.trim() || v.tmuxPath})`)
+    : note(`tmux is installed at ${v.tmuxPath}`, 'it is not: AO cannot start workers without it. Install it with Homebrew (brew install tmux)')];
 }
 
 /** Is AO answering on the port, as the run user, from the pinned copy? Returns rows and whether the API can be asked. */
 export async function checkLive(io, v) {
   const what = `AO is running as ${v.runUser} and answering on port ${v.port}`;
   let r;
-  try { r = await io.fetch(`http://127.0.0.1:${v.port}/healthz`, {}); } catch { return { rows: [fail(what, 'nothing answers on that port (if AO started while the port was taken, it moved to a random port the wall blocks)')], up: false }; }
+  try { r = await io.fetch(`http://127.0.0.1:${v.port}/healthz`, {}); } catch { return { rows: [fail(what, 'nothing answers on that port (our build stops rather than move to another port: if the port was taken, the daemon log says "bind")')], up: false }; }
   let body = null; try { body = await r.json(); } catch { /* checked below */ }
   if (r.status !== 200 || body?.service !== SERVICE_NAME) return { rows: [fail(what, 'something else answers on that port')], up: false };
   const owner = Number.isInteger(body.pid) ? io.run('/bin/ps', ['-o', 'user=', '-p', String(body.pid)]) : { code: 1, stdout: '' };
   const who = owner.code === 0 ? owner.stdout.trim() : '';
   const rows = [];
   rows.push(who === v.runUser ? pass(what) : fail(what, who ? `it runs as ${who}` : 'its process could not be found'));
-  rows.push(body.executablePath === daemonBinary(v) ? pass('the running AO is the pinned copy') : fail('the running AO is the pinned copy', `it runs from ${body.executablePath ?? 'an unknown place'}`));
+  rows.push(body.executablePath === daemonBinary(v) ? pass('the running AO is the pinned build') : fail('the running AO is the pinned build', `it runs from ${body.executablePath ?? 'an unknown place'}`));
+  // L1376: the program the running AO was started from has the recorded build's sha256.
+  const same = 'the running AO\'s program is the recorded build';
+  const h = typeof body.executablePath === 'string' ? sha(io, body.executablePath) : { error: 'no path given' };
+  rows.push(h.hex === v.aoSha256 ? pass(same) : fail(same, h.hex ? `its sha256 is ${shortSha(h.hex)}, not ${shortSha(v.aoSha256)}` : `its program could not be read (${h.error})`));
   return { rows, up: who === v.runUser };
 }
 
@@ -95,16 +130,25 @@ function processes(io) {
   return r.stdout.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const i = l.search(/\s/); return i < 0 ? { user: l, exe: '' } : { user: l.slice(0, i), exe: l.slice(i).trim() }; });
 }
 
-/** No second AO: one the owner opened by hand would run with the owner's own logins. */
+/** An AO program: our build (named ao) or the one inside an app bundle. */
+const isAo = (exe) => /(^|\/)ao$/.test(exe);
+
+/** No second AO: one the owner opened by hand would run with the owner's own logins; another build would skip our patches. */
 export function checkNoOtherAo(io, v) {
   const rows = [];
   const ps = processes(io);
   if (!ps) return [fail('no AO runs as any other user', 'the process list could not be read')];
-  const others = ps.filter((p) => /\/Contents\/Resources\/daemon\/ao$/.test(p.exe) && p.user !== v.runUser).map((p) => p.user);
-  rows.push(others.length === 0 ? pass(`no AO runs as any user but ${v.runUser}`) : fail(`no AO runs as any user but ${v.runUser}`, `one runs as ${[...new Set(others)].join(', ')}: quit it (tray, Quit AO Completely)`));
+  const others = ps.filter((p) => isAo(p.exe) && p.user !== v.runUser).map((p) => p.user);
+  rows.push(others.length === 0 ? pass(`no AO runs as any user but ${v.runUser}`) : fail(`no AO runs as any user but ${v.runUser}`, `one runs as ${[...new Set(others)].join(', ')}: quit it (for the app: tray, Quit AO Completely)`));
+  const strays = [...new Set(ps.filter((p) => isAo(p.exe) && p.user === v.runUser && p.exe !== daemonBinary(v)).map((p) => p.exe))];
+  rows.push(strays.length === 0 ? pass(`every AO running as ${v.runUser} is the pinned build`) : fail(`every AO running as ${v.runUser} is the pinned build`, `${strays.join(', ')} also runs`));
+  // The app is never installed now (L1376): any copy, in /Applications or anywhere Spotlight can see, could be opened by hand.
   let apps = [];
-  try { apps = io.readdir('/Applications').filter((n) => /orchestrator/i.test(n) && n.endsWith('.app')); } catch { /* none to see */ }
-  rows.push(apps.length === 0 ? pass('no AO app sits in /Applications, where it could be opened by hand') : fail('no AO app sits in /Applications', `found ${apps.join(', ')}: opening it starts AO as yourself with telemetry on`));
+  try { apps = io.readdir('/Applications').filter((n) => /orchestrator/i.test(n) && n.endsWith('.app')).map((n) => `/Applications/${n}`); } catch { /* none to see */ }
+  const found = io.run('/usr/bin/mdfind', [`kMDItemCFBundleIdentifier == '${APP_BUNDLE_ID}'`]);
+  if (found.code === 0) apps.push(...found.stdout.split('\n').map((l) => l.trim()).filter((l) => l.startsWith('/')));
+  apps = [...new Set(apps)];
+  rows.push(apps.length === 0 ? pass('no AO app is installed (in /Applications or anywhere Spotlight can see)') : fail('no AO app is installed', `found ${apps.join(', ')}: opening it starts AO as yourself with telemetry on; delete it`));
   return rows;
 }
 
@@ -219,7 +263,7 @@ export async function checkProjects(io, v) {
 
 /** Every check, in the order a person reads them. */
 export async function runDoctor(io, v) {
-  const rows = [...checkRunUser(io, v), ...checkJob(io, v), ...checkVersion(io, v)];
+  const rows = [...checkRunUser(io, v), ...checkJob(io, v), ...checkBinary(io, v), ...checkTmux(io, v)];
   const live = await checkLive(io, v);
   rows.push(...live.rows, ...checkNoOtherAo(io, v), ...checkPrivacy(io, v), ...checkWall(io, v), ...checkGuard(io, v));
   rows.push(...await checkToken(io, v));

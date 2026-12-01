@@ -1,0 +1,23 @@
+--- a/backend/internal/httpd/server.go
++++ b/backend/internal/httpd/server.go
+@@ -51,17 +51,9 @@
+ 	log = loggerOrDefault(log)
+ 	ln, err := net.Listen("tcp", cfg.Addr())
+ 	if err != nil {
+-		if !isAddrInUse(err) {
+-			return nil, fmt.Errorf("bind %s: %w", cfg.Addr(), err)
+-		}
+-		// Configured port is taken by a non-AO process: retry on an ephemeral port.
+-		fallback, ferr := net.Listen("tcp", net.JoinHostPort(cfg.Host, "0"))
+-		if ferr != nil {
+-			return nil, fmt.Errorf("bind %s (in use) and ephemeral fallback: %w", cfg.Addr(), ferr)
+-		}
+-		log.Warn("configured port in use; bound an ephemeral port instead",
+-			"configured", cfg.Addr(), "bound", fallback.Addr().String())
+-		ln = fallback
++		// Patched (orchestrate/ao/upstream 04): a taken port is an error, never a
++		// quiet move to a random port that the firewall and clients do not know.
++		return nil, fmt.Errorf("bind %s: %w", cfg.Addr(), err)
+ 	}
+ 
+ 	srv := &Server{

@@ -2,6 +2,12 @@
 
 Runs Agent Orchestrator ("AO", pinned at v0.15.8) as the hidden builder user, with no desktop login. It also checks every day that AO is still set up safely.
 
+Since L1376, AO is our own build of its background program (`../upstream/`), copied into a root-owned folder. The desktop app is never installed. The values file names the build (`aoBinary`) and its sha256 (`aoSha256`). The daily check fails when either of these differs from that record:
+- the installed file, which must also be root's own file in root's own folder;
+- the program the running AO was started from.
+
+It also fails when any AO app is found, or when any other AO program runs. tmux comes from Homebrew (`tmuxPath`, handed to AO as `AO_TMUX_BINARY`); if it is missing, the check prints a NOTE.
+
 | File | What it does |
 |---|---|
 | `settings.mjs` | The one list of safe settings: every switch and the value it must have, the allowed permission modes, and the values-file check. The writer and the check both read it. |
@@ -16,19 +22,19 @@ Run the tests with `node --test orchestrate/ao/setup/*.test.mjs`. CI already run
 
 These are capability notes about v0.15.8. Re-check them before pinning another version.
 
-**AO runs on its own as builder.** The bundled `Contents/Resources/daemon/ao` has a hidden `daemon` command: `backend/internal/cli/root.go` 255 and 404-413. It needs no window or login session.
+**AO runs on its own as builder.** The `ao` program (built by `../upstream/build.mjs`; the app bundles the same program as `Contents/Resources/daemon/ao`) has a hidden `daemon` command: `backend/internal/cli/root.go` 255 and 404-413. It needs no window or login session.
 - A daemon started outside the app is a supported case. The tmux lookup handles one "started outside the desktop app (launchd, cron, or a minimal-env shell)" (`backend/internal/tmuxbin/resolve.go` 30-38). Telemetry labels a daemon with no app owner as "cli" (`backend/internal/daemon/telemetry_wiring.go` 206-213).
 - Both logins come from settings that launchd can supply:
   - Claude: `CLAUDE_CODE_OAUTH_TOKEN` (`backend/internal/adapters/agent/claudecode/auth.go` 52-56).
   - GitHub: `AO_GITHUB_TOKEN`, then `GITHUB_TOKEN` (`backend/internal/adapters/scm/github/auth.go` 43-60). Workers' `gh` reads `GH_TOKEN`.
-- The port comes from `AO_PORT` (`backend/internal/config/config.go` 307-316). If that port is taken, AO quietly picks a random one (`backend/internal/httpd/server.go` 52-63), which the builder wall blocks. That is why the check asks the port itself.
+- The port comes from `AO_PORT` (`backend/internal/config/config.go` 307-316). Unpatched, AO quietly picks a random port when that one is taken (`backend/internal/httpd/server.go` 52-63), which the builder wall blocks. Our build's patch 04 makes it stop with an error instead. The check still asks the port itself.
 
 **The owner's desktop app cannot share it.**
 - The app attaches to a daemon it finds on its port. If that daemon was not started by this app, the app shuts it down and starts its own (`frontend/src/shared/daemon-takeover.ts` 112-117; `frontend/src/main.ts` 2201-2204 and 2433-2531).
 - On its default port, the app starts a second AO that runs as the owner, with the owner's logins, and the packaged app has telemetry on.
 - Connecting a desktop app to another host needs an AO account (`docs/self-hosted-remote.md` 4).
 
-So the app must never be opened. It lives outside `/Applications`, and the check fails if a copy appears there or if any AO runs as another user. To watch AO, run its own command line as builder, or use GitHub.
+So the app is never installed. The check fails if a copy appears in `/Applications` or anywhere Spotlight can see, or if any AO runs as another user. To watch AO, run its own command line as builder, or use GitHub.
 
 **A phone uses a separate listener, not port 47100.**
 - AO's main control point never leaves 127.0.0.1 (`frontend/src/docs/content/configuration/remote-access.mdx` 71).
@@ -36,6 +42,7 @@ So the app must never be opened. It lives outside `/Applications`, and the check
 - `ao remote-host enable` turns that listener on for the home network only, with no public tunnel (`backend/internal/cli/remote_host.go` 42-60 and `backend/internal/httpd/controllers/mobile.go` 1291-1320). `ao remote-host pair` shows the pairing code. Run both as builder.
 
 **The public tunnel (cloudflared).**
+- Our build's patch 02 makes AO find, download and install no cloudflared at all. What follows describes unpatched AO; the setting and the checks stay as a second lock.
 - The app bundles cloudflared. AO starts it when remote access is turned on, unless remote access was turned on as home-network only (`mobile.go` 962-978 and 1273-1286). The desktop's Generate button allows the tunnel.
 - AO uses the program named in `AO_CLOUDFLARED_PATH` before any other copy, and never downloads one while that setting is set (`backend/internal/mobilebridge/tunnel.go` 175-219).
 - The job sets it to `/usr/bin/false`, so no tunnel can start. The check also fails on:

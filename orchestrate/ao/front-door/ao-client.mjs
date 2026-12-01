@@ -11,7 +11,7 @@
 // Errors come back as { error, code, message } (httpd/envelope/envelope.go:84-89, 100-114).
 // The control point has no password (ADOPTION-PLAN §9), so nothing secret is sent or kept here.
 
-export const AO_DOWN = (url) => `AO isn't answering at ${url}. Is the Orchestrator app running on this Mac with AO_PORT set?`;
+export const AO_DOWN = (url) => `AO isn't answering at ${url}. Is AO's background job running? The AO safety check shows.`;
 
 /** `fetchFn` is the global fetch unless a test passes its own. Every call → { ok: true, status, body } | { ok: false, status, reason }. */
 export function aoClient({ baseUrl, fetchFn = globalThis.fetch }) {

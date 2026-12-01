@@ -1,5 +1,11 @@
 {
- "I3": [],
+ "I3": [
+  {
+   "file": "ao/upstream/check-update.mjs",
+   "line": "state.versions[rel.version] = { ...record, alerted: true };",
+   "why": "one alert per AO release by design (L1376): a release is a fact, not a hold, so there is nothing to re-tell while it lasts; the next release gets its own alert, and a failed send is retried the next week"
+  }
+ ],
  "I4": [
   {
    "file": "ao/setup/doctor.mjs",
@@ -1054,6 +1060,7 @@
    "copy": "SHA = /^[0-9a-f]{40}$/",
    "files": [
     "ao/main-guard/main-guard.mjs",
+    "ao/upstream/build.mjs",
     "modules/M10-rules/carry-over.mjs",
     "modules/M10-rules/engine.mjs",
     "modules/M10-rules/exact-reverse.mjs",
@@ -1084,7 +1091,7 @@
     "wiring/runner-checks.mjs",
     "wiring/runner-ports.mjs"
    ],
-   "why": "baseline (L1078) #543 adds a copy in setup/approve-rules.mjs (L1151). #544 adds a copy in setup/live-proofs/slice-dry-run.mjs (L1153). ao/main-guard/main-guard.mjs keeps its own (L1372): a product repo copies that one file alone into .github/workflows/, so it can import nothing from orchestrate/."
+   "why": "baseline (L1078) #543 adds a copy in setup/approve-rules.mjs (L1151). #544 adds a copy in setup/live-proofs/slice-dry-run.mjs (L1153). ao/main-guard/main-guard.mjs keeps its own (L1372): a product repo copies that one file alone into .github/workflows/, so it can import nothing from orchestrate/. ao/upstream/build.mjs (L1376): the pinned AO commit check; no module exports this pattern to import."
   },
   {
    "kind": "definition",
@@ -1728,15 +1735,6 @@
     "wiring/runner-job.mjs"
    ],
    "why": "wall v2: each job that must not run as root checks its own plist for its own user (the builder proxy as builder, the worker runner as its user); the check is two lines with different users, not one rule in two places"
-  },
-  {
-   "kind": "text",
-   "copy": "\n  </array>\n  <key>StartInterval</key><integer>",
-   "files": [
-    "ao/gate/launchd.mjs",
-    "modules/M13-ledger/handoff-copier.mjs"
-   ],
-   "why": "L1372: launchd plist boilerplate; the AO layer's jobs are written as handoff-copier.mjs writes its own (no shared plist helper is exported)"
   },
   {
    "kind": "text",
