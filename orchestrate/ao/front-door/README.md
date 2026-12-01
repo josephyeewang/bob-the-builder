@@ -7,7 +7,7 @@ The owner types an idea in a Claude Code tab. The session plans it as cards usin
 | `skill/idea/SKILL.md` | The `/idea` skill. Link it into `~/.claude/skills/idea`. |
 | `idea.mjs` | The command the skill runs: `wording`, `check`, `readback`, `go --code`, `status`. |
 | `idea-plan.mjs` | The plan's shape, its checks, the read-back text, and the card → AO start request. Each card's branch is `idea/<idea>/<card id>`; left out, AO names it from the prompt's first words. |
-| `go.mjs` | Go: records the cards, starts every card whose earlier cards have merged, and lands their Blueprint rows on the base branch (`../blueprint/land-roadmap.mjs`). Its `startReady` is also what the merge gate runs after a merge, so later waves start without a second Go. |
+| `go.mjs` | Go: records the cards, starts every card whose earlier cards have merged, and lands their Blueprint rows on the base branch (`../blueprint/land-roadmap.mjs`). Its `startReady` is also what the merge gate runs after a merge, so later waves start without a second Go. A started card whose worker ended with no pull request open or merged is started again (a new AO start id; never while the old worker may be alive). |
 | `status.mjs` | "Where are we?" A pull request's state and checks come from GitHub (gh, read the gate's way); AO's own copy is a snapshot that can go stale, so it is shown only when GitHub can't be read, with the time AO last looked. |
 | `ao-client.mjs` | The three AO calls used: start a session, read a session, read a session's pull requests. |
 | `cards-store.mjs` | One file per idea linking each card to its AO session, pull requests and roadmap row. |

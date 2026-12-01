@@ -43,7 +43,7 @@ export class FakeGitHub {
   }
 
   addPr(repo, pr) {
-    const full = { number: 1, state: 'OPEN', head: sha('a'), base: 'main', draft: false, title: 'A change', labels: [], checks: green(), mergeable: 'MERGEABLE', comments: [], files: [{ status: 'modified', filename: 'src/app.js' }], ...pr };
+    const full = { number: 1, state: 'OPEN', head: sha('a'), branch: 'feature', base: 'main', draft: false, title: 'A change', labels: [], checks: green(), mergeable: 'MERGEABLE', comments: [], files: [{ status: 'modified', filename: 'src/app.js' }], ...pr };
     this.prs.set(`${repo}#${full.number}`, { repo, ...full });
     return full;
   }
@@ -58,12 +58,13 @@ export class FakeGitHub {
     const [a, b] = args;
     if (a === 'api' && b === 'user') return args.includes('--jq') ? ok(`${this.login}\n`) : ok({ login: this.login, id: 4242, name: 'Owner Person' });
     if (a === 'pr' && b === 'list') {
-      return ok([...this.prs.values()].filter((p) => p.repo === opt('--repo') && p.state === 'OPEN').map((p) => ({ number: p.number, headRefOid: p.head, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })), statusCheckRollup: p.checks })));
+      // Newest first, as gh lists them.
+      return ok([...this.prs.values()].filter((p) => p.repo === opt('--repo') && p.state === 'OPEN').sort((x, y) => y.number - x.number).map((p) => ({ number: p.number, headRefOid: p.head, headRefName: p.branch, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })), statusCheckRollup: p.checks })));
     }
     if (a === 'pr' && b === 'view') {
       const p = this.pr(opt('--repo'), Number(args[2]));
       if (!p) return bad('no such pull request');
-      return ok({ number: p.number, state: p.state, mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null, headRefOid: p.head, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })), statusCheckRollup: p.checks, mergeable: p.mergeable, comments: p.comments });
+      return ok({ number: p.number, state: p.state, mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null, headRefOid: p.head, headRefName: p.branch, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })), statusCheckRollup: p.checks, mergeable: p.mergeable, comments: p.comments });
     }
     if (a === 'api' && args.includes('--paginate')) {
       const m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/files/.exec(args[2]);
@@ -126,6 +127,7 @@ export function fakeClaude(answer) {
 
 export function fakeIo({ github, claude, fetch, clock }) {
   const lines = [];
+  const kicks = [];
   const time = clock ?? { t: Date.parse('2026-11-30T12:00:00Z') };
   return {
     gh: github.gh,
@@ -134,8 +136,10 @@ export function fakeIo({ github, claude, fetch, clock }) {
     fetch: fetch ?? (async () => { throw new Error('no fetch in this test'); }),
     now: () => new Date(time.t),
     tmpdir: () => tempDir('orch-ao-review-'),
+    launchctl: async (args) => { kicks.push(args); return { code: 0, stdout: '', stderr: '' }; },
     log: (l) => lines.push(l),
     lines,
+    kicks,
     clock: time,
   };
 }

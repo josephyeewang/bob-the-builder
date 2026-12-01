@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Prints the launchd job for the merge gate (every 60 s), the stamp reviewer (every 15 s; it also runs the gate after each stamp) or the weekly AO upstream
+// Prints the launchd job for the merge gate (every 60 s), the stamp reviewer (every 15 s; each stamp also starts the gate's job at once) or the weekly AO upstream
 // check (Mondays 09:00, ../upstream/check-update.mjs), to save in the owner's own LaunchAgents folder as <label>.plist.
 // Each runs as the owner (a LaunchAgent has no UserName), from this checkout.
 // `node launchd.mjs --config <path> --job gate|review|upstream`

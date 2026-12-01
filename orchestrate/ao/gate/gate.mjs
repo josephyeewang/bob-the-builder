@@ -10,7 +10,7 @@
 // The owner is alerted (alert.mjs, once a day per key) when a pull request waits for "/merge", when its head moved past
 // its stamp, when GitHub refuses a merge, when the deploy hook fails, and when gh is signed in as someone else.
 
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listStamps } from '../review/stamp.mjs';
 import { readOwnerFile } from '../review/config.mjs';
@@ -132,7 +132,8 @@ export async function gatePass({ cfg, io, roadmap = {} }) {
   for (const rc of cfg.repos) {
     let prs;
     try { prs = await openPrs(io, rc.repo); } catch (e) { said.push(e.message); continue; }
-    for (const p of prs) {
+    // Oldest first (gh lists newest first): the pull request that has waited longest merges first.
+    for (const p of [...prs].sort((a, b) => a.number - b.number)) {
       if (p.draft || p.base !== rc.base) continue;
       try {
         const r = await gatePr({ cfg, io, rc, n: p.number });
@@ -146,13 +147,33 @@ export async function gatePass({ cfg, io, roadmap = {} }) {
 }
 
 export const GATE_STALE_MS = 15 * 60_000;
+export const GATE_RERUNS = 5;
 /**
- * One gate pass under the gate's lock (launchd's minute pass and the reviewer's after-stamp pass share it). While another
- * pass holds the lock it tries again `retries` times, `waitMs` apart. → the log lines.
+ * The stamp reviewer asks for a gate pass by writing this file and starting the gate's launchd job (review/run.mjs
+ * kickGate). launchd ignores a start while the job runs, so a gate run checks the file before it ends: a stamp written
+ * during a pass gets one more pass, never waits for the next minute.
+ */
+export const rerunFile = (cfg) => join(cfg.stateDir, 'gate.rerun');
+export function askGateRerun(cfg, now = new Date()) { writeFileSync(rerunFile(cfg), `${now.toISOString()}\n`, { mode: 0o600 }); }
+
+/** Passes under the lock: one, then one more each time a rerun was asked for during the last (up to GATE_RERUNS). */
+async function passes({ cfg, io }) {
+  const said = [];
+  for (let i = 0; ; i += 1) {
+    rmSync(rerunFile(cfg), { force: true });
+    said.push(...await gatePass({ cfg, io }));
+    if (i >= GATE_RERUNS || !existsSync(rerunFile(cfg))) return said;
+    said.push('a stamp came in during this pass: one more pass');
+  }
+}
+
+/**
+ * One gate run under the gate's lock (launchd's job; a hand run shares it). While another run holds the lock it tries
+ * again `retries` times, `waitMs` apart. → the log lines.
  */
 export async function gateOnce({ cfg, io, retries = 0, waitMs = 5_000 }) {
   for (let i = 0; ; i += 1) {
-    const r = await withLock(cfg.stateDir, 'gate', GATE_STALE_MS, () => gatePass({ cfg, io }));
+    const r = await withLock(cfg.stateDir, 'gate', GATE_STALE_MS, () => passes({ cfg, io }));
     if (r.ran) return r.result;
     if (i >= retries) return [r.why];
     await new Promise((ok) => { setTimeout(ok, waitMs); });

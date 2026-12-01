@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { aoClient } from '../front-door/ao-client.mjs';
 import { cardList, loadAll, saveIdea } from '../front-door/cards-store.mjs';
 import { REPO_NAME, nodeFs, readConfig } from '../front-door/config.mjs';
+import { cardBranch } from '../front-door/idea-plan.mjs';
 import { blueprintDir, hasBlueprint, readRow, refreshBlueprint, rowPath, rowProblems, rowYaml, runScript } from './rows.mjs';
 
 const SHA = /^[0-9a-f]{7,40}$/i;
@@ -32,9 +33,17 @@ const refuse = (reason) => ({ ok: false, reason, text: `Roadmap not changed: ${r
 const prMatches = (repo, number) => (pr) => pr?.number === number
   && (String(pr.repo ?? '').toLowerCase() === repo.toLowerCase() || String(pr.url ?? '').toLowerCase().includes(`/${repo.toLowerCase()}/pull/${number}`));
 
-/** The one card the pull request belongs to. → { state, card } | { reason } */
-export async function findCard({ repo, number, stateDir, fs, ao }) {
+/**
+ * The one card the pull request belongs to. → { state, card, how } | { reason }
+ * Card ids are unique only within an idea (two ideas can both have C-10), so a card is never found by its id alone:
+ * first by the pull request's branch, idea/<idea>/<card> (spawnRequest's cardBranch), which names both; then by the
+ * pull request numbers the card files keep; then, when `ao` is given, by asking AO which card's session opened it.
+ */
+export async function findCard({ repo, number, stateDir, fs, ao, branch = null }) {
   const { ideas, unread } = loadAll({ stateDir, repo, fs });
+  if (branch) {
+    for (const state of ideas) for (const card of cardList(state)) if (cardBranch(state.idea, card.id) === branch) return { state, card, how: 'branch' };
+  }
   const hits = [];
   for (const state of ideas) for (const card of cardList(state)) {
     if ((card.doc.prs ?? []).includes(number) || card.doc.merged?.number === number) hits.push({ state, card });
@@ -52,7 +61,7 @@ export async function findCard({ repo, number, stateDir, fs, ao }) {
   // AO not answering for a card still building: the pull request may be that card's, so this isn't a plain "no card".
   if (!hits.length && unasked) return { reason: `AO didn't answer for ${unasked} card(s) still building, so whether ${repo}#${number} belongs to one can't be told yet` };
   if (!hits.length) return { unlinked: true, reason: `${repo}#${number} isn't linked to any card started from /idea${unread.length ? ` (and ${unread.length} card file(s) couldn't be read: ${unread.join('; ').slice(0, 300)})` : ''}, so there is no row to mark done` };
-  return hits[0];
+  return { ...hits[0], how: 'number' };
 }
 
 export async function tickRow({ repo, number, sha, root, stateDir, fs = nodeFs, ao = null, now, run = runScript }) {

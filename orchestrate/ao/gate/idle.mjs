@@ -4,8 +4,17 @@
 // once for that card's session, with the worker's own last words, and the gate tries one restart: exit-agent, then
 // resume-agent. AO may refuse either (it answered SERVICE_UNAVAILABLE and "No signal" in that test), so the restart is
 // best-effort and the alert goes out whatever it does. The card file remembers the session it alerted for.
+//
+// A worker that is gone for good while its pull request waits on it (1 Dec test: two pull requests blocked by the review,
+// their workers Terminated, so the findings comment reached no one and the gate said "not reviewed" every pass): when AO
+// says the card's session has ended (isGone) and an open pull request of the card is blocked by the review, failing its
+// checks, or in conflict, the owner is alerted once for that session, with what to do: close it and say Go again, which
+// re-runs a card whose worker ended with no pull request open (go.mjs startReady).
 
-import { aoClient, isStopped, lastWords } from '../front-door/ao-client.mjs';
+import { aoClient, isGone, isStopped, lastWords } from '../front-door/ao-client.mjs';
+import { readPr, checkState, isStampStatus } from './github.mjs';
+import { listStamps } from '../review/stamp.mjs';
+import { readReviewed } from '../review/review.mjs';
 import { nodeFs } from '../front-door/config.mjs';
 import { cardList, loadAll, saveIdea } from '../front-door/cards-store.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
@@ -13,6 +22,19 @@ import { alert } from './alert.mjs';
 
 export const IDLE_ALERT_MS = 3 * 60_000;
 export const idleKey = (repo, idea, card) => `idle-worker ${repo} ${idea}/${card}`;
+export const goneKey = (repo, idea, card, n) => `worker-gone ${repo} ${idea}/${card} #${n}`;
+
+/** Why an open pull request waits on its worker, or null: blocked by the review, failing checks, or a conflict. */
+export async function waitsOnWorker({ cfg, io, repo, n }) {
+  const v = await readPr(io, repo, n);
+  if (v.state !== 'OPEN' || listStamps(cfg.stampDir, repo).stamps.some((x) => x.pr === n && x.sha === v.head)) return null;
+  const rev = readReviewed(cfg, repo, v.head);
+  if (rev?.result === 'material') return `the review found ${rev.material} Material problem(s) at ${String(v.head).slice(0, 7)}`;
+  const failed = v.checks.filter((c) => !isStampStatus(c) && checkState(c) === 'failed');
+  if (failed.length) return `${failed.length} check(s) failing`;
+  if (v.mergeable === 'CONFLICTING') return 'a merge conflict';
+  return null;
+}
 
 const tryCall = async (fn) => {
   try { const r = await fn(); return r?.ok ? 'done' : `refused (${String(r?.reason ?? 'no answer').slice(0, 160)})`; } catch (e) { return `failed (${String(e?.message ?? e).slice(0, 160)})`; }
@@ -29,15 +51,32 @@ export async function watchIdle({ cfg, io, deps = {} }) {
       let changed = false;
       for (const card of cardList(state)) {
         const d = state.cards[card.id].doc;
-        if (d.state !== 'started' || !d.session || d.idle_alerted === d.session) continue;
+        if (d.state !== 'started' || !d.session || (d.idle_alerted === d.session && d.gone_alerted === d.session)) continue;
         const s = await ao.session(d.session);
+        const name = `${state.idea}/${card.id}`;
+        const gone = isGone(s);
+        const prsOf = async () => { const p = await ao.sessionPRs(d.session); return [...new Set([...(d.prs ?? []), ...(p.ok && Array.isArray(p.body?.prs) ? p.body.prs.map((x) => x?.number) : [])].filter(Number.isInteger))]; };
+        const nums = gone && d.gone_alerted !== d.session ? await prsOf() : [];
+        if (nums.length) {
+          for (const n of nums) {
+            let why = null;
+            try { why = await waitsOnWorker({ cfg, io, repo: rc.repo, n }); } catch { /* GitHub didn't answer: next pass */ }
+            if (!why) continue;
+            const link = `https://github.com/${rc.repo}/pull/${n}`;
+            const a = await alert(`Card ${name} in ${rc.repo}: pull request #${n} waits on its worker (${why}), but the worker has ended (AO session ${d.session} says "${s.body?.session?.displayStatus ?? 'not found'}"), so nothing will fix it. To re-run the card: close #${n} (${link}), then say Go again on the idea's plan; Go starts a fresh worker for a card whose worker ended with no pull request open.`, goneKey(rc.repo, state.idea, card.id, n), { cfg, io });
+            if (a.sent || a.deduped) { d.gone_alerted = d.session; changed = true; }
+            lines.push(`${rc.repo} card ${name}: #${n} waits on a worker that has ended; owner ${a.sent || a.deduped ? 'alerted' : `not alerted yet (${a.error})`}`);
+            break;
+          }
+          continue;
+        }
+        if (d.idle_alerted === d.session) continue;
         if (!s.ok || !isStopped(s.body?.session)) continue;
         const p = await ao.sessionPRs(d.session);
         if (!p.ok || (Array.isArray(p.body?.prs) && p.body.prs.length)) continue;
         // Stopped since its last activity, but never counted from before the card started.
         const since = Math.max(pastTime(s.body.session.activity?.lastActivityAt, now) ?? -Infinity, pastTime(d.started_at, now) ?? -Infinity);
         if (!(now - since > IDLE_ALERT_MS)) continue;
-        const name = `${state.idea}/${card.id}`;
         let said = null;
         try { said = await lastWords(ao, d.session); } catch { /* the alert goes out without them */ }
         let retry = 'not tried';
@@ -47,7 +86,7 @@ export async function watchIdle({ cfg, io, deps = {} }) {
           retry = `stopping it ${exit}, starting it again ${resume}`;
         } finally {
           const mins = Math.round((now - since) / 60_000);
-          await alert(`Card ${name} in ${rc.repo} has stopped for ${Number.isFinite(mins) ? `${mins} min` : 'a while'} with no pull request (AO says "${s.body.session.displayStatus ?? s.body.session.activity?.state}"). ${said ? `It last said: "${said}"` : 'AO gave none of its last words.'} One automatic restart: ${retry}. If it doesn't open a pull request soon, look at AO session ${d.session}.`, idleKey(rc.repo, state.idea, card.id), { cfg, io });
+          await alert(`Card ${name} in ${rc.repo} has stopped for ${Number.isFinite(mins) ? `${mins} min` : 'a while'} with no pull request (AO says "${s.body.session.displayStatus ?? s.body.session.activity?.state}"). ${said ? `It last said: "${said}"` : 'AO gave none of its last words.'} One automatic restart: ${retry}. ${gone ? `Its AO session ${d.session} has ended, so say Go again on the idea's plan to re-run the card.` : `If it doesn't open a pull request soon, look at AO session ${d.session}.`}`, idleKey(rc.repo, state.idea, card.id), { cfg, io });
           d.idle_alerted = d.session;
           changed = true;
           lines.push(`${rc.repo} card ${name}: stopped with no pull request; owner alerted; restart: ${retry}`);

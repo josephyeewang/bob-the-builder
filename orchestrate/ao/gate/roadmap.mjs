@@ -11,7 +11,8 @@
 //   3. land-roadmap.mjs: a fresh copy of the base branch at its current head, tick-row's tickRow run in it (row done,
 //      date, receipt, Blueprint page rebuilt and checked), and those files pushed straight to the base branch as the
 //      owner, leased on that head. A row file that isn't there → NOTE, done. Already done → nothing pushed, done.
-// A tick that fails alerts the owner once for that pull request (key `roadmap-tick <repo>#<n>`), and is tried again on
+// Every pending tick of one repository lands in one copy and one push (tickMany). A tick that fails alerts the owner
+// once for that pull request (key `roadmap-tick <repo>#<n>`), and is tried again on
 // later passes, MAX_TRIES in all; then it is dropped from the queue with a log line.
 // After a card merges, startNext starts the idea's draft cards whose depends_on have all merged, through Go's own
 // startReady and the settings Go recorded (state.go), so the owner's one Go covers the whole plan.
@@ -22,6 +23,7 @@ import { aoClient } from '../front-door/ao-client.mjs';
 import { nodeFs, readConfig } from '../front-door/config.mjs';
 import { cardList, loadIdea, waitingOn } from '../front-door/cards-store.mjs';
 import { startReady } from '../front-door/go.mjs';
+import { ghPrOf } from '../front-door/status.mjs';
 import { findCard, tickRow } from '../blueprint/tick-row.mjs';
 import { runScript } from '../blueprint/rows.mjs';
 import { landRoadmap } from '../blueprint/land-roadmap.mjs';
@@ -97,37 +99,62 @@ async function mergeCommit(io, repo, n) {
 }
 
 /**
- * One tick. → { done: true, line } (ticked, already done, or nothing to tick) | { done: false, reason }
+ * The ticks of several merged pull requests of one repository, landed together: one fresh copy of the base branch, each
+ * card's row marked done in it (tick-row's tickRow, one after another), one commit, one push leased on that head
+ * (land-roadmap.mjs). A batch of merges costs one clone and one push, not one each. A tick that can't be done there
+ * fails alone; the others still land. → Map(pr → { done: true, idea?, line } | { done: false, idea?, reason })
  * `deps` lets tests swap the pieces: fs, makeAo, run (the Blueprint scripts), land, tick.
  */
-export async function tickOne({ cfg, io, repo, n, base = 'main', deps = {} }) {
+export async function tickMany({ cfg, io, repo, prs, base = 'main', deps = {} }) {
   const fs = deps.fs ?? nodeFs;
   const ao = (deps.makeAo ?? ((port) => aoClient({ baseUrl: `http://127.0.0.1:${port}/api/v1` })))(cfg.frontDoor.aoPort);
   const run = deps.run ?? runScript;
   const land = deps.land ?? landRoadmap;
   const tick = deps.tick ?? tickRow;
   const stateDir = cfg.frontDoor.stateDir;
-  const card = await findCard({ repo, number: n, stateDir, fs, ao });
-  if (card.unlinked) return { done: true, line: `NOTE ${repo}#${n}: no roadmap row to mark: ${card.reason}` };
-  if (card.reason) return { done: false, reason: card.reason };
-  const idea = card.state.idea;
-  const sha = await mergeCommit(io, repo, n);
-  if (!sha) return { done: false, idea, reason: `GitHub didn't give ${repo}#${n}'s merge commit` };
-  let note = null;
+  const out = new Map();
+  const ready = [];
+  for (const n of prs) {
+    const card = await findCard({ repo, number: n, stateDir, fs, ao });
+    if (card.unlinked) { out.set(n, { done: true, line: `NOTE ${repo}#${n}: no roadmap row to mark: ${card.reason}` }); continue; }
+    if (card.reason) { out.set(n, { done: false, reason: card.reason }); continue; }
+    const idea = card.state.idea;
+    const sha = await mergeCommit(io, repo, n);
+    if (!sha) { out.set(n, { done: false, idea, reason: `GitHub didn't give ${repo}#${n}'s merge commit` }); continue; }
+    ready.push({ n, idea, sha, row: card.card.doc.row ?? 'row' });
+  }
+  if (!ready.length) return out;
+  const each = new Map();
+  const message = ready.length === 1 ? `Roadmap: ${ready[0].row} done (merged ${repo}#${ready[0].n})`
+    : `Roadmap: ${ready.map((x) => x.row).join(', ')} done (merged ${ready.map((x) => `${repo}#${x.n}`).join(', ')})`;
   const r = await land({
-    repo, base, io, gitUrl: cfg.gitUrl, ghPath: cfg.ghPath, ownerLogin: cfg.ownerLogin,
-    message: `Roadmap: ${card.card.doc.row ?? 'row'} done (merged ${repo}#${n})`,
+    repo, base, io, gitUrl: cfg.gitUrl, ghPath: cfg.ghPath, ownerLogin: cfg.ownerLogin, message,
     files: async (dir) => {
-      const t = await tick({ repo, number: n, sha, root: dir, stateDir, fs, ao, now: io.now().toISOString(), run });
-      if (t.missing || t.unlinked) { note = t.reason; return { ok: true, paths: [] }; }
-      if (!t.ok) return { ok: false, reason: t.reason };
-      return { ok: true, paths: t.changed.map((p) => relative(dir, p)) };
+      each.clear(); // worked out afresh against each head it is pushed onto
+      const paths = [];
+      for (const x of ready) {
+        const t = await tick({ repo, number: x.n, sha: x.sha, root: dir, stateDir, fs, ao, now: io.now().toISOString(), run });
+        if (t.missing || t.unlinked) each.set(x.n, { note: t.reason });
+        else if (!t.ok) each.set(x.n, { fail: t.reason });
+        else { each.set(x.n, { already: t.already === true }); paths.push(...t.changed.map((p) => relative(dir, p))); }
+      }
+      return { ok: true, paths };
     },
   });
-  if (!r.ok) return { done: false, idea, reason: r.reason };
-  if (note) return { done: true, idea, line: `NOTE ${repo}#${n}: ${note}` };
-  if (r.already) return { done: true, idea, line: `${repo}#${n}: roadmap row already done on ${base}` };
-  return { done: true, idea, line: `${repo}#${n}: roadmap row done, landed on ${base} at ${r.commit.slice(0, 7)}` };
+  for (const { n, idea } of ready) {
+    const e = each.get(n);
+    if (!r.ok) out.set(n, { done: false, idea, reason: r.reason });
+    else if (e?.note) out.set(n, { done: true, idea, line: `NOTE ${repo}#${n}: ${e.note}` });
+    else if (e?.fail) out.set(n, { done: false, idea, reason: e.fail });
+    else if (r.already || e?.already) out.set(n, { done: true, idea, line: `${repo}#${n}: roadmap row already done on ${base}` });
+    else out.set(n, { done: true, idea, line: `${repo}#${n}: roadmap row done, landed on ${base} at ${r.commit.slice(0, 7)}` });
+  }
+  return out;
+}
+
+/** One tick (tickMany for one pull request). → { done: true, idea?, line } | { done: false, idea?, reason } */
+export async function tickOne({ cfg, io, repo, n, base = 'main', deps = {} }) {
+  return (await tickMany({ cfg, io, repo, prs: [n], base, deps })).get(n);
 }
 
 /**
@@ -142,16 +169,20 @@ export async function startNext({ cfg, io, repo, idea, deps = {} }) {
   const loaded = loadIdea({ stateDir, repo, idea, fs });
   if (!loaded.ok) return [`${repo} idea ${idea}: next cards not started: ${loaded.reason}`];
   const state = loaded.state;
-  if (!cardList(state).some((c) => c.doc.state === 'draft' && !waitingOn(state, c).length)) return [];
-  if (!state.go?.root) return [`NOTE ${repo} idea ${idea}: its next cards can start; it was started before Go recorded its settings, so say Go again`];
+  const ready = cardList(state).some((c) => c.doc.state === 'draft' && !waitingOn(state, c).length);
+  // A started card may be one whose worker ended with no pull request (startReady starts it again); AO is asked there.
+  const building = cardList(state).some((c) => c.doc.state === 'started');
+  if (!ready && !building) return [];
+  if (!state.go?.root) return ready ? [`NOTE ${repo} idea ${idea}: its next cards can start; it was started before Go recorded its settings, so say Go again`] : [];
   const read = readConfig(state.go.root, { fs, file: state.go.configFile ?? null });
   const config = read.ok ? { ...read.config, stateDir } : null;
   let r;
+  if (!ready && (!config || !config.workerRulesFile || !fs.exists(config.workerRulesFile))) return [];
   if (!config) r = { started: [], failed: [`settings: ${read.reason}`] };
   else if (!config.workerRulesFile || !fs.exists(config.workerRulesFile)) r = { started: [], failed: [`the worker rules file ${config.workerRulesFile ?? '(none set)'} isn't there`] };
   else {
     const ao = (deps.makeAo ?? ((port) => aoClient({ baseUrl: `http://127.0.0.1:${port}/api/v1` })))(config.aoPort);
-    r = await startReady({ state, config, fs, ao, now: io.now().toISOString(), rulesText: fs.read(config.workerRulesFile) });
+    r = await startReady({ state, config, fs, ao, now: io.now().toISOString(), rulesText: fs.read(config.workerRulesFile), prOf: deps.prOf ?? ghPrOf(io) });
   }
   const lines = r.started.map((s) => `${repo} idea ${idea}: started ${s}`);
   if (r.failed.length) {
@@ -161,14 +192,29 @@ export async function startNext({ cfg, io, repo, idea, deps = {} }) {
   return lines;
 }
 
-/** Works the queue. → log lines. */
+/** Works the queue: each repository's pending ticks land together (tickMany), then each idea's next cards start. → log lines. */
 export async function tickPending({ cfg, io, deps = {} }) {
   const lines = [];
   intakeMerges(cfg, io.now().getTime());
-  for (const e of pendingTicks(cfg)) {
-    let r;
-    try { r = await tickOne({ cfg, io, repo: e.repo, n: e.pr, base: e.base ?? 'main', deps }); } catch (err) { r = { done: false, reason: err.message }; }
-    if (r.idea) {
+  const queue = pendingTicks(cfg);
+  const groups = new Map();
+  for (const e of queue) {
+    const k = `${e.repo} ${e.base ?? 'main'}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  const results = new Map();
+  for (const list of groups.values()) {
+    const { repo, base = 'main' } = list[0];
+    let got;
+    try { got = await tickMany({ cfg, io, repo, prs: list.map((e) => e.pr), base, deps }); } catch (err) { got = new Map(list.map((e) => [e.pr, { done: false, reason: err.message }])); }
+    for (const e of list) results.set(e, got.get(e.pr) ?? { done: false, reason: 'not ticked' });
+  }
+  const ideas = new Set();
+  for (const e of queue) {
+    const r = results.get(e);
+    if (r.idea && !ideas.has(`${e.repo} ${r.idea}`)) {
+      ideas.add(`${e.repo} ${r.idea}`);
       try { lines.push(...await startNext({ cfg, io, repo: e.repo, idea: r.idea, deps })); } catch (err) { lines.push(`${e.repo} idea ${r.idea}: next cards not started: ${err.message}`); }
     }
     if (r.done) { rmSync(fileOf(cfg, e.repo, e.pr), { force: true }); lines.push(r.line); continue; }

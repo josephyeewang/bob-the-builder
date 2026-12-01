@@ -1,8 +1,8 @@
 // What the reviewer and the gate read from GitHub, through gh as the owner. One reading of a pull request gives its head
 // commit and the checks on that commit together, so "green" is always about the head it names.
 //
-//   openPrs(io, repo)          → [{ number, head, base, draft, title, labels, checks }]
-//   readPr(io, repo, n)        → { number, state, head, base, draft, title, labels, checks, mergeable, comments }
+//   openPrs(io, repo)          → [{ number, head, branch, base, draft, title, labels, checks }]
+//   readPr(io, repo, n)        → { number, state, head, branch, base, draft, title, labels, checks, mergeable, comments }
 //   removedAndPaths(io, repo, n) → { paths: [..], removed: [..] }
 //   checksGreen(checks, { allowNoChecks }) → { green, why }
 //   checkState(check) → 'ok' | 'running' | 'failed'
@@ -18,17 +18,18 @@ const json = (r, what) => {
 const labelsOf = (pr) => (pr.labels ?? []).map((l) => l?.name).filter((x) => typeof x === 'string');
 
 export async function openPrs(io, repo) {
-  const r = await io.gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,headRefOid,baseRefName,isDraft,title,labels,statusCheckRollup']);
-  return json(r, `list ${repo}`).map((p) => ({ number: p.number, head: p.headRefOid, base: p.baseRefName, draft: p.isDraft === true, title: p.title ?? '', labels: labelsOf(p), checks: Array.isArray(p.statusCheckRollup) ? p.statusCheckRollup : [] }));
+  const r = await io.gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,headRefOid,headRefName,baseRefName,isDraft,title,labels,statusCheckRollup']);
+  return json(r, `list ${repo}`).map((p) => ({ number: p.number, head: p.headRefOid, branch: p.headRefName ?? '', base: p.baseRefName, draft: p.isDraft === true, title: p.title ?? '', labels: labelsOf(p), checks: Array.isArray(p.statusCheckRollup) ? p.statusCheckRollup : [] }));
 }
 
 export async function readPr(io, repo, n) {
-  const r = await io.gh(['pr', 'view', String(n), '--repo', repo, '--json', 'number,state,headRefOid,baseRefName,isDraft,title,labels,statusCheckRollup,mergeable,comments']);
+  const r = await io.gh(['pr', 'view', String(n), '--repo', repo, '--json', 'number,state,headRefOid,headRefName,baseRefName,isDraft,title,labels,statusCheckRollup,mergeable,comments']);
   const p = json(r, `read ${repo}#${n}`);
   return {
     number: p.number,
     state: p.state,
     head: p.headRefOid,
+    branch: p.headRefName ?? '',
     base: p.baseRefName,
     draft: p.isDraft === true,
     title: p.title ?? '',
