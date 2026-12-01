@@ -13,11 +13,15 @@
 //      owner, leased on that head. A row file that isn't there → NOTE, done. Already done → nothing pushed, done.
 // A tick that fails alerts the owner once for that pull request (key `roadmap-tick <repo>#<n>`), and is tried again on
 // later passes, MAX_TRIES in all; then it is dropped from the queue with a log line.
+// After a card merges, startNext starts the idea's draft cards whose depends_on have all merged, through Go's own
+// startReady and the settings Go recorded (state.go), so the owner's one Go covers the whole plan.
 
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { aoClient } from '../front-door/ao-client.mjs';
-import { nodeFs } from '../front-door/config.mjs';
+import { nodeFs, readConfig } from '../front-door/config.mjs';
+import { cardList, loadIdea, waitingOn } from '../front-door/cards-store.mjs';
+import { startReady } from '../front-door/go.mjs';
 import { findCard, tickRow } from '../blueprint/tick-row.mjs';
 import { runScript } from '../blueprint/rows.mjs';
 import { landRoadmap } from '../blueprint/land-roadmap.mjs';
@@ -106,8 +110,9 @@ export async function tickOne({ cfg, io, repo, n, base = 'main', deps = {} }) {
   const card = await findCard({ repo, number: n, stateDir, fs, ao });
   if (card.unlinked) return { done: true, line: `NOTE ${repo}#${n}: no roadmap row to mark: ${card.reason}` };
   if (card.reason) return { done: false, reason: card.reason };
+  const idea = card.state.idea;
   const sha = await mergeCommit(io, repo, n);
-  if (!sha) return { done: false, reason: `GitHub didn't give ${repo}#${n}'s merge commit` };
+  if (!sha) return { done: false, idea, reason: `GitHub didn't give ${repo}#${n}'s merge commit` };
   let note = null;
   const r = await land({
     repo, base, io, gitUrl: cfg.gitUrl, ghPath: cfg.ghPath, ownerLogin: cfg.ownerLogin,
@@ -119,10 +124,41 @@ export async function tickOne({ cfg, io, repo, n, base = 'main', deps = {} }) {
       return { ok: true, paths: t.changed.map((p) => relative(dir, p)) };
     },
   });
-  if (!r.ok) return { done: false, reason: r.reason };
-  if (note) return { done: true, line: `NOTE ${repo}#${n}: ${note}` };
-  if (r.already) return { done: true, line: `${repo}#${n}: roadmap row already done on ${base}` };
-  return { done: true, line: `${repo}#${n}: roadmap row done, landed on ${base} at ${r.commit.slice(0, 7)}` };
+  if (!r.ok) return { done: false, idea, reason: r.reason };
+  if (note) return { done: true, idea, line: `NOTE ${repo}#${n}: ${note}` };
+  if (r.already) return { done: true, idea, line: `${repo}#${n}: roadmap row already done on ${base}` };
+  return { done: true, idea, line: `${repo}#${n}: roadmap row done, landed on ${base} at ${r.commit.slice(0, 7)}` };
+}
+
+/**
+ * After a card merged: start every card of its idea whose depends_on have all merged, through Go's own startReady with
+ * the settings Go recorded (state.go), so the owner's one Go covers every wave. A card that has started is never started
+ * again. A start that fails alerts the owner (once a day per idea). Their roadmap rows stay "planned" until they merge.
+ * → log lines (none when nothing was ready).
+ */
+export async function startNext({ cfg, io, repo, idea, deps = {} }) {
+  const fs = deps.fs ?? nodeFs;
+  const stateDir = cfg.frontDoor.stateDir;
+  const loaded = loadIdea({ stateDir, repo, idea, fs });
+  if (!loaded.ok) return [`${repo} idea ${idea}: next cards not started: ${loaded.reason}`];
+  const state = loaded.state;
+  if (!cardList(state).some((c) => c.doc.state === 'draft' && !waitingOn(state, c).length)) return [];
+  if (!state.go?.root) return [`NOTE ${repo} idea ${idea}: its next cards can start; it was started before Go recorded its settings, so say Go again`];
+  const read = readConfig(state.go.root, { fs, file: state.go.configFile ?? null });
+  const config = read.ok ? { ...read.config, stateDir } : null;
+  let r;
+  if (!config) r = { started: [], failed: [`settings: ${read.reason}`] };
+  else if (!config.workerRulesFile || !fs.exists(config.workerRulesFile)) r = { started: [], failed: [`the worker rules file ${config.workerRulesFile ?? '(none set)'} isn't there`] };
+  else {
+    const ao = (deps.makeAo ?? ((port) => aoClient({ baseUrl: `http://127.0.0.1:${port}/api/v1` })))(config.aoPort);
+    r = await startReady({ state, config, fs, ao, now: io.now().toISOString(), rulesText: fs.read(config.workerRulesFile) });
+  }
+  const lines = r.started.map((s) => `${repo} idea ${idea}: started ${s}`);
+  if (r.failed.length) {
+    await alert(`The next cards of ${repo} idea ${idea} couldn't start after a merge: ${r.failed.join('; ')}. The gate tries again after the next merge; saying Go again on the same plan also retries.`, `next-wave ${repo} ${idea}`, { cfg, io });
+    lines.push(...r.failed.map((f) => `${repo} idea ${idea}: couldn't start ${f}`));
+  }
+  return lines;
 }
 
 /** Works the queue. → log lines. */
@@ -132,6 +168,9 @@ export async function tickPending({ cfg, io, deps = {} }) {
   for (const e of pendingTicks(cfg)) {
     let r;
     try { r = await tickOne({ cfg, io, repo: e.repo, n: e.pr, base: e.base ?? 'main', deps }); } catch (err) { r = { done: false, reason: err.message }; }
+    if (r.idea) {
+      try { lines.push(...await startNext({ cfg, io, repo: e.repo, idea: r.idea, deps })); } catch (err) { lines.push(`${e.repo} idea ${r.idea}: next cards not started: ${err.message}`); }
+    }
     if (r.done) { rmSync(fileOf(cfg, e.repo, e.pr), { force: true }); lines.push(r.line); continue; }
     const next = { ...e, tries: (e.tries ?? 0) + 1, last: String(r.reason).slice(0, 500) };
     if (!next.alerted) {

@@ -57,7 +57,7 @@ export async function runIdea(argv, { fs = nodeFs, makeAo = (url) => aoClient({ 
   const planText = fs.read(planPath);
   if (o.cmd === 'go') {
     if (!o.code) return { code: 2, text: 'Go needs --code, the plan code the read-back showed.' };
-    const r = await goIdea({ planText, code: o.code, config, fs, ao: makeAo(config.aoUrl), now: now(), ...(land ? { land } : {}) });
+    const r = await goIdea({ planText, code: o.code, config, configFile: o.config ? path.resolve(o.root, o.config) : null, fs, ao: makeAo(config.aoUrl), now: now(), ...(land ? { land } : {}) });
     return { code: r.ok ? 0 : 1, text: r.text };
   }
   const parsed = parsePlan(planText);

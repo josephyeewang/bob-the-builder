@@ -7,7 +7,9 @@ import { REVIEW_SCENARIOS } from './scenarios.test-helper.mjs';
 import { readAnswer } from './prompt.mjs';
 import { parseConfig, DEFAULT_ASK_TYPES } from './config.mjs';
 import { ownerDir, writeStamp, listStamps } from './stamp.mjs';
-import { tempRoot, sha, verdictAnswer, REPO } from '../gate/fake-world.test-helper.mjs';
+import { tempRoot, sha, verdictAnswer, REPO, localRemote, makeCfg, FakeGitHub, fakeClaude, fakeIo } from '../gate/fake-world.test-helper.mjs';
+import { reviewThenGate, serialGate } from './run.mjs';
+import { JOBS, plist } from '../gate/launchd.mjs';
 
 for (const [name, run] of REVIEW_SCENARIOS) test(name, () => run(review));
 
@@ -77,6 +79,96 @@ test('stamp: a file whose content names another commit than its name does not co
     assert.deepEqual(seen.bad, [`${sha('b')}.json`]);
     assert.throws(() => writeStamp(dir, { repo: REPO, pr: 1, sha: 'short', time: new Date().toISOString(), reviewerModel: 'opus', ask: [] }));
   } finally { t.done(); }
+});
+
+// ── speed (1 Dec timed test): reviews side by side, oldest first, each head once, and the gate right after a stamp ──
+
+/** `n` pull requests, each with its own head; added to the fake GitHub in `order` (gh lists newest first). */
+async function manyPrs(numbers, { order = numbers, cfg: over = {}, answer } = {}) {
+  const t = tempRoot();
+  const remote = await localRemote(t.root);
+  const heads = { 1: remote.head };
+  for (const m of numbers) if (m !== 1) heads[m] = await remote.addPr(m);
+  const cfg = makeCfg(t.root, { gitUrl: remote.gitUrl, ...over });
+  const github = new FakeGitHub();
+  for (const m of order) github.addPr(REPO, { number: m, head: heads[m] });
+  const prOf = (prompt) => Number(/pull request (\d+),/.exec(prompt)[1]);
+  const reviewer = fakeClaude((prompt) => answer(prOf(prompt), heads));
+  return { t, cfg, github, io: fakeIo({ github, claude: reviewer.claude }), reviewer, heads, prOf };
+}
+const pause = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
+
+test('reviews run side by side, up to reviewer.concurrency at once (default 8)', async () => {
+  for (const [concurrency, want] of [[undefined, 3], [2, 2]]) {
+    let now = 0;
+    let most = 0;
+    const w = await manyPrs([1, 2, 3], {
+      cfg: concurrency ? { reviewer: { concurrency } } : {},
+      answer: async (pr, heads) => {
+        now += 1; most = Math.max(most, now);
+        for (let i = 0; i < 40 && now < want; i += 1) await pause(25); // wait for the others to start, if they will
+        await pause(20);
+        now -= 1;
+        return verdictAnswer({ pr, head: heads[pr] });
+      },
+    });
+    try {
+      assert.equal(w.cfg.reviewer.concurrency, concurrency ?? 8);
+      await review.reviewPass({ cfg: w.cfg, io: w.io });
+      assert.equal(most, want, `at most ${want} reviews at once`);
+      assert.equal(listStamps(w.cfg.stampDir, REPO).stamps.length, 3, 'every pull request is reviewed in the one pass');
+    } finally { w.t.done(); }
+  }
+});
+
+test('the oldest pull request is reviewed first, though gh lists the newest first', async () => {
+  const w = await manyPrs([1, 2, 3], { order: [3, 2, 1], cfg: { reviewer: { concurrency: 1 } }, answer: (pr, heads) => verdictAnswer({ pr, head: heads[pr] }) });
+  try {
+    await review.reviewPass({ cfg: w.cfg, io: w.io });
+    assert.deepEqual(w.reviewer.seen.map((s) => w.prOf(s.input)), [1, 2, 3]);
+  } finally { w.t.done(); }
+});
+
+test('two passes that overlap never review the same head twice', async () => {
+  const w = await manyPrs([1], { answer: async (pr, heads) => { await pause(150); return verdictAnswer({ pr, head: heads[pr] }); } });
+  try {
+    await Promise.all([review.reviewPass({ cfg: w.cfg, io: w.io }), review.reviewPass({ cfg: w.cfg, io: w.io })]);
+    assert.equal(w.reviewer.seen.length, 1);
+    assert.equal(listStamps(w.cfg.stampDir, REPO).stamps.length, 1);
+    assert.deepEqual(w.github.statuses.map((s) => s.state), ['success']);
+  } finally { w.t.done(); }
+});
+
+test('a stamp runs the merge gate straight away; a Material finding does not', async () => {
+  for (const pass of [true, false]) {
+    const w = await manyPrs([1], { answer: (pr, heads) => verdictAnswer({ pr, head: heads[pr], pass, notes: pass ? [] : [{ level: 'material', says: 'wrong sum', on: 'correct' }] }) });
+    try {
+      const gates = [];
+      const lines = await reviewThenGate({ cfg: w.cfg, io: w.io, gate: async (a) => { gates.push(a.retries); return ['acme/app#1: merged: merged at aaaaaaa']; } });
+      assert.equal(gates.length, pass ? 1 : 0);
+      if (pass) {
+        assert.deepEqual(gates, [6], 'it waits for a gate pass launchd is running rather than leave the stamp to the next minute');
+        assert.ok(lines.includes('gate: acme/app#1: merged: merged at aaaaaaa'), lines.join('\n'));
+      }
+    } finally { w.t.done(); }
+  }
+});
+
+test('serialGate: a stamp written while the gate runs gets one more gate pass', async () => {
+  let runs = 0;
+  let release;
+  const trigger = serialGate(async () => { runs += 1; if (runs === 1) await new Promise((ok) => { release = ok; }); });
+  trigger();
+  trigger();
+  trigger();
+  release();
+  await trigger.idle();
+  assert.equal(runs, 2);
+});
+
+test('the reviewer\'s launchd job runs every 15 s', () => {
+  assert.equal(JOBS.review.every, 15);
+  assert.match(plist({ job: 'review', configFile: '/c.json', stateDir: '/s', node: '/n' }), /<key>StartInterval<\/key><integer>15<\/integer>/);
 });
 
 test('claudeArgs: read-only tools, restricted, no MCP, no saved session', () => {

@@ -7,7 +7,7 @@
   "stampDir": "/path/to/your/home/.ao-layer/stamps",
   "stateDir": "/path/to/your/home/.ao-layer/state",
   "alerts": { "repo": "your-github-login/alerts", "tokenFile": "/path/to/your/home/.ao-layer/alerts-token" },
-  "reviewer": { "model": "opus", "timeoutMin": 30, "maxPerPass": 2, "maxAttempts": 3, "tier1Labels": ["tier-1"] },
+  "reviewer": { "model": "opus", "timeoutMin": 30, "concurrency": 8, "maxAttempts": 3, "tier1Labels": ["tier-1"] },
   "merge": { "method": "squash", "deleteBranch": true },
   "frontDoor": { "stateDir": "/path/to/your/home/.bob/ao-front-door", "aoPort": 47100 },
   "ghPath": "/opt/homebrew/bin/gh",

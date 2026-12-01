@@ -2,7 +2,7 @@
 // alert spam for a pull request no card is linked to, and with one alert per pull request when it can't.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { writeStamp } from '../review/stamp.mjs';
 import { ideaPath } from '../front-door/cards-store.mjs';
@@ -148,4 +148,64 @@ test('a passing failure heals on the next pass', async () => {
     assert.match(await w.remote.show(ROW), /status: "done"/);
     assert.deepEqual(pendingTicks(w.cfg), []);
   } finally { w.t.done(); }
+});
+
+// The owner's one Go covers the whole plan (1 Dec timed test: wave 2 waited until the owner said Go again).
+const C2 = {
+  state: 'draft', module: 'M1', depends_on: ['C-1'], row: 'R-M1-csv-export-C-2', title: 'Export matches the table', wave: 2, tier: 2,
+  ai: { harness: 'claude-code', model: 'opus', effort: 'high' },
+  brief: { goal: 'Make every exported figure equal the table.', done_when: 'A test compares each CSV cell with the table.', files: ['src/export.js'], not_in_scope: 'Number formats on screen.' },
+};
+/** world(), plus card C-2 waiting on C-1 and, unless `recorded` is false, the settings Go recorded. */
+async function twoWaves({ recorded = true, spawnFails } = {}) {
+  const w = await world();
+  const product = join(w.t.root, 'product');
+  mkdirSync(join(product, '.bob'), { recursive: true });
+  writeFileSync(join(product, '.bob', 'ao.json'), JSON.stringify({ repo: REPO, aoProjectId: 'proj-1', workerRulesFile: '.bob/worker-rules.md' }));
+  writeFileSync(join(product, '.bob', 'worker-rules.md'), 'Open a pull request and stop.\n');
+  const file = ideaPath(w.cfg.frontDoor.stateDir, REPO, 'csv-export');
+  const state = JSON.parse(readFileSync(file, 'utf8'));
+  state.cards['C-2'] = { rev: 1, doc: C2 };
+  if (recorded) state.go = { root: product, configFile: null };
+  writeFileSync(file, JSON.stringify(state));
+  const ao = fakeAo({ spawnFails });
+  w.deps.makeAo = () => ao;
+  return { ...w, ao, file };
+}
+const cardFile = (w) => JSON.parse(readFileSync(w.file, 'utf8'));
+
+test('after a merge, the gate starts each card whose earlier cards have all merged, once', async () => {
+  const w = await twoWaves();
+  try {
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    const spawns = w.ao.calls.filter((c) => c.method === 'POST' && c.path === '/sessions');
+    assert.equal(spawns.length, 1, said.join('\n'));
+    assert.equal(spawns[0].body.displayName, 'C-2 Export matches the table');
+    assert.equal(spawns[0].body.projectId, 'proj-1');
+    assert.equal(Buffer.from(spawns[0].body.attachments[0].data, 'base64').toString(), 'Open a pull request and stop.\n', 'the worker rules go with it, as Go sends them');
+    assert.equal(cardFile(w).cards['C-1'].doc.state, 'merged');
+    assert.equal(cardFile(w).cards['C-2'].doc.state, 'started');
+    assert.ok(said.some((l) => l.startsWith('acme/app idea csv-export: started C-2 (Export matches the table)')), said.join('\n'));
+    // The same merge ticked again, and another gate pass: C-2 is not started twice.
+    queueTick(w.cfg, { repo: REPO, pr: 1, base: 'main' });
+    await tickPending({ cfg: w.cfg, io: w.io, deps: w.deps });
+    await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.equal(w.ao.calls.filter((c) => c.method === 'POST' && c.path === '/sessions').length, 1);
+  } finally { w.t.done(); }
+});
+
+test('a next card that can\'t start alerts the owner; an idea from before Go recorded its settings is a NOTE', async () => {
+  const w = await twoWaves({ spawnFails: new Set(['C-2']) });
+  try {
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.ok(said.some((l) => l.startsWith("acme/app idea csv-export: couldn't start C-2: AO refused")), said.join('\n'));
+    assert.equal(w.github.issues.filter((i) => i.title.includes('next-wave acme/app csv-export')).length, 1);
+    assert.equal(cardFile(w).cards['C-2'].doc.state, 'draft');
+  } finally { w.t.done(); }
+  const old = await twoWaves({ recorded: false });
+  try {
+    const said = await gatePass({ cfg: old.cfg, io: old.io, roadmap: old.deps });
+    assert.ok(said.includes('NOTE acme/app idea csv-export: its next cards can start; it was started before Go recorded its settings, so say Go again'), said.join('\n'));
+    assert.equal(old.ao.calls.filter((c) => c.path === '/sessions').length, 0);
+  } finally { old.t.done(); }
 });
