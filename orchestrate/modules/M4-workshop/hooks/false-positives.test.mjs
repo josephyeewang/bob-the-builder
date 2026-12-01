@@ -1,0 +1,182 @@
+// False positives in the production-write guard and the secret-file block (lib.mjs `globRe`).
+//
+// WHY. A word holding a `[` is read as a file-name pattern. Any `[:` or `[.` in it was taken as a shell letter class
+// (`[[:alpha:]]`), which the guards don't model, so the reader threw and the guard refused: "the command names a
+// production settings file". A Python slice (`l[:90]`) or a jq path (`.[]|[.number]`) in a command's text did that, in
+// the machine-wide form on every session on the Mac, even with no settings file listed at all. A letter class only
+// counts when it is closed (`:]`, `=]`, `.]`), as in bash and zsh; an unclosed opener is a plain member of the set.
+//
+// Every harmless line below was refused in real sessions (wording made generic). Each is checked against both guards
+// with a protected file listed, so a pass means "read, and names nothing protected", not "nothing to protect". The
+// second half proves real reads and writes of protected files, tricky spellings included, still block.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync, mkdirSync, chmodSync, realpathSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { makeSnapshot } from './snapshot.mjs';
+import { globRe, landingPath } from './lib.mjs';
+import { outboxKindsFor, shadowKindsFor } from '../launcher/role-profiles.mjs';
+import * as prodGuard from './production-write-guard.mjs';
+import * as secret from './secret-file-block.mjs';
+import { tempDir } from '../../../shared/test-tmp.mjs';
+
+const ME = process.getuid();
+const DOT_ENV = ['.', 'env'].join(''); // spelled in parts so a plain-text scan of this file's commands doesn't trip on it
+
+// One world for every test: a production settings file, a listed secret folder, and both guards' arguments.
+function world() {
+  const root = landingPath(tempDir('orch-fp-'));
+  chmodSync(root, 0o755);
+  const envFile = join(root, 'srv', 'app', 'prod-settings.conf'); mkdirSync(dirname(envFile), { recursive: true }); writeFileSync(envFile, 'X=1\n');
+  const keys = join(root, 'keys'); mkdirSync(keys);
+  const work = join(root, 'work'); mkdirSync(work);
+  for (const d of ['outbox', 'copy']) mkdirSync(join(root, d));
+  const rules = { production: { env_files: [envFile], programs: ['fakehost'], hosts: ['db.prod.example.net'] }, secrets: { paths: [keys] } };
+  const snapshot = join(root, 'rules.json'); writeFileSync(snapshot, makeSnapshot(rules)); chmodSync(snapshot, 0o644);
+  const role = { role: 'worker', outbox: join(root, 'outbox'), snapshot, kinds: outboxKindsFor('worker'), notKinds: shadowKindsFor('worker'), copy: join(root, 'copy') };
+  const wide = { machineWide: true, snapshot, ownerUid: ME };
+  return { root: realpathSync(root), envFile, keys, work, role, wide };
+}
+const W = world();
+const bash = (command, cwd = W.work) => ({ tool_name: 'Bash', tool_input: { command }, cwd });
+
+// ---- harmless: each was refused before this fix, or by the copy installed before it ----
+
+const HARMLESS = {
+  'jq: every item of a list': `gh pr list --json number,mergedAt | jq -r '.[]|[.number,.mergedAt]|@tsv'`,
+  'jq: a slice of a field': `gh pr list --json number,updatedAt,title | jq -r '.[] | "\\(.number) \\(.updatedAt[:16]) \\(.title[:90])"'`,
+  'jq: nested lists': `gh run view 1 --json jobs | jq '.jobs[] | {status, steps: [.steps[] | select(.status!="completed") | .name]}'`,
+  'jq: a list of fields with a slice': `gh run list --json databaseId,headSha | jq -r '.[]|[.databaseId,.headSha[0:9]]|@tsv'`,
+  'python: slices in a here-document': `python3 - <<'PY'\nL = open('notes.md').read().split('\\n')\nbad = [l.strip()[:100] for l in L]\nprint(L[a-1:b-1], bad[:90])\nPY`,
+  'python: a window around a match': `python3 - <<'PY'\nimport re\nt = open('log.txt').read()\nfor m in re.finditer('x', t):\n    print(t[max(0, m.start()-400):m.end()+400])\nPY`,
+  'a made-up test row': `cat >> test_window.py <<'EOF'\n    win = [{"id": i, "knowledge_date": k, "f": i} for i, k in rows]\nEOF`,
+  'date-like text in a pattern list': `python3 - <<'PY'\npats = [r"2026-(0[89]|1[0-2])-[0-9]{2}", "2026-07-3[01]"]\nprint(pats, "(2026-01)", "(to 2026-11-30")\nPY`,
+  'date-like text in a message': `git commit -m "window moved (2026-01) and closes (2026-11-30\\")"`,
+  'a sample error string': `printf '%s\\n' 'HTTP 401 Unauthorized (bad credentials)' > fixture-error.txt`,
+  'a note naming the process environment object': `echo '- reads process.env once at boot, never per request' >> notes.md`,
+  'a search for the process environment object': `grep -n "process.env" src/app.ts`,
+  'wiki links in a note': `echo 'See [[keep-list-before-removal]] and [[refresh-branches]].' >> notes.md`,
+  'a list of labels': `echo "[built-off] [built-on-unchecked] [not-built]" >> status.md`,
+  'a spread in a code line': `echo 'total: tally([...held, ...[...holds.values()].filter((h) => h.ok)])' >> scratch.ts`,
+};
+
+test('harmless command text passes the machine-wide guard, with a production settings file listed', () => {
+  for (const [what, cmd] of Object.entries(HARMLESS)) {
+    const r = prodGuard.decide(bash(cmd), W.wide);
+    assert.equal(r.block, false, `${what}: ${r.reason}`);
+  }
+});
+
+test('harmless command text passes the machine-wide guard with an empty rules list too (the installed copy\'s shape)', () => {
+  const snapshot = join(W.root, 'empty-rules.json');
+  writeFileSync(snapshot, makeSnapshot({ production: { env_files: [], programs: [], hosts: [] }, secrets: null })); chmodSync(snapshot, 0o644);
+  for (const [what, cmd] of Object.entries(HARMLESS)) {
+    const r = prodGuard.decide(bash(cmd), { machineWide: true, snapshot, ownerUid: ME });
+    assert.equal(r.block, false, `${what}: ${r.reason}`);
+  }
+});
+
+test('harmless command text passes the secret-file block in a role session', () => {
+  for (const [what, cmd] of Object.entries(HARMLESS)) {
+    const r = secret.decide(bash(cmd), W.role);
+    assert.equal(r.block, false, `${what}: ${r.reason}`);
+  }
+});
+
+test('harmless command text is not refused as naming a protected file in a role session', () => {
+  // The role guard refuses some shapes as a class (code it can't read, whole-folder writes); that is not this fix's
+  // business. It must never say these lines name a production settings file.
+  for (const [what, cmd] of Object.entries(HARMLESS)) {
+    const r = prodGuard.decide(bash(cmd), W.role);
+    assert.ok(!r.block || !/production settings file/.test(r.reason), `${what}: ${r.reason}`);
+  }
+});
+
+test('the pattern reader: an unclosed letter-class opener is a plain member; a closed class still refuses', () => {
+  for (const g of ['l[:90]', '.[]|[.number,.mergedAt]|@tsv', 's[max0,m.start-400:m.start+400]', 'x[=y]', '.[.a]']) {
+    assert.doesNotThrow(() => globRe(g), g);
+  }
+  assert.equal(globRe('l[:90]').test('l9'), true, 'the set holds its members');
+  assert.equal(globRe('l[:90]').test(':'), false);
+  assert.equal(globRe('a[[:b]').test('a['), true, 'an unclosed `[:` is a plain `[` in the set, as bash reads it');
+  for (const g of ['.[[:alpha:]]x', '[[=e=]]', '[[.a.]]', 'a[b[:digit:]]', `${DOT_ENV.slice(0, 2)}[[:alpha:]]v`]) {
+    assert.throws(() => globRe(g), /letter class/, g);
+  }
+  // A class whose content is `]` closes past the set's first `]`, where the shells look for it (fresh review of this
+  // fix: each matched the file in bash or zsh, and was read as an unclosed opener). They still refuse.
+  for (const g of ['con[[.].]f]', 'con[[=]=]f]', 'q[![.].]x]nv', 'q[^[.].]x]nv', 'q[[.]].]e]nv', 'q[[.].]-f]nv', 'q[[:]:]e]nv']) {
+    assert.throws(() => globRe(g), /letter class/, g);
+  }
+});
+
+// The same shapes, end to end: bash matches the first five, zsh (the Mac's default shell) the last.
+// `a` and `b` are the two letters of the name these stand for: the set holds `b`, or (the "not" sets) is followed by it.
+const CLOSES_LATE = (stem, a, b) => [`${stem}${a}[[.].]${b}]`, `${stem}${a}[[=]=]${b}]`, `${stem}[![.].]x]${b}`, `${stem}[^[.].]x]${b}`, `${stem}${a}[[.].]-${b}]`, `${stem}${a}[[:]:]${b}]`];
+
+// ---- still blocked: real reads and writes of protected files, plain and tricky ----
+
+test('the machine-wide guard still blocks every real read or write of a production settings file', () => {
+  const f = W.envFile;
+  const dir = dirname(f);
+  const cases = [
+    `cat ${f}`,
+    `echo X=2 >> ${f}`,
+    `cp new.conf ${f}`,
+    `sed -i '' s/X/Y/ ${f}`,
+    `tee ${f} < new.conf`,
+    `dd if=new.conf of=${f}`,
+    `cat ${dir}/PROD-SETTINGS.conf`,               // letter case: a Mac disk doesn't care
+    `cat ${dir}/prod-settings.con[f]`,             // a set
+    `cat ${dir}/prod-sett?ngs.conf`,               // a one-letter wildcard
+    `cat ${dir}/prod-*.conf`,                      // a star
+    `cat ${dir}/prod-settings.c[[:alpha:]]nf`,     // a closed letter class: not modelled, refused
+    `cat ${dir}/prod-settings.con[[:f]`,           // an unclosed opener: the set still holds f, so it still names the file
+    `cat ${dir}/prod-settings.con[[.f]`,
+    `cat "${dir}/prod-settings.conf"`,
+    `cd ${dir} && cat prod-settings.conf`,         // the short name
+    `bash -c "cat ${f}"`,
+    `python3 -c "open('${f}').read()"`,
+    `node -e 'require("fs").writeFileSync("${f}", "x")'`,
+    `echo '[a.conf,prod-settings.conf]' > list.txt`, // a list naming it (L1344)
+    ...CLOSES_LATE(`${dir}/prod-settings.co`, 'n', 'f').flatMap((w) => [`cat ${w}`, `echo X=2 >> ${w}`]),
+  ];
+  for (const cmd of cases) {
+    const r = prodGuard.decide(bash(cmd), W.wide);
+    assert.equal(r.block, true, cmd);
+    assert.match(r.reason, /production settings file/, cmd);
+  }
+  for (const tool of [{ tool_name: 'Write', tool_input: { file_path: f, content: 'x' } }, { tool_name: 'Edit', tool_input: { file_path: f, old_string: 'X', new_string: 'Y' } }, { tool_name: 'Read', tool_input: { file_path: f } }]) {
+    assert.equal(prodGuard.decide(tool, W.wide).block, true, tool.tool_name);
+    assert.equal(prodGuard.decide(tool, W.role).block, true, `${tool.tool_name}, role form`);
+  }
+});
+
+test('the secret-file block still blocks every real read or write of a secret file', () => {
+  const cases = [
+    `cat ${DOT_ENV}`,
+    `cat ${DOT_ENV}.production`,
+    `grep KEY ${DOT_ENV}`,
+    `cp ${DOT_ENV}.local /tmp/x`,
+    `echo KEY=1 >> ${DOT_ENV}`,
+    `cat ~/.ssh/id_rsa`,
+    `cat ~/.aws/credentials`,
+    `cat ~/.config/gh/hosts.yml`,
+    `cat server.pem`,
+    `cat ${W.keys}/signing.key`,
+    `cat ${DOT_ENV.slice(0, 2)}[n]v`,               // a set
+    `cat ${DOT_ENV.slice(0, 2)}?v`,                 // a one-letter wildcard
+    `cat ${DOT_ENV}*`,                              // a star
+    `cat ${DOT_ENV.slice(0, 2)}[[:alpha:]]v`,       // a closed letter class: refused
+    `cat ${DOT_ENV.slice(0, 2)}[[.n]v`,             // an unclosed opener: the set still holds n
+    `cat ${DOT_ENV.slice(0, 2)}[[:n]v`,
+    `cat id_r[s]a`,
+    `dd if=${DOT_ENV} of=/tmp/x`,
+    ...CLOSES_LATE(DOT_ENV.slice(0, 2), 'n', 'v').map((w) => `cat ${w}`),
+  ];
+  for (const cmd of cases) assert.equal(secret.decide(bash(cmd), W.role).block, true, cmd);
+  for (const p of [join(W.work, DOT_ENV), join(W.keys, 'signing.key'), join(W.work, 'id_ed25519')]) {
+    for (const tool_name of ['Read', 'Write']) assert.equal(secret.decide({ tool_name, tool_input: { file_path: p, content: 'x' }, cwd: W.work }, W.role).block, true, `${tool_name} ${p}`);
+  }
+  // The allowed example file still passes.
+  assert.equal(secret.decide(bash(`cat ${DOT_ENV}.example`), W.role).block, false);
+});
