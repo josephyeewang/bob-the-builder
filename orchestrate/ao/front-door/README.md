@@ -15,6 +15,14 @@ The owner types an idea in a Claude Code tab. The session plans it as cards usin
 | `../blueprint/rows.mjs` | Reads and writes Blueprint row files, then re-renders and re-checks with `scripts/blueprint/`. |
 | `../blueprint/tick-row.mjs` | After a merge, marks the card's row done (function `tickRow` plus a command line). The merge gate calls it. |
 
+**Register the product in AO first** (once per product). AO's local API takes the project and clones it as the builder
+user: `POST http://127.0.0.1:<aoPort>/api/v1/projects/clone` with `remoteUrl`, `destinationParent` (a folder builder
+can write, inside its home), `projectId` (this becomes `aoProjectId`) and `config`. Build `config` from
+`../setup/settings.mjs` `projectConfig(values)` (a safe permission for every role, intake and AO's own review off), and
+add `agentRules` and `orchestratorRules` as the text of `../rules/worker-rules.md` and `../rules/planner-rules.md`
+(AO reads them at each start). Confirm with `GET /api/v1/projects/<id>`; the daily safety check then checks the
+project's permissions. Cards name only an AI that AO reports ready (`GET /api/v1/agents/readiness`).
+
 Run both from a Bob checkout. The Blueprint scripts live in `scripts/blueprint/`, which the updater's installed copy of `orchestrate/` does not carry. If they are missing, tick-row refuses and puts the row back, and Go says the page couldn't be rebuilt.
 
 Tests: `TMPDIR=$(getconf DARWIN_USER_TEMP_DIR) node --test orchestrate/ao/front-door/*.test.mjs orchestrate/ao/blueprint/*.test.mjs`

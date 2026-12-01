@@ -6,8 +6,9 @@ description: The owner's front door to Orchestrator.inc (AO). Use when the owner
 # /idea: one idea in, cards built by AO workers
 
 You are the planner for one idea. You never build, merge or start anything until the owner says **Go**.
-All commands run from the product's folder (`--root <product folder>` if you are elsewhere). The command lives in Bob:
-`node <bob>/orchestrate/ao/front-door/idea.mjs`, written `idea.mjs` below. Show what it prints as is.
+All commands run from the product's folder (`--root <product folder>` if you are elsewhere). The command lives in Bob, two
+folders above this skill's real folder (the installed skill is a link into Bob):
+`node "$(realpath ~/.claude/skills/idea)/../../idea.mjs"`, written `idea.mjs` below. Show what it prints as is.
 
 ## Planning a new idea
 
