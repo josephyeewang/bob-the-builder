@@ -13,7 +13,8 @@
 // - no file, a file that is not JSON, no readable time or one in the future (shared pastTime), or a reading older
 //   than STALE_AFTER_MIN → unknown;
 // - a window that is there but is not a percent and a reset time (save-usage marks it `malformed`), or resets further
-//   away than the window is long → unknown; a figure at or above 100 counts as 100 (the limit is reached: red);
+//   away than the window is long, cannot be read: the band is the worse of the readable windows' band and unknown, so
+//   red still shows; a figure at or above 100 counts as 100 (the limit is reached: red);
 // - a window the status line did not carry, or whose reset time has passed → that window is ignored;
 // - both windows ignored → unknown.
 // Unknown is treated as amber by the hook (usage-hook.mjs).
@@ -25,11 +26,10 @@
 
 import { readFileSync } from 'node:fs';
 import { isMain } from './is-main.mjs';
-// _test is M11's only export of its window lengths; imported, not copied (I7).
-import { bands, _test as M11_SPANS } from '../../modules/M11-dispatcher/usage.mjs';
+import { bands } from '../../modules/M11-dispatcher/usage.mjs';
 import { KEYS } from '../../modules/M11-dispatcher/keys.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
-import { USAGE_FILE } from './save-usage.mjs';
+import { USAGE_FILE, SPANS, SPAN_SLACK_MS } from './save-usage.mjs';
 
 // The sample rules file's `usage:` block (fixtures/policy.yaml). pace_min_share is left out: M11 keys.mjs defaults it.
 export const LINES = Object.freeze({
@@ -38,8 +38,6 @@ export const LINES = Object.freeze({
   [KEYS.reservePct]: 55, [KEYS.noTier1ProdAbove]: 90,
 });
 export const STALE_AFTER_MIN = 15;
-const SPAN_SLACK_MS = 2 * 60_000;
-const { H5_MS, WEEK_MS } = M11_SPANS;
 
 // The rules interface M11's `need()` reads (get, then dec or num). Only the lines above answer.
 const rules = Object.freeze({
@@ -50,7 +48,7 @@ const rules = Object.freeze({
 
 // A percent, or NaN. At or above 100 is 100: the limit is reached, which is red, not unknown.
 const pct = (x) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.min(x, 100) : NaN);
-const unknown = (reason) => ({ band: 'unknown', reason, h5: null, week: null });
+const unknown = (reason, extra = {}) => ({ band: 'unknown', reason, h5: null, week: null, ...extra });
 
 /** Turns the saved document into a band. `doc` is the parsed file, or undefined when there is none. */
 export function bandFrom(doc, { now = Date.now(), staleMin = STALE_AFTER_MIN } = {}) {
@@ -60,21 +58,23 @@ export function bandFrom(doc, { now = Date.now(), staleMin = STALE_AFTER_MIN } =
   const seen = pastTime(doc.observed_at, now);
   if (seen === null) return unknown('the usage reading has no readable time, or one in the future');
   const ageMin = Math.floor((now - seen) / 60_000);
-  if (now - seen > staleMin * 60_000) return unknown(`the usage reading is ${ageMin} minutes old`);
+  // `stale` lets the hook say it softly: the next status line refresh brings a new reading.
+  if (now - seen > staleMin * 60_000) return unknown(`the usage reading is ${ageMin} minutes old`, { stale: true });
 
   const kept = {};
   const skipped = [];
-  for (const [key, name, span] of [['five_hour', '5-hour', H5_MS], ['seven_day', 'week', WEEK_MS]]) {
+  const unreadable = [];
+  for (const [key, name] of [['five_hour', '5-hour'], ['seven_day', 'week']]) {
     const w = doc[key];
     if (w == null) { skipped.push(`no ${name} figure`); continue; }
-    if (typeof w !== 'object' || w.malformed === true || Number.isNaN(pct(w.used_percentage))) return unknown(`the ${name} figure is not a percent`);
-    if (typeof w.resets_at !== 'number' || !Number.isFinite(w.resets_at)) return unknown(`the ${name} reset time is missing`);
+    if (typeof w !== 'object' || w.malformed === true || Number.isNaN(pct(w.used_percentage))) { unreadable.push(`the ${name} figure is not a percent`); continue; }
+    if (typeof w.resets_at !== 'number' || !Number.isFinite(w.resets_at)) { unreadable.push(`the ${name} reset time is missing`); continue; }
     const r = w.resets_at * 1000;
     if (r <= now) { skipped.push(`the ${name} window reset after this reading`); continue; }
-    if (r - now > span + SPAN_SLACK_MS) return unknown(`the ${name} reset time is beyond the window's length`);
+    if (r - now > SPANS[key] + SPAN_SLACK_MS) { unreadable.push(`the ${name} reset time is beyond the window's length`); continue; }
     kept[key] = { pct: pct(w.used_percentage), resets: r };
   }
-  if (!kept.five_hour && !kept.seven_day) return unknown(skipped.join('; '));
+  if (!kept.five_hour && !kept.seven_day) return unknown([...unreadable, ...skipped].join('; '));
 
   // M11's reading. With the week ignored, a week of 0% that has just started stands in: it is below every week line
   // and leaves the pace out (no share of the week has gone), so only the 5-hour figure decides. With the 5-hour window
@@ -82,13 +82,17 @@ export function bandFrom(doc, { now = Date.now(), staleMin = STALE_AFTER_MIN } =
   const reading = {
     ok: true,
     week: kept.seven_day?.pct ?? 0,
-    weekResets: kept.seven_day?.resets ?? now + WEEK_MS,
+    weekResets: kept.seven_day?.resets ?? now + SPANS.seven_day,
     h5: kept.five_hour?.pct ?? null,
     observedAt: doc.observed_at,
   };
   const b = bands({ rules, reading, now });
   const reason = b.reason.split(', ').filter((x) => !x.startsWith('own building')).join(', ') || 'within every line';
-  return { band: b.band, reason, pace: b.pace, h5: kept.five_hour ?? null, week: kept.seven_day ?? null, skipped };
+  const out = { band: b.band, reason, pace: b.pace, h5: kept.five_hour ?? null, week: kept.seven_day ?? null, skipped };
+  // A window that cannot be read: the band is the worse of the readable windows' band and unknown, so red beats unknown
+  // (a true red is never hidden) and anything below red becomes unknown.
+  if (unreadable.length) return out.band === 'red' ? { ...out, reason: `${reason}; ${unreadable.join('; ')}`, unreadable } : { ...out, band: 'unknown', reason: unreadable.join('; ') };
+  return out;
 }
 
 /** Reads the file and returns the band. Never throws. */
@@ -113,6 +117,7 @@ export function describe(b, { timeZone } = {}) {
   if (b.h5) parts.push(`5-hour ${whole(b.h5.pct)}%, resets ${hhmm(b.h5.resets, timeZone)}`);
   if (b.week) parts.push(`week ${whole(b.week.pct)}%, resets ${dayHhmm(b.week.resets, timeZone)}`);
   if (b.pace !== null && b.pace !== undefined) parts.push(`pace ${b.pace.toFixed(2)}`);
+  for (const u of b.unreadable ?? []) parts.push(u);
   return `usage: ${b.band} (${parts.join('; ')})`;
 }
 

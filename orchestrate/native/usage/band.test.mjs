@@ -52,7 +52,8 @@ test('the weekly pace counts once a day of the week has gone', () => {
 test('stale: older than the set minutes is unknown; the limit can be set', () => {
   assert.equal(at(doc({ seen: T0 - STALE_AFTER_MIN * MIN })).band, 'green', 'exactly at the limit still counts');
   const old = at(doc({ seen: T0 - 42 * MIN }));
-  assert.deepEqual([old.band, old.reason], ['unknown', 'the usage reading is 42 minutes old']);
+  assert.deepEqual([old.band, old.reason, old.stale], ['unknown', 'the usage reading is 42 minutes old', true]);
+  assert.equal(at(doc({ h5: 'x' })).stale, undefined, 'only a stale reading is marked stale');
   assert.equal(at(doc({ seen: T0 - 42 * MIN }), { staleMin: 60 }).band, 'green');
   assert.equal(at(doc({ seen: T0 + 30 * MIN })).band, 'unknown', 'a reading from the future');
 });
@@ -67,6 +68,20 @@ test('missing or unreadable: unknown', () => {
   assert.deepEqual([at({ ...doc(), five_hour: { used_percentage: 120, resets_at: S(T0 + H) } }).band, at({ ...doc(), five_hour: { used_percentage: 120, resets_at: S(T0 + H) } }).h5.pct], ['red', 100], 'at or above 100 is 100: red');
   assert.equal(at({ ...doc(), seven_day: { used_percentage: 5 } }).band, 'unknown', 'no reset time');
   assert.equal(at(doc({ h5Reset: T0 + 6 * H })).band, 'unknown', 'a 5-hour reset further than 5 hours away');
+});
+
+test('one window unreadable: the worse of the readable band and unknown, so red beats unknown (review minors 1, 2)', () => {
+  const h5Bad = at({ ...doc({ week: 95 }), five_hour: { malformed: true } });
+  assert.deepEqual([h5Bad.band, h5Bad.week.pct, h5Bad.h5], ['red', 95, null], 'five_hour malformed + week 95%: red');
+  assert.match(h5Bad.reason, /week 95%.*; the 5-hour figure is not a percent$/);
+  assert.match(describe(h5Bad, { timeZone: 'UTC' }), /^usage: red \(week 95%.*; the 5-hour figure is not a percent\)$/);
+  const weekFar = at(doc({ h5: 90, weekReset: T0 + 30 * DAY }));
+  assert.deepEqual([weekFar.band, weekFar.h5.pct, weekFar.week], ['red', 90, null], 'five_hour 90% + week resetting in 30 days: red');
+  assert.match(weekFar.reason, /the week reset time is beyond the window's length/);
+  // Below red, an unreadable window makes it unknown (amber or green could hide a high figure).
+  assert.deepEqual([at({ ...doc({ week: 72 }), five_hour: { malformed: true } }).band, at({ ...doc({ h5: 10 }), seven_day: { used_percentage: 5 } }).band], ['unknown', 'unknown']);
+  assert.equal(at({ ...doc({ week: 72 }), five_hour: { malformed: true } }).reason, 'the 5-hour figure is not a percent');
+  assert.equal(at({ five_hour: { malformed: true }, seven_day: { malformed: true }, observed_at: doc().observed_at }).band, 'unknown');
 });
 
 test('an absent window is ignored; the other decides', () => {

@@ -13,7 +13,8 @@ const B = {
   green: { band: 'green', reason: 'within every line', h5: { pct: 10, resets: T }, week: null, pace: null },
   amber: { band: 'amber', reason: '5-hour 72%', h5: { pct: 72, resets: T }, week: null, pace: null },
   red: { band: 'red', reason: '5-hour 82%', h5: { pct: 82, resets: T }, week: null, pace: null },
-  unknown: { band: 'unknown', reason: 'the usage reading is 42 minutes old' },
+  unknown: { band: 'unknown', reason: 'the 5-hour figure is not a percent' },
+  stale: { band: 'unknown', reason: 'the usage reading is 42 minutes old', stale: true },
 };
 const ev = (hook_event_name, extra = {}) => JSON.stringify({ session_id: 's', cwd: '/x', hook_event_name, ...extra });
 const run = (input, band) => runHook({ input, band: () => B[band], timeZone: 'UTC' });
@@ -25,24 +26,27 @@ test('SessionStart and UserPromptSubmit: green says nothing; amber, unknown and 
     const a = ctx(run(ev(e), 'amber'));
     assert.equal(a.hookEventName, e);
     assert.equal(a.additionalContext, `${SAY.amber}. (usage: amber (5-hour 72%, resets 14:10))`);
-    assert.match(ctx(run(ev(e), 'red')).additionalContext, /^usage red: hold new building; reviews and audits of finished work may continue\. New building helpers \(bob-helper, or any helper in its own worktree\) are blocked; reviewers, explorers and audits still start\. \(usage: red/);
-    assert.match(ctx(run(ev(e), 'unknown')).additionalContext, /treated as amber: don't start new parallel helpers.*42 minutes old/);
+    assert.match(ctx(run(ev(e), 'red')).additionalContext, /^usage red: hold new building; reviews and audits of finished work may continue\. New building helpers \(bob-helper, or any helper in its own worktree or running remotely\) are blocked; reviewers, explorers and audits still start\. \(usage: red/);
+    assert.match(ctx(run(ev(e), 'unknown')).additionalContext, /treated as amber: don't start new parallel helpers.*not a percent/);
+    // Unknown only because the reading is old: said softly, still amber.
+    assert.equal(ctx(run(ev(e), 'stale')).additionalContext, `${SAY.stale}. (usage: unknown, treated as amber (the usage reading is 42 minutes old))`);
+    assert.match(SAY.stale, /^usage reading is old; it refreshes after this reply\. .*amber: don't start new parallel helpers$/);
     assert.equal(run(ev(e), 'red').code, 0);
   }
 });
 
 const agentCall = (tool_input) => ev('PreToolUse', { tool_name: 'Agent', tool_input: { description: 'x', prompt: 'y', ...tool_input } });
 
-test('PreToolUse in red: a building helper (bob-helper, or its own worktree) is blocked with exit 2 and a plain reason', () => {
-  for (const input of [{ subagent_type: 'bob-helper' }, { isolation: 'worktree' }, { subagent_type: 'general-purpose', isolation: 'worktree' }]) {
+test('PreToolUse in red: a building helper (bob-helper, its own worktree, or remote) is blocked with exit 2 and a plain reason', () => {
+  for (const input of [{ subagent_type: 'bob-helper' }, { isolation: 'worktree' }, { subagent_type: 'general-purpose', isolation: 'worktree' }, { subagent_type: 'scout', isolation: 'remote' }]) {
     const red = run(agentCall(input), 'red');
     assert.deepEqual([red.code, red.out], [2, ''], JSON.stringify(input));
-    assert.match(red.err, /^usage red: hold new building\. New building helpers \(bob-helper, or any helper in its own worktree\) are blocked until the usage resets; finish the work in hand\. Reviewers, explorers and audits still start\. \(usage: red \(5-hour 82%, resets 14:10\)\)\n$/);
+    assert.match(red.err, /^usage red: hold new building\. New building helpers \(bob-helper, or any helper in its own worktree or running remotely\) are blocked until the usage resets; finish the work in hand\. Reviewers, explorers and audits still start\. \(usage: red \(5-hour 82%, resets 14:10\)\)\n$/);
   }
 });
 
 test('PreToolUse in red: any other helper (reviewer, explorer, audit, no type) gets the warning, not the block', () => {
-  for (const input of [{}, { subagent_type: 'Explore' }, { subagent_type: 'general-purpose' }, { subagent_type: 'scout', isolation: 'remote' }]) {
+  for (const input of [{}, { subagent_type: 'Explore' }, { subagent_type: 'general-purpose' }, { subagent_type: 'scout', isolation: 'none' }]) {
     const r = run(agentCall(input), 'red');
     assert.equal(r.code, 0, JSON.stringify(input));
     const j = JSON.parse(r.out);

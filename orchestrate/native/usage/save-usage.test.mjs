@@ -62,6 +62,21 @@ test('an idle tab cannot lower a busier tab\'s figure in the same window; a late
   assert.deepEqual(windowFrom({ used_percentage: 130, resets_at: 5 }), { used_percentage: 130, resets_at: 5 }, 'over 100 is kept; band.mjs counts it as 100');
 });
 
+test('a window resetting further away than its length is malformed, so it never wins the merge (review minor 2)', () => {
+  const H5ms = 5 * 3_600_000;
+  assert.equal(windowFrom({ used_percentage: 5, resets_at: S(T0 + H5ms + 10 * 60_000) }, { now: T0, span: H5ms }), MALFORMED);
+  assert.deepEqual(windowFrom({ used_percentage: 5, resets_at: S(T0 + H5ms + 60_000) }, { now: T0, span: H5ms }), { used_percentage: 5, resets_at: S(T0 + H5ms + 60_000) }, 'within the slack');
+  const p = place();
+  const busy = { used_percentage: 85, resets_at: S(T0 + 2 * 3_600_000) };
+  saveUsage({ input: line({ five_hour: busy, seven_day: WEEK }), file: p.file, now: T0 });
+  saveUsage({ input: line({ five_hour: { used_percentage: 1, resets_at: S(T0 + 30 * 24 * 3_600_000) }, seven_day: WEEK }), file: p.file, now: T0 + 1000 });
+  assert.deepEqual(JSON.parse(readFileSync(p.file, 'utf8')).five_hour, busy, 'a far reset never replaces the running window');
+  assert.equal(readBand({ file: p.file, now: T0 + 2000 }).band, 'red');
+  const q = place();
+  saveUsage({ input: line({ five_hour: H5, seven_day: { used_percentage: 1, resets_at: S(T0 + 30 * 24 * 3_600_000) } }), file: q.file, now: T0 });
+  assert.deepEqual(JSON.parse(readFileSync(q.file, 'utf8')).seven_day, MALFORMED, 'with nothing saved, it is saved as malformed');
+});
+
 test('review M1: an idle tab\'s older or already-reset window never replaces a busy tab\'s running one (both orders)', () => {
   const busy = { used_percentage: 85, resets_at: S(T0 + 2 * 3_600_000) };
   const expired = { used_percentage: 20, resets_at: S(T0 - 3_600_000) };
