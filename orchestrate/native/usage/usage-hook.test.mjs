@@ -37,7 +37,7 @@ test('PreToolUse in red: a building helper (bob-helper, or its own worktree) is 
   for (const input of [{ subagent_type: 'bob-helper' }, { isolation: 'worktree' }, { subagent_type: 'general-purpose', isolation: 'worktree' }]) {
     const red = run(agentCall(input), 'red');
     assert.deepEqual([red.code, red.out], [2, ''], JSON.stringify(input));
-    assert.match(red.err, /^usage red: new building helpers \(bob-helper, or a helper in its own worktree\) are held until the usage resets.*reviewers, explorers and audits of finished work may still start\. \(usage: red \(5-hour 82%, resets 14:10\)\)\n$/);
+    assert.match(red.err, /^usage red: hold new building\. New building helpers \(bob-helper, or any helper in its own worktree\) are blocked until the usage resets; finish the work in hand\. Reviewers, explorers and audits still start\. \(usage: red \(5-hour 82%, resets 14:10\)\)\n$/);
   }
 });
 
@@ -47,7 +47,7 @@ test('PreToolUse in red: any other helper (reviewer, explorer, audit, no type) g
     assert.equal(r.code, 0, JSON.stringify(input));
     const j = JSON.parse(r.out);
     assert.equal(j.hookSpecificOutput.permissionDecision, undefined);
-    assert.match(j.systemMessage, /^usage red: this helper may start because it does not build.*hold all new building\. \(usage: red/);
+    assert.match(j.systemMessage, /^usage red: hold new building\. This helper may start because it does not build.*are blocked\. \(usage: red/);
     assert.equal(j.systemMessage, j.hookSpecificOutput.additionalContext);
   }
 });
@@ -92,7 +92,7 @@ test('the command, end to end from a real file', () => {
     assert.match(blocked.stderr, /usage red/);
     const reviewer = go(ev('PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'Explore' } }));
     assert.equal(reviewer.status, 0);
-    assert.match(JSON.parse(reviewer.stdout).systemMessage, /^usage red: this helper may start/);
+    assert.match(JSON.parse(reviewer.stdout).systemMessage, /^usage red: hold new building\. This helper may start/);
     const told = go(ev('SessionStart', { source: 'startup' }));
     assert.equal(told.status, 0);
     assert.match(JSON.parse(told.stdout).hookSpecificOutput.additionalContext, /^usage red/);

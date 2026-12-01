@@ -62,7 +62,9 @@ test('missing or unreadable: unknown', () => {
   assert.equal(at(null).band, 'unknown');
   assert.equal(at({ ...doc(), observed_at: 'x' }).band, 'unknown');
   assert.equal(at({ ...doc(), five_hour: { used_percentage: 'high', resets_at: S(T0 + H) } }).band, 'unknown', 'a figure that is not a percent');
-  assert.equal(at({ ...doc(), five_hour: { used_percentage: 120, resets_at: S(T0 + H) } }).band, 'unknown');
+  assert.equal(at({ ...doc(), five_hour: { used_percentage: -3, resets_at: S(T0 + H) } }).band, 'unknown');
+  assert.equal(at({ ...doc(), five_hour: { malformed: true } }).band, 'unknown', 'marked by save-usage');
+  assert.deepEqual([at({ ...doc(), five_hour: { used_percentage: 120, resets_at: S(T0 + H) } }).band, at({ ...doc(), five_hour: { used_percentage: 120, resets_at: S(T0 + H) } }).h5.pct], ['red', 100], 'at or above 100 is 100: red');
   assert.equal(at({ ...doc(), seven_day: { used_percentage: 5 } }).band, 'unknown', 'no reset time');
   assert.equal(at(doc({ h5Reset: T0 + 6 * H })).band, 'unknown', 'a 5-hour reset further than 5 hours away');
 });

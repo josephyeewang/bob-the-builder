@@ -14,8 +14,8 @@
 // A hook that fails must never stop the owner's work, so every error exits 0; a band that cannot be worked out is
 // unknown, which is amber: a warning, never a block.
 
-import { readFileSync, realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { isMain } from './is-main.mjs';
 import { readBand, describe } from './band.mjs';
 
 // The tool that starts a helper. `Task` was its earlier name.
@@ -32,8 +32,8 @@ export const SAY = Object.freeze({
   amber: "usage amber: don't start new parallel helpers; finish and review current work",
   unknown: "usage unknown, so treated as amber: don't start new parallel helpers; finish and review current work",
   red: 'usage red: hold new building; reviews and audits of finished work may continue. New building helpers (bob-helper, or any helper in its own worktree) are blocked; reviewers, explorers and audits still start',
-  redBlock: 'usage red: new building helpers (bob-helper, or a helper in its own worktree) are held until the usage resets. Finish the work in hand; reviewers, explorers and audits of finished work may still start.',
-  redHelper: 'usage red: this helper may start because it does not build (reviews, audits and searches keep running); hold all new building',
+  redBlock: 'usage red: hold new building. New building helpers (bob-helper, or any helper in its own worktree) are blocked until the usage resets; finish the work in hand. Reviewers, explorers and audits still start.',
+  redHelper: 'usage red: hold new building. This helper may start because it does not build (reviewers, explorers and audits still start); new building helpers (bob-helper, or any helper in its own worktree) are blocked',
   amberHelper: 'usage amber: this new helper may start, but start no more in parallel; finish and review current work',
 });
 
@@ -64,8 +64,7 @@ export function runHook({ input, band = () => readBand(), timeZone } = {}) {
   return { code: 0, out: `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: warn }, systemMessage: warn })}\n`, err: '' };
 }
 
-const isMain = () => { try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } };
-if (isMain()) {
+if (isMain(import.meta.url)) {
   let r = { code: 0, out: '', err: '' };
   try { r = runHook({ input: readFileSync(0, 'utf8') }); } catch { /* never stop the owner's work */ }
   if (r.out) process.stdout.write(r.out);

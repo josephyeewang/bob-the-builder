@@ -12,7 +12,8 @@
 // Reading the file (design §5.4, rail A8: unknown is never zero):
 // - no file, a file that is not JSON, no readable time or one in the future (shared pastTime), or a reading older
 //   than STALE_AFTER_MIN → unknown;
-// - a window that is there but is not a percent and a reset time, or resets further away than the window is long → unknown;
+// - a window that is there but is not a percent and a reset time (save-usage marks it `malformed`), or resets further
+//   away than the window is long → unknown; a figure at or above 100 counts as 100 (the limit is reached: red);
 // - a window the status line did not carry, or whose reset time has passed → that window is ignored;
 // - both windows ignored → unknown.
 // Unknown is treated as amber by the hook (usage-hook.mjs).
@@ -22,8 +23,8 @@
 //
 // CLI: `node band.mjs` prints one plain line, such as `usage: amber (5-hour 82%, resets 14:10)`.
 
-import { readFileSync, realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { isMain } from './is-main.mjs';
 // _test is M11's only export of its window lengths; imported, not copied (I7).
 import { bands, _test as M11_SPANS } from '../../modules/M11-dispatcher/usage.mjs';
 import { KEYS } from '../../modules/M11-dispatcher/keys.mjs';
@@ -47,7 +48,8 @@ const rules = Object.freeze({
   num: (k) => LINES[k],
 });
 
-const pct = (x) => typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 100;
+// A percent, or NaN. At or above 100 is 100: the limit is reached, which is red, not unknown.
+const pct = (x) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? Math.min(x, 100) : NaN);
 const unknown = (reason) => ({ band: 'unknown', reason, h5: null, week: null });
 
 /** Turns the saved document into a band. `doc` is the parsed file, or undefined when there is none. */
@@ -65,12 +67,12 @@ export function bandFrom(doc, { now = Date.now(), staleMin = STALE_AFTER_MIN } =
   for (const [key, name, span] of [['five_hour', '5-hour', H5_MS], ['seven_day', 'week', WEEK_MS]]) {
     const w = doc[key];
     if (w == null) { skipped.push(`no ${name} figure`); continue; }
-    if (typeof w !== 'object' || !pct(w.used_percentage)) return unknown(`the ${name} figure is not a percent`);
+    if (typeof w !== 'object' || w.malformed === true || Number.isNaN(pct(w.used_percentage))) return unknown(`the ${name} figure is not a percent`);
     if (typeof w.resets_at !== 'number' || !Number.isFinite(w.resets_at)) return unknown(`the ${name} reset time is missing`);
     const r = w.resets_at * 1000;
     if (r <= now) { skipped.push(`the ${name} window reset after this reading`); continue; }
     if (r - now > span + SPAN_SLACK_MS) return unknown(`the ${name} reset time is beyond the window's length`);
-    kept[key] = { pct: w.used_percentage, resets: r };
+    kept[key] = { pct: pct(w.used_percentage), resets: r };
   }
   if (!kept.five_hour && !kept.seven_day) return unknown(skipped.join('; '));
 
@@ -114,8 +116,7 @@ export function describe(b, { timeZone } = {}) {
   return `usage: ${b.band} (${parts.join('; ')})`;
 }
 
-const isMain = () => { try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; } };
-if (isMain()) {
+if (isMain(import.meta.url)) {
   let line;
   try { line = describe(readBand()); } catch (e) { line = `usage: unknown, treated as amber (${e?.message ?? e})`; }
   process.stdout.write(`${line}\n`);
