@@ -25,10 +25,9 @@ import { aoClient } from '../front-door/ao-client.mjs';
 import { cardList, loadAll, saveIdea } from '../front-door/cards-store.mjs';
 import { REPO_NAME, nodeFs, readConfig } from '../front-door/config.mjs';
 import { cardBranch } from '../front-door/idea-plan.mjs';
-import { blueprintDir, hasBlueprint, readRow, refreshBlueprint, rowPath, rowProblems, rowYaml, runScript } from './rows.mjs';
+import { markProblem, markRowDone, readFlags, receiptFor, runScript, tickInputProblem } from './rows.mjs';
 
-const SHA = /^[0-9a-f]{7,40}$/i;
-export const receiptFor = (repo, number, sha) => `merged ${repo}#${number} at ${String(sha).slice(0, 12)}`;
+export { receiptFor };
 const refuse = (reason) => ({ ok: false, reason, text: `Roadmap not changed: ${reason}.` });
 const prMatches = (repo, number) => (pr) => pr?.number === number
   && (String(pr.repo ?? '').toLowerCase() === repo.toLowerCase() || String(pr.url ?? '').toLowerCase().includes(`/${repo.toLowerCase()}/pull/${number}`));
@@ -65,10 +64,8 @@ export async function findCard({ repo, number, stateDir, fs, ao, branch = null }
 }
 
 export async function tickRow({ repo, number, sha, root, stateDir, fs = nodeFs, ao = null, now, run = runScript }) {
-  if (!REPO_NAME.test(String(repo ?? ''))) return refuse(`"${String(repo).slice(0, 80)}" is not a repo written owner/name`);
-  if (!Number.isInteger(number) || number < 1) return refuse(`"${String(number).slice(0, 20)}" is not a pull request number`);
-  if (!SHA.test(String(sha ?? ''))) return refuse(`"${String(sha).slice(0, 60)}" is not a commit hash`);
-  if (!/^\d{4}-\d{2}-\d{2}T/.test(String(now ?? ''))) return refuse('the time of the merge must be an ISO time');
+  const bad = tickInputProblem({ repo, number, sha, now, repoPattern: REPO_NAME });
+  if (bad) return refuse(bad);
   const on = now.slice(0, 10);
   const found = await findCard({ repo, number, stateDir, fs, ao });
   if (found.reason) return { ...refuse(found.reason), unlinked: found.unlinked === true };
@@ -82,43 +79,24 @@ export async function tickRow({ repo, number, sha, root, stateDir, fs = nodeFs, 
   };
   const rowId = card.doc.row;
   const name = `${state.idea}/${card.id}`;
-  if (!hasBlueprint(root, fs)) { merged(); return { ok: true, changed: [], text: `Card ${name} is marked merged. ${root} has no Blueprint (docs/blueprint/), so there is no roadmap row to mark.` }; }
-  const cur = readRow(root, rowId, fs);
-  if (!cur.ok) { merged(); return { ...refuse(`card ${name} is marked merged, but ${cur.reason}`), missing: cur.missing === true }; }
-  const receipt = receiptFor(repo, number, sha);
-  const receipts = Array.isArray(cur.row.receipts) ? cur.row.receipts.map(String) : [];
-  if (cur.row.status === 'done' && receipts.some((r) => r.startsWith(`merged ${repo}#${number} `))) {
-    merged();
-    return { ok: true, already: true, changed: [], text: `Row ${rowId} was already done for ${repo}#${number}; nothing changed.` };
-  }
-  const next = { ...cur.row, status: 'done', date: on, receipts: [...receipts, receipt] };
-  const bad = rowProblems(next);
-  if (bad.length) return refuse(`row ${rowId} can't be marked done: ${bad.join('; ')}`);
-  const before = run('fact-twice-check.mjs', [root]);
-  const file = rowPath(root, rowId);
-  fs.write(file, rowYaml(next));
-  const checked = refreshBlueprint({ root, commit: sha.slice(0, 12), now, run, factTwiceBefore: before });
-  if (!checked.ok) {
-    fs.write(file, cur.text);
-    refreshBlueprint({ root, commit: sha.slice(0, 12), now, run, factTwiceBefore: before });
-    return refuse(`marking row ${rowId} done broke a Blueprint check, so the row was put back: ${checked.problems.join(' ')}`);
-  }
+  const m = markRowDone({ repo, number, sha, root, rowId, now, fs, run });
+  if (m.state === 'no-blueprint') { merged(); return { ok: true, changed: [], text: `Card ${name} is marked merged. ${root} has no Blueprint (docs/blueprint/), so there is no roadmap row to mark.` }; }
+  if (m.state === 'missing' || m.state === 'unreadable') { merged(); return { ...refuse(`card ${name} is marked merged, but ${m.reason}`), missing: m.state === 'missing' }; }
+  if (m.state === 'already') { merged(); return { ok: true, already: true, changed: [], text: `Row ${rowId} was already done for ${repo}#${number}; nothing changed.` }; }
+  if (m.state === 'bad' || m.state === 'broke') return refuse(markProblem(m, rowId));
   merged();
-  const changed = [file, path.join(blueprintDir(root), 'BLUEPRINT.md')];
-  return { ok: true, changed, text: [`Row ${rowId} (card ${name}) is done: ${receipt}, ${on}. Blueprint page rebuilt at ${sha.slice(0, 12)}.`, ...checked.notes].join('\n') };
+  return { ok: true, changed: m.changed, text: [`Row ${rowId} (card ${name}) is done: ${m.receipt}, ${m.on}. Blueprint page rebuilt at ${sha.slice(0, 12)}.`, ...m.notes].join('\n') };
 }
 
 // ── the command line ──────────────────────────────────────────────────────────────────────────────────────────────
 export function parseArgs(argv) {
-  const o = { json: false, useAo: true };
-  const flags = { '--repo': 'repo', '--pr': 'pr', '--sha': 'sha', '--root': 'root', '--now': 'now', '--state-dir': 'stateDir' };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--json') o.json = true;
-    else if (a === '--no-ao') o.useAo = false;
-    else if (a in flags && i + 1 < argv.length) o[flags[a]] = argv[++i];
-    else return { error: `unknown or incomplete argument "${a}"` };
-  }
+  const o = readFlags(argv, {
+    start: { json: false, useAo: true },
+    values: { '--repo': 'repo', '--pr': 'pr', '--sha': 'sha', '--root': 'root', '--now': 'now', '--state-dir': 'stateDir' },
+    switches: { '--json': ['json', true], '--no-ao': ['useAo', false] },
+  });
+  if (o.error) return o;
+  delete o.pos;
   for (const k of ['repo', 'pr', 'sha', 'root']) if (!o[k]) return { error: `--${k} is needed` };
   o.number = /^\d+$/.test(o.pr) ? Number(o.pr) : NaN;
   return o;

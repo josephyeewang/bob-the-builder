@@ -10,7 +10,7 @@
 
 import { STATUS_CONTEXT } from '../review/stamp.mjs';
 
-const json = (r, what) => {
+export const json = (r, what) => {
   if (r.code !== 0) throw new Error(`${what}: gh failed (${r.code}): ${String(r.stderr).trim().slice(0, 300)}`);
   try { return JSON.parse(r.stdout); } catch { throw new Error(`${what}: gh answered something that is not JSON`); }
 };

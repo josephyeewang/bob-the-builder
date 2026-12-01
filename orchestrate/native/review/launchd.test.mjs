@@ -1,0 +1,22 @@
+// The timer job is printed, never installed: it runs review-pr.mjs --open for the named repositories.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LABEL, parseArgs, plist } from './launchd.mjs';
+
+test('the plist runs the timer mode for the named repositories, every 10 minutes by default', () => {
+  const p = plist({ repos: ['acme/app', 'acme/site'], home: '/Users/someone', node: '/opt/homebrew/opt/node/bin/node' });
+  assert.match(p, new RegExp(`<string>${LABEL}</string>`));
+  assert.match(p, /review-pr\.mjs<\/string>\n {4}<string>--open<\/string>\n {4}<string>acme\/app<\/string>\n {4}<string>acme\/site<\/string>/);
+  assert.match(p, /<key>StartInterval<\/key><integer>600<\/integer>/);
+  assert.match(p, /\/Users\/someone\/\.local\/bin/);
+  assert.match(p, /\/Users\/someone\/\.bob\/review\/review\.log/);
+  assert.ok(!p.includes('--allow-no-checks'));
+  assert.match(plist({ repos: ['a/b'], allowNoChecks: true, every: 900, home: '/h', node: 'n' }), /--allow-no-checks[\s\S]*<integer>900<\/integer>/);
+});
+
+test('refused: no repository, a bad name, too short an interval', () => {
+  assert.throws(() => plist({ repos: [], home: '/h', node: 'n' }), /at least one repository/);
+  assert.throws(() => plist({ repos: ['nope'], home: '/h', node: 'n' }), /owner\/repo/);
+  assert.throws(() => plist({ repos: ['a/b'], every: 5, home: '/h', node: 'n' }), /at least 60/);
+  assert.deepEqual(parseArgs(['a/b', '--every', '120', '--allow-no-checks']), { repos: ['a/b'], every: 120, allowNoChecks: true });
+});

@@ -67,9 +67,12 @@ export function rowProblems(row) {
   if (row.receipts != null && !Array.isArray(row.receipts)) out.push(`${name}: receipts must be a list`);
   if (!ROW_STATUS.includes(row.status)) out.push(`${name}: status "${row.status}" is not one of ${ROW_STATUS.join(', ')}`);
   if (empty(row.date) && empty(row.trigger)) out.push(`${name}: needs a date or a named trigger`);
-  if (!ROW_ID.test(String(row.id ?? ''))) out.push(`"${String(row.id).slice(0, 80)}" is not a row id (R- then letters, digits, dots, dashes or underscores)`);
+  const bad = rowIdProblem(row.id);
+  if (bad) out.push(bad);
   return out;
 }
+
+export const rowIdProblem = (id) => (ROW_ID.test(String(id ?? '')) ? null : `"${String(id).slice(0, 80)}" is not a row id (R- then letters, digits, dots, dashes or underscores)`);
 
 const q = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n')}"`;
 const scalar = (v) => (v == null || v === '' ? '' : ` ${q(v)}`);
@@ -123,4 +126,72 @@ export function refreshBlueprint({ root, commit = null, now, run = runScript, fa
   }
   const blocking = problems.filter((p) => !p.startsWith('note:'));
   return { ok: blocking.length === 0, problems, notes: problems.filter((p) => p.startsWith('note:')) };
+}
+
+const COMMIT = /^[0-9a-f]{7,40}$/i;
+/** The merged pull request a tick names, checked before anything is read → the problem in words, or null. */
+export function tickInputProblem({ repo, number, sha, now, repoPattern }) {
+  if (!repoPattern.test(String(repo ?? ''))) return `"${String(repo).slice(0, 80)}" is not a repo written owner/name`;
+  if (!Number.isInteger(number) || number < 1) return `"${String(number).slice(0, 20)}" is not a pull request number`;
+  if (!COMMIT.test(String(sha ?? ''))) return `"${String(sha).slice(0, 60)}" is not a commit hash`;
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(String(now ?? ''))) return 'the time of the merge must be an ISO time';
+  return null;
+}
+
+/** The words for a markRowDone that refused with problems ('bad' or 'broke'). */
+export const markProblem = (m, rowId) => (m.state === 'bad'
+  ? `row ${rowId} can't be marked done: ${m.problems.join('; ')}`
+  : `marking row ${rowId} done broke a Blueprint check, so the row was put back: ${m.problems.join(' ')}`);
+
+/**
+ * The tick commands' argument reader. values: { '--flag': 'key' } take the next word; switches: { '--flag': [key, value] };
+ * with `positional`, other words are collected in `pos`, else they are an error. → the options | { error }
+ */
+export function readFlags(argv, { values = {}, switches = {}, positional = false, start = {} } = {}) {
+  const o = { ...start, pos: [] };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a in switches) o[switches[a][0]] = switches[a][1];
+    else if (a in values && i + 1 < argv.length) o[values[a]] = argv[++i];
+    else if (positional && !a.startsWith('--')) o.pos.push(a);
+    else return { error: `unknown or incomplete argument "${a}"` };
+  }
+  return o;
+}
+
+export const receiptFor = (repo, number, sha) => `merged ${repo}#${number} at ${String(sha).slice(0, 12)}`;
+
+/**
+ * Marks one roadmap row done for one merged pull request, with no card store and no AO: the part tick-row.mjs and the
+ * native tick (orchestrate/native/review/tick-row-native.mjs) share. Sets status done, the merge date and a receipt
+ * naming the pull request and merge commit, rebuilds the Blueprint page at that commit and runs its checks; a check the
+ * change breaks puts the row back. The caller has checked repo, number, sha and now.
+ * → { state: 'no-blueprint' }
+ *   | { state: 'missing' | 'unreadable', reason }          the row file isn't there, or can't be read
+ *   | { state: 'already' }                                 done already for this pull request: nothing changed
+ *   | { state: 'bad', problems }                           the row can't be marked done: nothing changed
+ *   | { state: 'broke', problems }                         a Blueprint check broke: the row was put back
+ *   | { state: 'done', changed, receipt, on, notes }
+ */
+export function markRowDone({ repo, number, sha, root, rowId, now, fs, run = runScript }) {
+  if (!hasBlueprint(root, fs)) return { state: 'no-blueprint' };
+  const cur = readRow(root, rowId, fs);
+  if (!cur.ok) return { state: cur.missing ? 'missing' : 'unreadable', reason: cur.reason };
+  const on = now.slice(0, 10);
+  const receipt = receiptFor(repo, number, sha);
+  const receipts = Array.isArray(cur.row.receipts) ? cur.row.receipts.map(String) : [];
+  if (cur.row.status === 'done' && receipts.some((r) => r.startsWith(`merged ${repo}#${number} `))) return { state: 'already' };
+  const next = { ...cur.row, status: 'done', date: on, receipts: [...receipts, receipt] };
+  const bad = rowProblems(next);
+  if (bad.length) return { state: 'bad', problems: bad };
+  const before = run('fact-twice-check.mjs', [root]);
+  const file = rowPath(root, rowId);
+  fs.write(file, rowYaml(next));
+  const checked = refreshBlueprint({ root, commit: sha.slice(0, 12), now, run, factTwiceBefore: before });
+  if (!checked.ok) {
+    fs.write(file, cur.text);
+    refreshBlueprint({ root, commit: sha.slice(0, 12), now, run, factTwiceBefore: before });
+    return { state: 'broke', problems: checked.problems };
+  }
+  return { state: 'done', changed: [file, join(blueprintDir(root), 'BLUEPRINT.md')], receipt, on, notes: checked.notes };
 }

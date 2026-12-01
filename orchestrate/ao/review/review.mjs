@@ -27,7 +27,7 @@ export const REVIEW_TOOLS = 'Read,Grep,Glob';
 const short = (sha) => sha.slice(0, 7);
 
 export function claudeArgs(cfg, pkgDir) {
-  return ['-p', '--model', cfg.reviewer.model, '--output-format', 'json', '--restricted',
+  return ['-p', '--model', cfg.reviewer.model, ...(cfg.reviewer.effort ? ['--effort', cfg.reviewer.effort] : []), '--output-format', 'json', '--restricted',
     '--tools', REVIEW_TOOLS, '--allowedTools', REVIEW_TOOLS, '--strict-mcp-config',
     '--permission-mode', 'dontAsk', '--no-session-persistence', '--add-dir', pkgDir];
 }
@@ -62,8 +62,16 @@ export async function cardContext({ cfg, repo, pr, fs = nodeFs }) {
 const roleOf = (cfg, labels) => (labels.some((l) => cfg.reviewer.tier1Labels.includes(l)) ? 'auditor' : 'reviewer');
 const shq = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 
-/** One review of one pull request at one head. → { outcome: 'pass'|'blocked'|'moved'|'error', ... } */
-export async function reviewPr({ cfg, io, repo, pr }) {
+/**
+ * One review of one pull request at one head. → { outcome: 'pass'|'blocked'|'moved'|'error', ... }
+ * `contextOf({ cfg, repo, pr })` → { scoped, text }: what the reviewer is told the change is for. The /idea card by
+ * default; the native reviewer (orchestrate/native/review) passes the pull request's own description instead. `readOnlyNote`
+ * is prompt.mjs's word on what already ran (READ_ONLY_NOTE unless the caller says otherwise).
+ */
+/** The bob/review failure status's words. */
+export const failedDescription = (material) => `${material} Material finding(s); see the comment`;
+
+export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, readOnlyNote }) {
   const { number: n, head, base, title, labels } = pr;
   if (!HEX40.test(head ?? '')) return { outcome: 'error', reason: 'the head is not a 40-hex commit' };
   const role = roleOf(cfg, labels);
@@ -84,8 +92,8 @@ export async function reviewPr({ cfg, io, repo, pr }) {
     await step(['-C', copy, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '--detach', head], 'checking out the head');
     const pkg = await reviewPackage({ copy, head, dir: pkgDir });
     if (!pkg.ok) return { outcome: 'error', reason: `no review package: ${pkg.reason}` };
-    const scope = await cardContext({ cfg, repo, pr });
-    const prompt = stampReviewPrompt({ role, repo, pr: n, head, title, pkg, askTypes: cfg.askTypes, cardText: scope.text });
+    const scope = await contextOf({ cfg, repo, pr });
+    const prompt = stampReviewPrompt({ role, repo, pr: n, head, title, pkg, askTypes: cfg.askTypes, cardText: scope.text, ...(readOnlyNote ? { readOnlyNote } : {}) });
     const out = await io.claude(claudeArgs(cfg, pkgDir), { cwd: copy, input: prompt, timeoutMs: cfg.reviewer.timeoutMin * 60_000 });
     if (out.code !== 0) return { outcome: 'error', reason: `the reviewer stopped (${out.code}): ${String(out.stderr).trim().slice(0, 200)}` };
     let result;
@@ -153,7 +161,7 @@ export async function settleReview({ cfg, io, repo, pr, res }) {
   if (res.outcome === 'blocked') {
     writeReviewed(cfg, repo, head, { pr: n, result: 'material', material: res.material, time: now });
     const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: findingsComment({ head, ...res }) });
-    await postStatus(io, repo, head, 'failure', `${res.material} Material finding(s); see the comment`);
+    await postStatus(io, repo, head, 'failure', failedDescription(res.material));
     await alert(`The review of ${repo}#${n} at ${short(head)} found ${res.material} Material problem(s)${c.code === 0 ? '; the findings are on the pull request for the worker' : ', and the comment with them could not be posted'}: ${link}`, `material ${repo}#${n} ${short(head)}`, { cfg, io });
     return `blocked ${repo}#${n} at ${short(head)}: ${res.material} Material`;
   }

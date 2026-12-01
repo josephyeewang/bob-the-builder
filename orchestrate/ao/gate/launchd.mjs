@@ -36,21 +36,27 @@ export function plist({ job, configFile, stateDir, node = stableNode(process.exe
   <dict><key>Weekday</key><integer>${j.weekly.weekday}</integer><key>Hour</key><integer>${j.weekly.hour}</integer><key>Minute</key><integer>0</integer></dict>`
     : `  <key>StartInterval</key><integer>${j.every}</integer>
   <key>RunAtLoad</key><true/>`;
-  const args = [node, j.script, '--config', configFile].map((a) => `    <string>${x(a)}</string>`).join('\n');
+  return plistXml({ label: j.label, args: [node, j.script, '--config', configFile], when, env: [['PATH', path]], log: join(stateDir, `${job}.log`) });
+}
+
+/** A LaunchAgent plist: label, program arguments, the `when` keys as written, environment pairs and one log file. */
+export function plistXml({ label, args, when, env, log }) {
+  const argv = args.map((a) => `    <string>${x(a)}</string>`).join('\n');
+  const vars = env.map(([k, v]) => `<key>${x(k)}</key><string>${x(v)}</string>`).join('');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>${j.label}</string>
+  <key>Label</key><string>${x(label)}</string>
   <key>ProgramArguments</key>
   <array>
-${args}
+${argv}
   </array>
 ${when}
   <key>EnvironmentVariables</key>
-  <dict><key>PATH</key><string>${x(path)}</string></dict>
-  <key>StandardOutPath</key><string>${x(join(stateDir, `${job}.log`))}</string>
-  <key>StandardErrorPath</key><string>${x(join(stateDir, `${job}.log`))}</string>
+  <dict>${vars}</dict>
+  <key>StandardOutPath</key><string>${x(log)}</string>
+  <key>StandardErrorPath</key><string>${x(log)}</string>
 </dict>
 </plist>
 `;
