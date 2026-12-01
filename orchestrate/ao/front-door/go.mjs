@@ -1,4 +1,5 @@
-// go.mjs — the owner's Go on a read-back plan: record its cards, add their roadmap rows, start every card that can start.
+// go.mjs — the owner's Go on a read-back plan: record its cards, start every card that can start, and land their
+// roadmap rows on the base branch.
 //
 // Only the plan the owner read back starts: Go names the plan's code (idea-plan.mjs planCode), and a plan whose bytes
 // changed since is refused. The cards are recorded through M9 plan-cards.mjs, the Record's own rule for a plan's cards:
@@ -7,21 +8,48 @@
 // are skipped, a card that failed to start is tried again, and AO itself replays a repeated start (clientRequestId).
 // A card starts once every card it depends on has merged (tick-row marks that), so the next wave starts by saying Go
 // again, or "where are we?" says what is waiting.
+//
+// Roadmap rows (L1375): Go never writes them into the owner's working copy. It works out each row change (add the
+// card's row if it isn't there; planned -> building once the card has started; planned -> dropped for a dropped card)
+// and hands them to land-roadmap.mjs, which applies them in a fresh copy of the base branch's current head, rebuilds
+// the Blueprint page there, and commits and pushes straight to the base branch as the owner. The changes are worked
+// out against each head they are pushed onto, so saying Go again lands anything an earlier Go couldn't.
 
 import { planCards } from '../../modules/M9-record/plan-cards.mjs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { same } from '../../modules/M9-record/guard.mjs';
-import { blueprintDir, blueprintModules, hasBlueprint, readRow, refreshBlueprint, runScript, writeRow } from '../blueprint/rows.mjs';
+import { blueprintDir, blueprintModules, hasBlueprint, readRow, refreshBlueprint, rowProblems, runScript, writeRow } from '../blueprint/rows.mjs';
+import { landRoadmap } from '../blueprint/land-roadmap.mjs';
+import { loadConfig } from '../review/config.mjs';
+import { realIo } from '../review/io.mjs';
+import { alert } from '../gate/alert.mjs';
 import { cardList, loadIdea, saveIdea, waitingOn } from './cards-store.mjs';
 import { checkIdeaPlan, parsePlan, planCode, rowIdOf, spawnRequest } from './idea-plan.mjs';
+
+/**
+ * The real landing: as the owner, with gh and git from PATH. When the AO layer's config is named (AO_LAYER_CONFIG, as
+ * the merge gate has it), a landing that fails also alerts the owner's phone; Go's own answer says so either way.
+ */
+export async function realLand(args, vars = process.env) {
+  const io = realIo({ ghPath: 'gh', gitPath: 'git', claudePath: 'claude' });
+  const r = await landRoadmap({ ...args, io });
+  if (!r.ok && vars.AO_LAYER_CONFIG) {
+    try {
+      const cfg = loadConfig(vars.AO_LAYER_CONFIG);
+      await alert(`/idea's Go started cards in ${args.repo} but couldn't put their roadmap rows on ${args.base}: ${r.reason}. Say Go again on the same plan to try again.`, `roadmap-go ${args.repo} ${args.message}`, { cfg, io });
+    } catch { /* Go's answer still says it */ }
+  }
+  return r;
+}
 
 const no = (reason) => ({ ok: false, reason, text: `Nothing was started: ${reason}.` });
 
 /**
  * `planText`: the plan file's bytes; `code`: the code the owner's read-back showed; `ao`: ao-client.mjs's client;
- * `now`: an ISO time. → { ok, text, started, waiting, failed, changed: [files written in the product] }
+ * `now`: an ISO time; `land`: land-roadmap.mjs's landRoadmap with its io bound (tests pass one that lands in place).
+ * → { ok, text, started, waiting, failed, changed: [roadmap files landed, relative], landed: the landing's answer }
  */
-export async function goIdea({ planText, code, config, fs, ao, now, run = runScript }) {
+export async function goIdea({ planText, code, config, fs, ao, now, run = runScript, land = realLand }) {
   if (planCode(planText) !== code) return no(`the plan changed after it was read back (its code is now ${planCode(planText)}, not ${code}); read it back again first`);
   const parsed = parsePlan(planText);
   if (!parsed.ok) return no(parsed.reason);
@@ -61,33 +89,28 @@ export async function goIdea({ planText, code, config, fs, ao, now, run = runScr
   }
   Object.assign(state, { said: plan.said, plan_sha256: sha, milestone: plan.milestone ?? null });
 
-  const changed = [];
+  // Row changes, worked out later against the base branch's head (land-roadmap.mjs). Each `make` answers the row to
+  // write, or null for no change.
+  const ops = [];
   const notes = [];
-  const setRow = (id, make) => {
-    if (!withBlueprint) return null;
-    const cur = readRow(root, id, fs);
-    if (!cur.ok && !cur.missing) return cur.reason;
-    const next = make(cur.ok ? cur.row : null);
-    if (!next) return null;
-    const w = writeRow(root, next, fs);
-    if (!w.ok) return w.reason;
-    if (!changed.includes(w.path)) changed.push(w.path);
-    return null;
-  };
+  const setRow = (id, make) => { if (withBlueprint && id) ops.push({ id, make }); };
   for (const id of applied.dropped) {
     const row = state.cards[id]?.doc.row;
     delete state.cards[id];
-    const why = row ? setRow(row, (r) => (r?.status === 'planned' ? { ...r, status: 'dropped' } : null)) : null;
-    notes.push(`Card ${id} is no longer in the plan${row && withBlueprint ? `; its row ${row} ${why ? `couldn't be marked dropped (${why})` : 'is marked dropped if it was still planned'}` : ''}.`);
+    setRow(row, (r) => (r?.status === 'planned' ? { ...r, status: 'dropped' } : null));
+    notes.push(`Card ${id} is no longer in the plan${row && withBlueprint ? `; its row ${row} is marked dropped if it was still planned` : ''}.`);
   }
   for (const c of plan.cards) {
     const card = state.cards[c.id];
-    if (card.doc.state !== 'draft') continue;
-    const why = setRow(card.doc.row, (r) => (r ? null : {
+    const fresh = {
       id: card.doc.row, what: c.title, module: c.module, milestone: plan.milestone ?? null, capability: null, owner: config.owner,
       date: null, trigger: `started from the idea ${plan.idea}`, done_when: c.brief.done_when, status: 'planned', receipts: [],
-    }));
-    if (why) return no(`its roadmap row ${card.doc.row} can't be written (${why})`);
+    };
+    if (withBlueprint && card.doc.state === 'draft') {
+      const bad = rowProblems(fresh);
+      if (bad.length) return no(`its roadmap row ${card.doc.row} can't be written (${bad.join('; ')})`);
+    }
+    setRow(card.doc.row, (r) => (r ? null : fresh));
   }
   saveIdea({ stateDir: config.stateDir, state, fs });
 
@@ -110,15 +133,32 @@ export async function goIdea({ planText, code, config, fs, ao, now, run = runScr
     state.cards[card.id].doc = { ...card.doc, state: 'started', session: sid, started_at: now, start_error: undefined };
     state.cards[card.id].rev += 1;
     saveIdea({ stateDir: config.stateDir, state, fs });
-    const why = setRow(card.doc.row, (row) => (row && row.status === 'planned' ? { ...row, status: 'building' } : null));
-    if (why) notes.push(`${card.id} started, but its row couldn't be set to building (${why}).`);
     started.push(`${card.id} (${card.doc.title}) on ${card.doc.ai.harness}: AO session ${sid}`);
   }
 
-  if (changed.length) {
-    const r = refreshBlueprint({ root, now, run });
-    if (!r.ok || r.notes.length) notes.push(...r.problems);
-    changed.push(join(blueprintDir(root), 'BLUEPRINT.md'));
+  for (const card of cardList(state)) if (card.doc.state === 'started') setRow(card.doc.row, (r) => (r?.status === 'planned' ? { ...r, status: 'building' } : null));
+
+  let landed = null;
+  let changed = [];
+  if (ops.length) {
+    const apply = async (dir, { head }) => {
+      const wrote = [];
+      for (const op of ops) {
+        const cur = readRow(dir, op.id, fs);
+        if (!cur.ok && !cur.missing) return { ok: false, reason: cur.reason };
+        const next = op.make(cur.ok ? cur.row : null);
+        if (!next) continue;
+        const w = writeRow(dir, next, fs);
+        if (!w.ok) return { ok: false, reason: `the roadmap row ${op.id} can't be written (${w.reason})` };
+        if (!wrote.includes(w.path)) wrote.push(w.path);
+      }
+      if (!wrote.length) return { ok: true, paths: [] };
+      const r = refreshBlueprint({ root: dir, commit: head.slice(0, 12), now, run });
+      if (!r.ok) return { ok: false, reason: r.problems.join(' ') };
+      return { ok: true, paths: [...wrote, join(blueprintDir(dir), 'BLUEPRINT.md')].map((p) => relative(dir, p)), notes: r.notes };
+    };
+    landed = await land({ repo: config.repo, base: config.base ?? 'main', files: apply, message: `Roadmap: add rows for ${plan.idea}` });
+    if (landed.ok) { changed = landed.paths; notes.push(...(landed.notes ?? [])); }
   } else if (!withBlueprint) notes.push('This product has no Blueprint (docs/blueprint/), so no roadmap rows were added.');
 
   const L = [];
@@ -126,7 +166,9 @@ export async function goIdea({ planText, code, config, fs, ao, now, run = runScr
   if (waiting.length) L.push(`Waiting ${waiting.length}:`, ...waiting.map((s) => `- ${s}`));
   if (failed.length) L.push(`Couldn't start ${failed.length} (say Go again to retry):`, ...failed.map((s) => `- ${s}`));
   if (!started.length && !waiting.length && !failed.length) L.push('Every card in this plan has already started.');
-  if (changed.length) L.push(`Roadmap files changed in ${root}: ${changed.map((p) => p.slice(root.length + 1)).join(', ')}. Commit them with the next roadmap change.`);
+  const base = config.base ?? 'main';
+  if (landed?.ok && !landed.already) L.push(`Roadmap rows are on ${base} (commit ${String(landed.commit).slice(0, 7)}: ${changed.join(', ')}). Pull ${base} to see them here.`);
+  if (landed && !landed.ok) L.push(`The roadmap rows couldn't be put on ${base}: ${landed.reason}. The cards are recorded; say Go again on the same plan to try again.`);
   L.push(...notes);
-  return { ok: failed.length === 0, text: L.join('\n'), started, waiting, failed, changed };
+  return { ok: failed.length === 0 && (!landed || landed.ok), text: L.join('\n'), started, waiting, failed, changed, landed };
 }

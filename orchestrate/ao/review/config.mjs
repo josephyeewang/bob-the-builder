@@ -8,7 +8,9 @@
 // path, readable only by the owner (readOwnerFile).
 
 import { lstatSync, readFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import { DEFAULT_PORT } from '../front-door/config.mjs';
 
 export const REPO = /^[A-Za-z0-9-]{1,39}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
 export const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
@@ -53,6 +55,7 @@ export function parseConfig(c) {
     if (!t || typeof t.name !== 'string' || !t.name.trim()) no(`askTypes[${i}] needs a name`);
     return { name: t.name, labels: strList(t.labels, `askTypes[${i}].labels`), paths: strList(t.paths, `askTypes[${i}].paths`), removedFiles: t.removedFiles === true };
   });
+  const fd = c.frontDoor ?? {};
   const method = c.merge?.method ?? 'squash';
   if (!['squash', 'merge', 'rebase'].includes(method)) no('merge.method is squash, merge or rebase');
   return {
@@ -71,6 +74,12 @@ export function parseConfig(c) {
     },
     askTypes,
     merge: { method, deleteBranch: c.merge?.deleteBranch !== false },
+    // Where /idea keeps its card links and which port AO answers on (the front door's own defaults), so the gate can
+    // find the card a merged pull request belongs to and mark its roadmap row done (L1375).
+    frontDoor: {
+      stateDir: fd.stateDir === undefined ? join(homedir(), '.bob', 'ao-front-door') : abs(fd.stateDir, 'frontDoor.stateDir'),
+      aoPort: fd.aoPort === undefined ? DEFAULT_PORT : Number.isInteger(fd.aoPort) && fd.aoPort > 0 && fd.aoPort < 65536 ? fd.aoPort : no('frontDoor.aoPort must be a port number'),
+    },
     ghPath: c.ghPath === undefined ? 'gh' : abs(c.ghPath, 'ghPath'),
     gitPath: c.gitPath === undefined ? 'git' : abs(c.gitPath, 'gitPath'),
     claudePath: c.claudePath === undefined ? 'claude' : abs(c.claudePath, 'claudePath'),

@@ -23,7 +23,7 @@ export function makeCfg(root, over = {}) {
   mkdirSync(stateDir, { mode: 0o700, recursive: true });
   const tokenFile = join(root, 'robot-alerts-token');
   writeFileSync(tokenFile, `${ALERTS_TOKEN}\n`, { mode: 0o600 });
-  return parseConfig({ ownerLogin: OWNER, repos: [{ repo: REPO }], stampDir, stateDir, alerts: { repo: ALERTS, tokenFile }, ...over });
+  return parseConfig({ ownerLogin: OWNER, repos: [{ repo: REPO }], stampDir, stateDir, alerts: { repo: ALERTS, tokenFile }, frontDoor: { stateDir: join(root, 'front-door') }, ...over });
 }
 
 export const green = () => [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }];
@@ -56,14 +56,14 @@ export class FakeGitHub {
     const bad = (stderr) => ({ code: 1, stdout: '', stderr });
     const opt = (k) => (args.indexOf(k) >= 0 ? args[args.indexOf(k) + 1] : undefined);
     const [a, b] = args;
-    if (a === 'api' && b === 'user') return ok(`${this.login}\n`);
+    if (a === 'api' && b === 'user') return args.includes('--jq') ? ok(`${this.login}\n`) : ok({ login: this.login, id: 4242, name: 'Owner Person' });
     if (a === 'pr' && b === 'list') {
       return ok([...this.prs.values()].filter((p) => p.repo === opt('--repo') && p.state === 'OPEN').map((p) => ({ number: p.number, headRefOid: p.head, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })) })));
     }
     if (a === 'pr' && b === 'view') {
       const p = this.pr(opt('--repo'), Number(args[2]));
       if (!p) return bad('no such pull request');
-      return ok({ number: p.number, state: p.state, headRefOid: p.head, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })), statusCheckRollup: p.checks, mergeable: p.mergeable, comments: p.comments });
+      return ok({ number: p.number, state: p.state, mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null, headRefOid: p.head, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })), statusCheckRollup: p.checks, mergeable: p.mergeable, comments: p.comments });
     }
     if (a === 'api' && args.includes('--paginate')) {
       const m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/files/.exec(args[2]);
@@ -89,6 +89,7 @@ export class FakeGitHub {
       if (this.refuseMerge) return bad('GraphQL: Pull request is not mergeable');
       if (want !== undefined && want !== p.head) return bad('GraphQL: Head branch was modified. Review and try the merge again.');
       p.state = 'MERGED';
+      p.mergeCommit = this.mergeCommitFor?.(p) ?? null;
       this.merges.push({ repo: p.repo, number: p.number, sha: p.head, args });
       return ok('');
     }

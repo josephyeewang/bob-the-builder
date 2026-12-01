@@ -22,7 +22,7 @@ folders above this skill's real folder (the installed skill is a link into Bob):
    - **Change**: change the plan, then go back to step 4.
    - **Not now**: stop. Nothing has started.
 7. Report what `go` printed: which cards started in AO, which wait for an earlier card to merge, and which couldn't start.
-   If it lists roadmap files that changed, commit them with the next roadmap change (never on the default branch directly).
+   Go puts the cards' roadmap rows on the default branch itself, as the owner; your working copy is not changed (pull to see them). If it says the rows couldn't be put there, say Go again on the same plan.
 
 Later cards start when the owner says Go again after an earlier card merges: run the same `go` command with a fresh read-back code. A card already started is never started twice.
 
@@ -33,7 +33,7 @@ Run `idea.mjs status` (or `idea.mjs status <idea id>`). It lists each card in pl
 ## Never
 
 - Never start a card without the owner's Go on the read-back you just showed.
-- Never merge, approve or push to the default branch. Merging is the merge gate's job; marking the roadmap row done after a merge is `orchestrate/ao/blueprint/tick-row.mjs`, which the merge gate runs.
+- Never merge, approve or push to the default branch yourself. Merging is the merge gate's job; Go lands the roadmap rows, and the merge gate marks a card's row done after its merge (`orchestrate/ao/gate/roadmap.mjs`).
 
 ## Install
 

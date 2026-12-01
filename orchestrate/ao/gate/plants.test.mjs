@@ -11,10 +11,12 @@ import { tempDir } from '../../shared/test-tmp.mjs';
 
 const GATE = new URL('./gate.mjs', import.meta.url);
 const REVIEW = new URL('../review/review.mjs', import.meta.url);
+const LAND = new URL('../blueprint/land-roadmap.mjs', import.meta.url);
 // Where each set of scenarios lives, and the name it is exported under.
 const SCENARIOS = {
   gate: [new URL('./scenarios.test-helper.mjs', import.meta.url).href, 'GATE_SCENARIOS'],
   review: [new URL('../review/scenarios.test-helper.mjs', import.meta.url).href, 'REVIEW_SCENARIOS'],
+  land: [new URL('../blueprint/land-scenarios.test-helper.mjs', import.meta.url).href, 'LAND_SCENARIOS'],
 };
 
 export const PLANTS = [
@@ -25,6 +27,8 @@ export const PLANTS = [
   { name: 'the gate ignores the ask list', file: GATE, from: 'if (ask.length && !ownerSaidMerge', to: 'if (false && !ownerSaidMerge', scenarios: 'gate' },
   { name: 'the reviewer stamps despite Material', file: REVIEW, from: "outcome: ans.passed ? 'pass' : 'blocked'", to: "outcome: 'pass'", scenarios: 'review' },
   { name: 'the reviewer stamps a verdict it could not read', file: REVIEW, from: "if (!ans.ok) return { outcome: 'error', reason: ans.reason };", to: "if (!ans.ok) return { outcome: 'pass', role, material: 0, notes: [], ask: [], modelsUsed: [] };", scenarios: 'review' },
+  { name: 'the roadmap push forces instead of leasing on the head it was built on', file: LAND, from: '`--force-with-lease=refs/heads/${base}:${head}`', to: "'--force'", scenarios: 'land' },
+  { name: 'the roadmap push drops its lease', file: LAND, from: "'--quiet', `--force-with-lease=refs/heads/${base}:${head}`, url", to: "'--quiet', url", scenarios: 'land' },
 ];
 
 /** Writes the planted copy (its relative imports pointed back at the real folder) and a runner; answers the scenarios that failed. */

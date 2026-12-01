@@ -1,0 +1,151 @@
+// After a merge the gate marks the card's roadmap row done and lands it on main as the owner (L1375): once, without
+// alert spam for a pull request no card is linked to, and with one alert per pull request when it can't.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { writeStamp } from '../review/stamp.mjs';
+import { ideaPath } from '../front-door/cards-store.mjs';
+import { fakeAo } from '../front-door/fakes.test-helper.mjs';
+import { rowYaml } from '../blueprint/rows.mjs';
+import { bareRemote } from '../blueprint/land-scenarios.test-helper.mjs';
+import { FakeGitHub, OWNER, REPO, ALERTS, fakeIo, makeCfg, tempRoot } from './fake-world.test-helper.mjs';
+import { gatePass } from './gate.mjs';
+import { MAX_TRIES, intakeMerges, pendingTicks, queueTick, tickKey, tickPending } from './roadmap.mjs';
+
+const T0 = Date.parse('2026-11-30T12:00:00Z');
+const MERGE = 'd'.repeat(40);
+const ROW_ID = 'R-M1-csv-export-C-1';
+const ROW = `docs/blueprint/rows/${ROW_ID}.yaml`;
+const okRun = (name, args) => {
+  if (name === 'render-blueprint.mjs') writeFileSync(join(args[0], 'docs', 'blueprint', 'BLUEPRINT.md'), `page built from ${args[args.indexOf('--commit') + 1]}\n`);
+  return { status: 0, stdout: '', stderr: '' };
+};
+const row = (over = {}) => ({ id: ROW_ID, what: 'Export button', module: 'M1', milestone: null, capability: null, owner: 'Owner', date: null, trigger: 'started from the idea csv-export', done_when: 'Clicking Export downloads report.csv.', status: 'building', receipts: [], ...over });
+
+/** A product repo with card C-1's row on main, the card linked to pull request #1, and #1 green and stamped. */
+async function world({ withRow = true, linked = true, mergeCommit = MERGE } = {}) {
+  const t = tempRoot();
+  const remote = await bareRemote(t.root, REPO);
+  if (withRow) await remote.put(ROW, rowYaml(row()), 'add row');
+  const cfg = makeCfg(t.root, { gitUrl: remote.gitUrl });
+  if (linked) {
+    const file = ideaPath(cfg.frontDoor.stateDir, REPO, 'csv-export');
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ idea: 'csv-export', repo: REPO, said: 'x', plan_sha256: 'x', milestone: null, cards: { 'C-1': { rev: 2, doc: { state: 'started', module: 'M1', depends_on: [], row: ROW_ID, session: 'ao-1', prs: [1], title: 'Export button' } } } }));
+  }
+  const clock = { t: T0 };
+  const github = new FakeGitHub({ now: () => new Date(clock.t) });
+  github.mergeCommitFor = () => mergeCommit;
+  const p = github.addPr(REPO, { number: 1 });
+  writeStamp(cfg.stampDir, { repo: REPO, pr: 1, sha: p.head, time: new Date(T0 - 60_000).toISOString(), reviewerModel: 'opus', role: 'reviewer', ask: [] });
+  const io = fakeIo({ github, clock });
+  const ao = fakeAo();
+  const deps = { run: okRun, makeAo: () => ao };
+  return { t, remote, cfg, github, io, deps, clock };
+}
+const alerts = (github) => github.issues.filter((i) => i.repo === ALERTS && i.title.includes('roadmap-tick'));
+
+test('a merge marks the card\'s row done and lands it on main as the owner, even when main moved meanwhile', async () => {
+  const w = await world();
+  try {
+    // Someone lands on main between the tick's fetch and its push: the lease refuses, it starts again.
+    const real = w.io.git;
+    let raced = false;
+    w.io.git = async (args, o) => { if (args.includes('push') && !raced) { raced = true; await w.remote.other(); } return real(args, o); };
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.equal(w.github.merges.length, 1);
+    assert.ok(said.some((l) => /^acme\/app#1: roadmap row done, landed on main at [0-9a-f]{7}$/.test(l)), said.join('\n'));
+    const text = await w.remote.show(ROW);
+    assert.match(text, /status: "done"/);
+    assert.match(text, /date: "2026-11-30"/);
+    assert.match(text, /merged acme\/app#1 at dddddddddddd/);
+    assert.equal(await w.remote.show('docs/blueprint/BLUEPRINT.md'), 'page built from dddddddddddd');
+    assert.equal(await w.remote.show('other-1.txt'), "someone else's change 1", 'the commit that won the race is kept');
+    const [top] = await w.remote.log('%s|%an <%ae>');
+    assert.equal(top, `Roadmap: ${ROW_ID} done (merged acme/app#1)|Owner Person <4242+${OWNER}@users.noreply.github.com>`);
+    assert.equal(alerts(w.github).length, 0);
+    assert.deepEqual(pendingTicks(w.cfg), []);
+
+    // Again for the same pull request: nothing changes.
+    const head = await w.remote.head();
+    queueTick(w.cfg, { repo: REPO, pr: 1, base: 'main' });
+    const again = await tickPending({ cfg: w.cfg, io: w.io, deps: w.deps });
+    assert.deepEqual(again, ['acme/app#1: roadmap row already done on main']);
+    assert.equal(await w.remote.head(), head);
+  } finally { w.t.done(); }
+});
+
+test('a pull request no /idea card is linked to: a plain NOTE, no alert, no push', async () => {
+  const w = await world({ linked: false });
+  try {
+    const head = await w.remote.head();
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.equal(w.github.merges.length, 1);
+    assert.ok(said.some((l) => /^NOTE acme\/app#1: no roadmap row to mark: acme\/app#1 isn't linked to any card started from \/idea/.test(l)), said.join('\n'));
+    assert.equal(w.github.issues.length, 0);
+    assert.equal(await w.remote.head(), head);
+    assert.deepEqual(pendingTicks(w.cfg), []);
+  } finally { w.t.done(); }
+});
+
+test('a card whose row file isn\'t on main: a plain NOTE, no alert, no push', async () => {
+  const w = await world({ withRow: false });
+  try {
+    const head = await w.remote.head();
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.ok(said.some((l) => l.startsWith('NOTE acme/app#1: card csv-export/C-1 is marked merged, but the roadmap row R-M1-csv-export-C-1 isn\'t in')), said.join('\n'));
+    assert.equal(w.github.issues.length, 0);
+    assert.equal(await w.remote.head(), head);
+  } finally { w.t.done(); }
+});
+
+test('a tick that fails alerts once for that pull request, is tried again on later passes, then given up', async () => {
+  const w = await world({ mergeCommit: null });
+  try {
+    const first = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.ok(first.some((l) => l.includes(`roadmap row not marked done yet (try 1 of ${MAX_TRIES}): GitHub didn't give acme/app#1's merge commit`)), first.join('\n'));
+    assert.equal(alerts(w.github).length, 1);
+    assert.equal(alerts(w.github)[0].title, `Bob alert: ${tickKey(REPO, 1)}`);
+    let last = [];
+    for (let i = 2; i <= MAX_TRIES; i += 1) {
+      w.clock.t += 24 * 3600_000; // a new day: the daily limit would let a second alert through; the entry doesn't
+      last = await tickPending({ cfg: w.cfg, io: w.io, deps: w.deps });
+    }
+    assert.equal(alerts(w.github).length, 1);
+    assert.equal(alerts(w.github)[0].comments.length, 0, 'one alert per pull request, not one a day');
+    assert.match(last[0], new RegExp(`roadmap row not marked done after ${MAX_TRIES} tries; gave up`));
+    assert.deepEqual(pendingTicks(w.cfg), []);
+  } finally { w.t.done(); }
+});
+
+test('merges are taken from the gate\'s merge log once each; on the first pass, older merges are left alone', async () => {
+  const t = tempRoot();
+  try {
+    const cfg = makeCfg(t.root);
+    const log = join(cfg.stateDir, 'merged.jsonl');
+    const line = (pr, time) => `${JSON.stringify({ repo: REPO, pr, sha: 'a'.repeat(40), time, ask: false })}\n`;
+    writeFileSync(log, line(7, '2026-11-01T12:00:00Z') + line(8, '2026-11-30T11:55:00Z') + line(9, '2026-11-30T11:58:00Z').slice(0, 20));
+    intakeMerges(cfg, T0);
+    assert.deepEqual(pendingTicks(cfg).map((e) => e.pr), [8], 'a month-old merge isn\'t ticked; a line still being written waits');
+    rmSync(join(cfg.stateDir, 'roadmap-ticks', `${REPO.replace('/', '__')}__8.json`));
+    writeFileSync(log, line(7, '2026-11-01T12:00:00Z') + line(8, '2026-11-30T11:55:00Z') + line(9, '2026-11-30T11:58:00Z') + line(10, '2026-11-01T00:00:00Z'));
+    intakeMerges(cfg, T0);
+    assert.deepEqual(pendingTicks(cfg).map((e) => e.pr), [10, 9], 'past the cursor, every merge is taken, whatever its time');
+    assert.deepEqual(pendingTicks(cfg).map((e) => e.base), ['main', 'main']);
+  } finally { t.done(); }
+});
+
+test('a passing failure heals on the next pass', async () => {
+  const w = await world();
+  try {
+    w.github.mergeCommitFor = () => null;
+    await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.equal(pendingTicks(w.cfg).length, 1);
+    w.github.pr(REPO, 1).mergeCommit = MERGE;
+    const lines = await tickPending({ cfg: w.cfg, io: w.io, deps: w.deps });
+    assert.match(lines[0], /^acme\/app#1: roadmap row done, landed on main at/);
+    assert.match(await w.remote.show(ROW), /status: "done"/);
+    assert.deepEqual(pendingTicks(w.cfg), []);
+  } finally { w.t.done(); }
+});

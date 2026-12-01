@@ -5,7 +5,8 @@
 //   - it is routine, or it is ask-type and the owner commented "/merge" after the stamp was written;
 // and the merge itself names that head (`gh pr merge --match-head-commit <stamped sha>`), so a commit pushed after the
 // reading is refused by GitHub too. After a merge it calls the repository's deploy hook, if one is set; the hook's
-// address is read from an owner-only file and never printed.
+// address is read from an owner-only file and never printed. Then it marks the card's roadmap row done and pushes that
+// to the base branch as the owner (roadmap.mjs, L1375); a pull request no /idea card is linked to is a NOTE in the log.
 // The owner is alerted (alert.mjs, once a day per key) when a pull request waits for "/merge", when its head moved past
 // its stamp, when GitHub refuses a merge, when the deploy hook fails, and when gh is signed in as someone else.
 
@@ -15,6 +16,7 @@ import { listStamps } from '../review/stamp.mjs';
 import { readOwnerFile } from '../review/config.mjs';
 import { openPrs, readPr, checksGreen, removedAndPaths } from './github.mjs';
 import { alert } from './alert.mjs';
+import { tickPending } from './roadmap.mjs';
 import { registerSecret } from '../../shared/secret-guard.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 
@@ -115,8 +117,8 @@ export async function callDeployHook({ cfg, io, rc, n }) {
   return `deploy hook HTTP ${status}`;
 }
 
-/** One pass. → the log lines. */
-export async function gatePass({ cfg, io }) {
+/** One pass. → the log lines. `roadmap`: roadmap.mjs tickOne's deps (tests swap the pieces). */
+export async function gatePass({ cfg, io, roadmap = {} }) {
   const said = [];
   const who = await io.gh(['api', 'user', '--jq', '.login']);
   const login = String(who.stdout).trim();
@@ -136,5 +138,6 @@ export async function gatePass({ cfg, io }) {
       } catch (e) { said.push(`${rc.repo}#${p.number}: ${e.message}`); }
     }
   }
+  try { said.push(...await tickPending({ cfg, io, deps: roadmap })); } catch (e) { said.push(`roadmap rows: ${e.message}`); }
   return said;
 }

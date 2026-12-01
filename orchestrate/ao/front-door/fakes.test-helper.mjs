@@ -60,6 +60,23 @@ export function productFs({ blueprint = true, config = {} } = {}) {
   return files;
 }
 
+/**
+ * Go's landing, in place: applies the row changes in `root` itself (the in-memory product) as land-roadmap.mjs would in
+ * its fresh copy, and records each call in `calls`. `fail` answers a refusal instead.
+ */
+export function landHere(root = ROOT, { fail = null } = {}) {
+  const calls = [];
+  const land = async (args) => {
+    calls.push(args);
+    if (fail) return { ok: false, reason: fail };
+    const r = await args.files(root, { head: 'f'.repeat(40) });
+    if (!r.ok) return r;
+    return r.paths.length ? { ok: true, commit: 'c'.repeat(40), head: 'f'.repeat(40), attempts: 1, paths: r.paths, notes: r.notes ?? [] } : { ok: true, already: true, paths: [], notes: r.notes ?? [] };
+  };
+  land.calls = calls;
+  return land;
+}
+
 export function plan(over = {}) {
   return {
     idea: 'csv-export',

@@ -11,6 +11,6 @@ Same rules as the rest of `orchestrate/` (see `../README.md`): plain Node ES mod
 | `front-door/` | The `/idea` skill and `idea.mjs`: plan an idea as cards, read it back, start each card in AO on the owner's Go, and answer "where are we?". Its README has the files and `.bob/ao.json`. | Built |
 | `upstream/` | Our build of AO's background program from its pinned source, with small patches that turn telemetry, the tunnel, self-updates, the random-port move and the cloud off in the code (`build.mjs`). Also the owner's weekly check for a newer AO, which alerts once per version and installs nothing (`check-update.mjs`). | Built |
 | `setup/` | Runs our AO build headless as the builder user under launchd (every telemetry, cloud, update and tunnel switch also off) and a read-only daily safety check (`ao-setup.mjs doctor`), which also checks the running program's sha256 against the recorded build. Its README has the source citations. | Built |
-| `blueprint/` | Blueprint roadmap rows for AO cards, and `tick-row.mjs`, which the merge gate runs after a merge to mark the card's row done. | Built |
+| `blueprint/` | Blueprint roadmap rows for AO cards; `tick-row.mjs`, which the merge gate runs after a merge to mark the card's row done; and `land-roadmap.mjs`, which Go and the gate use to push roadmap files straight to the base branch as the owner (L1375). | Built |
 
 Run the tests with `node --test $(find orchestrate/ao -name '*.test.mjs')`.
