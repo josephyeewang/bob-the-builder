@@ -6,23 +6,29 @@
 //   node orchestrate/native/codex/codex-card.mjs <repo-path> <card-file.md> [--base main] [--timeout-min 30] [--model M]
 //
 // What it does, in order, stopping with a plain reason at the first thing that fails:
-//   1. fetches <base> from origin and makes a git worktree at <repo>/.claude/worktrees/codex-<slug> on a new branch
-//      codex/<slug>, started from origin/<base> (the slug is the card file's name);
+//   1. checks origin is a GitHub repo and codex/<slug> exists neither here nor on origin, fetches <base>, and makes a
+//      git worktree at <repo>/.claude/worktrees/codex-<slug> on a new branch codex/<slug> from origin/<base> (the slug
+//      is the card file's name);
 //   2. runs `codex exec` there with the Codex worker rules (../../ao/rules/codex-worker-rules.md, made by
 //      ../../ao/rules/generate.mjs from Bob's own worker wording) and the card as the prompt, under an explicit
-//      sandbox and approval mode, and a time limit (CODEX_SAFETY below);
-//   3. commits what Codex changed (Codex can't: its sandbox keeps git's own folder read-only), refusing a change under
-//      .github/workflows/ and refusing when there is nothing to commit;
-//   4. pushes codex/<slug> (never <base>, never main) and opens one pull request with `gh pr create`, titled
+//      sandbox, approval mode and shell environment, and a time limit (CODEX_SAFETY below);
+//   3. commits what Codex changed (Codex can't: its sandbox keeps git's own folder read-only), refusing any path under
+//      .github/workflows/ (every path, old and new, NUL-separated: no quoting or rename hides one), refusing when there
+//      is nothing to commit, and refusing when gitleaks finds a secret in the change or in Codex's report;
+//   4. pushes codex/<slug> (never <base>, never main) and opens one pull request with `gh pr create --repo`, titled
 //      "[codex] <card title>", the card and Codex's report in its body;
 //   5. prints the pull request's link as the last line on stdout.
+// Every git call after Codex has written runs with no hooks, no fsmonitor and no global or system git config
+// (SAFE_GIT_ARGS, safeGitEnv): Codex wrote the files, so nothing the owner's hooks would run from them may run
+// outside Codex's sandbox. The owner's name and e-mail are read once, before, and passed to the commit; the push signs
+// in through gh's own credential helper.
 // It never merges. The review that runs before merge is orchestrate/native/review/review-pr.mjs; the pull request's body
 // says so. When it stops after making the worktree, the worktree is left as it is, for inspection.
 //
 // Exit codes: 0 a pull request was opened; 1 it stopped (the reason is on stderr); 2 bad arguments.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -33,16 +39,31 @@ export const USAGE = 'usage: codex-card.mjs <repo-path> <card-file.md> [--base m
 const MAX_REPORT = 20_000;
 const MAX_CARD = 30_000;
 
-// Codex's sandbox and approvals are always set here, never left to Codex's or the owner's defaults (design §16.4: an
-// orchestrator's "default" Codex mode passed the flag that turns both off). workspace-write: Codex writes only inside
-// the worktree (and temp); no network; approval "never": a command the sandbox refuses fails back to Codex instead of
-// waiting for a person who isn't there. FORBIDDEN is checked on every run, so no later edit can add them.
+// Codex's sandbox, approvals and shell environment are always set here, never left to Codex's or the owner's defaults
+// (design §16.4: an orchestrator's "default" Codex mode passed the flag that turns sandbox and approvals off).
+// workspace-write with no extra writable folders: Codex writes only inside the worktree (and temp); no network;
+// approval "never": a command the sandbox refuses fails back to Codex instead of waiting for a person who isn't there;
+// shell environment "core": the commands Codex runs get only the basic variables (HOME, PATH, ...), no keys or tokens.
 export const CODEX_SAFETY = Object.freeze([
   '--sandbox', 'workspace-write',
   '-c', 'approval_policy="never"',
   '-c', 'sandbox_workspace_write.network_access=false',
+  '-c', 'sandbox_workspace_write.writable_roots=[]',
+  '-c', 'shell_environment_policy.inherit="core"',
 ]);
-export const FORBIDDEN = Object.freeze(['--dangerously-bypass-approvals-and-sandbox', 'danger-full-access', '--approve-for-me', '--yolo', '--full-auto', '--search']);
+// Flags never passed to codex, in either the "--flag value" or the "--flag=value" form.
+export const FORBIDDEN = Object.freeze(['--dangerously-bypass-approvals-and-sandbox', '--approve-for-me', '--yolo', '--full-auto', '--search',
+  '-a', '--ask-for-approval', '--add-dir', '-p', '--profile', '--config', '--enable', '--disable', '--dangerously-bypass-hook-trust', '--trust']);
+
+// git, after Codex has written: no hooks, no fsmonitor, gh as the only credential helper. With safeGitEnv's empty global
+// and system config, the only config left is the repo's own .git/config, which Codex's sandbox can't write.
+export function safeGitArgs(ghPath = 'gh') {
+  return ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'credential.helper=', '-c', `credential.helper=!${ghPath} auth git-credential`];
+}
+// As ao/review/io.mjs gitEnv, and with GitHub tokens left out (ghEnv): gh's helper signs in with the owner's own login.
+export function safeGitEnv(extra = {}) {
+  return { ...ghEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', ...extra };
+}
 
 export function parseArgs(argv) {
   const pos = [];
@@ -51,18 +72,20 @@ export function parseArgs(argv) {
     const a = argv[i];
     if (a === '--base' || a === '--timeout-min' || a === '--model') {
       const v = argv[++i];
-      if (v === undefined || v.startsWith('--')) return { error: `${a} needs a value` };
+      if (v === undefined || v.startsWith('-')) return { error: `${a} needs a value (not starting with -)` };
       if (a === '--base') o.base = v;
-      else if (a === '--model') o.model = v;
-      else {
+      else if (a === '--model') {
+        if (!/^[A-Za-z0-9._:/-]{1,100}$/.test(v)) return { error: `--model ${v} is not a plain model name` };
+        o.model = v;
+      } else {
         o.timeoutMin = Number(v);
         if (!Number.isFinite(o.timeoutMin) || o.timeoutMin <= 0 || o.timeoutMin > 24 * 60) return { error: '--timeout-min must be a number of minutes, 1 to 1440' };
       }
-    } else if (a.startsWith('--')) return { error: `unknown option ${a}` };
+    } else if (a.startsWith('-')) return { error: `unknown option ${a}` };
     else pos.push(a);
   }
   if (pos.length !== 2) return { error: 'give a repo path and a card file' };
-  if (!/^[A-Za-z0-9._\/-]+$/.test(o.base) || o.base.startsWith('-') || o.base.includes('..')) return { error: `--base ${o.base} is not a plain branch name` };
+  if (!/^[A-Za-z0-9._\/-]+$/.test(o.base) || o.base.includes('..') || o.base === 'HEAD') return { error: `--base ${o.base} is not a plain branch name` };
   return { repo: pos[0], card: pos[1], ...o };
 }
 
@@ -81,11 +104,34 @@ export function titleOf(cardText, slug) {
   return (m ? m[1] : slug).slice(0, 200);
 }
 
+/** owner/name from a GitHub remote address (https or ssh), else null. */
+export function githubRepoOf(url) {
+  const m = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(url.trim());
+  return m && m[1] !== '.' && m[1] !== '..' ? `${m[1]}/${m[2]}` : null;
+}
+
+/** The problems in a codex argument list: a forbidden flag (either form), or a config override CODEX_SAFETY does not set. */
+export function codexArgProblems(args) {
+  const allowedConfig = new Set(CODEX_SAFETY.filter((_, i) => CODEX_SAFETY[i - 1] === '-c'));
+  const bad = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const flag = a.startsWith('-') ? a.split('=')[0] : null;
+    if (flag && FORBIDDEN.includes(flag)) bad.push(a);
+    if (a === 'danger-full-access' || /^--sandbox=|^-s$/.test(a)) bad.push(a);
+    if (a === '--sandbox' && args[i + 1] !== 'workspace-write') bad.push(`${a} ${args[i + 1]}`);
+    if (a === '-c' && !allowedConfig.has(args[i + 1])) bad.push(`-c ${args[i + 1]}`);
+    if (/^-c./.test(a)) bad.push(a);
+  }
+  if (args.filter((a) => a === '--sandbox').length !== 1) bad.push('--sandbox must appear exactly once');
+  return bad;
+}
+
 export function codexArgs({ worktree, lastMessageFile, model }) {
   const args = ['exec', ...CODEX_SAFETY, '--cd', worktree, '--output-last-message', lastMessageFile, '--color', 'never'];
   if (model) args.push('--model', model);
   args.push('-'); // the prompt comes on stdin
-  const bad = args.filter((a) => FORBIDDEN.includes(a));
+  const bad = codexArgProblems(args);
   if (bad.length) throw new Error(`refusing to run codex with ${bad.join(', ')}`);
   return args;
 }
@@ -109,17 +155,34 @@ export function prBody({ cardText, report, base, commits }) {
   ].join('\n\n') + '\n';
 }
 
+/** Paths from `git diff --name-status --no-renames -z`: status NUL path NUL, ... → every path. */
+export function pathsOfNameStatus(z) {
+  const parts = z.split('\0');
+  if (parts.at(-1) === '') parts.pop();
+  const paths = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    if (!/^[ACDMTUX]$/.test(parts[i]) || parts[i + 1] === undefined) throw new Error(`unexpected diff entry ${JSON.stringify(parts[i])}`);
+    paths.push(parts[i + 1]);
+  }
+  return paths;
+}
+// Any case, since a case-insensitive disk (the Mac's) takes .GitHub/Workflows/ as the same folder.
+export const isWorkflowPath = (p) => /^\.github\/workflows(\/|$)/i.test(p);
+
 const tail = (s, n = 1500) => (s || '').trim().slice(-n);
 
 /**
- * Runs one card. io: { git(args) , gh(args, {cwd, input}), codex(args, {cwd, input, timeoutMs}) → {code, stdout, stderr},
- * readFile(p) → string (throws if missing), exists(p) → bool, tempDir() → a new empty folder, out(line), err(line) }.
+ * Runs one card. io:
+ *   git(args, {owner}) → {code, stdout, stderr}   (owner: true runs with the owner's own git config, used only before
+ *                                                  Codex runs; otherwise safeGitArgs + safeGitEnv)
+ *   gh(args, {cwd, input}), codex(args, {cwd, input, timeoutMs}), gitleaks(text) → {code, stdout, stderr}
+ *   readFile(p) → string (throws if missing), exists(p) → bool, tempDir() → a new empty folder, removeDir(p),
+ *   out(line), err(line)
  * → { code, url? }
  */
 export async function runCard(opts, io) {
   const stop = (why, code = 1) => { io.err(why); return { code }; };
   const { base } = opts;
-  if (base === 'HEAD') return stop('--base HEAD is not a branch');
 
   let cardText;
   try { cardText = io.readFile(opts.card); } catch { return stop(`can't read the card file ${opts.card}`); }
@@ -130,13 +193,25 @@ export async function runCard(opts, io) {
   const branch = `codex/${slug}`;
   if (branch === base) return stop('the card branch would be the base branch');
 
-  const top = await io.git(['-C', opts.repo, 'rev-parse', '--show-toplevel']);
+  const top = await io.git(['-C', opts.repo, 'rev-parse', '--show-toplevel'], { owner: true });
   if (top.code !== 0) return stop(`${opts.repo} is not a git repository: ${tail(top.stderr)}`);
   const repo = top.stdout.trim();
+  const origin = await io.git(['-C', repo, 'config', '--get', 'remote.origin.url'], { owner: true });
+  const ghRepo = origin.code === 0 ? githubRepoOf(origin.stdout) : null;
+  if (!ghRepo) return stop(`origin in ${repo} is not a GitHub repository (${origin.stdout.trim() || 'no origin'}); the pull request needs one`);
+  const who = {};
+  for (const k of ['name', 'email']) {
+    const r = await io.git(['-C', repo, 'config', '--get', `user.${k}`], { owner: true });
+    if (r.code !== 0 || !r.stdout.trim()) return stop(`git user.${k} is not set for ${repo}; the commit needs it`);
+    who[k] = r.stdout.trim();
+  }
   const worktree = path.join(repo, '.claude', 'worktrees', `codex-${slug}`);
   if (io.exists(worktree)) return stop(`${worktree} already exists: inspect it or remove it (git worktree remove) first`);
   const known = await io.git(['-C', repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
   if (known.code === 0) return stop(`branch ${branch} already exists in ${repo}: delete it or rename the card file`);
+  const remote = await io.git(['-C', repo, 'ls-remote', '--exit-code', '--heads', 'origin', `refs/heads/${branch}`]);
+  if (remote.code === 0) return stop(`branch ${branch} already exists on origin: delete it or rename the card file`);
+  if (remote.code !== 2) return stop(`couldn't check origin for ${branch}: ${tail(remote.stderr)}`);
 
   const fetched = await io.git(['-C', repo, 'fetch', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`]);
   if (fetched.code !== 0) return stop(`couldn't fetch ${base} from origin: ${tail(fetched.stderr)}`);
@@ -148,26 +223,36 @@ export async function runCard(opts, io) {
   const left = `The worktree is left at ${worktree} (branch ${branch}) for inspection.`;
   io.err(`codex-card: worktree ${worktree} on ${branch} from origin/${base} (${start.slice(0, 12)}); running Codex (limit ${opts.timeoutMin} min)`);
 
-  const lastMessageFile = path.join(io.tempDir(), 'codex-last-message.md');
+  const scratch = io.tempDir();
+  const lastMessageFile = path.join(scratch, 'codex-last-message.md');
   const prompt = buildPrompt({ rules: codexWorkerRules(), cardText, branch, base });
   const ran = await io.codex(codexArgs({ worktree, lastMessageFile, model: opts.model }), { cwd: worktree, input: prompt, timeoutMs: opts.timeoutMin * 60_000 });
-  if (ran.code !== 0) return stop(`Codex did not finish cleanly (exit ${ran.code}): ${tail(ran.stderr) || '(no error text)'}\n${left}`);
   let report = '';
   try { report = io.readFile(lastMessageFile); } catch { /* no final message: said in the body */ }
+  io.removeDir(scratch);
+  if (ran.code !== 0) return stop(`Codex did not finish cleanly (exit ${ran.code}): ${tail(ran.stderr) || '(no error text)'}\n${left}`);
 
   const staged = await io.git(['-C', worktree, 'add', '-A']);
   if (staged.code !== 0) return stop(`couldn't stage Codex's changes: ${tail(staged.stderr)}\n${left}`);
-  const changed = await io.git(['-C', worktree, 'diff', '--cached', '--name-only', start]);
+  const changed = await io.git(['-C', worktree, 'diff', '--cached', '--name-status', '--no-renames', '-z', start]);
   if (changed.code !== 0) return stop(`couldn't list Codex's changes: ${tail(changed.stderr)}\n${left}`);
-  const files = changed.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+  let files;
+  try { files = pathsOfNameStatus(changed.stdout); } catch (e) { return stop(`couldn't read Codex's change list: ${e.message}\n${left}`); }
   if (!files.length) return stop(`Codex made no changes, so there is nothing to commit and no pull request. Its last message:\n${tail(report) || '(none)'}\n${left}`);
-  const workflows = files.filter((f) => f.startsWith('.github/workflows/'));
-  if (workflows.length) return stop(`Codex changed ${workflows.join(', ')}; a worker never touches .github/workflows/, so nothing is committed or pushed.\n${left}`);
+  const workflows = files.filter(isWorkflowPath);
+  if (workflows.length) return stop(`Codex changed ${workflows.map((f) => JSON.stringify(f)).join(', ')}; a worker never touches .github/workflows/, so nothing is committed or pushed.\n${left}`);
+
+  const patch = await io.git(['-C', worktree, 'diff', '--cached', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', start]);
+  if (patch.code !== 0) return stop(`couldn't read Codex's change: ${tail(patch.stderr)}\n${left}`);
+  const leaks = await io.gitleaks(`${patch.stdout}\n${report}`);
+  if (leaks.code !== 0) {
+    return stop(`gitleaks ${leaks.code === 1 ? 'found a possible secret in Codex\'s change or report' : `could not check Codex's change (exit ${leaks.code})`}, so nothing is committed or pushed: ${tail(leaks.stdout + leaks.stderr, 800)}\n${left}`);
+  }
 
   const dirty = await io.git(['-C', worktree, 'diff', '--cached', '--quiet']);
   if (dirty.code === 1) {
     const msg = `codex: ${title}\n\nWritten by Codex; committed by orchestrate/native/codex/codex-card.mjs (Codex's sandbox keeps git read-only).`;
-    const committed = await io.git(['-C', worktree, 'commit', '-q', '-m', msg]);
+    const committed = await io.git(['-C', worktree, '-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`, '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', msg]);
     if (committed.code !== 0) return stop(`couldn't commit Codex's changes: ${tail(committed.stderr || committed.stdout)}\n${left}`);
   } else if (dirty.code !== 0) return stop(`couldn't check for staged changes: ${tail(dirty.stderr)}\n${left}`);
 
@@ -177,9 +262,9 @@ export async function runCard(opts, io) {
   const onBranch = await io.git(['-C', worktree, 'symbolic-ref', '--short', 'HEAD']);
   if (onBranch.code !== 0 || onBranch.stdout.trim() !== branch) return stop(`the worktree is no longer on ${branch} (${onBranch.stdout.trim() || 'detached'}); nothing pushed.\n${left}`);
 
-  const pushed = await io.git(['-C', worktree, 'push', '-u', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
+  const pushed = await io.git(['-C', worktree, 'push', '--no-verify', '-u', 'origin', `refs/heads/${branch}:refs/heads/${branch}`]);
   if (pushed.code !== 0) return stop(`couldn't push ${branch}: ${tail(pushed.stderr)}\n${left}`);
-  const pr = await io.gh(['pr', 'create', '--base', base, '--head', branch, '--title', `[codex] ${title}`, '--body-file', '-'],
+  const pr = await io.gh(['pr', 'create', '--repo', ghRepo, '--base', base, '--head', branch, '--title', `[codex] ${title}`, '--body-file', '-'],
     { cwd: worktree, input: prBody({ cardText, report, base, commits }) });
   const url = (pr.stdout.match(/https:\/\/\S+\/pull\/\d+/g) || []).pop();
   if (pr.code !== 0 || !url) return stop(`${branch} is pushed but the pull request didn't open: ${tail(pr.stderr || pr.stdout)}\n${left}`);
@@ -193,7 +278,7 @@ function runCodex(cmd, args, { cwd, input, timeoutMs }) {
     let errText = '';
     let done = false;
     const finish = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
-    // GitHub tokens are left out of Codex's environment (ghEnv drops them); it has no network to use them anyway.
+    // GitHub tokens are left out of Codex's environment (ghEnv drops them); its shell commands get only "core" anyway.
     const child = spawn(cmd, args, { cwd, env: ghEnv(), stdio: ['pipe', 'pipe', 'pipe'] });
     const timer = setTimeout(() => {
       child.kill('SIGTERM');
@@ -209,14 +294,28 @@ function runCodex(cmd, args, { cwd, input, timeoutMs }) {
   });
 }
 
-export function realIo({ codexPath = process.env.CODEX_PATH || 'codex', gitPath = 'git', ghPath = 'gh' } = {}) {
+export function realIo({ codexPath = process.env.CODEX_PATH || 'codex', gitPath = 'git', ghPath = 'gh', gitleaksPath = 'gitleaks' } = {}) {
+  const scanDir = () => mkdtempSync(path.join(tmpdir(), 'codex-card-scan-'));
   return {
-    git: (args) => runCmd(gitPath, args, { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 10 * 60_000 }),
+    git: (args, { owner = false } = {}) => (owner
+      ? runCmd(gitPath, args, { env: { ...ghEnv(), GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
+      : runCmd(gitPath, [...safeGitArgs(ghPath), ...args], { env: safeGitEnv(), timeoutMs: 10 * 60_000 })),
     gh: (args, { cwd, input } = {}) => runCmd(ghPath, args, { cwd, input, env: ghEnv(), timeoutMs: 5 * 60_000 }),
     codex: (args, o) => runCodex(codexPath, args, o),
+    // Run from an empty folder with no config of the worktree's (Codex could have written a .gitleaks.toml or a
+    // .gitleaksignore there) and gitleaks:allow comments ignored: gitleaks' own default rules, always.
+    gitleaks: async (text) => {
+      const dir = scanDir();
+      try {
+        const env = { ...ghEnv() };
+        delete env.GITLEAKS_CONFIG; delete env.GITLEAKS_CONFIG_TOML;
+        return await runCmd(gitleaksPath, ['stdin', '--no-banner', '--redact', '--ignore-gitleaks-allow', '--exit-code', '1', '-i', dir], { cwd: dir, input: text, env, timeoutMs: 5 * 60_000 });
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    },
     readFile: (p) => readFileSync(p, 'utf8'),
     exists: (p) => existsSync(p),
     tempDir: () => mkdtempSync(path.join(tmpdir(), 'codex-card-')),
+    removeDir: (p) => rmSync(p, { recursive: true, force: true }),
     out: (line) => console.log(line),
     err: (line) => console.error(line),
   };

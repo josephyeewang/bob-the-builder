@@ -1,7 +1,11 @@
 // codex-card.test.mjs: the Codex card runner, with fakes for git, gh and codex (no network, no real codex).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseArgs, slugOf, titleOf, codexArgs, buildPrompt, prBody, runCard, CODEX_SAFETY, FORBIDDEN } from './codex-card.mjs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs, slugOf, titleOf, codexArgs, codexArgProblems, buildPrompt, prBody, runCard, realIo, githubRepoOf, pathsOfNameStatus, isWorkflowPath, safeGitArgs, safeGitEnv, CODEX_SAFETY, FORBIDDEN } from './codex-card.mjs';
+import { tempDir } from '../../shared/test-tmp.mjs';
 import { codexWorkerRules } from '../../ao/rules/generate.mjs';
 
 const REPO = '/work/prod';
@@ -10,20 +14,25 @@ const CARD = '/cards/add-notes.md';
 const CARD_TEXT = '# Add a notes file\n\nAdd notes/hello.md saying hello.\n';
 const START = 'a'.repeat(40);
 
-// A fake world. `over` replaces the answer to a git subcommand (keyed by its first word after -C <dir>), to gh or to
-// codex. Every call is recorded.
+// A fake world. `over` replaces the answer to a git subcommand (keyed by its first word after -C <dir>), to gh, codex
+// or gitleaks. Every call is recorded.
+const Z = (...pairs) => pairs.map((p) => `${p}\0`).join('');
+const subOf = (args) => args.find((x, i) => i >= 2 && args[i - 1] !== '-c' && x !== '-c');
 function world(over = {}) {
   const calls = [];
   const out = [];
   const err = [];
+  const removed = [];
   const files = { [CARD]: CARD_TEXT, '/tmp/x/codex-last-message.md': 'I added notes/hello.md. Ran cat: shows hello.' , ...(over.files || {}) };
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
   const gitAnswers = {
     'rev-parse': (a) => (a.includes('--show-toplevel') ? ok(`${REPO}\n`) : a.includes('--verify') ? { code: 1, stdout: '', stderr: '' } : ok(`${START}\n`)),
+    config: (a) => ok({ 'remote.origin.url': 'git@github.com:o/r.git\n', 'user.name': 'Owner\n', 'user.email': 'owner@example.com\n' }[a.at(-1)]),
+    'ls-remote': () => ({ code: 2, stdout: '', stderr: '' }),
     fetch: () => ok(),
     worktree: () => ok(),
     add: () => ok(),
-    diff: (a) => (a.includes('--quiet') ? { code: 1, stdout: '', stderr: '' } : ok('notes/hello.md\n')),
+    diff: (a) => (a.includes('--quiet') ? { code: 1, stdout: '', stderr: '' } : a.includes('--name-status') ? ok(Z('A', 'notes/hello.md')) : ok('+hello\n')),
     commit: () => ok(),
     'rev-list': () => ok('1\n'),
     'symbolic-ref': () => ok('codex/add-notes\n'),
@@ -31,23 +40,26 @@ function world(over = {}) {
     ...(over.git || {}),
   };
   const io = {
-    git: async (args) => { calls.push(['git', ...args]); const sub = args[2]; return gitAnswers[sub](args); },
+    git: async (args, o = {}) => { calls.push(['git', ...args, o]); return gitAnswers[subOf(args)](args); },
     gh: async (args, o) => { calls.push(['gh', ...args, o]); return over.gh ? over.gh(args, o) : ok('https://github.com/o/r/pull/7\n'); },
     codex: async (args, o) => { calls.push(['codex', ...args, o]); return over.codex ? over.codex(args, o) : ok(); },
+    gitleaks: async (text) => { calls.push(['gitleaks', text]); return over.gitleaks ? over.gitleaks(text) : ok(); },
     readFile: (p) => { if (!(p in files)) throw new Error('ENOENT'); return files[p]; },
     exists: (p) => (over.exists ? over.exists(p) : false),
     tempDir: () => '/tmp/x',
+    removeDir: (p) => removed.push(p),
     out: (l) => out.push(l),
     err: (l) => err.push(l),
   };
-  return { io, calls, out, err, gitCalls: () => calls.filter((c) => c[0] === 'git').map((c) => c.slice(1)) };
+  const strs = (c) => c.filter((x) => typeof x === 'string');
+  return { io, calls, out, err, removed, gitCalls: () => calls.filter((c) => c[0] === 'git').map((c) => strs(c.slice(1))), sub: (c) => (c[0] === 'git' ? subOf(strs(c.slice(1))) : c[0]) };
 }
 const OPTS = { repo: REPO, card: CARD, base: 'main', timeoutMin: 30, model: null };
 
 test('parseArgs: two paths, --base, --timeout-min, --model; bad input refused', () => {
   assert.deepEqual(parseArgs(['r', 'c.md']), { repo: 'r', card: 'c.md', base: 'main', timeoutMin: 30, model: null });
   assert.deepEqual(parseArgs(['r', 'c.md', '--base', 'dev', '--timeout-min', '5', '--model', 'gpt-x']), { repo: 'r', card: 'c.md', base: 'dev', timeoutMin: 5, model: 'gpt-x' });
-  for (const bad of [['r'], ['r', 'c', 'd'], ['r', 'c', '--base'], ['r', 'c', '--timeout-min', 'x'], ['r', 'c', '--timeout-min', '0'], ['r', 'c', '--nope'], ['r', 'c', '--base', '-x'], ['r', 'c', '--base', 'a..b']]) {
+  for (const bad of [['r'], ['r', 'c', 'd'], ['r', 'c', '--base'], ['r', 'c', '--timeout-min', 'x'], ['r', 'c', '--timeout-min', '0'], ['r', 'c', '--nope'], ['r', 'c', '--base', '-x'], ['r', 'c', '--base', 'a..b'], ['r', 'c', '--model', '-x'], ['r', 'c', '--model', '--yolo'], ['r', 'c', '--model', 'a b'], ['r', 'c', '-x']]) {
     assert.ok(parseArgs(bad).error, bad.join(' '));
   }
 });
@@ -60,17 +72,50 @@ test('slug and title come from the card', () => {
   assert.equal(titleOf('no heading', 'my-slug'), 'my-slug');
 });
 
-test('codex always runs with workspace-write, approvals never and no network, and never with a bypass flag', () => {
+test('codex always runs with workspace-write, approvals never, no network, no extra folders and a core shell environment', () => {
   const a = codexArgs({ worktree: WT, lastMessageFile: '/tmp/x/m.md', model: null });
   assert.equal(a[0], 'exec');
   assert.deepEqual(a.slice(1, 1 + CODEX_SAFETY.length), [...CODEX_SAFETY]);
-  assert.deepEqual(CODEX_SAFETY, ['--sandbox', 'workspace-write', '-c', 'approval_policy="never"', '-c', 'sandbox_workspace_write.network_access=false']);
+  assert.deepEqual(CODEX_SAFETY, ['--sandbox', 'workspace-write', '-c', 'approval_policy="never"', '-c', 'sandbox_workspace_write.network_access=false',
+    '-c', 'sandbox_workspace_write.writable_roots=[]', '-c', 'shell_environment_policy.inherit="core"']);
   assert.ok(a.includes('--cd') && a[a.indexOf('--cd') + 1] === WT);
   assert.equal(a.at(-1), '-');
-  for (const f of FORBIDDEN) assert.ok(!a.includes(f), f);
+  assert.deepEqual(codexArgProblems(a), []);
   assert.ok(!a.some((x) => /dangerously|danger-full-access/.test(x)));
   assert.deepEqual(codexArgs({ worktree: WT, lastMessageFile: '/m', model: 'm1' }).slice(-3), ['--model', 'm1', '-']);
   assert.throws(() => codexArgs({ worktree: WT, lastMessageFile: '/m', model: '--dangerously-bypass-approvals-and-sandbox' }), /refusing/);
+});
+
+test('the flag check catches every bypass form: --flag, --flag=value, -c overrides, a second or other sandbox', () => {
+  const base = ['exec', ...CODEX_SAFETY];
+  for (const extra of [
+    ['--dangerously-bypass-approvals-and-sandbox'], ['--dangerously-bypass-approvals-and-sandbox=true'], ['--yolo'], ['--full-auto'],
+    ['-a', 'never'], ['--ask-for-approval=on-request'], ['--add-dir', '/'], ['--add-dir=/'], ['-p', 'x'], ['--profile=x'],
+    ['-c', 'sandbox_mode="danger-full-access"'], ['-c', 'approval_policy="on-request"'], ['-c', 'sandbox_workspace_write.network_access=true'],
+    ['-csandbox_mode="danger-full-access"'], ['--config', 'sandbox_mode="danger-full-access"'], ['--config=sandbox_mode="danger-full-access"'],
+    ['--sandbox', 'danger-full-access'], ['--sandbox=danger-full-access'], ['-s', 'danger-full-access'], ['--search'],
+  ]) assert.ok(codexArgProblems([...base, ...extra, '-']).length > 0, extra.join(' '));
+  for (const f of FORBIDDEN) assert.ok(codexArgProblems([...base, f, '-']).length > 0, f);
+  assert.ok(codexArgProblems(['exec', '-']).length > 0, 'no sandbox at all');
+});
+
+test('git after Codex: no hooks, no fsmonitor, gh as the only credential helper, no global or system config, no GitHub login in the environment', () => {
+  assert.deepEqual(safeGitArgs('gh'), ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential']);
+  const env = safeGitEnv();
+  assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null');
+  assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
+  for (const k of ['GH_' + 'TOKEN', 'GITHUB_' + 'TOKEN']) assert.equal(env[k], undefined, k);
+});
+
+test('origin must be GitHub; workflow paths are found in NUL-separated name-status lists', () => {
+  assert.equal(githubRepoOf('https://github.com/o/r.git\n'), 'o/r');
+  assert.equal(githubRepoOf('git@github.com:o/r-x.git'), 'o/r-x');
+  assert.equal(githubRepoOf('ssh://git@github.com/o/r'), 'o/r');
+  for (const bad of ['/srv/r.git', 'https://gitlab.com/o/r.git', 'https://github.com/o', 'https://github.com/../r']) assert.equal(githubRepoOf(bad), null, bad);
+  assert.deepEqual(pathsOfNameStatus(Z('A', 'x y.md', 'D', '.github/workflows/ci.yml', 'M', 'é.md')), ['x y.md', '.github/workflows/ci.yml', 'é.md']);
+  assert.throws(() => pathsOfNameStatus(Z('R100', 'a', 'b')));
+  for (const p of ['.github/workflows/ci.yml', '.github/workflows', '.GitHub/Workflows/x.yml', '.github/workflows/ünï.yml']) assert.ok(isWorkflowPath(p), p);
+  for (const p of ['.github/CODEOWNERS', 'docs/.github/workflows/x', '".github/workflows/x"']) assert.ok(!isWorkflowPath(p), p);
 });
 
 test('the prompt is the generated Codex worker rules plus the card', () => {
@@ -98,20 +143,28 @@ test('happy path: fetch, worktree from origin/base, codex in it, commit, push th
   const g = w.gitCalls();
   assert.deepEqual(g.find((c) => c[2] === 'fetch'), ['-C', REPO, 'fetch', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
   assert.deepEqual(g.find((c) => c[2] === 'worktree'), ['-C', REPO, 'worktree', 'add', '-b', 'codex/add-notes', WT, 'refs/remotes/origin/main']);
-  const order = w.calls.map((c) => (c[0] === 'git' ? c[3] : c[0]));
+  const order = w.calls.map(w.sub);
   assert.ok(order.indexOf('fetch') < order.indexOf('worktree') && order.indexOf('worktree') < order.indexOf('codex'));
-  assert.ok(order.indexOf('codex') < order.indexOf('commit') && order.indexOf('commit') < order.indexOf('push') && order.indexOf('push') < order.indexOf('gh'));
+  assert.ok(order.indexOf('codex') < order.indexOf('gitleaks') && order.indexOf('gitleaks') < order.indexOf('commit') && order.indexOf('commit') < order.indexOf('push') && order.indexOf('push') < order.indexOf('gh'));
+  assert.ok(order.indexOf('ls-remote') < order.indexOf('fetch'));
+  // Only the checks before Codex runs use the owner's own git config; everything from the worktree on is safe.
+  const ownerSubs = w.calls.filter((c) => c[0] === 'git' && c.at(-1).owner).map(w.sub);
+  assert.deepEqual(ownerSubs, ['rev-parse', 'config', 'config', 'config']);
+  assert.match(w.calls.find((c) => c[0] === 'gitleaks')[1], /\+hello[\s\S]*Ran cat: shows hello/);
+  assert.deepEqual(w.removed, ['/tmp/x']);
   const cx = w.calls.find((c) => c[0] === 'codex');
   const o = cx.at(-1);
   assert.equal(o.cwd, WT);
   assert.equal(o.timeoutMs, 30 * 60_000);
   assert.ok(o.input.includes('# Worker rules (Codex)') && o.input.includes('Add notes/hello.md saying hello.'));
   assert.ok(cx.includes('/tmp/x/codex-last-message.md'));
-  assert.deepEqual(g.find((c) => c[2] === 'push'), ['-C', WT, 'push', '-u', 'origin', 'refs/heads/codex/add-notes:refs/heads/codex/add-notes']);
+  assert.deepEqual(g.find((c) => c[2] === 'push'), ['-C', WT, 'push', '--no-verify', '-u', 'origin', 'refs/heads/codex/add-notes:refs/heads/codex/add-notes']);
   const gh = w.calls.find((c) => c[0] === 'gh');
-  assert.deepEqual(gh.slice(1, -1), ['pr', 'create', '--base', 'main', '--head', 'codex/add-notes', '--title', '[codex] Add a notes file', '--body-file', '-']);
+  assert.deepEqual(gh.slice(1, -1), ['pr', 'create', '--repo', 'o/r', '--base', 'main', '--head', 'codex/add-notes', '--title', '[codex] Add a notes file', '--body-file', '-']);
   assert.match(gh.at(-1).input, /Ran cat: shows hello/);
-  assert.match(g.find((c) => c[2] === 'commit')[5], /^codex: Add a notes file/);
+  const commit = g.find((c) => c.includes('commit'));
+  assert.ok(commit.includes('user.name=Owner') && commit.includes('user.email=owner@example.com'));
+  assert.match(commit.at(-1), /^codex: Add a notes file/);
 });
 
 test('it never merges and never pushes the base', async () => {
@@ -123,10 +176,10 @@ test('it never merges and never pushes the base', async () => {
 });
 
 test('Codex made commits itself and left nothing staged: no extra commit, still pushed', async () => {
-  const w = world({ git: { diff: (a) => (a.includes('--quiet') ? { code: 0, stdout: '', stderr: '' } : { code: 0, stdout: 'a.md\n', stderr: '' }) } });
+  const w = world({ git: { diff: (a) => (a.includes('--quiet') ? { code: 0, stdout: '', stderr: '' } : { code: 0, stdout: a.includes('-z') ? Z('M', 'a.md') : '+x', stderr: '' }) } });
   const r = await runCard(OPTS, w.io);
   assert.equal(r.code, 0);
-  assert.ok(!w.gitCalls().some((c) => c[2] === 'commit'));
+  assert.ok(!w.gitCalls().some((c) => c.includes('commit')));
 });
 
 test('no changes: says why, no commit, no push, no PR, worktree left', async () => {
@@ -135,21 +188,21 @@ test('no changes: says why, no commit, no push, no PR, worktree left', async () 
   assert.equal(r.code, 1);
   assert.match(w.err.join('\n'), /Codex made no changes/);
   assert.match(w.err.join('\n'), /worktree is left at .*codex-add-notes/);
-  assert.ok(!w.calls.some((c) => c[0] === 'gh' || c[3] === 'push' || c[3] === 'commit' || (c[3] === 'worktree' && c[4] === 'remove')));
+  assert.ok(!w.calls.some((c) => c[0] === 'gh' || ['push', 'commit'].includes(w.sub(c)) || (w.sub(c) === 'worktree' && c.includes('remove'))));
 });
 
 test('no commits after the run: stops before push', async () => {
   const w = world({ git: { 'rev-list': () => ({ code: 0, stdout: '0\n', stderr: '' }) } });
   assert.equal((await runCard(OPTS, w.io)).code, 1);
   assert.match(w.err.join('\n'), /no commits on codex\/add-notes/);
-  assert.ok(!w.calls.some((c) => c[0] === 'gh' || c[3] === 'push'));
+  assert.ok(!w.calls.some((c) => c[0] === 'gh' || w.sub(c) === 'push'));
 });
 
 test('a change under .github/workflows/ is refused: nothing committed or pushed', async () => {
-  const w = world({ git: { diff: (a) => (a.includes('--quiet') ? { code: 1, stdout: '', stderr: '' } : { code: 0, stdout: 'x.md\n.github/workflows/ci.yml\n', stderr: '' }) } });
+  const w = world({ git: { diff: (a) => (a.includes('--quiet') ? { code: 1, stdout: '', stderr: '' } : { code: 0, stdout: Z('A', 'x.md', 'D', '.github/workflows/ci.yml'), stderr: '' }) } });
   assert.equal((await runCard(OPTS, w.io)).code, 1);
   assert.match(w.err.join('\n'), /\.github\/workflows\/ci\.yml/);
-  assert.ok(!w.calls.some((c) => c[0] === 'gh' || c[3] === 'push' || c[3] === 'commit'));
+  assert.ok(!w.calls.some((c) => c[0] === 'gh' || ['push', 'commit'].includes(w.sub(c))));
 });
 
 test('codex fails or times out: the error is shown, nothing committed, worktree left', async () => {
@@ -157,18 +210,35 @@ test('codex fails or times out: the error is shown, nothing committed, worktree 
   assert.equal((await runCard(OPTS, w.io)).code, 1);
   assert.match(w.err.join('\n'), /exit 1\): Error: not logged in/);
   assert.match(w.err.join('\n'), /left at/);
-  assert.ok(!w.calls.some((c) => c[0] === 'gh' || c[3] === 'add' || c[3] === 'commit'));
+  assert.ok(!w.calls.some((c) => c[0] === 'gh' || ['add', 'commit'].includes(w.sub(c))));
 });
 
 test('refuses before touching anything when the worktree or branch already exists, or the card is missing or empty', async () => {
   let w = world({ exists: (p) => p === WT });
   assert.equal((await runCard(OPTS, w.io)).code, 1);
   assert.match(w.err[0], /already exists/);
-  assert.ok(!w.calls.some((c) => c[3] === 'fetch' || c[0] === 'codex'));
+  assert.ok(!w.calls.some((c) => w.sub(c) === 'fetch' || c[0] === 'codex'));
 
   w = world({ git: { 'rev-parse': (a) => ({ code: 0, stdout: a.includes('--show-toplevel') ? `${REPO}\n` : 'x\n', stderr: '' }) } });
   assert.equal((await runCard(OPTS, w.io)).code, 1);
-  assert.match(w.err[0], /branch codex\/add-notes already exists/);
+  assert.match(w.err[0], /branch codex\/add-notes already exists in/);
+
+  w = world({ git: { 'ls-remote': () => ({ code: 0, stdout: 'abc\trefs/heads/codex/add-notes\n', stderr: '' }) } });
+  assert.equal((await runCard(OPTS, w.io)).code, 1);
+  assert.match(w.err[0], /already exists on origin/);
+  assert.ok(!w.calls.some((c) => w.sub(c) === 'fetch'));
+
+  w = world({ git: { 'ls-remote': () => ({ code: 128, stdout: '', stderr: 'no network' }) } });
+  assert.equal((await runCard(OPTS, w.io)).code, 1);
+  assert.match(w.err[0], /couldn't check origin/);
+
+  w = world({ git: { config: (a) => ({ code: 0, stdout: a.at(-1) === 'remote.origin.url' ? '/srv/r.git\n' : 'x\n', stderr: '' }) } });
+  assert.equal((await runCard(OPTS, w.io)).code, 1);
+  assert.match(w.err[0], /not a GitHub repository/);
+
+  w = world({ git: { config: (a) => (a.at(-1) === 'user.email' ? { code: 1, stdout: '', stderr: '' } : { code: 0, stdout: 'git@github.com:o/r.git\n', stderr: '' }) } });
+  assert.equal((await runCard(OPTS, w.io)).code, 1);
+  assert.match(w.err[0], /user\.email is not set/);
 
   w = world();
   assert.equal((await runCard({ ...OPTS, card: '/nope.md' }, w.io)).code, 1);
@@ -184,7 +254,7 @@ test('fetch, push or gh failing stops with the reason', async () => {
   let w = world({ git: { fetch: () => ({ code: 128, stdout: '', stderr: 'fatal: no remote' }) } });
   assert.equal((await runCard(OPTS, w.io)).code, 1);
   assert.match(w.err[0], /couldn't fetch main.*no remote/);
-  assert.ok(!w.calls.some((c) => c[3] === 'worktree'));
+  assert.ok(!w.calls.some((c) => w.sub(c) === 'worktree'));
 
   w = world({ git: { push: () => ({ code: 1, stdout: '', stderr: 'rejected' }) } });
   assert.equal((await runCard(OPTS, w.io)).code, 1);
@@ -201,4 +271,90 @@ test('the worktree drifted off the card branch: nothing pushed', async () => {
   const w = world({ git: { 'symbolic-ref': () => ({ code: 0, stdout: 'main\n', stderr: '' }) } });
   assert.equal((await runCard(OPTS, w.io)).code, 1);
   assert.ok(!w.calls.some((c) => c[3] === 'push'));
+});
+
+test('gitleaks finding a secret, or failing to run, stops before the commit and the push', async () => {
+  for (const [code, re] of [[1, /found a possible secret/], [127, /could not check Codex's change \(exit 127\)/]]) {
+    const w = world({ gitleaks: () => ({ code, stdout: '', stderr: 'leak: REDACTED' }) });
+    assert.equal((await runCard(OPTS, w.io)).code, 1);
+    assert.match(w.err.join('\n'), re);
+    assert.ok(!w.calls.some((c) => c[0] === 'gh' || ['push', 'commit'].includes(w.sub(c))));
+  }
+});
+
+// Against real git: a local bare origin reached through a github.com address (url.insteadOf in the repo's own config),
+// a fake Codex that edits the worktree, and fake gh and gitleaks. Proves M2 and M3 (a non-ASCII workflow name and a
+// workflow renamed out of its folder are refused) and that no hook of the repo's runs.
+function git(cwd, ...args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+}
+function realWorld(codexEdits) {
+  const dir = tempDir('orch-codex-');
+  const bare = join(dir, 'origin.git');
+  const seed = join(dir, 'seed');
+  const repo = join(dir, 'prod');
+  const hooks = join(dir, 'hooks');
+  const marker = join(dir, 'a-hook-ran');
+  git(dir, 'init', '-q', '--bare', '-b', 'main', bare);
+  mkdirSync(join(seed, '.github', 'workflows'), { recursive: true });
+  git(seed, 'init', '-q', '-b', 'main');
+  writeFileSync(join(seed, '.github', 'workflows', 'ci.yml'), 'on: push\n');
+  writeFileSync(join(seed, 'README.md'), 'hi\n');
+  git(seed, 'add', '-A');
+  git(seed, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'seed');
+  git(seed, 'push', '-q', bare, 'main');
+  git(dir, 'clone', '-q', bare, repo);
+  git(repo, 'config', 'remote.origin.url', 'https://github.com/o/r.git');
+  git(repo, 'config', `url.${bare}.insteadOf`, 'https://github.com/o/r.git');
+  git(repo, 'config', 'user.name', 'Owner');
+  git(repo, 'config', 'user.email', 'owner@example.com');
+  mkdirSync(hooks);
+  for (const h of ['pre-commit', 'commit-msg', 'post-commit', 'pre-push', 'post-checkout', 'reference-transaction']) {
+    writeFileSync(join(hooks, h), `#!/bin/sh\necho ${h} >> "${marker}"\n`, { mode: 0o755 });
+  }
+  git(repo, 'config', 'core.hooksPath', hooks);
+  const card = join(dir, 'try-it.md');
+  writeFileSync(card, '# Try it\n\nDo the thing.\n');
+  const out = [];
+  const err = [];
+  const io = {
+    ...realIo(),
+    codex: async (args, o) => { codexEdits(o.cwd); return { code: 0, stdout: '', stderr: '' }; },
+    gh: async () => ({ code: 0, stdout: 'https://github.com/o/r/pull/1\n', stderr: '' }),
+    gitleaks: async () => ({ code: 0, stdout: '', stderr: '' }),
+    out: (l) => out.push(l),
+    err: (l) => err.push(l),
+  };
+  return { dir, bare, repo, card, marker, io, out, err, wt: join(repo, '.claude', 'worktrees', 'codex-try-it') };
+}
+const remoteHas = (bare, branch) => git(bare, 'for-each-ref', '--format=%(refname)', `refs/heads/${branch}`).trim() !== '';
+const RUN = { base: 'main', timeoutMin: 1, model: null };
+
+test('real git: a clean change is committed by the runner with the owner\'s name, pushed, and no repo hook runs', async () => {
+  const r = realWorld((wt) => { mkdirSync(join(wt, 'notes')); writeFileSync(join(wt, 'notes', 'hello.md'), 'hello\n'); });
+  const res = await runCard({ ...RUN, repo: r.repo, card: r.card }, r.io);
+  assert.equal(res.code, 0, r.err.join('\n'));
+  assert.deepEqual(r.out, ['https://github.com/o/r/pull/1']);
+  assert.ok(remoteHas(r.bare, 'codex/try-it'));
+  assert.equal(git(r.bare, 'log', '-1', '--format=%an <%ae>|%s', 'codex/try-it').trim(), 'Owner <owner@example.com>|codex: Try it');
+  assert.equal(git(r.bare, 'show', 'codex/try-it:notes/hello.md'), 'hello\n');
+  assert.ok(!existsSync(r.marker), 'a repo hook ran');
+});
+
+test('real git (M2): a workflow file with a non-ASCII name is refused, nothing committed or pushed', async () => {
+  const r = realWorld((wt) => writeFileSync(join(wt, '.github', 'workflows', 'ünï.yml'), 'on: push\n'));
+  assert.equal((await runCard({ ...RUN, repo: r.repo, card: r.card }, r.io)).code, 1);
+  assert.match(r.err.join('\n'), /never touches \.github\/workflows/);
+  assert.ok(r.err.join('\n').includes('ünï.yml'), r.err.join('\n'));
+  assert.ok(!remoteHas(r.bare, 'codex/try-it'));
+  assert.equal(git(r.wt, 'rev-list', '--count', 'origin/main..HEAD').trim(), '0');
+  assert.ok(!existsSync(r.marker), 'a repo hook ran');
+});
+
+test('real git (M3): a workflow renamed out of .github/workflows/ is refused, nothing committed or pushed', async () => {
+  const r = realWorld((wt) => { mkdirSync(join(wt, 'docs')); renameSync(join(wt, '.github', 'workflows', 'ci.yml'), join(wt, 'docs', 'ci.yml')); });
+  assert.equal((await runCard({ ...RUN, repo: r.repo, card: r.card }, r.io)).code, 1);
+  assert.ok(r.err.join('\n').includes('.github/workflows/ci.yml'), r.err.join('\n'));
+  assert.ok(!remoteHas(r.bare, 'codex/try-it'));
+  assert.equal(git(r.wt, 'rev-list', '--count', 'origin/main..HEAD').trim(), '0');
 });
