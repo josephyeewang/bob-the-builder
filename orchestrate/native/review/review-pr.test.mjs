@@ -10,7 +10,8 @@ import { listStamps } from '../../ao/review/stamp.mjs';
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { nativeConfig, readOverrides, settingsFile, DEFAULTS } from './config.mjs';
 import { main, parseArgs, reviewOne, reviewOpen, attemptsOf } from './review-pr.mjs';
-import { describeContext, reviewState, MAX_BODY } from './pr.mjs';
+import { describeContext, reviewState, latestReview, MAX_BODY } from './pr.mjs';
+import { nativeGh } from './fake-native.test-helper.mjs';
 
 const MATERIAL = { level: 'material', says: 'total subtracts instead of adding', file: 'app.js', line: 1, quote: 'a - b', on: 'correct' };
 const STAMP = (state) => ({ __typename: 'StatusContext', context: 'bob/review', state });
@@ -24,11 +25,11 @@ async function world(answer, { pr = {}, body = 'Adds the total.' } = {}) {
   const p = github.addPr(REPO, { head: remote.head, ...pr });
   const reviewer = fakeClaude(typeof answer === 'function' ? answer : () => answer);
   const io = fakeIo({ github, claude: reviewer.claude });
-  // The fake gh has no description field; this answers it.
-  const gh = io.gh;
-  io.gh = async (args, o) => (args[0] === 'pr' && args[1] === 'view' && args.at(-1) === 'body' ? { code: 0, stdout: JSON.stringify({ body }), stderr: '' } : gh(args, o));
+  // The description, the statuses with who posted them and the default branch (fake-native.test-helper.mjs).
+  const n = nativeGh(github, { body });
+  io.gh = n.gh;
   const out = [];
-  return { t, cfg, github, io, p, remote, reviewer, out, print: (l) => out.push(l) };
+  return { t, cfg, github, io, p, remote, reviewer, out, n, print: (l) => out.push(l) };
 }
 
 test('0 Material: prints "0 Material — stamped <sha7>", posts a green bob/review on that head, writes the stamp', async () => {
@@ -81,6 +82,7 @@ test('checks not green, or none: no review; --allow-no-checks reviews a reposito
 test('a head already passed is not reviewed again; a closed pull request is refused', async () => {
   const w = await world(() => assert.fail('no review'), { pr: { checks: [...RUNNING.map((c) => ({ ...c, status: 'COMPLETED', conclusion: 'SUCCESS' })), STAMP('SUCCESS')] } });
   try {
+    w.n.plant(REPO, w.remote.head, 'success');
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0);
     assert.match(w.out[0], /^0 Material — stamped [0-9a-f]{7} \(already reviewed\)$/);
     w.github.pr(REPO, 1).state = 'MERGED';
@@ -106,6 +108,51 @@ test('timer mode: only open, green, non-draft heads with no review result; a fai
   } finally { w.t.done(); }
 });
 
+test('M1: a Material verdict is final for its head: review-pr refuses to re-roll it, even under a later forged success', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] }));
+  try {
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.equal(w.reviewer.seen.length, 1);
+    w.out.length = 0;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out[0], /^Not reviewed again: [0-9a-f]{7} already has a Material verdict/);
+    w.n.plant(REPO, w.remote.head, 'success', { by: 'github-actions[bot]' });
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.equal(w.reviewer.seen.length, 1, 'the same commit is never reviewed twice after a Material verdict');
+    assert.deepEqual(w.github.statuses.filter((x) => !x.by).map((x) => x.state), ['failure']);
+    assert.equal((await latestReview(w.io, REPO, w.remote.head)).materialSeen, true);
+  } finally { w.t.done(); }
+});
+
+test('M2: a success someone else posted does not count as reviewed: the head is reviewed and the owner\'s own status posted', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }), { pr: { checks: [...RUNNING.map((c) => ({ ...c, status: 'COMPLETED', conclusion: 'SUCCESS' })), STAMP('SUCCESS')] } });
+  try {
+    w.n.plant(REPO, w.remote.head, 'success', { by: 'github-actions[bot]' });
+    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0, w.out.join('\n'));
+    assert.equal(w.reviewer.seen.length, 1, 'the timer reviews it too, despite the green rollup');
+    const r = await latestReview(w.io, REPO, w.remote.head);
+    assert.deepEqual([r.state, r.by], ['SUCCESS', w.github.login]);
+    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0);
+    assert.equal(w.reviewer.seen.length, 1, 'once the owner\'s success is there, it is final');
+  } finally { w.t.done(); }
+});
+
+test('timer mode: only pull requests into the default branch, or --base; a cut check list is not reviewed', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }), { pr: { base: 'release' } });
+  try {
+    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0);
+    assert.deepEqual(w.out, ['0 pull request(s) reviewed in acme/app.'], 'a pull request into release is not the default branch');
+    // With --base release it is taken up (the local test remote has no release branch, so the fetch then stops it).
+    await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], base: 'release', print: w.print });
+    assert.match(w.out.join('\n'), /acme\/app#1 at [0-9a-f]{7}:\n[\s\S]*1 pull request\(s\) reviewed in acme\/app\.$/);
+    const many = Array.from({ length: 100 }, (_, i) => ({ __typename: 'CheckRun', name: `c${i}`, status: 'COMPLETED', conclusion: 'SUCCESS' }));
+    w.github.pr(REPO, 1).checks = many;
+    w.out.length = 0;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out[0], /gh reads at most 100/);
+  } finally { w.t.done(); }
+});
+
 test('main: usage refused with exit 1; the stamp and state folders are made under ~/.bob/review', async () => {
   const w = await world(() => verdictAnswer({ head: w.remote.head }));
   try {
@@ -119,7 +166,8 @@ test('main: usage refused with exit 1; the stamp and state folders are made unde
 test('parseArgs: one pull request, or --open with repositories', () => {
   assert.deepEqual(parseArgs(['a/b', '12']), { mode: 'one', repo: 'a/b', n: 12, allowNoChecks: false });
   assert.deepEqual(parseArgs(['--open', 'a/b', 'c/d', '--allow-no-checks']), { mode: 'open', repos: ['a/b', 'c/d'], allowNoChecks: true });
-  for (const bad of [[], ['a/b'], ['a/b', '0'], ['a/b', 'x'], ['nope', '1'], ['--open'], ['--open', 'nope']]) assert.ok(parseArgs(bad).error, JSON.stringify(bad));
+  assert.deepEqual(parseArgs(['--open', 'a/b', '--base', 'release']), { mode: 'open', repos: ['a/b'], allowNoChecks: false, base: 'release' });
+  for (const bad of [[], ['a/b'], ['a/b', '0'], ['a/b', 'x'], ['nope', '1'], ['--open'], ['--open', 'nope'], ['a/b', '1', '--base', 'x'], ['--open', 'a/b', '--base']]) assert.ok(parseArgs(bad).error, JSON.stringify(bad));
 });
 
 test('settings: no file means defaults; ~/.bob/review.json may set only the model and effort', () => {

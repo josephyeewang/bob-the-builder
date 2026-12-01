@@ -7,10 +7,15 @@
 //
 //   node orchestrate/native/review/review-pr.mjs <owner/repo> <pr-number> [--allow-no-checks]
 //     Reviews that pull request's current head. Prints "0 Material — stamped <sha7>" or the findings.
-//   node orchestrate/native/review/review-pr.mjs --open <owner/repo>... [--allow-no-checks]
-//     The timer mode: reviews every open pull request whose checks are green and whose head has no bob/review result,
-//     so pull requests from Codex or other tabs are reviewed too. launchd.mjs prints a job that runs it.
+//   node orchestrate/native/review/review-pr.mjs --open <owner/repo>... [--allow-no-checks] [--base <branch>]
+//     The timer mode: reviews every open pull request into the default branch (or --base) whose checks are green and
+//     whose head has no bob/review result, so pull requests from Codex or other tabs are reviewed too. launchd.mjs
+//     prints a job that runs it.
 //   Exit: 0 reviewed with 0 Material (or nothing to do) · 1 anything else.
+//
+// A Material verdict is final for its commit, as in the AO reviewer: a head whose newest bob/review is a Material
+// failure is not reviewed again, so the same commit can't be re-rolled until a review passes it. A review that could not
+// finish posts nothing and may be run again. An earlier success counts only when the owner's own login posted it.
 //
 // --allow-no-checks: a repository with no checks at all may be reviewed (the reviewer is told nothing ran). Without it
 // a head needs at least one check, all green, as the AO gate asks.
@@ -25,7 +30,7 @@ import { realIo } from '../../ao/review/io.mjs';
 import { readPr, openPrs, checksGreen, postStatus, isStampStatus } from '../../ao/gate/github.mjs';
 import { withLock } from '../../ao/gate/lock.mjs';
 import { nativeConfig } from './config.mjs';
-import { reviewState, prBody, describeContext, badRepo, repoAndPr } from './pr.mjs';
+import { takeBase, reviewState, latestReview, ownerLogin, defaultBranch, checksCut, prBody, describeContext, badRepo, repoAndPr } from './pr.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 const hasRealChecks = (checks) => checks.some((c) => !isStampStatus(c));
@@ -55,7 +60,16 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
     print(`Not reviewed: ${g.why} on ${short(head)}.${noChecks ? ' For a repository with no checks at all, pass --allow-no-checks.' : ' Run again when the checks are green.'}`);
     return 1;
   }
-  if (reviewState(view.checks) === 'SUCCESS') { print(`0 Material — stamped ${short(head)} (already reviewed)`); return 0; }
+  const cut = checksCut(view.checks);
+  if (cut) { print(`Not reviewed: ${cut}.`); return 1; }
+  let login;
+  let prior;
+  try { [login, prior] = await Promise.all([ownerLogin(io), latestReview(io, repo, head)]); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
+  if (prior?.materialSeen) {
+    print(`Not reviewed again: ${short(head)} already has a Material verdict. A verdict is final for a commit: fix the findings on the pull request and push a new one.`);
+    return 1;
+  }
+  if (prior?.state === 'SUCCESS' && prior.by === login) { print(`0 Material — stamped ${short(head)} (already reviewed)`); return 0; }
   let body;
   try { body = await prBody(io, repo, n); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
   const claims = join(cfg.stateDir, 'reviewing');
@@ -104,18 +118,29 @@ async function settle({ cfg, io, repo, n, head, res, print }) {
 }
 
 /** The timer mode: every open pull request with green checks and no bob/review result at its head. → 0 | 1 */
-export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, print }) {
+export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base = null, print }) {
   let worst = 0;
   let reviewed = 0;
+  let login = null;
   for (const repo of repos) {
     let prs;
-    try { prs = await openPrs(io, repo); } catch (e) { print(e.message); worst = 1; continue; }
+    let into;
+    try { [prs, into] = await Promise.all([openPrs(io, repo), base ?? defaultBranch(io, repo)]); } catch (e) { print(e.message); worst = 1; continue; }
     for (const p of [...prs].sort((a, b) => a.number - b.number)) {
-      if (p.draft || !HEX40.test(p.head ?? '')) continue;
-      // A green or red result is final for that head; a new push is a new head. A review that could not finish is tried
-      // again, up to maxAttempts times.
-      if (['SUCCESS', 'FAILURE'].includes(reviewState(p.checks))) continue;
+      if (p.draft || !HEX40.test(p.head ?? '') || p.base !== into) continue;
+      // A red result is final for that head, and so is a green one the owner posted; a new push is a new head. A green
+      // one someone else posted is not trusted, so that head is reviewed. A review that could not finish is tried again,
+      // up to maxAttempts times.
+      const st = reviewState(p.checks);
+      if (st === 'FAILURE') continue;
       if (!checksGreen(p.checks, { allowNoChecks }).green) continue;
+      if (st === 'SUCCESS') {
+        try {
+          login = login ?? await ownerLogin(io);
+          const prior = await latestReview(io, repo, p.head);
+          if (prior?.state !== 'SUCCESS' || prior.by === login) continue;
+        } catch (e) { print(e.message); worst = 1; continue; }
+      }
       if (attemptsOf(cfg, repo, p.head) >= cfg.reviewer.maxAttempts) continue;
       reviewed += 1;
       print(`${repo}#${p.number} at ${short(p.head)}:`);
@@ -128,15 +153,18 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, print 
 
 export function parseArgs(argv) {
   const allowNoChecks = argv.includes('--allow-no-checks');
-  const rest = argv.filter((a) => a !== '--allow-no-checks');
-  const usage = 'usage: review-pr.mjs <owner/repo> <pr-number> [--allow-no-checks]  |  review-pr.mjs --open <owner/repo>... [--allow-no-checks]';
+  const usage = 'usage: review-pr.mjs <owner/repo> <pr-number> [--allow-no-checks]  |  review-pr.mjs --open <owner/repo>... [--allow-no-checks] [--base <branch>]';
+  const b = takeBase(argv.filter((a) => a !== '--allow-no-checks'), usage);
+  if (b.error) return b;
+  const { rest, base } = b;
   if (rest[0] === '--open') {
     const repos = rest.slice(1);
     if (!repos.length) return { error: `--open needs at least one owner/repo\n${usage}` };
     const bad = repos.map((r) => badRepo(r, usage)).find(Boolean);
     if (bad) return { error: bad };
-    return { mode: 'open', repos, allowNoChecks };
+    return { mode: 'open', repos, allowNoChecks, ...(base ? { base } : {}) };
   }
+  if (base) return { error: `--base is for --open\n${usage}` };
   const t = repoAndPr(rest, usage);
   return t.error ? t : { mode: 'one', ...t, allowNoChecks };
 }
@@ -149,7 +177,7 @@ export async function main(argv = process.argv.slice(2), { cfg, io, print = (l) 
   ownerDir(cfg.stateDir);
   io = io ?? realIo(cfg);
   return o.mode === 'open'
-    ? reviewOpen({ cfg, io, repos: o.repos, allowNoChecks: o.allowNoChecks, print })
+    ? reviewOpen({ cfg, io, repos: o.repos, allowNoChecks: o.allowNoChecks, base: o.base ?? null, print })
     : reviewOne({ cfg, io, repo: o.repo, n: o.n, allowNoChecks: o.allowNoChecks, print });
 }
 

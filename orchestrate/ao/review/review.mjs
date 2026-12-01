@@ -62,15 +62,16 @@ export async function cardContext({ cfg, repo, pr, fs = nodeFs }) {
 const roleOf = (cfg, labels) => (labels.some((l) => cfg.reviewer.tier1Labels.includes(l)) ? 'auditor' : 'reviewer');
 const shq = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 
+/** The bob/review failure status's words, and the pattern that tells a Material verdict from any other failure. */
+export const failedDescription = (material) => `${material} Material finding(s); see the comment`;
+export const MATERIAL_FAILURE = /^\d+ Material finding\(s\); see the comment$/;
+
 /**
  * One review of one pull request at one head. → { outcome: 'pass'|'blocked'|'moved'|'error', ... }
  * `contextOf({ cfg, repo, pr })` → { scoped, text }: what the reviewer is told the change is for. The /idea card by
  * default; the native reviewer (orchestrate/native/review) passes the pull request's own description instead. `readOnlyNote`
  * is prompt.mjs's word on what already ran (READ_ONLY_NOTE unless the caller says otherwise).
  */
-/** The bob/review failure status's words. */
-export const failedDescription = (material) => `${material} Material finding(s); see the comment`;
-
 export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, readOnlyNote }) {
   const { number: n, head, base, title, labels } = pr;
   if (!HEX40.test(head ?? '')) return { outcome: 'error', reason: 'the head is not a 40-hex commit' };

@@ -151,8 +151,8 @@ export function readFlags(argv, { values = {}, switches = {}, positional = false
   const o = { ...start, pos: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a in switches) o[switches[a][0]] = switches[a][1];
-    else if (a in values && i + 1 < argv.length) o[values[a]] = argv[++i];
+    if (Object.hasOwn(switches, a)) o[switches[a][0]] = switches[a][1];
+    else if (Object.hasOwn(values, a) && i + 1 < argv.length) o[values[a]] = argv[++i];
     else if (positional && !a.startsWith('--')) o.pos.push(a);
     else return { error: `unknown or incomplete argument "${a}"` };
   }

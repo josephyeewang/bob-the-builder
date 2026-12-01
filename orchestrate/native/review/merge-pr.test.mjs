@@ -1,50 +1,81 @@
-// The main tab's merge: only a head with green checks and a bob/review success merges, and the merge names that head.
+// The main tab's merge: only a head into the default branch, with green checks and a bob/review success the owner
+// posted (and no Material verdict ever), merges, and the merge names that head.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-helper.mjs';
+import { failedDescription } from '../../ao/review/review.mjs';
 import { main, mayMerge, mergeOne, parseArgs } from './merge-pr.mjs';
+import { nativeGh } from './fake-native.test-helper.mjs';
 
 const STAMP = (state) => ({ __typename: 'StatusContext', context: 'bob/review', state });
 const RUNNING = { __typename: 'CheckRun', name: 'test', status: 'IN_PROGRESS' };
+const HEAD = sha('a');
 
-function world(pr) {
+/** review: the bob/review statuses on the head, oldest first, as [state, { by, description }]. */
+function world(pr, { review = [['success']], ...settings } = {}) {
   const github = new FakeGitHub();
-  github.addPr(REPO, { head: sha('a'), checks: [...green(), STAMP('SUCCESS')], ...pr });
+  github.addPr(REPO, { head: HEAD, checks: [...green(), STAMP('SUCCESS')], ...pr });
+  const n = nativeGh(github, settings);
+  for (const [state, o] of review) n.plant(REPO, HEAD, state, o);
   const out = [];
-  return { github, io: { gh: github.gh }, out, print: (l) => out.push(l) };
+  return { github, n, io: { gh: n.gh }, out, print: (l) => out.push(l) };
 }
 
-test('green checks and a bob/review success on the head: squash-merged with --match-head-commit that head', async () => {
+test('green checks and the owner\'s bob/review success on the head: squash-merged with --match-head-commit that head', async () => {
   const w = world();
-  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 0);
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
   const [call] = w.github.mergeCalls();
-  assert.deepEqual(call.args, ['pr', 'merge', '1', '--repo', REPO, '--squash', '--match-head-commit', sha('a')]);
+  assert.deepEqual(call.args, ['pr', 'merge', '1', '--repo', REPO, '--squash', '--match-head-commit', HEAD]);
   assert.match(w.out[0], /^Merged acme\/app#1 at aaaaaaa/);
 });
 
-test('refused, with the reason printed, when the head is unreviewed, failed, not green, a draft or closed', async () => {
+test('M2: a bob/review success posted by any other login, such as the pull request\'s own workflow, is not trusted', async () => {
+  for (const by of ['github-actions[bot]', 'a-collaborator']) {
+    const w = world({}, { review: [['success', { by }]] });
+    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out[0], new RegExp(`posted by ${by.replace(/[[\]]/g, '\\$&')}, not by ${w.github.login}, so it is not trusted`));
+    assert.equal(w.github.mergeCalls().length, 0);
+  }
+  // A forged success after the owner's red verdict can't hide it.
+  const w = world({}, { review: [['failure', { description: failedDescription(1) }], ['success', { by: 'github-actions[bot]' }]] });
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+  assert.match(w.out[0], /has a Material verdict/);
+});
+
+test('refused, with the reason printed, when the head is unreviewed, failed, not green, cut, a draft, closed or off the default branch', async () => {
+  const many = Array.from({ length: 100 }, (_, i) => ({ __typename: 'CheckRun', name: `c${i}`, status: 'COMPLETED', conclusion: 'SUCCESS' }));
   const cases = [
-    [{ checks: green() }, /has not been reviewed: run review-pr\.mjs first/],
-    [{ checks: [...green(), STAMP('FAILURE')] }, /review of aaaaaaa is failure, not passed: fix the findings/],
-    [{ checks: [...green(), STAMP('PENDING')] }, /is pending, not passed/],
-    [{ checks: [RUNNING, STAMP('SUCCESS')] }, /checks are not green on aaaaaaa: test is still running/],
-    [{ checks: [STAMP('SUCCESS')] }, /no checks have run on this commit/],
-    [{ draft: true }, /is a draft/],
-    [{ state: 'MERGED' }, /is merged, not open/],
+    [{ checks: green() }, { review: [] }, /has not been reviewed: run review-pr\.mjs first/],
+    [{}, { review: [['failure', { description: failedDescription(2) }]] }, /has a Material verdict: fix the findings/],
+    [{}, { review: [['pending']] }, /is pending, not passed/],
+    [{ checks: [RUNNING, STAMP('SUCCESS')] }, {}, /checks are not green on aaaaaaa: test is still running/],
+    [{ checks: [STAMP('SUCCESS')] }, {}, /no checks have run on this commit/],
+    [{ checks: many }, {}, /gh reads at most 100, so some may be missing/],
+    [{ draft: true }, {}, /is a draft/],
+    [{ state: 'MERGED' }, {}, /is merged, not open/],
+    [{ base: 'release' }, {}, /targets release, not main \(pass --base release/],
   ];
-  for (const [pr, why] of cases) {
-    const w = world(pr);
+  for (const [pr, settings, why] of cases) {
+    const w = world(pr, settings);
     assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1, JSON.stringify(pr));
     assert.match(w.out[0], why);
     assert.equal(w.github.mergeCalls().length, 0);
   }
+  const w = world({ base: 'release' });
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, base: 'release', print: w.print }), 0, '--base names another target');
 });
 
-test('--allow-no-checks: a repository with no checks merges on the review alone', async () => {
+test('--allow-no-checks: merges on the review alone only where no checks can appear', async () => {
   const w = world({ checks: [STAMP('SUCCESS')] });
-  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, allowNoChecks: true, print: w.print }), 0);
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, allowNoChecks: true, print: w.print }), 0, w.out.join('\n'));
   assert.equal(w.github.merges.length, 1);
-  assert.equal(mayMerge({ state: 'OPEN', draft: false, head: sha('b'), checks: [] }, { allowNoChecks: true }).merge, false, 'still needs the review');
+  for (const [settings, why] of [[{ workflows: ['ci.yml'] }, /has workflow files at aaaaaaa/], [{ suites: 1 }, /1 check suite\(s\), so checks may still appear/]]) {
+    const r = world({ checks: [STAMP('SUCCESS')] }, settings);
+    assert.equal(await mergeOne({ io: r.io, repo: REPO, n: 1, allowNoChecks: true, print: r.print }), 1);
+    assert.match(r.out[0], why);
+    assert.equal(r.github.mergeCalls().length, 0);
+  }
+  assert.equal(mayMerge({ state: 'OPEN', draft: false, head: sha('b'), base: 'main', checks: [] }, { allowNoChecks: true, base: 'main', ci: { present: false } }).merge, false, 'still needs the review');
 });
 
 test('GitHub refusing the merge (the head moved) is told, exit 1', async () => {
@@ -54,9 +85,10 @@ test('GitHub refusing the merge (the head moved) is told, exit 1', async () => {
   assert.match(w.out[0], /^Not merged: GitHub refused/);
 });
 
-test('arguments: owner/repo and a pull request number', async () => {
+test('arguments: owner/repo, a pull request number, --allow-no-checks and --base', async () => {
   assert.deepEqual(parseArgs(['a/b', '3', '--allow-no-checks']), { repo: 'a/b', n: 3, allowNoChecks: true });
-  for (const bad of [[], ['a/b'], ['nope', '1'], ['a/b', '0']]) assert.ok(parseArgs(bad).error);
+  assert.deepEqual(parseArgs(['a/b', '3', '--base', 'release']), { repo: 'a/b', n: 3, allowNoChecks: false, base: 'release' });
+  for (const bad of [[], ['a/b'], ['nope', '1'], ['a/b', '0'], ['a/b', '1', '--base'], ['a/b', '1', '--base', '--x']]) assert.ok(parseArgs(bad).error, JSON.stringify(bad));
   const w = world();
   assert.equal(await main(['x'], { io: w.io, print: w.print }), 1);
   assert.match(w.out[0], /usage: merge-pr\.mjs/);
