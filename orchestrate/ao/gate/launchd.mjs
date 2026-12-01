@@ -3,7 +3,7 @@
 // check (Mondays 09:00, ../upstream/check-update.mjs), to save in the owner's own LaunchAgents folder as <label>.plist.
 // Each runs as the owner (a LaunchAgent has no UserName), from this checkout.
 // `node launchd.mjs --config <path> --job gate|review|upstream`
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadConfig } from '../review/config.mjs';
@@ -14,9 +14,21 @@ export const JOBS = Object.freeze({
   review: { label: 'local.bob.ao-review', script: join(HERE, '..', 'review', 'run.mjs'), every: 120 },
   upstream: { label: 'local.bob.ao-upstream-check', script: join(HERE, '..', 'upstream', 'check-update.mjs'), weekly: { weekday: 1, hour: 9 } },
 });
+/**
+ * The node to name in a job. process.execPath is Homebrew's versioned Cellar folder (…/Cellar/node/26.0.0/bin/node),
+ * which `brew upgrade` deletes, and the job would then fail to start with no message. Homebrew's opt link
+ * (…/opt/node/bin/node) follows the installed version, so it is used when it exists.
+ */
+export function stableNode(execPath, exists = existsSync) {
+  const m = /^(.*)\/Cellar\/(node(?:@[A-Za-z0-9._-]+)?)\/[^/]+\/bin\/node$/.exec(execPath);
+  if (!m) return execPath;
+  const opt = `${m[1]}/opt/${m[2]}/bin/node`;
+  return exists(opt) ? opt : execPath;
+}
+
 const x = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export function plist({ job, configFile, stateDir, node = process.execPath, path = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin' }) {
+export function plist({ job, configFile, stateDir, node = stableNode(process.execPath), path = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin' }) {
   const j = JOBS[job];
   if (!j) throw new Error('--job is gate, review or upstream');
   const when = j.weekly

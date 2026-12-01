@@ -6,7 +6,7 @@ import { tempDir } from '../../shared/test-tmp.mjs';
 import { runCmd, gitEnv } from '../review/io.mjs';
 import { PATCH_DIR, applyPatches, buildPinned, fetchSource, goEnv, ldflags, loadManifest, parseArgs, parseManifest } from './build.mjs';
 import { alertKey, alertText, checkOnce, isNewer, readState, summarise } from './check-update.mjs';
-import { JOBS, plist } from '../gate/launchd.mjs';
+import { JOBS, plist, stableNode } from '../gate/launchd.mjs';
 import { FakeGitHub, makeCfg } from '../gate/fake-world.test-helper.mjs';
 
 const m = loadManifest();
@@ -256,6 +256,14 @@ test('summarise: plain lines, the first few, and every security, CVE, telemetry,
   assert.ok(isNewer('0.16.0', '0.15.8') && isNewer('1.0.0', '0.99.99') && !isNewer('0.15.8', '0.15.8') && !isNewer('x', '0.1.0'));
   const text = alertText({ rel: { version: '0.16.0', url: '' }, pinned: '0.15.8', s, t: { fetched: false, patches: [], built: false, why: 'offline' } });
   assert.match(text, /we could not fetch it to test our patches \(offline\)/);
+});
+
+test('a job names Homebrew\'s opt link for node, not the versioned folder an upgrade deletes', () => {
+  const has = (p) => p === '/opt/homebrew/opt/node/bin/node' || p === '/usr/local/opt/node@22/bin/node';
+  assert.equal(stableNode('/opt/homebrew/Cellar/node/26.0.0/bin/node', has), '/opt/homebrew/opt/node/bin/node');
+  assert.equal(stableNode('/usr/local/Cellar/node@22/22.9.0/bin/node', has), '/usr/local/opt/node@22/bin/node');
+  assert.equal(stableNode('/opt/homebrew/Cellar/node/26.0.0/bin/node', () => false), '/opt/homebrew/Cellar/node/26.0.0/bin/node');
+  assert.equal(stableNode('/usr/local/bin/node', has), '/usr/local/bin/node');
 });
 
 test('the weekly job runs the checkout\'s check as the owner, once a week', () => {

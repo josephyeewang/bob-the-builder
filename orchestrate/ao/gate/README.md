@@ -33,6 +33,9 @@ can't finish.
    handed to gh in its environment, never on a command line.
 3. Each deploy hook address goes in its own file (`deployHookFile`), `chmod 600`. It is never printed.
 4. `gh auth status` must show your own login: the gate refuses to merge as anyone else.
+   Set `claudePath` to the Claude Code you use yourself (`which -a claude`; on a Mac usually `~/.local/bin/claude`,
+   written out in full). Left out, the job finds `claude` on launchd's short PATH, which can be an old Homebrew copy
+   without the reviewer's `--restricted` flag, and every review then fails.
 5. Print the two launchd jobs and load them:
    `node launchd.mjs --config <config> --job gate` and `--job review`, each saved in your LaunchAgents folder, then
    `launchctl load` each. `--job upstream` prints the weekly AO update check's job the same way (`../upstream/`, L1376).
