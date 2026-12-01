@@ -534,8 +534,14 @@ export function globRe(g, flags = '') {
       if (not && g[from] === ']' && g.indexOf(']', from + 1) < 0) { s += `(?:[\\s\\S]|\\[\\${g[i + 1]}\\])`; i = from; continue; }
       const end = g.indexOf(']', from + 1);
       if (end > from) {
-        // A letter class (`[[:alpha:]]`, `[[=e=]]`, `[[.a.]]`) is not modelled: callers refuse on the throw.
-        if (/\[[:=.]/.test(g.slice(from, end + 1))) throw new Error('a letter class in a pattern');
+        // A letter class (`[[:alpha:]]`, `[[=e=]]`, `[[.a.]]`) is not modelled: callers refuse on the throw. Only one that
+        // closes counts: an opening `[:` / `[=` / `[.` with no matching `:]` / `=]` / `.]` anywhere later in the word is a
+        // plain member of the set, as bash and zsh read it. The closer is looked for past this set's first `]` too, since
+        // the shells look there (`[[.].]f]` is the class of `]`, then `f`). Before, any `[:` or `[.` refused, so a slice
+        // (`l[:90]`) or a jq path (`.[]|[.number]`) in a command's text was read as naming a protected file, on every
+        // session on the Mac.
+        const opener = /\[([:=.])/.exec(g.slice(from, end + 1));
+        if (opener && /\[([:=.])[\s\S]*?\1\]/.test(g.slice(from + opener.index))) throw new Error('a letter class in a pattern');
         s += setRe(g.slice(from, end), not);
         i = end;
         continue;
