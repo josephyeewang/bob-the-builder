@@ -1,4 +1,4 @@
-// generate.mjs: writes the AO layer's two rules files from Bob's own wording, so there is one source of truth
+// generate.mjs: writes the AO layer's rules files from Bob's own wording, so there is one source of truth
 // (adoption plan §4 piece 2). AO hands worker-rules.md to each worker (--agent-rules-file) and planner-rules.md to its
 // orchestrator (--orchestrator-rules-file).
 //
@@ -10,10 +10,14 @@
 //   out);
 // - the limits that come from running on AO (never merge, never push main, never touch .github/workflows, open a pull
 //   request and stop; cards only from the approved plan): written here, their one home.
+// - the Codex worker's file (codex-worker-rules.md, read by orchestrate/native/codex/codex-card.mjs): the same worker
+//   wording and limits, with the hand-in limit and the commit rule swapped for CODEX_LIMITS below. Codex runs in its
+//   workspace-write sandbox with no network, and that sandbox keeps git's own folder read-only (seen with codex-cli
+//   0.172.0: `git add` fails on index.lock), so the runner commits, pushes and opens the pull request, not Codex.
 // No product name, account or path: a product's own values are read by AO from its config, not from these files.
 //
-//   node orchestrate/ao/rules/generate.mjs           write both files
-//   node orchestrate/ao/rules/generate.mjs --check   exit 1 if either file differs from what would be written
+//   node orchestrate/ao/rules/generate.mjs           write all three files
+//   node orchestrate/ao/rules/generate.mjs --check   exit 1 if any file differs from what would be written
 
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -31,6 +35,13 @@ export const WORKER_LIMITS = Object.freeze([
   'Never read, print, copy or ask for a secret, key or token, and never add one to the code or to a file.',
   'When the work is done: push your branch, open one pull request, and stop. Don\'t wait for the review and don\'t keep changing the pull request unless you are asked to.',
 ]);
+
+// Codex's hand-in, in place of the last WORKER_LIMITS item and WORKER_COMMITS (it can't commit or push; see above).
+export const CODEX_LIMITS = Object.freeze([
+  'You run in a sandbox: you can write only inside your working folder, git can\'t write its own folder, and there is no network. So don\'t commit, push or open a pull request yourself.',
+  'When the work is done: leave your changes in your working folder and stop. The runner commits them on your branch, pushes it and opens one pull request, with your last message as its description.',
+]);
+const HAND_IN = 'When the work is done:';
 
 export const PLANNER_LIMITS = Object.freeze([
   'Cards come only from the approved plan: the plan the owner read back and said go to. Start a worker only for a card in it, with that card\'s brief as its task, word for word.',
@@ -55,6 +66,19 @@ export function workerRules() {
   ].join('\n\n') + '\n';
 }
 
+export function codexWorkerRules() {
+  const kept = WORKER_LIMITS.filter((l) => !l.startsWith(HAND_IN));
+  if (kept.length !== WORKER_LIMITS.length - 1) throw new Error(`WORKER_LIMITS has no single item starting "${HAND_IN}"`);
+  return [
+    SOURCE_NOTE('orchestrate/modules/M5-review-audit/worker-prompt.mjs'),
+    '# Worker rules (Codex)',
+    WORKER_JOB,
+    `## Hard limits\n${numbered([...kept, ...CODEX_LIMITS])}`,
+    `## How you work\n${numbered(WORKER_RULES)}`,
+    `## Your report\nYour report is your last message: the runner puts it in your pull request's description. It says ${WORKER_REPORT}`,
+  ].join('\n\n') + '\n';
+}
+
 export function plannerRules() {
   const picked = PLANNER_PICKS.map((p) => {
     const hits = LEAD_WORDING.filter((w) => w.startsWith(p));
@@ -69,7 +93,7 @@ export function plannerRules() {
   ].join('\n\n') + '\n';
 }
 
-export const FILES = Object.freeze({ 'worker-rules.md': workerRules, 'planner-rules.md': plannerRules });
+export const FILES = Object.freeze({ 'worker-rules.md': workerRules, 'planner-rules.md': plannerRules, 'codex-worker-rules.md': codexWorkerRules });
 
 /** → the names of the files whose text differs from the generator's (or that are missing). */
 export function stale(dir = HERE) {

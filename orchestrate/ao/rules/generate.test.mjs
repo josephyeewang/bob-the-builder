@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS } from './generate.mjs';
+import { FILES, stale, workerRules, plannerRules, codexWorkerRules, WORKER_LIMITS, PLANNER_LIMITS, CODEX_LIMITS } from './generate.mjs';
 import { WORKER_JOB, WORKER_RULES, WORKER_COMMITS, WORKER_REPORT } from '../../modules/M5-review-audit/worker-prompt.mjs';
 import { LEAD_WORDING, PLAN_FORMAT, HANDOFF_WORDING } from '../../modules/M3-lead/lead-wording.mjs';
 
@@ -31,4 +31,13 @@ test('the rules files hold no machine path, account or key', () => {
     const t = make();
     assert.doesNotMatch(t, /\/Users\/|\/home\/|ghp_|github_pat_|@[a-z0-9-]+\.[a-z]{2,}/i);
   }
+});
+
+test('Codex worker rules: the same worker wording and limits, but the runner commits, pushes and opens the pull request', () => {
+  const t = codexWorkerRules();
+  for (const s of [WORKER_JOB, ...WORKER_RULES, WORKER_REPORT, ...CODEX_LIMITS]) assert.ok(t.includes(s), s);
+  for (const s of WORKER_LIMITS.filter((l) => !l.startsWith('When the work is done:'))) assert.ok(t.includes(s), s);
+  assert.ok(!t.includes(WORKER_COMMITS), 'Codex is not told to commit: its sandbox keeps git read-only');
+  assert.doesNotMatch(t, /push your branch, open one pull request/);
+  for (const re of [/Never merge a pull request/, /Never push to main/, /\.github\/workflows\//, /don't commit, push or open a pull request yourself/]) assert.match(t, re);
 });
