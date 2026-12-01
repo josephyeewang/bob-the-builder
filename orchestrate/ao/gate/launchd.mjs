@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// Prints the launchd job for the merge gate (every 60 s) or the stamp reviewer (every 120 s), to save in the owner's
+// own LaunchAgents folder as <label>.plist. `node launchd.mjs --config <path> --job gate|review`
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadConfig } from '../review/config.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const JOBS = Object.freeze({
+  gate: { label: 'local.bob.ao-gate', script: join(HERE, 'run.mjs'), every: 60 },
+  review: { label: 'local.bob.ao-review', script: join(HERE, '..', 'review', 'run.mjs'), every: 120 },
+});
+const x = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+export function plist({ job, configFile, stateDir, node = process.execPath, path = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin' }) {
+  const j = JOBS[job];
+  if (!j) throw new Error('--job is gate or review');
+  const args = [node, j.script, '--config', configFile].map((a) => `    <string>${x(a)}</string>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${j.label}</string>
+  <key>ProgramArguments</key>
+  <array>
+${args}
+  </array>
+  <key>StartInterval</key><integer>${j.every}</integer>
+  <key>RunAtLoad</key><true/>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>${x(path)}</string></dict>
+  <key>StandardOutPath</key><string>${x(join(stateDir, `${job}.log`))}</string>
+  <key>StandardErrorPath</key><string>${x(join(stateDir, `${job}.log`))}</string>
+</dict>
+</plist>
+`;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const a = process.argv.slice(2);
+  const at = (k) => (a.indexOf(k) >= 0 ? a[a.indexOf(k) + 1] : undefined);
+  const configFile = resolve(at('--config') ?? '');
+  const cfg = loadConfig(configFile);
+  process.stdout.write(plist({ job: at('--job'), configFile, stateDir: cfg.stateDir }));
+}

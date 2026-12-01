@@ -1,0 +1,14 @@
+{
+  "ownerLogin": "your-github-login",
+  "repos": [
+    { "repo": "your-github-login/test-repo", "base": "main" },
+    { "repo": "your-github-login/product", "base": "main", "deployHookFile": "/path/to/your/home/.ao-layer/product-deploy-hook" }
+  ],
+  "stampDir": "/path/to/your/home/.ao-layer/stamps",
+  "stateDir": "/path/to/your/home/.ao-layer/state",
+  "alerts": { "repo": "your-github-login/alerts", "tokenFile": "/path/to/your/home/.ao-layer/alerts-token" },
+  "reviewer": { "model": "opus", "timeoutMin": 30, "maxPerPass": 2, "maxAttempts": 3, "tier1Labels": ["tier-1"] },
+  "merge": { "method": "squash", "deleteBranch": true },
+  "ghPath": "/opt/homebrew/bin/gh",
+  "claudePath": "/path/to/claude"
+}
