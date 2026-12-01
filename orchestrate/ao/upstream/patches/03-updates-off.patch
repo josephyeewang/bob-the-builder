@@ -1,0 +1,17 @@
+--- a/backend/internal/config/config.go
++++ b/backend/internal/config/config.go
+@@ -432,6 +432,14 @@
+ 		}
+ 		cfg.HarnessUpdateInterval = d
+ 	}
++	// Patched (orchestrate/ao/upstream 03): this build never checks for, installs
++	// or moves sessions to new AI program versions by itself.
++	cfg.HarnessUpdateChecks = false
++	cfg.UpdateWhileRunning = false
++	cfg.UpdateWhenIdle = false
++	cfg.VersionRefresh = false
++	cfg.TUIVersionRefresh = false
++	cfg.ManagedHarnessInstalls = false
+ 	if raw, present := os.LookupEnv(EnvTerminateOnPRMerge); present && strings.TrimSpace(raw) != "" {
+ 		v, err := parseToggleEnv(EnvTerminateOnPRMerge, raw)
+ 		if err != nil {

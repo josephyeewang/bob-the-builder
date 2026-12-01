@@ -136,7 +136,8 @@ const JOB_BUILDERS = Object.freeze({
 const NO_COPY_SCRIPT = Object.freeze({
   // The pf wall's LaunchDaemon runs /bin/sh with its own script text, as root, and loads no module of the copy.
   'setup/builder-wall.mjs': () => [wallPlist({ base: SAMPLE_BASE, label: LABEL })],
-  // AO layer jobs run ao/*/run.mjs from the checkout, not M4's install copy (L1372, L1374).
+  // AO layer jobs run ao/*/run.mjs, and the weekly ao/upstream/check-update.mjs (L1376), from the checkout, not M4's
+  // install copy (L1372, L1374). One template builds all three, so one sample stands for them.
   'ao/gate/launchd.mjs': () => [aoPlist({ job: 'gate', configFile: join(SAMPLE_BASE, 'ao.json'), stateDir: join(SAMPLE_BASE, 'ao') })],
 });
 // L1372: the AO layer's job files. They are installed by hand from a root-owned copy of ao/setup (the AO install steps),
@@ -147,7 +148,7 @@ const OWN_COPY_JOBS = Object.freeze({
   'ao/setup/doctor.mjs': 'reads the installed AO daemon job through plutil to check its user, start command and settings; it builds none',
 });
 // The NO_COPY_SCRIPT entries that start a script of the checkout itself (never of the copy): only these files, nothing else.
-const CHECKOUT_SCRIPTS = Object.freeze({ 'ao/gate/launchd.mjs': ['ao/gate/run.mjs', 'ao/review/run.mjs'] });
+const CHECKOUT_SCRIPTS = Object.freeze({ 'ao/gate/launchd.mjs': ['ao/gate/run.mjs', 'ao/review/run.mjs', 'ao/upstream/check-update.mjs'] });
 const READS_JOB_FILES = Object.freeze({
   'shared/credential-args.mjs': 'the no-credential-as-argument scan reads every job file\'s start command; it builds none',
 });

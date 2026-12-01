@@ -1,0 +1,23 @@
+{
+  "$comment": "The one pinned upstream source the AO layer builds (L1376). commit is the full sha the tag pointed at when pinned (checked with gh api repos/<ghRepo>/git/ref/tags/<tag>); build.mjs refuses any other. Each patch is applied in this order with git apply; why is its one-line reason.",
+  "name": "agent-orchestrator",
+  "ghRepo": "OrchestratorInc/agent-orchestrator",
+  "gitUrl": "https://github.com/OrchestratorInc/agent-orchestrator.git",
+  "tag": "v0.15.8",
+  "version": "0.15.8",
+  "commit": "5e44c43ff8de5471331ecc1682a23b969995e3aa",
+  "goVersion": "1.27.4",
+  "module": "backend",
+  "package": "./cmd/ao",
+  "versionVars": {
+    "github.com/aoagents/agent-orchestrator/backend/internal/cli.Version": "{version}",
+    "github.com/aoagents/agent-orchestrator/backend/internal/cli.Commit": "{commit12}"
+  },
+  "patches": [
+    { "file": "01-telemetry-off.patch", "why": "never send usage (PostHog) or error (Sentry) reports, whatever the environment says" },
+    { "file": "02-tunnel-off.patch", "why": "never find, download, install or start cloudflared, so no public internet tunnel can open" },
+    { "file": "03-updates-off.patch", "why": "never check for, install or switch to new AI program versions on its own" },
+    { "file": "04-port-no-fallback.patch", "why": "a taken port stops AO with an error instead of quietly moving to a random port the builder wall blocks" },
+    { "file": "05-cloud-off.patch", "why": "no AO cloud: no account link, fixed address, share links or cloud offers" }
+  ]
+}

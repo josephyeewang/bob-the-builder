@@ -35,7 +35,7 @@ can't finish.
 4. `gh auth status` must show your own login: the gate refuses to merge as anyone else.
 5. Print the two launchd jobs and load them:
    `node launchd.mjs --config <config> --job gate` and `--job review`, each saved in your LaunchAgents folder, then
-   `launchctl load` each.
+   `launchctl load` each. `--job upstream` prints the weekly AO update check's job the same way (`../upstream/`, L1376).
 
 ## Tests
 

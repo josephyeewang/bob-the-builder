@@ -1,0 +1,39 @@
+--- a/backend/internal/mobilebridge/tunnel.go
++++ b/backend/internal/mobilebridge/tunnel.go
+@@ -173,6 +173,10 @@
+ // only to system copies: the managed copy is one we pinned, and the override is
+ // an operator saying "use exactly this".
+ func ResolveCloudflared(l CloudflaredLookup) CloudflaredResolution {
++	// Patched (orchestrate/ao/upstream 02): this build never runs a public tunnel.
++	if true {
++		return CloudflaredResolution{Source: CloudflaredAbsent, NeedsInstall: true}
++	}
+ 	if l.EnvPath != "" {
+ 		return CloudflaredResolution{Path: l.EnvPath, Source: CloudflaredFromEnv}
+ 	}
+--- a/backend/internal/service/systeminstall/cloudflared.go
++++ b/backend/internal/service/systeminstall/cloudflared.go
+@@ -96,6 +96,10 @@
+ // cloudflaredDownloadPlan is the pinned download for this platform, when AO
+ // has one and a downloader.
+ func (s *Service) cloudflaredDownloadPlan() (Plan, bool) {
++	// Patched (orchestrate/ao/upstream 02): this build never downloads cloudflared.
++	if true {
++		return Plan{}, false
++	}
+ 	download, ok := cloudflaredDownloads[s.goos+"/"+s.goarch]
+ 	if !ok || s.managedBinaries == nil {
+ 		return Plan{}, false
+--- a/backend/internal/service/systeminstall/systeminstall.go
++++ b/backend/internal/service/systeminstall/systeminstall.go
+@@ -1913,6 +1913,10 @@
+ // pinned asset, a Service without a downloader, or once the download failed
+ // during this daemon run.
+ func (s *Service) planCloudflared() Plan {
++	// Patched (orchestrate/ao/upstream 02): this build never installs cloudflared.
++	if true {
++		return Plan{Target: TargetCloudflared, Unsupported: true, Reason: "the public tunnel is disabled in this build."}
++	}
+ 	if plan, ok := s.cloudflaredDownloadPlan(); ok && !s.cloudflaredDownloadFailed.Load() {
+ 		return plan
+ 	}

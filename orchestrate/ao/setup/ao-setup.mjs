@@ -7,6 +7,7 @@
 // `write` only writes files into --out; installing them (sudo install, launchctl) is the owner's step, in the install guide.
 // `doctor` changes nothing.
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,6 +54,7 @@ export function realIo() {
     readFile: (p) => { try { return fs.readFileSync(p, 'utf8'); } catch (e) { throw wrap(e); } },
     lstat: (p) => { try { const s = fs.lstatSync(p); return { uid: s.uid, mode: s.mode, isFile: s.isFile() }; } catch (e) { throw wrap(e); } },
     readdir: (p) => { try { return fs.readdirSync(p); } catch (e) { throw wrap(e); } },
+    sha256: (p) => { try { return createHash('sha256').update(fs.readFileSync(p)).digest('hex'); } catch (e) { throw wrap(e); } },
     run: (cmd, args) => { const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 15000 }); return { code: r.status ?? 1, stdout: r.stdout ?? '' }; },
     fetch: async (url, { headers } = {}) => {
       const r = await fetch(url, { headers, signal: AbortSignal.timeout(15000), redirect: 'error' });

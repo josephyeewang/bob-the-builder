@@ -6,6 +6,10 @@
 //
 // Facts about AO are from its source at tag v0.15.8 (commit 5e44c43), read, not run. They are capability notes about that
 // version (Principle 9): re-read them before pinning another version.
+//
+// L1376: AO runs as our own build of that source (orchestrate/ao/upstream: pinned commit, our patches, built with go by
+// build.mjs), not from the desktop app. The patches turn usage reports, the tunnel, self-updates, the random-port move
+// and the cloud off in the code itself; the switches below stay set as a second lock.
 
 import { WALL_RANGE, PROXY_PORTS, inRange } from '../../shared/builder-ports.mjs';
 
@@ -30,9 +34,10 @@ export const SWITCHES = Object.freeze([
   // Their cloud and issue intake (config.go 514-531).
   { name: 'AO_CLOUD_OFFERING', value: 'off', why: 'cloud offers are hidden' },
   { name: 'AO_TRACKER_INTAKE', value: 'off', why: 'GitHub issues do not start workers by themselves' },
-  // The public internet tunnel. AO runs whatever AO_CLOUDFLARED_PATH names before looking for a managed or system copy, and
-  // never downloads one while it is set (backend/internal/mobilebridge/tunnel.go ResolveCloudflared 175-191,
-  // LocalCloudflaredLookup 216-219). /usr/bin/false exits at once, so no tunnel can start even if remote access is switched on.
+  // The public internet tunnel. Our build's patch 02 makes AO find no cloudflared at all; on an unpatched AO, the program
+  // AO_CLOUDFLARED_PATH names is used before any other copy and none is downloaded while it is set
+  // (backend/internal/mobilebridge/tunnel.go ResolveCloudflared 175-191, LocalCloudflaredLookup 216-219). /usr/bin/false
+  // exits at once, so no tunnel can start even if remote access is switched on.
   { name: 'AO_CLOUDFLARED_PATH', value: '/usr/bin/false', why: 'the public internet tunnel (cloudflared) cannot start' },
   // Sessions close once their pull request is merged (config.go 28, 435-441).
   { name: 'AO_TERMINATE_ON_PR_MERGE', value: 'on', why: 'a worker stops once its pull request is merged' },
@@ -57,8 +62,10 @@ export const AIS = Object.freeze(['claude-code', 'codex', 'gemini']);
 export const DAEMON_JOB = 'ao-daemon';
 export const DOCTOR_JOB = 'ao-doctor';
 export const jobLabel = (v, job) => `${v.labelPrefix}.${job}`;
-/** The daemon binary inside the app bundle (frontend/src/shared/daemon-launch.ts 13-15, 59-65). */
-export const daemonBinary = (v) => `${v.appPath}/Contents/Resources/daemon/ao`;
+/** Our build of AO (orchestrate/ao/upstream/build.mjs), copied into a root-owned folder by the install steps. */
+export const daemonBinary = (v) => v.aoBinary;
+/** Where a person might put an AO program they can change themselves: never where the pinned build lives. */
+const OWNER_WRITABLE = /^\/(Applications|Users|tmp|private|opt\/homebrew|usr\/local|var\/folders)\//;
 /** AO's state under the run user's home (backend/internal/config/config.go resolveRunFilePath/resolveDataDir 733-768). */
 export const dataDir = (v) => `${v.runHome}/.ao/data`;
 export const runFile = (v) => `${v.runHome}/.ao/running.json`;
@@ -70,23 +77,28 @@ export const mobileConfig = (v) => `${dataDir(v)}/mobile/config.json`;
 export const managedCloudflared = (v) => `${dataDir(v)}/bin/cloudflared`;
 
 const isAbs = (p) => typeof p === 'string' && p.startsWith('/') && !p.split('/').includes('..') && !/[\0\n]/.test(p);
-const VERSION = /^\d+\.\d+\.\d+$/;
+export const VERSION = /^\d+\.\d+\.\d+$/;
 
 /** Read and check a values file's object. Returns { values } or { problems: [plain lines] }. Unknown keys are refused. */
 export function parseValues(raw) {
   const problems = [];
   const v = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
   if (!v) return { problems: ['the values file is not a JSON object'] };
-  const known = ['aoVersion', 'appPath', 'port', 'runUser', 'runHome', 'labelPrefix', 'robotTokenFile', 'claudeSigninFile',
+  const known = ['aoVersion', 'aoBinary', 'aoSha256', 'tmuxPath', 'port', 'runUser', 'runHome', 'labelPrefix', 'robotTokenFile', 'claudeSigninFile',
     'robotTokenEnv', 'path', 'nodePath', 'doctorScript', 'valuesFile', 'logDir', 'doctorTime', 'ownerHome', 'guardFile',
     'permissions', 'repos', 'tokenWarnDays', '$comment'];
   for (const k of Object.keys(v)) if (!known.includes(k)) problems.push(`unknown setting "${k}"`);
   if (!VERSION.test(v.aoVersion ?? '')) problems.push('aoVersion must be a plain version like 0.15.8');
-  for (const k of ['appPath', 'runHome', 'robotTokenFile', 'claudeSigninFile', 'nodePath', 'doctorScript', 'valuesFile', 'logDir', 'ownerHome', 'guardFile']) {
+  for (const k of ['aoBinary', 'tmuxPath', 'runHome', 'robotTokenFile', 'claudeSigninFile', 'nodePath', 'doctorScript', 'valuesFile', 'logDir', 'ownerHome', 'guardFile']) {
     if (!isAbs(v[k])) problems.push(`${k} must be a full path`);
   }
-  if (isAbs(v.appPath) && !v.appPath.endsWith('.app')) problems.push('appPath must be the .app bundle');
-  if (isAbs(v.appPath) && /^\/(Applications|Users)\//.test(v.appPath)) problems.push('appPath must not be in /Applications or a home folder: an app there gets opened by hand and starts a second AO as that user');
+  if (isAbs(v.aoBinary)) {
+    if (!v.aoBinary.endsWith('/ao')) problems.push('aoBinary must be the built ao program (a path ending in /ao)');
+    if (OWNER_WRITABLE.test(v.aoBinary)) problems.push('aoBinary must be in a root-owned folder (like /Library/orchestrate/ao-bin/<version>-<commit>/ao), not one a person or Homebrew can change');
+    const folder = v.aoBinary.split('/').at(-2) ?? '';
+    if (VERSION.test(v.aoVersion ?? '') && !folder.startsWith(`${v.aoVersion}-`)) problems.push(`aoBinary's folder must be named for its build, ${v.aoVersion}-<commit>`);
+  }
+  if (!/^[0-9a-f]{64}$/.test(v.aoSha256 ?? '')) problems.push('aoSha256 must be the build\'s sha256 (64 letters and digits, from ao.sha256)');
   if (!inRange(v.port)) problems.push(`port must be in the builder wall's range ${WALL_RANGE.first}-${WALL_RANGE.last}`);
   if (Object.values(PROXY_PORTS).includes(v.port)) problems.push('port is one of the allow-list proxy\'s ports');
   if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(v.runUser ?? '')) problems.push('runUser must be a Mac user name');
@@ -114,8 +126,10 @@ export function daemonEnvironment(v) {
   const env = {
     HOME: v.runHome, USER: v.runUser, LOGNAME: v.runUser, PATH: v.path, LANG: 'en_US.UTF-8',
     AO_PORT: String(v.port),
-    // What the desktop app would hand its own daemon (frontend/src/main.ts 1878-1890), so a daemon run without it behaves the same.
-    AO_ACP_RUNTIME_DIR: `${v.appPath}/Contents/Resources/acp-runtime`,
+    // Homebrew's tmux, named outright: a set AO_TMUX_BINARY is used or AO stops, with no search of other folders
+    // (backend/internal/tmuxbin/resolve.go). Without the app there is no bundled tmux, and no AO_ACP_RUNTIME_DIR: that
+    // runtime serves AO's chat sessions only, not the terminal workers this layer starts.
+    AO_TMUX_BINARY: v.tmuxPath,
     AO_TMUX_SOCKET_NAME: 'ao',
   };
   for (const s of SWITCHES) env[s.name] = s.value;

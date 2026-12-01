@@ -16,6 +16,8 @@ test.after(() => removeAll());
 const here = (f) => fileURLToPath(new URL(f, import.meta.url));
 const EXAMPLE = JSON.parse(fs.readFileSync(here('values.example.json'), 'utf8'));
 const V = parseValues(EXAMPLE).values;
+const BIN_DIR = V.aoBinary.slice(0, V.aoBinary.lastIndexOf('/'));
+const OTHER_SHA = 'f'.repeat(64);
 const TOKEN = 'ghp_FAKEfakeFAKEfake0123456789';
 const PID = 4242;
 
@@ -32,8 +34,11 @@ function fakeMac(over = {}) {
   const stats = {
     [optOutMarker(V)]: { uid: 601, mode: 0o100600, isFile: true },
     [V.guardFile]: { uid: 0, mode: 0o100644, isFile: true },
+    [V.aoBinary]: { uid: 0, mode: 0o100755, isFile: true },
+    [BIN_DIR]: { uid: 0, mode: 0o40755, isFile: false },
     ...over.stats,
   };
+  const sums = { [V.aoBinary]: V.aoSha256, ...over.sums };
   const comms = over.comms ?? [`${V.runUser} ${daemonBinary(V)}`, 'root /sbin/launchd'];
   const project = over.project ?? projectConfig(V);
   const gh = {
@@ -53,6 +58,7 @@ function fakeMac(over = {}) {
     user: () => over.user ?? V.runUser,
     readFile: (p) => { if (files[p] !== undefined) return files[p]; throw errno('ENOENT'); },
     lstat: (p) => { if (stats[p]) return stats[p]; throw errno('ENOENT'); },
+    sha256: (p) => { if (sums[p] && stats[p]) return sums[p]; throw errno('ENOENT'); },
     readdir: (p) => {
       if (p === V.ownerHome) { if (over.ownerReadable) return ['Desktop']; throw errno('EACCES'); }
       if (p === '/Applications') return over.apps ?? ['Safari.app'];
@@ -60,7 +66,9 @@ function fakeMac(over = {}) {
     },
     run: (cmd, args) => {
       if (cmd === '/usr/bin/plutil' && args[0] === '-convert') return over.noJob ? { code: 1, stdout: '' } : { code: 0, stdout: JSON.stringify(over.job ? over.job(job) : job) };
-      if (cmd === '/usr/bin/plutil' && args[0] === '-extract') return over.version === null ? { code: 1, stdout: '' } : { code: 0, stdout: `${over.version ?? V.aoVersion}\n` };
+      if (cmd === V.aoBinary && args[0] === 'version') return over.version === null ? { code: 1, stdout: '' } : { code: 0, stdout: `${over.version ?? V.aoVersion} commit 5e44c43ff8de\n` };
+      if (cmd === V.tmuxPath && args[0] === '-V') return over.noTmux ? { code: 127, stdout: '' } : { code: 0, stdout: 'tmux 3.5a\n' };
+      if (cmd === '/usr/bin/mdfind') return { code: 0, stdout: (over.spotlight ?? []).join('\n') };
       if (cmd === '/bin/ps' && args[0] === '-o') return { code: 0, stdout: `${over.pidOwner ?? V.runUser}\n` };
       if (cmd === '/bin/ps' && args[1] === 'user=,comm=') return { code: 0, stdout: comms.join('\n') };
       return { code: 1, stdout: '' };
@@ -104,11 +112,18 @@ test('values: unsafe or missing permissions are refused, for every AI', () => {
   assert.ok(parseValues({ ...EXAMPLE, permissions: undefined }).problems);
 });
 
-test('values: port must be inside the wall range and not a proxy port; app must not sit in /Applications', () => {
+test('values: port must be inside the wall range and not a proxy port; the build must sit in a root-owned folder named for it', () => {
   assert.ok(parseValues({ ...EXAMPLE, port: 3001 }).problems.some((p) => /range/.test(p)));
   assert.ok(parseValues({ ...EXAMPLE, port: 47000 }).problems.some((p) => /proxy/.test(p)));
-  assert.ok(parseValues({ ...EXAMPLE, appPath: '/Applications/Orchestrator.app' }).problems.some((p) => /Applications/.test(p)));
-  assert.ok(parseValues({ ...EXAMPLE, appPath: '/Library/x/../y.app' }).problems.some((p) => /appPath/.test(p)));
+  for (const owned of ['/Applications/x/0.15.8-abc/ao', '/Users/o/ao-bin/0.15.8-abc/ao', '/opt/homebrew/bin/0.15.8-abc/ao', '/tmp/0.15.8-abc/ao']) {
+    assert.ok(parseValues({ ...EXAMPLE, aoBinary: owned }).problems.some((p) => /root-owned/.test(p)), owned);
+  }
+  assert.ok(parseValues({ ...EXAMPLE, aoBinary: '/Library/x/../0.15.8-a/ao' }).problems.some((p) => /aoBinary/.test(p)));
+  assert.ok(parseValues({ ...EXAMPLE, aoBinary: '/Library/x/0.15.8-a/Orchestrator.app' }).problems.some((p) => /ending in \/ao/.test(p)));
+  assert.ok(parseValues({ ...EXAMPLE, aoBinary: '/Library/x/0.16.0-a/ao' }).problems.some((p) => /named for its build, 0\.15\.8-/.test(p)));
+  for (const s of [undefined, 'abc', V.aoSha256.toUpperCase()]) assert.ok(parseValues({ ...EXAMPLE, aoSha256: s }).problems.some((p) => /aoSha256/.test(p)), String(s));
+  assert.ok(parseValues({ ...EXAMPLE, tmuxPath: 'tmux' }).problems.some((p) => /tmuxPath/.test(p)));
+  assert.ok(parseValues({ ...EXAMPLE, appPath: '/Library/x/Orchestrator.app' }).problems.some((p) => /unknown setting "appPath"/.test(p)), 'the app is no longer a setting');
   assert.ok(parseValues({ ...EXAMPLE, surprise: 1 }).problems.some((p) => /unknown/.test(p)));
   assert.ok(parseValues({ ...EXAMPLE, aoVersion: 'latest' }).problems.some((p) => /aoVersion/.test(p)));
   assert.ok(parseValues([]).problems);
@@ -127,6 +142,9 @@ test('the daemon job: every switch off (or on where safe), port set, runs as the
   assert.ok(j.ProgramArguments.includes(V.robotTokenFile) && j.ProgramArguments.includes(V.claudeSigninFile));
   assert.match(DAEMON_SCRIPT, /exec "\$3" daemon$/);
   assert.equal(j.Umask, 0o077);
+  assert.equal(j.EnvironmentVariables.AO_TMUX_BINARY, '/opt/homebrew/bin/tmux');
+  assert.ok(!JSON.stringify(j).includes('.app'), 'nothing of the desktop app is named');
+  assert.equal(j.EnvironmentVariables.AO_ACP_RUNTIME_DIR, undefined);
 });
 
 test('every telemetry, cloud and update switch is off', () => {
@@ -186,7 +204,8 @@ test('doctor: a clean Mac passes every check', async () => {
   const { text, code } = report(rows, 'today');
   assert.equal(code, 0);
   assert.match(text, /All clear\./);
-  for (const want of [/AO_TELEMETRY_REMOTE is off/, /port 47100/, /pinned version 0\.15\.8/, /cannot read the owner's home/, /cannot change workflow files/, /no admin scope/, /Claude guard is in place/, /no public tunnel \(cloudflared\) runs as builder/, /AO_CLOUDFLARED_PATH is \/usr\/bin\/false/]) {
+  for (const want of [/AO_TELEMETRY_REMOTE is off/, /port 47100/, /pinned version 0\.15\.8/, /PASS  AO's program is the recorded build \(sha256 1abede37ee1f…\)/,
+    /PASS  the running AO's program is the recorded build/, /root's own and no one else can change it/, /tmux is installed \(tmux 3\.5a\)/, /no AO app is installed/, /every AO running as builder is the pinned build/, /cannot read the owner's home/, /cannot change workflow files/, /no admin scope/, /Claude guard is in place/, /no public tunnel \(cloudflared\) runs as builder/, /AO_CLOUDFLARED_PATH is \/usr\/bin\/false/]) {
     assert.match(text, want);
   }
 });
@@ -217,13 +236,42 @@ test('fault: the job starts another program', () => oneFail({ job: (j) => { j.Pr
 test('fault: a token is in the job file', () => oneFail({ job: (j) => { j.EnvironmentVariables.GH_TOKEN = 'x'; return j; } }, /GH_TOKEN/));
 test('fault: the job is not installed', async () => { const f = await failing({ noJob: true }); assert.equal(f.length, 1); assert.match(f[0].what, /background job/); });
 test('fault: a different AO version', () => oneFail({ version: '0.16.0' }, /it is 0\.16\.0/));
-test('fault: no app at the path', () => oneFail({ version: null }, /no AO app/));
+test('fault: the build does not run', () => oneFail({ version: null }, /does not run/));
+test('fault: no build at the path', async () => {
+  const f = await failing({ stats: { [V.aoBinary]: undefined } });
+  assert.ok(f.some((r) => /there is no AO build at that path/.test(r.why)));
+  assert.ok(f.some((r) => /running AO's program is the recorded build/.test(r.what) && /could not be read/.test(r.why)));
+});
+test('fault: the installed build is not the recorded one (and so neither is the running one)', async () => {
+  const f = await failing({ sums: { [V.aoBinary]: OTHER_SHA } });
+  assert.deepEqual(f.map((r) => r.what), ['AO\'s program is the recorded build (sha256 1abede37ee1f…)', 'the running AO\'s program is the recorded build']);
+  assert.match(f[0].why, /its sha256 is ffffffffffff…: rebuild/);
+});
+test('fault: the build can be changed by others', () => oneFail({ stats: { [V.aoBinary]: { uid: 0, mode: 0o100775, isFile: true } } }, /not root's read-only file/));
+test('fault: the build is not root\'s', () => oneFail({ stats: { [V.aoBinary]: { uid: 601, mode: 0o100755, isFile: true } } }, /not root's read-only file/));
+test('fault: the build\'s folder is not root\'s', () => oneFail({ stats: { [BIN_DIR]: { uid: 501, mode: 0o40755, isFile: false } } }, /could swap the file/));
+test('fault: the tmux setting is changed', () => oneFail({ job: (j) => { j.EnvironmentVariables.AO_TMUX_BINARY = '/tmp/tmux'; return j; } }, /AO_TMUX_BINARY is "\/tmp\/tmux"/));
+test('no tmux is a NOTE, not a FAIL', async () => {
+  const rows = await runDoctor(fakeMac({ noTmux: true }), V);
+  assert.deepEqual(fails(rows), []);
+  assert.ok(rows.some((r) => r.state === 'NOTE' && /brew install tmux/.test(r.why)));
+});
 test('fault: nothing answers on the port (and project checks are skipped)', () => oneFail({ down: true }, /nothing answers/));
 test('fault: something else answers on the port', () => oneFail({ local: { '/healthz': resp(200, { service: 'other' }) } }, /something else/));
 test('fault: AO answers but runs as the owner', async () => { const f = await failing({ pidOwner: 'owner' }); assert.ok(f.some((r) => /runs as owner/.test(r.why))); });
-test('fault: the running AO is another copy', () => oneFail({ local: { '/healthz': resp(200, { service: SERVICE_NAME, pid: PID, executablePath: '/Applications/Orchestrator.app/Contents/Resources/daemon/ao' }) } }, /runs from \/Applications/));
+test('fault: the running AO is another copy', async () => {
+  const app = '/Applications/Orchestrator.app/Contents/Resources/daemon/ao';
+  const f = await failing({ local: { '/healthz': resp(200, { service: SERVICE_NAME, pid: PID, executablePath: app }) } });
+  assert.deepEqual(f.map((r) => r.why), [`it runs from ${app}`, 'its program could not be read (ENOENT)']);
+  const g = await failing({ local: { '/healthz': resp(200, { service: SERVICE_NAME, pid: PID, executablePath: '/Library/x/ao' }) } , stats: { '/Library/x/ao': { uid: 0, mode: 0o100755, isFile: true } }, sums: { '/Library/x/ao': OTHER_SHA } });
+  assert.match(g[1].why, /its sha256 is ffffffffffff…, not 1abede37ee1f…/);
+});
 test('fault: a second AO runs as the owner', () => oneFail({ comms: [`${V.runUser} ${daemonBinary(V)}`, 'owner /Applications/Agent Orchestrator.app/Contents/Resources/daemon/ao'] }, /one runs as owner/));
-test('fault: an app copy in /Applications', () => oneFail({ apps: ['Orchestrator.app'] }, /Orchestrator\.app/));
+test('fault: our own build run by hand as the owner', () => oneFail({ comms: [`${V.runUser} ${daemonBinary(V)}`, `owner ${daemonBinary(V)}`] }, /one runs as owner/));
+test('fault: another AO program runs as the run user', () => oneFail({ comms: [`${V.runUser} ${daemonBinary(V)}`, `${V.runUser} /Library/x/older/ao`] }, /\/Library\/x\/older\/ao also runs/));
+test('fault: an app copy in /Applications', () => oneFail({ apps: ['Orchestrator.app'] }, /\/Applications\/Orchestrator\.app/));
+test('fault: an app copy anywhere Spotlight can see', () => oneFail({ spotlight: ['/Users/owner/Downloads/Orchestrator.app'] }, /Downloads\/Orchestrator\.app: opening it/));
+test('a program merely ending in "ao" is not AO', async () => assert.deepEqual(await failing({ comms: [`${V.runUser} ${daemonBinary(V)}`, 'owner /usr/bin/cacao'] }), []));
 test('fault: the no-reporting marker is missing', () => oneFail({ stats: { [optOutMarker(V)]: undefined } }, /telemetry_opt_out is missing/));
 test('fault: remote access on with the public tunnel allowed', () => oneFail({ files: { [mobileConfig(V)]: JSON.stringify({ enabled: true, noPublicTunnel: false }) } }, /public tunnel allowed/));
 test('remote access on, home-network only, passes', async () => assert.deepEqual(await failing({ files: { [mobileConfig(V)]: JSON.stringify({ enabled: true, noPublicTunnel: true }) } }), []));

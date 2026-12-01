@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-// Prints the launchd job for the merge gate (every 60 s) or the stamp reviewer (every 120 s), to save in the owner's
-// own LaunchAgents folder as <label>.plist. `node launchd.mjs --config <path> --job gate|review`
+// Prints the launchd job for the merge gate (every 60 s), the stamp reviewer (every 120 s) or the weekly AO upstream
+// check (Mondays 09:00, ../upstream/check-update.mjs), to save in the owner's own LaunchAgents folder as <label>.plist.
+// Each runs as the owner (a LaunchAgent has no UserName), from this checkout.
+// `node launchd.mjs --config <path> --job gate|review|upstream`
 import { realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,12 +12,18 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const JOBS = Object.freeze({
   gate: { label: 'local.bob.ao-gate', script: join(HERE, 'run.mjs'), every: 60 },
   review: { label: 'local.bob.ao-review', script: join(HERE, '..', 'review', 'run.mjs'), every: 120 },
+  upstream: { label: 'local.bob.ao-upstream-check', script: join(HERE, '..', 'upstream', 'check-update.mjs'), weekly: { weekday: 1, hour: 9 } },
 });
 const x = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export function plist({ job, configFile, stateDir, node = process.execPath, path = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin' }) {
   const j = JOBS[job];
-  if (!j) throw new Error('--job is gate or review');
+  if (!j) throw new Error('--job is gate, review or upstream');
+  const when = j.weekly
+    ? `  <key>StartCalendarInterval</key>
+  <dict><key>Weekday</key><integer>${j.weekly.weekday}</integer><key>Hour</key><integer>${j.weekly.hour}</integer><key>Minute</key><integer>0</integer></dict>`
+    : `  <key>StartInterval</key><integer>${j.every}</integer>
+  <key>RunAtLoad</key><true/>`;
   const args = [node, j.script, '--config', configFile].map((a) => `    <string>${x(a)}</string>`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -26,8 +34,7 @@ export function plist({ job, configFile, stateDir, node = process.execPath, path
   <array>
 ${args}
   </array>
-  <key>StartInterval</key><integer>${j.every}</integer>
-  <key>RunAtLoad</key><true/>
+${when}
   <key>EnvironmentVariables</key>
   <dict><key>PATH</key><string>${x(path)}</string></dict>
   <key>StandardOutPath</key><string>${x(join(stateDir, `${job}.log`))}</string>
