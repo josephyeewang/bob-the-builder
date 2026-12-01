@@ -304,6 +304,15 @@ const REVIEWED = {
   "setup/proofs.mjs unread noList(…, homeOf(cfg, u)): homeOf(cfg, u) is a call whose answer is not read @af83e728": PROOF_ROWS,
   "setup/proofs.mjs unread noWrite(…, d): a parameter of an unnamed function @8767b4f0": PROOF_ROWS,
   "setup/proofs.mjs unread runProofs's cfg reaches proofList(…, cfg), and runProofs is called from other modules @3746eaba": PROOF_ROWS,
+  // The AO layer (L1372 PR3 + PR7): the Blueprint scripts get a product folder, an ISO time and a commit id; no secret.
+  "ao/blueprint/rows.mjs unread runScript's args reaches spawnSync(…, [join(dir, name), ...args]), and runScript is called from other modules @4eceb6a4": "runScript(name, args) runs one of Bob's Blueprint scripts; its callers (refreshBlueprint, tick-row) pass a product folder, --now with an ISO time and --commit with a commit id",
+  "ao/blueprint/rows.mjs unread run(…, args): root is given no value here that is read @5ce3ab41": "refreshBlueprint's root is the product folder from .bob/ao.json's location or tick-row's --root, a path",
+  "ao/blueprint/rows.mjs unread run(…, args): now is given no value here that is read @dcbaebf9": "refreshBlueprint's now is an ISO time (tick-row checks its shape; go passes the clock)",
+  "ao/blueprint/rows.mjs unread run(…, [root]): root is given no value here that is read @b40e672c": "refreshBlueprint's root is the product folder, a path",
+  "ao/blueprint/tick-row.mjs unread parseArgs's argv reaches run(…, [root]), and parseArgs is called from other modules @787ff7f8": "tick-row's --root is the product checkout the merge gate names, a path; repo, number and commit are checked by pattern before anything runs",
+  "ao/front-door/go.mjs unread spawn(…, req): spawnRequest({ idea: plan.idea, card: { id: card.id, ...card is a call whose answer is not read @2c3729ed": "ao.spawn is AO's HTTP API (POST /api/v1/sessions on 127.0.0.1), not a process: req is the JSON body, never a command line",
+  "ao/front-door/status.mjs unread execFileSync(…, ['api', `repos/${repo}/commits/${sha}/status`, '--jq', `[.st): repo is given no value here that is read @dde1f4d6": "ghStampOf checks repo against owner/name before gh runs; gh reads its token from its own login, never a word",
+  "ao/front-door/status.mjs unread execFileSync(…, ['api', `repos/${repo}/commits/${sha}/status`, '--jq', `[.st): sha is given no value here that is read @65ab6ee6": "ghStampOf checks sha is 7 to 40 hex digits before gh runs",
 };
 /** A finding's key in REVIEWED: file, kind, what, @site, and #n for the nth time that text is met in the file. */
 function keysOf(rel, src) {

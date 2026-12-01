@@ -1,0 +1,20 @@
+# /idea front door (AO layer, piece 3)
+
+The owner types an idea in a Claude Code tab. The session plans it as cards using the Lead's wording. The plan is read back in plain words, and on the owner's **Go** each card starts in Orchestrator.inc (AO) through AO's local API, with the AI, model, effort and permission all named. "Where are we?" lists every card with its AO status, pull request and review stamp.
+
+| File | What it does |
+|---|---|
+| `skill/idea/SKILL.md` | The `/idea` skill. Link it into `~/.claude/skills/idea`. |
+| `idea.mjs` | The command the skill runs: `wording`, `check`, `readback`, `go --code`, `status`. |
+| `idea-plan.mjs` | The plan's shape, its checks, the read-back text, and the card → AO start request. |
+| `go.mjs` | Go: records the cards, adds or updates Blueprint rows, and starts every card whose earlier cards have merged. |
+| `status.mjs` | "Where are we?" |
+| `ao-client.mjs` | The three AO calls used: start a session, read a session, read a session's pull requests. |
+| `cards-store.mjs` | One file per idea linking each card to its AO session, pull requests and roadmap row. |
+| `config.mjs` | Reads `.bob/ao.json` (its shape is in the file header). Port 47100 by default. Permission is `auto` or `accept-edits` only. |
+| `../blueprint/rows.mjs` | Reads and writes Blueprint row files, then re-renders and re-checks with `scripts/blueprint/`. |
+| `../blueprint/tick-row.mjs` | After a merge, marks the card's row done (function `tickRow` plus a command line). The merge gate calls it. |
+
+Run both from a Bob checkout. The Blueprint scripts live in `scripts/blueprint/`, which the updater's installed copy of `orchestrate/` does not carry. If they are missing, tick-row refuses and puts the row back, and Go says the page couldn't be rebuilt.
+
+Tests: `TMPDIR=$(getconf DARWIN_USER_TEMP_DIR) node --test orchestrate/ao/front-door/*.test.mjs orchestrate/ao/blueprint/*.test.mjs`
