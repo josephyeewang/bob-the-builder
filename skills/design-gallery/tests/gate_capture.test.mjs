@@ -2,10 +2,10 @@
 // Chromium: set GATE_TOOLS to a folder whose node_modules holds playwright (Bob's CI job does), else they are skipped.
 //   GATE_TOOLS=/path/to/tools node --test skills/design-gallery/tests/gate_capture.test.mjs
 
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'scripts', 'gate-capture.mjs');
 const FIXTURE = join(HERE, 'gate-fixture.html');
 const TOOLS = process.env.GATE_TOOLS;
+// Every capture folder is removed when the file ends, pass or fail.
+const made = [];
+after(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 test('judge: clean numbers pass; each planted fault is named', () => {
   const ok = { drawnFonts: { Lora: 120 }, lockedFonts: ['Lora'], lcpMs: 900, lcpBudgetMs: 2500, bytes: 50_000, maxKb: 500 };
@@ -34,6 +37,7 @@ test('parseArgs: refuses a missing page, a missing --out and a bad number', () =
 
 function capture(extra) {
   const out = mkdtempSync(join(tmpdir(), 'gate-'));
+  made.push(out);
   const args = [SCRIPT, FIXTURE, '--out', out, '--tools', TOOLS, '--stops', '.stop', '--settle-ms', '100', ...extra];
   const r = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 240_000 });
   const report = r.status === 0 || r.status === 1 ? JSON.parse(readFileSync(join(out, 'gate-report.json'), 'utf8')) : null;

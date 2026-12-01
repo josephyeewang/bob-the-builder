@@ -11,10 +11,10 @@
 //   5. mutation proof: deleting any one refusal line makes the table fail.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   GH_BUDGET_MS, commandFromHookInput, cwdFromHookInput, decideChecks, findMergeActions, guardCommand, loadRequiredSpec,
@@ -24,6 +24,11 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const BOB = resolve(HERE, "..", "..");
 const LIB = join(HERE, "lib", "merge-guard.mjs");
+
+// Every temp folder made here is removed when the file ends, pass or fail (left ones filled a Mac's disk, 1 Dec 2026).
+const made = [];
+const tempDir = (prefix) => { const d = mkdtempSync(join(tmpdir(), prefix)); made.push(d); return d; };
+after(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 /** A neutral required set: three checks that must pass, one that may skip itself. */
 const spec = {
@@ -54,7 +59,7 @@ describe("the template list (templates/required-checks.json)", () => {
     assert.equal(t.branch, "main");
   });
   it("a missing or malformed list throws (the caller turns that into a refusal)", () => {
-    const d = mkdtempSync(join(tmpdir(), "mg-spec-"));
+    const d = tempDir("mg-spec-");
     assert.throws(() => loadRequiredSpec(join(d, "nope.json")));
     writeFileSync(join(d, "bad.json"), JSON.stringify({ required: [{ why: "no name" }] }));
     assert.throws(() => loadRequiredSpec(join(d, "bad.json")), /needs a "name"/);
@@ -200,7 +205,7 @@ describe("the two stages (Bob addition)", () => {
   });
   it("a missing or damaged list: the refusal says how the owner recovers (D-020)", () => {
     const missing = join(tmpdir(), "mg-no-such-dir", "required-checks.json");
-    const dir = mkdtempSync(join(tmpdir(), "mg-damaged-"));
+    const dir = tempDir("mg-damaged-");
     const damaged = join(dir, "required-checks.json");
     writeFileSync(damaged, "{ this is not json");
     for (const specPath of [missing, damaged]) {
@@ -540,7 +545,7 @@ describe("the block/allow table", () => {
 
 // ── The hook as bob-init wires it, run the way Claude Code runs it ───────────────────────────────────────────
 describe("the wired hook in a freshly scaffolded project (scripts/bob-init.sh)", () => {
-  const box = mkdtempSync(join(tmpdir(), "mg-scaffold-"));
+  const box = tempDir("mg-scaffold-");
   const home = join(box, "home");
   mkdirSync(home);
   // a throw-away identity, and no global hooks, so the scaffold's first commit runs nothing from this machine
@@ -609,7 +614,7 @@ describe("the wired hook in a freshly scaffolded project (scripts/bob-init.sh)",
     assert.equal(run("gh pr merge 101", { out: RED }, project, "Monitor").status, 2);
   });
   it("the list missing → every merge and push to main refused", () => {
-    const empty = mkdtempSync(join(tmpdir(), "mg-nolist-"));
+    const empty = tempDir("mg-nolist-");
     mkdirSync(join(empty, ".claude", "hooks", "lib"), { recursive: true });
     copyFileSync(join(project, ".claude", "hooks", "merge-guard.mjs"), join(empty, ".claude", "hooks", "merge-guard.mjs"));
     copyFileSync(join(project, ".claude", "hooks", "lib", "merge-guard.mjs"), join(empty, ".claude", "hooks", "lib", "merge-guard.mjs"));
@@ -619,11 +624,11 @@ describe("the wired hook in a freshly scaffolded project (scripts/bob-init.sh)",
     assert.equal(run("git push origin feature", { out: "" }, empty).status, 0);
   });
   it("the guard file missing → exit 2 (fails closed), not a silent pass", () => {
-    const r = run("gh pr merge 101", { out: GREEN }, mkdtempSync(join(tmpdir(), "mg-noproject-")));
+    const r = run("gh pr merge 101", { out: GREEN }, tempDir("mg-noproject-"));
     assert.equal(r.status, 2); assert.match(r.stderr, /merge-guard\.mjs not found/);
   });
   it("the guard crashing → exit 2 (the hook turns any failure into a refusal)", () => {
-    const broken = mkdtempSync(join(tmpdir(), "mg-broken-"));
+    const broken = tempDir("mg-broken-");
     mkdirSync(join(broken, ".claude", "hooks"), { recursive: true });
     writeFileSync(join(broken, ".claude", "hooks", "merge-guard.mjs"), "throw new Error('boom');\n");
     assert.equal(run("gh pr merge 101", { out: GREEN }, broken).status, 2);
@@ -659,7 +664,7 @@ describe("mutation proofs", async () => {
     ...[null, { message: "x" }].map((x) => { try { return JSON.stringify(m.decideChecks(x, spec)); } catch (e) { return `THREW ${e.message}`; } }),
   ];
   const baseline = runAll({ guardCommand, decideChecks });
-  const tmp = mkdtempSync(join(tmpdir(), "mg-mutants-"));
+  const tmp = tempDir("mg-mutants-");
 
   it("every refusal in the guard carries a marker, and each id is used once", () => {
     const ids = marked.map((m) => m.id);
