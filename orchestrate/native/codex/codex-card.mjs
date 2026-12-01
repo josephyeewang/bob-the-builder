@@ -68,7 +68,11 @@ export function parseArgs(argv) {
 
 /** The card's slug: its file name, lower case, runs of other characters made one hyphen, at most 50 long. */
 export function slugOf(cardPath) {
-  return path.basename(cardPath).replace(/\.[^.]*$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50).replace(/-+$/, '');
+  return branchWord(path.basename(cardPath).replace(/\.[^.]*$/, ''));
+}
+// A branch-name word, not a repo path key (so not shared/plan-fingerprint.mjs foldKey): it only names codex/<slug>.
+function branchWord(name) {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50).replace(/-+$/, '');
 }
 
 /** The card's title: its first "# " heading, else the slug. */
