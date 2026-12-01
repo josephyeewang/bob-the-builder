@@ -31,11 +31,11 @@ export const IDLE_ALERT_MS = 3 * 60_000;
 export const NO_TURN_MS = 75_000;
 
 /** Whether AO's session view says its worker has never reported anything since it was created or restarted. */
-export function noFirstTurn(s) {
+export function noFirstTurn(s, now) {
   if (s?.displayStatus === 'No signal' || s?.status === 'no_signal') return true;
-  const made = Date.parse(s?.createdAt ?? '');
-  const last = Date.parse(s?.activity?.lastActivityAt ?? '');
-  return s?.activity?.state === 'idle' && Number.isFinite(made) && Number.isFinite(last) && Math.abs(last - made) <= 2_000;
+  const made = pastTime(s?.createdAt, now);
+  const last = pastTime(s?.activity?.lastActivityAt, now);
+  return s?.activity?.state === 'idle' && made !== null && last !== null && Math.abs(last - made) <= 2_000;
 }
 export const idleKey = (repo, idea, card) => `idle-worker ${repo} ${idea}/${card}`;
 export const goneKey = (repo, idea, card, n) => `worker-gone ${repo} ${idea}/${card} #${n}`;
@@ -91,7 +91,7 @@ export async function watchIdle({ cfg, io, deps = {} }) {
         const p = await ao.sessionPRs(d.session);
         if (!p.ok || (Array.isArray(p.body?.prs) && p.body.prs.length)) continue;
         const age = now - Math.max(pastTime(s.body.session.createdAt, now) ?? -Infinity, pastTime(d.started_at, now) ?? -Infinity);
-        if (d.noturn_restarted !== d.session && noFirstTurn(s.body.session) && age > NO_TURN_MS) {
+        if (d.noturn_restarted !== d.session && noFirstTurn(s.body.session, now) && age > NO_TURN_MS) {
           let retry = 'not tried';
           try {
             const exit = await tryCall(() => ao.exitAgent(d.session));
