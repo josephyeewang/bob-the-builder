@@ -9,7 +9,8 @@
 // their workers Terminated, so the findings comment reached no one and the gate said "not reviewed" every pass): when AO
 // says the card's session has ended (isGone) and an open pull request of the card is blocked by the review, failing its
 // checks, or in conflict, the owner is alerted once for that session, with what to do: close it and say Go again, which
-// re-runs a card whose worker ended with no pull request open (go.mjs startReady).
+// re-runs a card whose worker ended with no pull request open (go.mjs startReady). A worker that has stopped (isStopped)
+// for IDLE_ALERT_MS while its pull request waits on it gets the same one alert, saying to tell it what to fix in AO.
 //
 // A worker that never did its first turn (1 Dec run 3: 5 of 20 Claude Code sessions started in one ~9 s burst never
 // sent AO a single hook call, not even SessionStart, until the 3-min restart; after it they worked): once AO has heard
@@ -72,20 +73,27 @@ export async function watchIdle({ cfg, io, deps = {} }) {
         const name = `${state.idea}/${card.id}`;
         const gone = isGone(s);
         const prsOf = async () => { const p = await ao.sessionPRs(d.session); return [...new Set([...(d.prs ?? []), ...(p.ok && Array.isArray(p.body?.prs) ? p.body.prs.map((x) => x?.number) : [])].filter(Number.isInteger))]; };
-        const nums = gone && d.gone_alerted !== d.session ? await prsOf() : [];
-        if (nums.length) {
-          for (const n of nums) {
-            let why = null;
-            try { why = await waitsOnWorker({ cfg, io, repo: rc.repo, n }); } catch { /* GitHub didn't answer: next pass */ }
-            if (!why) continue;
-            const link = `https://github.com/${rc.repo}/pull/${n}`;
-            const a = await alert(`Card ${name} in ${rc.repo}: pull request #${n} waits on its worker (${why}), but the worker has ended (AO session ${d.session} says "${s.body?.session?.displayStatus ?? 'not found'}"), so nothing will fix it. To re-run the card: close #${n} (${link}), then say Go again on the idea's plan; Go starts a fresh worker for a card whose worker ended with no pull request open.`, goneKey(rc.repo, state.idea, card.id, n), { cfg, io });
-            if (a.sent || a.deduped) { d.gone_alerted = d.session; changed = true; }
-            lines.push(`${rc.repo} card ${name}: #${n} waits on a worker that has ended; owner ${a.sent || a.deduped ? 'alerted' : `not alerted yet (${a.error})`}`);
-            break;
-          }
-          continue;
+        // 1 Dec run 5: #175 and #176 were blocked by the review while their workers sat stopped ("Idle", not ended) for
+        // good, and no alert went out: a worker that has stopped for IDLE_ALERT_MS is waited on as one that has ended.
+        const stoppedFor = now - Math.max(pastTime(s.body?.session?.activity?.lastActivityAt, now) ?? -Infinity, pastTime(d.started_at, now) ?? -Infinity);
+        const stopped = !gone && s.ok && isStopped(s.body?.session) && stoppedFor > IDLE_ALERT_MS;
+        const nums = (gone || stopped) && d.gone_alerted !== d.session ? await prsOf() : [];
+        let told = false;
+        for (const n of nums) {
+          let why = null;
+          try { why = await waitsOnWorker({ cfg, io, repo: rc.repo, n }); } catch { /* GitHub didn't answer: next pass */ }
+          if (!why) continue;
+          const link = `https://github.com/${rc.repo}/pull/${n}`;
+          const said = `AO session ${d.session} says "${s.body?.session?.displayStatus ?? 'not found'}"`;
+          const a = await alert(gone
+            ? `Card ${name} in ${rc.repo}: pull request #${n} waits on its worker (${why}), but the worker has ended (${said}), so nothing will fix it. To re-run the card: close #${n} (${link}), then say Go again on the idea's plan; Go starts a fresh worker for a card whose worker ended with no pull request open.`
+            : `Card ${name} in ${rc.repo}: pull request #${n} waits on its worker (${why}), but the worker has stopped (${said}), so nothing is fixing it. Open AO session ${d.session} and tell it what to fix: ${link}`, goneKey(rc.repo, state.idea, card.id, n), { cfg, io });
+          if (a.sent || a.deduped) { d.gone_alerted = d.session; changed = true; }
+          lines.push(`${rc.repo} card ${name}: #${n} waits on a worker that has ${gone ? 'ended' : 'stopped'}; owner ${a.sent || a.deduped ? 'alerted' : `not alerted yet (${a.error})`}`);
+          told = true;
+          break;
         }
+        if (gone ? nums.length : told) continue;
         if (d.idle_alerted === d.session) continue;
         if (!s.ok || !isStopped(s.body?.session)) continue;
         const p = await ao.sessionPRs(d.session);

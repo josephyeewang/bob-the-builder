@@ -24,12 +24,45 @@ export function loadIdea({ stateDir, repo, idea, fs }) {
   try {
     const s = JSON.parse(fs.read(p));
     if (s?.idea !== idea || s?.repo !== repo || !s.cards || typeof s.cards !== 'object') return { ok: false, reason: `${p} isn't the card file for ${repo} idea ${idea}` };
+    seen.set(s, copy(s));
     return { ok: true, state: s };
   } catch (e) { return { ok: false, reason: `${p} can't be read (${String(e?.message ?? e).slice(0, 160)})` }; }
 }
 
+// What each loaded idea file held when it was read. A save writes back only what its writer changed since then, on top
+// of the file as it is now: 1 Dec run 5, "where are we?" read the file, spent ~2 min asking AO and GitHub, then saved
+// its whole copy, and put back C-01 "started" and C-21 "draft" over the gate's C-01 "merged" and C-21 "started".
+const seen = new WeakMap();
+const copy = (x) => JSON.parse(JSON.stringify(x));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Field by field: what this writer left as it read it takes the file's current value. `state` is changed in place. */
+function mergeInto(state, base, disk) {
+  for (const k of new Set([...Object.keys(state), ...Object.keys(disk)])) {
+    if (k === 'cards' || !same(state[k], base[k])) continue;
+    if (k in disk) state[k] = disk[k]; else delete state[k];
+  }
+  const was = base.cards ?? {};
+  for (const id of new Set([...Object.keys(state.cards), ...Object.keys(disk.cards)])) {
+    const mine = state.cards[id]; const theirs = disk.cards[id];
+    if (!mine) { if (!was[id] && theirs) state.cards[id] = theirs; continue; } // another writer's new card; one this writer dropped stays dropped
+    if (!theirs) { if (was[id] && same(mine, was[id])) delete state.cards[id]; continue; }
+    const d = mine.doc; const wd = was[id]?.doc ?? {}; const td = theirs.doc ?? {};
+    for (const f of new Set([...Object.keys(d), ...Object.keys(td)])) {
+      if (!same(d[f], wd[f])) continue;
+      if (f in td) d[f] = td[f]; else delete d[f];
+    }
+    mine.rev = Math.max(mine.rev ?? 0, theirs.rev ?? 0);
+  }
+}
+
 export function saveIdea({ stateDir, state, fs }) {
-  fs.write(ideaPath(stateDir, state.repo, state.idea), `${JSON.stringify(state, null, 2)}\n`);
+  const p = ideaPath(stateDir, state.repo, state.idea);
+  let disk = null;
+  try { if (fs.exists(p)) disk = JSON.parse(fs.read(p)); } catch { disk = null; }
+  if (disk?.cards && typeof disk.cards === 'object') mergeInto(state, seen.get(state) ?? { cards: {} }, disk);
+  fs.write(p, `${JSON.stringify(state, null, 2)}\n`);
+  seen.set(state, copy(state));
 }
 
 /** Every idea file of one repo. → { ideas: [state], unread: [plain reasons] } */

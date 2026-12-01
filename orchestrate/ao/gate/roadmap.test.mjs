@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { writeStamp } from '../review/stamp.mjs';
-import { ideaPath } from '../front-door/cards-store.mjs';
+import { ideaPath, loadIdea, saveIdea } from '../front-door/cards-store.mjs';
+import { nodeFs } from '../front-door/config.mjs';
 import { fakeAo } from '../front-door/fakes.test-helper.mjs';
 import { rowYaml } from '../blueprint/rows.mjs';
 import { bareRemote } from '../blueprint/land-scenarios.test-helper.mjs';
@@ -347,5 +348,36 @@ test('a started card whose pull request merged without the gate logging it: the 
     const again = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
     assert.ok(!again.some((l) => l.includes('#129')), again.join('\n'));
     assert.equal(w.github.merges.length, 0);
+  } finally { w.t.done(); }
+});
+
+// 1 Dec run 5: C-01 merged mid-pass and C-21 started seconds later, from AO's copy of main without C-01 (AO can't be
+// given a base commit, and it refetches main at most every 10 min without waiting). Meanwhile "where are we?" read the
+// card file, then saved its whole copy over the gate's writes: C-01 back to "started", C-21 back to "draft".
+test('run 5: a dependency merges mid-pass; the card file says merged before its dependent starts, the spawn names the merge commit, and a slow reader saving later loses neither', async () => {
+  const w = await twoWaves();
+  try {
+    w.github.pr(REPO, 1).branch = 'idea/csv-export/C-1';
+    const p2 = w.github.addPr(REPO, { number: 2, head: 'b'.repeat(40), branch: 'other' });
+    writeStamp(w.cfg.stampDir, { repo: REPO, pr: 2, sha: p2.head, time: new Date(T0 - 60_000).toISOString(), reviewerModel: 'opus', role: 'reviewer', ask: [] });
+    const reader = loadIdea({ stateDir: w.cfg.frontDoor.stateDir, repo: REPO, idea: 'csv-export', fs: nodeFs }).state; // "where are we?" reads first
+    const atSpawn = [];
+    const spawn = w.ao.spawn;
+    w.ao.spawn = async (req) => { atSpawn.push({ req, file: cardFile(w) }); return spawn(req); };
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.equal(atSpawn.length, 1, said.join('\n'));
+    const [{ req, file }] = atSpawn;
+    assert.equal(file.cards['C-1'].doc.state, 'merged', 'C-1 is saved as merged before C-2 starts');
+    assert.equal(file.cards['C-1'].doc.merged.sha, MERGE);
+    assert.ok(req.prompt.includes(`C-1 (merge commit ${MERGE})`), req.prompt);
+    assert.match(req.prompt, /`git fetch origin main` and `git rebase origin\/main`/);
+    assert.ok(req.prompt.indexOf('merge commit') < req.prompt.indexOf('## Done when'), 'the first step comes before the brief');
+    // The reader saves what it learned (a pull request number) only after the gate's writes.
+    reader.cards['C-1'].doc.prs = [1];
+    saveIdea({ stateDir: w.cfg.frontDoor.stateDir, state: reader, fs: nodeFs });
+    const after = cardFile(w);
+    assert.equal(after.cards['C-1'].doc.state, 'merged');
+    assert.equal(after.cards['C-2'].doc.state, 'started');
+    assert.ok(after.cards['C-2'].doc.session, 'C-2 keeps its AO session');
   } finally { w.t.done(); }
 });

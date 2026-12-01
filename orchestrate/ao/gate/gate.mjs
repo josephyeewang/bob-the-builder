@@ -14,6 +14,7 @@
 import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { listStamps } from '../review/stamp.mjs';
+import { readReviewed } from '../review/review.mjs';
 import { readOwnerFile } from '../review/config.mjs';
 import { openPrs, readPr, checksGreen, removedAndPaths } from './github.mjs';
 import { alert } from './alert.mjs';
@@ -84,7 +85,11 @@ export async function gatePr({ cfg, io, rc, n }) {
   const stamp = mine.find((s) => s.sha === view.head);
   if (!stamp) {
     const old = mine.filter((s) => s.sha !== view.head).sort((a, b) => (pastTime(b.time, now) ?? 0) - (pastTime(a.time, now) ?? 0))[0];
-    if (!old) return { action: 'wait', why: NOT_REVIEWED };
+    if (!old) {
+      // 1 Dec run 5: #175 and #176 were reviewed and blocked, and every pass said "not reviewed" all the same.
+      const rev = readReviewed(cfg, repo, view.head);
+      return { action: 'wait', why: rev?.result === 'material' ? `blocked by review: ${rev.material} Material problem(s) at ${short(view.head)}` : NOT_REVIEWED };
+    }
     await alert(`${repo}#${n} changed after its review: the stamp is for ${short(old.sha)}, the pull request is now at ${short(view.head)}. Nothing merges until the new commit is reviewed: ${linkOf(repo, n)}`, `stamp-mismatch ${repo}#${n} ${short(view.head)}`, { cfg, io });
     return { action: 'refused', why: `stamp is for ${short(old.sha)}, head is ${short(view.head)}` };
   }
