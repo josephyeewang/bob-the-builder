@@ -13,14 +13,20 @@
 //     prints a job that runs it.
 //   Exit: 0 reviewed with 0 Material (or nothing to do) · 1 anything else.
 //
-// A Material verdict is final for its commit, as in the AO reviewer: a head whose newest bob/review is a Material
-// failure is not reviewed again, so the same commit can't be re-rolled until a review passes it. A review that could not
-// finish posts nothing and may be run again. An earlier success counts only when the owner's own login posted it.
+// A Material verdict is final for its commit, as in the AO reviewer: a head with a Material bob/review failure, or with
+// a local Material marker (written before the status is posted, so a failed post can't re-roll it), is not reviewed
+// again; nor is a new commit of the same pull request whose files (its git tree) are exactly those of a commit that
+// got a Material verdict here. A review that could not finish posts nothing and may be run again. An earlier success
+// counts only when the owner's own login posted it, in a review's own words, and from the auditor on a Tier 1 pull
+// request.
 //
 // --allow-no-checks: a repository with no checks at all may be reviewed (the reviewer is told nothing ran). Without it
-// a head needs at least one check, all green, as the AO gate asks.
+// a head needs at least one check, all green, as the AO gate asks. It is refused when the base branch or the head has
+// workflow files, or the head has any check suite, since checks may still appear.
+//
+// The timer prints a refusal or error for a head once, not on every run, until what it says changes.
 
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { reviewPr, findingsComment, failedDescription } from '../../ao/review/review.mjs';
@@ -30,7 +36,10 @@ import { realIo } from '../../ao/review/io.mjs';
 import { readPr, openPrs, checksGreen, postStatus, isStampStatus } from '../../ao/gate/github.mjs';
 import { withLock } from '../../ao/gate/lock.mjs';
 import { nativeConfig } from './config.mjs';
-import { takeBase, reviewState, latestReview, ownerLogin, defaultBranch, checksCut, prBody, describeContext, badRepo, repoAndPr } from './pr.mjs';
+import {
+  takeBase, reviewState, latestReview, passProblem, passedDescription, headTree, ownerLogin, defaultBranch, ciPresent, checksCut, prBody,
+  describeContext, badRepo, repoAndPr,
+} from './pr.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 const hasRealChecks = (checks) => checks.some((c) => !isStampStatus(c));
@@ -41,11 +50,34 @@ export function attemptsOf(cfg, repo, sha) {
   try { return JSON.parse(readFileSync(errorFile(cfg, repo, sha), 'utf8')).attempts ?? 0; } catch { return 0; }
 }
 function noteError(cfg, repo, sha, reason, now) {
-  const file = errorFile(cfg, repo, sha);
+  writeJson(errorFile(cfg, repo, sha), { attempts: attemptsOf(cfg, repo, sha) + 1, reason, time: now.toISOString() });
+}
+
+// The timer prints a head's refusal or error once: the last words printed are kept per head.
+const saidFile = (cfg, repo, sha) => join(cfg.stateDir, 'said', ...repo.split('/'), `${sha}.json`);
+function saidBefore(cfg, repo, sha, text) {
+  try { if (JSON.parse(readFileSync(saidFile(cfg, repo, sha), 'utf8')).text === text) return true; } catch { /* not said yet */ }
+  writeJson(saidFile(cfg, repo, sha), { text });
+  return false;
+}
+
+function writeJson(file, value) {
   mkdirSync(join(file, '..'), { recursive: true, mode: 0o700 });
-  writeFileSync(`${file}.tmp`, `${JSON.stringify({ attempts: attemptsOf(cfg, repo, sha) + 1, reason, time: now.toISOString() })}\n`, { mode: 0o600 });
+  writeFileSync(`${file}.tmp`, `${JSON.stringify(value)}\n`, { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
 }
+
+// A Material verdict, kept here before the red status is posted: { pr, tree, material, time } per head.
+const materialDir = (cfg, repo) => join(cfg.stateDir, 'material', ...repo.split('/'));
+export function materialMarks(cfg, repo) {
+  let names;
+  try { names = readdirSync(materialDir(cfg, repo)); } catch { return []; }
+  return names.filter((f) => /^[0-9a-f]{40}\.json$/.test(f)).flatMap((f) => {
+    try { return [{ sha: f.slice(0, 40), ...JSON.parse(readFileSync(join(materialDir(cfg, repo), f), 'utf8')) }]; } catch { return [{ sha: f.slice(0, 40), unread: true }]; }
+  });
+}
+
+const tier1Of = (cfg, labels) => (labels ?? []).some((l) => cfg.reviewer.tier1Labels.includes(l));
 
 /** Reviews one pull request's current head and posts bob/review. → 0 | 1 */
 export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print }) {
@@ -64,12 +96,24 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   if (cut) { print(`Not reviewed: ${cut}.`); return 1; }
   let login;
   let prior;
-  try { [login, prior] = await Promise.all([ownerLogin(io), latestReview(io, repo, head)]); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
-  if (prior?.materialSeen) {
+  let tree;
+  try { [login, prior, tree] = await Promise.all([ownerLogin(io), latestReview(io, repo, head), headTree(io, repo, head)]); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
+  const marks = materialMarks(cfg, repo);
+  if (prior?.materialSeen || marks.some((m) => m.sha === head)) {
     print(`Not reviewed again: ${short(head)} already has a Material verdict. A verdict is final for a commit: fix the findings on the pull request and push a new one.`);
     return 1;
   }
-  if (prior?.state === 'SUCCESS' && prior.by === login) { print(`0 Material — stamped ${short(head)} (already reviewed)`); return 0; }
+  const same = marks.find((m) => m.pr === n && m.tree === tree);
+  if (same) {
+    print(`Not reviewed again: ${short(head)} has exactly the files of ${short(same.sha)}, which got a Material verdict. A new commit must change something: fix the findings and push.`);
+    return 1;
+  }
+  if (prior && !passProblem(prior, { login, tier1: tier1Of(cfg, view.labels) })) { print(`0 Material — stamped ${short(head)} (already reviewed)`); return 0; }
+  if (allowNoChecks && noChecks) {
+    let ci;
+    try { ci = await ciPresent(io, repo, { head, base: view.base }); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
+    if (ci.present) { print(`Not reviewed: --allow-no-checks is only for a repository with no checks at all, and ${ci.why}.`); return 1; }
+  }
   let body;
   try { body = await prBody(io, repo, n); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
   const claims = join(cfg.stateDir, 'reviewing');
@@ -77,13 +121,13 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   const claimed = await withLock(claims, `${repo.replace('/', '__')}__${head}`, 2 * cfg.reviewer.timeoutMin * 60_000, async () => {
     const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels };
     const res = await reviewPr({ cfg, io, repo, pr, contextOf: async () => describeContext(body), readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
-    return settle({ cfg, io, repo, n, head, res, print });
+    return settle({ cfg, io, repo, n, head, tree, res, print });
   });
   if (!claimed.ran) { print(`Not reviewed: a review of ${repo}#${n} at ${short(head)} is already running.`); return 1; }
   return claimed.result;
 }
 
-async function settle({ cfg, io, repo, n, head, res, print }) {
+async function settle({ cfg, io, repo, n, head, tree, res, print }) {
   const now = io.now();
   if (res.outcome === 'pass') {
     const minor = res.notes.filter((f) => f.level === 'minor');
@@ -92,7 +136,7 @@ async function settle({ cfg, io, repo, n, head, res, print }) {
       repo, pr: n, sha: head, time: now.toISOString(), reviewerModel: cfg.reviewer.model, modelsUsed: res.modelsUsed, role: res.role, ask: res.ask,
       minor: minor.length, cosmetic: cosmetic.length,
     });
-    if (!(await postStatus(io, repo, head, 'success', `0 Material on this commit (${res.role})`))) {
+    if (!(await postStatus(io, repo, head, 'success', passedDescription(res.role)))) {
       print(`0 Material on ${short(head)}, but the bob/review status could not be posted, so merge-pr.mjs will refuse it. Run this again.`);
       return 1;
     }
@@ -103,6 +147,8 @@ async function settle({ cfg, io, repo, n, head, res, print }) {
     return 0;
   }
   if (res.outcome === 'blocked') {
+    // Kept here first, so a red status that fails to post can't let the same commit be reviewed again.
+    writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, tree, material: res.material, time: now.toISOString() });
     const text = findingsComment({ head, ...res, scoped: true });
     const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: text });
     const posted = await postStatus(io, repo, head, 'failure', failedDescription(res.material));
@@ -138,13 +184,19 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
         try {
           login = login ?? await ownerLogin(io);
           const prior = await latestReview(io, repo, p.head);
-          if (prior?.state !== 'SUCCESS' || prior.by === login) continue;
-        } catch (e) { print(e.message); worst = 1; continue; }
+          if (!prior || !passProblem(prior, { login, tier1: tier1Of(cfg, p.labels) }) || prior.materialSeen) continue;
+        } catch (e) {
+          if (!saidBefore(cfg, repo, p.head, e.message)) print(e.message);
+          worst = 1;
+          continue;
+        }
       }
       if (attemptsOf(cfg, repo, p.head) >= cfg.reviewer.maxAttempts) continue;
       reviewed += 1;
-      print(`${repo}#${p.number} at ${short(p.head)}:`);
-      if (await reviewOne({ cfg, io, repo, n: p.number, allowNoChecks, print: (l) => print(`  ${l}`) })) worst = 1;
+      const lines = [];
+      const code = await reviewOne({ cfg, io, repo, n: p.number, allowNoChecks, print: (l) => lines.push(`  ${l}`) });
+      if (code) worst = 1;
+      if (!code || !saidBefore(cfg, repo, p.head, lines.join('\n'))) print([`${repo}#${p.number} at ${short(p.head)}:`, ...lines].join('\n'));
     }
   }
   print(`${reviewed} pull request(s) reviewed in ${repos.join(', ')}.`);

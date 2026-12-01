@@ -34,6 +34,9 @@ export function readOverrides(file, readFile) {
   return { ...(o.model ? { model: o.model } : {}), ...(o.effort ? { effort: o.effort } : {}) };
 }
 
+/** The labels that make a pull request Tier 1, so its review is an audit (review.mjs roleOf). */
+export const TIER1_LABELS = Object.freeze(['tier-1']);
+
 export function nativeConfig({ home = homedir(), readFile = (f) => readFileSync(f, 'utf8') } = {}) {
   const o = { ...DEFAULTS, ...readOverrides(settingsFile(home), readFile) };
   const base = join(home, '.bob', 'review');
@@ -41,7 +44,7 @@ export function nativeConfig({ home = homedir(), readFile = (f) => readFileSync(
     // Where the stamps (ao/review/stamp.mjs, one file per reviewed commit) and the reviewer's own notes are kept.
     stampDir: join(base, 'stamps'),
     stateDir: join(base, 'state'),
-    reviewer: { model: o.model, effort: o.effort, timeoutMin: 30, maxAttempts: 3, tier1Labels: ['tier-1'] },
+    reviewer: { model: o.model, effort: o.effort, timeoutMin: 30, maxAttempts: 3, tier1Labels: [...TIER1_LABELS] },
     askTypes: DEFAULT_ASK_TYPES,
     ghPath: 'gh',
     gitPath: 'git',

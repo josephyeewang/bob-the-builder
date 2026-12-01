@@ -1,8 +1,11 @@
-# after-merge check: on a push to main, opens an issue unless the merged pull request's head carries a bob/review
-# success posted by an expected login. It undoes nothing. Template only: to use it, copy this file and
+# after-merge check: on a push to main, judges every commit the push added and opens one issue naming each one that
+# neither came from a pull request whose head carries a bob/review success posted by an expected login, nor is a
+# roadmap tick. It undoes nothing, and it is advisory: the same push could change this workflow. A merge made with a
+# workflow's GITHUB_TOKEN starts no run, so it is not checked. Template only: to use it, copy this file and
 # after-merge-check.mjs into the product repo's .github/workflows/ (see orchestrate/native/README.md), then set the
 # repository variable BOB_REVIEW_LOGINS (Settings → Secrets and variables → Actions → Variables) to the owner's GitHub
-# login, the one review-pr.mjs runs as. Until it is set, every merge is flagged.
+# login, the one review-pr.mjs runs as. Until it is set, every merge is flagged. To check a branch other than main,
+# change both `branches` below and CHECK_BRANCH.
 
 name: after-merge-check
 
@@ -11,7 +14,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read        # to check out the script, and the changed files of a direct push
+  contents: read        # to check out the script, compare the push, and read a direct commit's changed files
   pull-requests: read   # which pull request made the commit
   statuses: read        # the bob/review statuses on its head, with who posted them
   issues: write         # to open the issue
@@ -31,6 +34,10 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           CHECK_REF: ${{ github.ref }}
           CHECK_SHA: ${{ github.sha }}
+          CHECK_BEFORE: ${{ github.event.before }}
+          CHECK_FORCED: ${{ github.event.forced }}
+          # The branch checked; keep it the same as `on.push.branches`.
+          CHECK_BRANCH: main
           CHECK_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           # Whose bob/review success counts: the owner's login, from the repository variable.
           REVIEW_LOGINS: ${{ vars.BOB_REVIEW_LOGINS }}

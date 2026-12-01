@@ -4,7 +4,9 @@
 //   reviewState(checks)   → 'SUCCESS' | 'FAILURE' | 'ERROR' | 'PENDING' | ... | null   the bob/review status in the rollup
 //                           (a cheap first look only: it does not say who posted it)
 //   latestReview(io, repo, sha) → { state, description, by } | null   the newest bob/review status and who posted it
-//   ownerLogin(io), defaultBranch(io, repo), ciPresent(io, repo, sha), checksCut(checks)
+//   passProblem(review, { login, tier1 }) → why | null   whether that is a pass the owner posted, of the right kind
+//   headTree(io, repo, sha) → the commit's git tree
+//   ownerLogin(io), defaultBranch(io, repo), ciPresent(io, repo, { head, base }), checksCut(checks)
 //   prBody(io, repo, n)   → the description text ('' when it has none)
 //   describeContext(body) → { scoped: true, text }   what the reviewer is told the change is for (review.mjs contextOf)
 
@@ -31,6 +33,32 @@ export async function latestReview(io, repo, sha) {
   return ours.length ? { ...ours[0], materialSeen: ours.some(isMaterialVerdict) } : null;
 }
 
+/** The words of a pass, as review-pr.mjs posts them; a success in any other words is not a review's pass. */
+export const passedDescription = (role) => `0 Material on this commit (${role})`;
+export const PASSED = /^0 Material on this commit \((reviewer|auditor)\)$/;
+
+/**
+ * Whether a head's newest bob/review (latestReview) is a pass that counts → null | why. It must be a success, in a
+ * review's own words, posted by the owner's login, with no Material verdict ever on the commit; and a Tier 1 pull
+ * request (tier1: it carries a Tier 1 label now) needs the auditor's pass, not the reviewer's.
+ */
+export function passProblem(review, { login, tier1 = false }) {
+  if (!review) return 'has not been reviewed';
+  if (review.materialSeen) return 'has a Material verdict';
+  if (review.state !== 'SUCCESS') return `has a review that is ${review.state.toLowerCase()}, not passed`;
+  const m = PASSED.exec(review.description);
+  if (!m) return `has a bob/review success that says ${JSON.stringify(review.description.slice(0, 80))}, not a review's pass`;
+  if (!login || review.by !== login) return `has a bob/review success posted by ${review.by || 'an unknown login'}, not by ${login || 'you'}, so it is not trusted`;
+  if (tier1 && m[1] !== 'auditor') return 'carries a Tier 1 label but was passed by the reviewer, not an audit';
+  return null;
+}
+
+export async function headTree(io, repo, sha) {
+  const tree = String(json(await io.gh(['api', `repos/${repo}/commits/${sha}`]), `read ${short(sha)} in ${repo}`)?.commit?.tree?.sha ?? '');
+  if (!/^[0-9a-f]{40}$/.test(tree)) throw new Error(`read ${short(sha)} in ${repo}: GitHub named no tree`);
+  return tree;
+}
+
 /** A Material verdict is final for its commit: a new commit is needed, not another roll of the same one. */
 export const isMaterialVerdict = (review) => review?.state === 'FAILURE' && MATERIAL_FAILURE.test(review.description);
 
@@ -48,19 +76,22 @@ export async function defaultBranch(io, repo) {
 }
 
 /**
- * Whether checks may still appear on a commit that has none yet: workflow files at that commit, or any check suite
- * (a GitHub App's or a workflow's) already made for it. → { present: boolean, why } ; throws when unread.
+ * Whether checks may still appear on a head that has none yet: workflow files on the base branch or at the head (a
+ * pull request runs its base's workflows for some events and its head's for others), or any check suite (a GitHub
+ * App's or a workflow's) already made for the head. → { present: boolean, why } ; throws when unread.
  */
-export async function ciPresent(io, repo, sha) {
-  const wf = await io.gh(['api', `repos/${repo}/contents/.github/workflows?ref=${sha}`]);
-  if (wf.code === 0) {
-    const files = json(wf, `read the workflow files of ${repo}`);
-    if (Array.isArray(files) && files.length) return { present: true, why: `${repo} has workflow files at ${short(sha)}` };
-  } else if (!/\b404\b|Not Found/i.test(String(wf.stderr))) {
-    throw new Error(`read the workflow files of ${repo}: gh failed (${wf.code}): ${String(wf.stderr).trim().slice(0, 300)}`);
+export async function ciPresent(io, repo, { head, base }) {
+  for (const [ref, where] of [[head, `at ${short(head)}`], [base, `on ${base}`]]) {
+    const wf = await io.gh(['api', `repos/${repo}/contents/.github/workflows?ref=${encodeURIComponent(ref)}`]);
+    if (wf.code === 0) {
+      const files = json(wf, `read the workflow files of ${repo}`);
+      if (Array.isArray(files) && files.length) return { present: true, why: `${repo} has workflow files ${where}` };
+    } else if (!/\b404\b|Not Found/i.test(String(wf.stderr))) {
+      throw new Error(`read the workflow files of ${repo}: gh failed (${wf.code}): ${String(wf.stderr).trim().slice(0, 300)}`);
+    }
   }
-  const suites = json(await io.gh(['api', `repos/${repo}/commits/${sha}/check-suites`]), `read the check suites on ${short(sha)}`);
-  if (Number(suites?.total_count) > 0) return { present: true, why: `${short(sha)} has ${suites.total_count} check suite(s), so checks may still appear` };
+  const suites = json(await io.gh(['api', `repos/${repo}/commits/${head}/check-suites`]), `read the check suites on ${short(head)}`);
+  if (Number(suites?.total_count) > 0) return { present: true, why: `${short(head)} has ${suites.total_count} check suite(s), so checks may still appear` };
   return { present: false, why: 'no workflow files and no check suites' };
 }
 

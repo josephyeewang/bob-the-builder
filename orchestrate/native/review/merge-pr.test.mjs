@@ -6,6 +6,7 @@ import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-help
 import { failedDescription } from '../../ao/review/review.mjs';
 import { main, mayMerge, mergeOne, parseArgs } from './merge-pr.mjs';
 import { nativeGh } from './fake-native.test-helper.mjs';
+import { passedDescription } from './pr.mjs';
 
 const STAMP = (state) => ({ __typename: 'StatusContext', context: 'bob/review', state });
 const RUNNING = { __typename: 'CheckRun', name: 'test', status: 'IN_PROGRESS' };
@@ -42,6 +43,17 @@ test('M2: a bob/review success posted by any other login, such as the pull reque
   assert.match(w.out[0], /has a Material verdict/);
 });
 
+test('a success counts only in a review\'s own words; a Tier 1 label asks for the auditor\'s pass', async () => {
+  const words = world({}, { review: [['success', { description: 'all good' }]] });
+  assert.equal(await mergeOne({ io: words.io, repo: REPO, n: 1, print: words.print }), 1);
+  assert.match(words.out[0], /says "all good", not a review's pass/);
+  const t1 = world({ labels: ['tier-1'] });
+  assert.equal(await mergeOne({ io: t1.io, repo: REPO, n: 1, print: t1.print }), 1);
+  assert.match(t1.out[0], /carries a Tier 1 label but was passed by the reviewer, not an audit: run review-pr\.mjs/);
+  const audited = world({ labels: ['tier-1'] }, { review: [['success', { description: passedDescription('auditor') }]] });
+  assert.equal(await mergeOne({ io: audited.io, repo: REPO, n: 1, print: audited.print }), 0, audited.out.join('\n'));
+});
+
 test('refused, with the reason printed, when the head is unreviewed, failed, not green, cut, a draft, closed or off the default branch', async () => {
   const many = Array.from({ length: 100 }, (_, i) => ({ __typename: 'CheckRun', name: `c${i}`, status: 'COMPLETED', conclusion: 'SUCCESS' }));
   const cases = [
@@ -69,7 +81,7 @@ test('--allow-no-checks: merges on the review alone only where no checks can app
   const w = world({ checks: [STAMP('SUCCESS')] });
   assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, allowNoChecks: true, print: w.print }), 0, w.out.join('\n'));
   assert.equal(w.github.merges.length, 1);
-  for (const [settings, why] of [[{ workflows: ['ci.yml'] }, /has workflow files at aaaaaaa/], [{ suites: 1 }, /1 check suite\(s\), so checks may still appear/]]) {
+  for (const [settings, why] of [[{ workflows: ['ci.yml'] }, /has workflow files at aaaaaaa/], [{ baseWorkflows: ['ci.yml'] }, /has workflow files on main/], [{ suites: 1 }, /1 check suite\(s\), so checks may still appear/]]) {
     const r = world({ checks: [STAMP('SUCCESS')] }, settings);
     assert.equal(await mergeOne({ io: r.io, repo: REPO, n: 1, allowNoChecks: true, print: r.print }), 1);
     assert.match(r.out[0], why);

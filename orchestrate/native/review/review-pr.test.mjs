@@ -9,8 +9,8 @@ import { FakeGitHub, REPO, tempRoot, fakeIo, fakeClaude, verdictAnswer, localRem
 import { listStamps } from '../../ao/review/stamp.mjs';
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { nativeConfig, readOverrides, settingsFile, DEFAULTS } from './config.mjs';
-import { main, parseArgs, reviewOne, reviewOpen, attemptsOf } from './review-pr.mjs';
-import { describeContext, reviewState, latestReview, MAX_BODY } from './pr.mjs';
+import { main, parseArgs, reviewOne, reviewOpen, attemptsOf, materialMarks } from './review-pr.mjs';
+import { describeContext, reviewState, latestReview, passedDescription, MAX_BODY } from './pr.mjs';
 import { nativeGh } from './fake-native.test-helper.mjs';
 
 const MATERIAL = { level: 'material', says: 'total subtracts instead of adding', file: 'app.js', line: 1, quote: 'a - b', on: 'correct' };
@@ -103,7 +103,7 @@ test('timer mode: only open, green, non-draft heads with no review result; a fai
     for (let i = 0; i < 5; i += 1) assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), i < 3 ? 1 : 0);
     assert.equal(w.reviewer.seen.length, 3, 'only #1 is reviewed, and at most 3 times');
     assert.equal(attemptsOf(w.cfg, REPO, w.remote.head), 3);
-    assert.match(w.out.join('\n'), /could not finish: the reviewer stopped \(1\): rate limited/);
+    assert.equal(w.out.join('\n').match(/could not finish: the reviewer stopped \(1\): rate limited/g).length, 1, 'the same error is printed once per head');
     assert.equal(w.github.statuses.length, 0, 'a review that could not finish posts nothing');
   } finally { w.t.done(); }
 });
@@ -135,6 +135,62 @@ test('M2: a success someone else posted does not count as reviewed: the head is 
     assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0);
     assert.equal(w.reviewer.seen.length, 1, 'once the owner\'s success is there, it is final');
   } finally { w.t.done(); }
+});
+
+test('Material marker: kept before the red status is posted, so a failed post can\'t re-roll the commit', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] }));
+  try {
+    const gh = w.io.gh;
+    w.io.gh = async (args, o) => (args[0] === 'api' && args[1] === '-X' && /\/statuses\//.test(args[3]) ? { code: 1, stdout: '', stderr: 'HTTP 502' } : gh(args, o));
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out.join('\n'), /red bob\/review status could not be posted/);
+    assert.equal(w.github.statuses.length, 0);
+    assert.deepEqual(materialMarks(w.cfg, REPO).map((m) => [m.sha, m.pr, m.material]), [[w.remote.head, 1, 1]]);
+    w.out.length = 0;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out[0], /^Not reviewed again: [0-9a-f]{7} already has a Material verdict/);
+    assert.equal(w.reviewer.seen.length, 1);
+  } finally { w.t.done(); }
+});
+
+test('a new commit with exactly the files of a commit that got a Material verdict is not reviewed again', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] }));
+  try {
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    const [mark] = materialMarks(w.cfg, REPO);
+    const again = 'a'.repeat(40);
+    w.github.pr(REPO, 1).head = again;
+    w.n.set.trees[again] = mark.tree;
+    w.out.length = 0;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out[0], /^Not reviewed again: aaaaaaa has exactly the files of [0-9a-f]{7}, which got a Material verdict/);
+    assert.equal(w.reviewer.seen.length, 1);
+  } finally { w.t.done(); }
+});
+
+test('a reviewer\'s pass on a pull request that now carries a Tier 1 label is not "already reviewed": it is audited', async () => {
+  // An audit's answer carries its Material count (prompt.mjs readAnswer).
+  const w = await world(() => verdictAnswer({ head: w.remote.head }).replace('"pass":true', '"pass":true,"material":0'), { pr: { labels: ['tier-1'] } });
+  try {
+    w.n.plant(REPO, w.remote.head, 'success');
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+    assert.equal(w.reviewer.seen.length, 1);
+    assert.equal((await latestReview(w.io, REPO, w.remote.head)).description, passedDescription('auditor'));
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0);
+    assert.equal(w.reviewer.seen.length, 1, 'the audit\'s pass counts');
+  } finally { w.t.done(); }
+});
+
+test('--allow-no-checks is refused when workflow files (head or base) or check suites mean checks may still appear', async () => {
+  for (const settings of [{ workflows: ['ci.yml'] }, { baseWorkflows: ['ci.yml'] }, { suites: 2 }]) {
+    const w = await world(() => verdictAnswer({ head: w.remote.head }), { pr: { checks: [] } });
+    try {
+      Object.assign(w.n.set, settings);
+      assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, allowNoChecks: true, print: w.print }), 1);
+      assert.match(w.out[0], /--allow-no-checks is only for a repository with no checks at all, and .*(workflow files|check suite)/);
+      assert.equal(w.reviewer.seen.length, 0);
+    } finally { w.t.done(); }
+  }
 });
 
 test('timer mode: only pull requests into the default branch, or --base; a cut check list is not reviewed', async () => {

@@ -1096,15 +1096,6 @@
   },
   {
    "kind": "definition",
-   "copy": "MAIN_REF = 'refs/heads/main'",
-   "files": [
-    "ao/main-guard/main-guard.mjs",
-    "native/review/after-merge-check.mjs"
-   ],
-   "why": "two Action templates a product repo copies alone into .github/workflows/ (main-guard, and the native after-merge flag), so neither can import the other or anything under orchestrate/"
-  },
-  {
-   "kind": "definition",
    "copy": "SLEEP = new Int32Array(new SharedArrayBuffer(4))",
    "files": [
     "modules/M9-record/lock.mjs",
@@ -1154,6 +1145,24 @@
     "modules/M4-workshop/launcher/hooks-check.mjs"
    ],
    "why": "baseline (L1078); ao/setup/settings.mjs (L1372): the AO pinned-version check; a hand-installed copy of ao/setup ships with shared/ only, not modules/"
+  },
+  {
+   "kind": "definition",
+   "copy": "PASSED = /^0 Material on this commit \\((reviewer|auditor)\\)$/",
+   "files": [
+    "native/review/after-merge-check.mjs",
+    "native/review/pr.mjs"
+   ],
+   "why": "the native after-merge flag is an Action template a product repo copies alone into .github/workflows/, so it can import nothing from orchestrate/; after-merge-check.test.mjs asserts the copy equals pr.mjs's PASSED"
+  },
+  {
+   "kind": "text",
+   "copy": "has a bob/review success that says ",
+   "files": [
+    "native/review/after-merge-check.mjs",
+    "native/review/pr.mjs"
+   ],
+   "why": "the same refusal words in the after-merge Action template (copied alone into a product repo, so it can import nothing) and in pr.mjs's passProblem"
   },
   {
    "kind": "text",

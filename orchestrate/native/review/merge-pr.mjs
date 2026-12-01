@@ -2,7 +2,9 @@
 // The main tab's merge, refusing an unreviewed head (design §0.1: helpers open pull requests, the main tab merges).
 // It merges only a pull request into the default branch (or --base) whose checks are all green on the current head
 // (the AO gate's own checksGreen, refusing a list gh may have cut at 100) AND whose head's newest bob/review status is a
-// success posted by the owner's own login (`gh api user`), with no Material verdict ever posted on that head. The merge
+// success posted by the owner's own login (`gh api user`), in a review's own words ("0 Material on this commit (…)"),
+// with no Material verdict ever posted on that head, and from the auditor when the pull request carries a Tier 1 label
+// now (a label added after a reviewer's pass asks for an audit first). The merge
 // names that head (`gh pr merge --squash --match-head-commit <sha>`), so a commit pushed after the reading is refused by
 // GitHub too. Otherwise it prints why and merges nothing.
 //
@@ -11,8 +13,9 @@
 //
 // Why the poster is checked: a status's name is not proof. Anyone with write access, or a workflow in the pull request
 // itself using its GITHUB_TOKEN, can post "bob/review: success"; only the owner's login (the one review-pr.mjs runs
-// as) counts. --allow-no-checks is refused when the repository has workflow files or the head has any check suite,
-// since checks may still be on their way. The local stamp files (~/.bob/review/stamps) are a record, not checked here,
+// as) counts. That is a line against other people and other workflows, not against your own machine: any process
+// signed in as your gh login can post it. --allow-no-checks is refused when the base branch or the head has workflow
+// files, or the head has any check suite, since checks may still be on their way. The local stamp files (~/.bob/review/stamps) are a record, not checked here,
 // because the review may have run on another Mac.
 
 import { realpathSync } from 'node:fs';
@@ -20,17 +23,17 @@ import { pathToFileURL } from 'node:url';
 import { realIo } from '../../ao/review/io.mjs';
 import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
-import { nativeConfig } from './config.mjs';
-import { takeBase, latestReview, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr } from './pr.mjs';
+import { nativeConfig, TIER1_LABELS } from './config.mjs';
+import { takeBase, latestReview, passProblem, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr } from './pr.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 
 /**
  * → { merge: true, head } | { merge: false, why } — on one reading of the pull request and of its head's statuses.
  * facts: base (the branch it must target), login (the owner gh runs as), review (pr.mjs latestReview of the head),
- * ci (pr.mjs ciPresent, read only when the head has no checks and --allow-no-checks was given).
+ * ci (pr.mjs ciPresent, read only when the head has no checks and --allow-no-checks was given), tier1Labels.
  */
-export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null } = {}) {
+export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS } = {}) {
   if (view.state !== 'OPEN') return { merge: false, why: `it is ${String(view.state).toLowerCase()}, not open` };
   if (view.draft) return { merge: false, why: 'it is a draft' };
   if (!HEX40.test(view.head ?? '')) return { merge: false, why: 'it names no head commit' };
@@ -43,10 +46,12 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
     if (!ci) return { merge: false, why: 'whether checks may still appear was not read' };
     if (ci.present) return { merge: false, why: `--allow-no-checks is only for a repository with no checks at all, and ${ci.why}` };
   }
-  if (!review) return { merge: false, why: `${short(view.head)} has not been reviewed: run review-pr.mjs first` };
-  if (review.materialSeen) return { merge: false, why: `${short(view.head)} has a Material verdict: fix the findings on the pull request and push` };
-  if (review.state !== 'SUCCESS') return { merge: false, why: `the review of ${short(view.head)} is ${review.state.toLowerCase()}, not passed` };
-  if (!login || review.by !== login) return { merge: false, why: `the bob/review success on ${short(view.head)} was posted by ${review.by || 'an unknown login'}, not by ${login || 'you'}, so it is not trusted: run review-pr.mjs` };
+  const tier1 = (view.labels ?? []).some((l) => tier1Labels.includes(l));
+  const why = passProblem(review, { login, tier1 });
+  if (why) {
+    const next = !review ? 'run review-pr.mjs first' : review.materialSeen ? 'fix the findings on the pull request and push' : 'run review-pr.mjs';
+    return { merge: false, why: `${short(view.head)} ${why}: ${next}` };
+  }
   return { merge: true, head: view.head };
 }
 
@@ -56,7 +61,7 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
     const view = await readPr(io, repo, n);
     const [into, login, review] = await Promise.all([base ?? defaultBranch(io, repo), ownerLogin(io), HEX40.test(view.head ?? '') ? latestReview(io, repo, view.head) : null]);
     const noChecks = !view.checks.some((c) => !isStampStatus(c));
-    const ci = allowNoChecks && noChecks && HEX40.test(view.head ?? '') ? await ciPresent(io, repo, view.head) : null;
+    const ci = allowNoChecks && noChecks && HEX40.test(view.head ?? '') ? await ciPresent(io, repo, { head: view.head, base: view.base }) : null;
     d = mayMerge(view, { allowNoChecks, base: into, login, review, ci });
   } catch (e) { print(`Not merged: ${e.message}`); return 1; }
   if (!d.merge) { print(`Not merged: ${repo}#${n}: ${d.why}.`); return 1; }
