@@ -22,6 +22,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, rmSync, realpathSyn
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pastTime } from '../../shared/still-waiting.mjs';
 
 export const USAGE_FILE = () => process.env.BOB_USAGE_FILE || join(homedir(), '.bob', 'usage.json');
 // Two readings of one window can carry reset times a little apart; within this they are the same window.
@@ -48,13 +49,13 @@ export function mergeWindow(prev, next) {
   return next;
 }
 
-function readPrev(file) {
+function readPrev(file, now) {
   try {
     const d = JSON.parse(readFileSync(file, 'utf8'));
-    const seen = typeof d?.observed_at === 'string' ? Date.parse(d.observed_at) : NaN;
+    const seen = pastTime(d?.observed_at, now);
     return { five_hour: windowFrom(d?.five_hour), seven_day: windowFrom(d?.seven_day), seen };
   } catch {
-    return { five_hour: null, seven_day: null, seen: NaN };
+    return { five_hour: null, seven_day: null, seen: null };
   }
 }
 
@@ -66,7 +67,7 @@ export function saveUsage({ input, file = USAGE_FILE(), now = Date.now() } = {})
     const h5 = windowFrom(rl?.five_hour);
     const week = windowFrom(rl?.seven_day);
     if (!h5 && !week) return { written: false, reason: 'no usage in the status line yet' };
-    const prev = readPrev(file);
+    const prev = readPrev(file, now);
     const doc = {
       v: 1,
       source: 'statusline',
@@ -75,7 +76,7 @@ export function saveUsage({ input, file = USAGE_FILE(), now = Date.now() } = {})
       seven_day: mergeWindow(prev.seven_day, week),
     };
     const same = JSON.stringify([doc.five_hour, doc.seven_day]) === JSON.stringify([prev.five_hour, prev.seven_day]);
-    if (same && now >= prev.seen && now - prev.seen < REWRITE_AFTER_MS) return { written: false, reason: 'unchanged and fresh' };
+    if (same && prev.seen !== null && now >= prev.seen && now - prev.seen < REWRITE_AFTER_MS) return { written: false, reason: 'unchanged and fresh' };
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     tmp = `${file}.${process.pid}.${now}.tmp`;
     writeFileSync(tmp, `${JSON.stringify(doc)}\n`, { mode: 0o600, flag: 'wx' });

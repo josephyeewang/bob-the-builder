@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, statSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync, statSync, readdirSync } from 'node:fs';
+import { tempDir } from '../../shared/test-tmp.mjs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,8 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 const T0 = Date.parse('2026-12-01T12:00:00Z');
 const S = (ms) => Math.floor(ms / 1000);
 const line = (rl) => JSON.stringify({ session_id: 's', model: { display_name: 'M' }, ...(rl === undefined ? {} : { rate_limits: rl }) });
-const place = () => { const dir = mkdtempSync(join(tmpdir(), 'bob-usage-save-')); return { dir, file: join(dir, 'sub', 'usage.json'), done: () => rmSync(dir, { recursive: true, force: true }) }; };
+// tempDir's after() hook removes the folder when this file ends, even on failure.
+const place = () => { const dir = tempDir('orch-usage-save-'); return { dir, file: join(dir, 'sub', 'usage.json'), done: () => {} }; };
 const H5 = { used_percentage: 42.5, resets_at: S(T0 + 3_600_000) };
 const WEEK = { used_percentage: 61, resets_at: S(T0 + 3 * 86_400_000) };
 

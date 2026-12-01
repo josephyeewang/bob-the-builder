@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
+import { tempDir } from '../../shared/test-tmp.mjs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -63,8 +63,8 @@ test('a band that throws counts as unknown: a warning, never a block', () => {
 });
 
 test('the command, end to end from a real file', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'bob-usage-hook-'));
-  try {
+  const dir = tempDir('orch-usage-hook-');
+  {
     const file = join(dir, 'usage.json');
     const now = Date.now();
     writeFileSync(file, JSON.stringify({ v: 1, observed_at: new Date(now).toISOString(), five_hour: { used_percentage: 90, resets_at: (now + 3_600_000) / 1000 }, seven_day: null }));
@@ -77,5 +77,5 @@ test('the command, end to end from a real file', () => {
     assert.match(JSON.parse(told.stdout).hookSpecificOutput.additionalContext, /^usage red/);
     const junk = go('junk');
     assert.deepEqual([junk.status, junk.stdout], [0, '']);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
 });

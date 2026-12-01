@@ -10,7 +10,8 @@
 // rules file is read here.
 //
 // Reading the file (design §5.4, rail A8: unknown is never zero):
-// - no file, a file that is not JSON, no time, a time in the future, or a reading older than STALE_AFTER_MIN → unknown;
+// - no file, a file that is not JSON, no readable time or one in the future (shared pastTime), or a reading older
+//   than STALE_AFTER_MIN → unknown;
 // - a window that is there but is not a percent and a reset time, or resets further away than the window is long → unknown;
 // - a window the status line did not carry, or whose reset time has passed → that window is ignored;
 // - both windows ignored → unknown.
@@ -23,8 +24,10 @@
 
 import { readFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { bands } from '../../modules/M11-dispatcher/usage.mjs';
+// _test is M11's only export of its window lengths; imported, not copied (I7).
+import { bands, _test as M11_SPANS } from '../../modules/M11-dispatcher/usage.mjs';
 import { KEYS } from '../../modules/M11-dispatcher/keys.mjs';
+import { pastTime } from '../../shared/still-waiting.mjs';
 import { USAGE_FILE } from './save-usage.mjs';
 
 // The sample rules file's `usage:` block (fixtures/policy.yaml). pace_min_share is left out: M11 keys.mjs defaults it.
@@ -34,11 +37,8 @@ export const LINES = Object.freeze({
   [KEYS.reservePct]: 55, [KEYS.noTier1ProdAbove]: 90,
 });
 export const STALE_AFTER_MIN = 15;
-// A reading this far in the future is a clock problem, not a reading (M12 READING_FUTURE_MS is the same idea).
-export const FUTURE_SLACK_MS = 5 * 60_000;
 const SPAN_SLACK_MS = 2 * 60_000;
-const H5_MS = 5 * 60 * 60_000;
-const WEEK_MS = 7 * 24 * 60 * 60_000;
+const { H5_MS, WEEK_MS } = M11_SPANS;
 
 // The rules interface M11's `need()` reads (get, then dec or num). Only the lines above answer.
 const rules = Object.freeze({
@@ -54,9 +54,9 @@ const unknown = (reason) => ({ band: 'unknown', reason, h5: null, week: null });
 export function bandFrom(doc, { now = Date.now(), staleMin = STALE_AFTER_MIN } = {}) {
   if (doc === undefined) return unknown('no usage reading yet: the status line has not saved one');
   if (!doc || typeof doc !== 'object') return unknown('the usage reading is not readable');
-  const seen = typeof doc.observed_at === 'string' ? Date.parse(doc.observed_at) : NaN;
-  if (!Number.isFinite(seen)) return unknown('the usage reading has no time');
-  if (seen > now + FUTURE_SLACK_MS) return unknown('the usage reading is from the future');
+  // pastTime (I4): ISO text no more than a minute ahead of now, or null.
+  const seen = pastTime(doc.observed_at, now);
+  if (seen === null) return unknown('the usage reading has no readable time, or one in the future');
   const ageMin = Math.floor((now - seen) / 60_000);
   if (now - seen > staleMin * 60_000) return unknown(`the usage reading is ${ageMin} minutes old`);
 
@@ -68,8 +68,8 @@ export function bandFrom(doc, { now = Date.now(), staleMin = STALE_AFTER_MIN } =
     if (typeof w !== 'object' || !pct(w.used_percentage)) return unknown(`the ${name} figure is not a percent`);
     if (typeof w.resets_at !== 'number' || !Number.isFinite(w.resets_at)) return unknown(`the ${name} reset time is missing`);
     const r = w.resets_at * 1000;
-    if (r <= now) { skipped.push(`the ${name} window has reset since the reading`); continue; }
-    if (r - now > span + SPAN_SLACK_MS) return unknown(`the ${name} reset time is further away than the window`);
+    if (r <= now) { skipped.push(`the ${name} window reset after this reading`); continue; }
+    if (r - now > span + SPAN_SLACK_MS) return unknown(`the ${name} reset time is beyond the window's length`);
     kept[key] = { pct: w.used_percentage, resets: r };
   }
   if (!kept.five_hour && !kept.seven_day) return unknown(skipped.join('; '));

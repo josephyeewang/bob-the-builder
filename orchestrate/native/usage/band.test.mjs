@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { tempDir } from '../../shared/test-tmp.mjs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -79,11 +79,11 @@ test('an absent window is ignored; the other decides', () => {
 test('a passed reset time: that window is ignored; both passed is unknown', () => {
   const h5Gone = at(doc({ h5: 95, h5Reset: T0 - MIN, week: 20 }));
   assert.equal(h5Gone.band, 'green', 'the 95% was before the 5-hour reset');
-  assert.match(h5Gone.skipped.join(), /5-hour window has reset/);
+  assert.match(h5Gone.skipped.join(), /5-hour window reset after this reading/);
   assert.equal(at(doc({ h5: 20, week: 90, weekReset: T0 - MIN })).band, 'green');
   const both = at(doc({ h5Reset: T0 - MIN, weekReset: T0 - MIN }));
   assert.equal(both.band, 'unknown');
-  assert.match(both.reason, /5-hour window has reset.*week window has reset/);
+  assert.match(both.reason, /5-hour window reset after this reading.*week window reset after this reading/);
 });
 
 test('readBand: files through a fake reader, never throws', () => {
@@ -102,8 +102,8 @@ test('describe: one plain line', () => {
 });
 
 test('the command prints one line', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'bob-usage-band-'));
-  try {
+  const dir = tempDir('orch-usage-band-');
+  {
     const file = join(dir, 'usage.json');
     const now = Date.now();
     writeFileSync(file, JSON.stringify(doc({ h5: 50, h5Reset: now + H, weekReset: now + 6 * DAY + H, seen: now })));
@@ -112,5 +112,5 @@ test('the command prints one line', () => {
     assert.match(r.stdout, /^usage: green \(5-hour 50%, resets \d\d:\d\d; week 10%, resets \w{3} \d\d:\d\d\)\n$/);
     const none = spawnSync(process.execPath, [join(HERE, 'band.mjs')], { env: { ...process.env, BOB_USAGE_FILE: join(dir, 'none.json') }, encoding: 'utf8' });
     assert.match(none.stdout, /^usage: unknown, treated as amber/);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
 });
