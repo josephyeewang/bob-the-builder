@@ -67,6 +67,12 @@ export async function endedWithNoPr({ card, repo, ao, prOf }) {
   return { rerun: true, from: d.session };
 }
 
+// Spawns are spaced SPAWN_GAP_MS apart. 1 Dec runs 2 and 3: 20 spawns ~0.3 s apart, and 2 then 5 of the Claude Code
+// sessions never sent AO a single hook call (not even SessionStart) until the gate restarted them; no smaller burst
+// lost one. The mechanism isn't confirmed (the panes weren't kept); 1 s spreads 20 starts over ~20 s.
+export const SPAWN_GAP_MS = 1_000;
+const pause = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
+
 /**
  * Starts every card of one idea that hasn't started and whose depends_on have all merged, one AO session each, saving
  * the card file after each start, so a card that has started is never started again (AO also replays a repeated start,
@@ -74,8 +80,9 @@ export async function endedWithNoPr({ card, repo, ao, prOf }) {
  * again, once per ended session: never while its worker may still be alive. Go calls it, and the merge gate calls it
  * after a merge (gate/roadmap.mjs startNext), so the owner's one Go covers every wave. → { started, waiting, failed }
  */
-export async function startReady({ state, config, fs, ao, now, rulesText, prOf = ghPrOf() }) {
+export async function startReady({ state, config, fs, ao, now, rulesText, prOf = ghPrOf(), gapMs = SPAWN_GAP_MS, sleep = pause }) {
   const started = []; const waiting = []; const failed = [];
+  let spawned = 0;
   for (const card of cardList(state)) {
     let rerun = null;
     if (card.doc.state === 'started') {
@@ -88,6 +95,8 @@ export async function startReady({ state, config, fs, ao, now, rulesText, prOf =
     const restart = rerun ? (card.doc.restarts ?? 0) + 1 : 0;
     let req;
     try { req = spawnRequest({ idea: state.idea, card: { id: card.id, ...card.doc, brief: card.doc.brief }, config, rulesText, restart }); } catch (e) { failed.push(`${card.id}: ${e.message}`); continue; }
+    if (spawned > 0 && gapMs > 0) await sleep(gapMs);
+    spawned += 1;
     const r = await ao.spawn(req);
     const sid = r.ok ? r.body?.session?.id : null;
     if (!sid) {
@@ -111,7 +120,7 @@ export async function startReady({ state, config, fs, ao, now, rulesText, prOf =
  * `now`: an ISO time; `land`: land-roadmap.mjs's landRoadmap with its io bound (tests pass one that lands in place).
  * → { ok, text, started, waiting, failed, changed: [roadmap files landed, relative], landed: the landing's answer }
  */
-export async function goIdea({ planText, code, config, configFile = null, fs, ao, now, run = runScript, land = realLand, prOf = ghPrOf() }) {
+export async function goIdea({ planText, code, config, configFile = null, fs, ao, now, run = runScript, land = realLand, prOf = ghPrOf(), gapMs = SPAWN_GAP_MS, sleep = pause }) {
   if (planCode(planText) !== code) return no(`the plan changed after it was read back (its code is now ${planCode(planText)}, not ${code}); read it back again first`);
   const parsed = parsePlan(planText);
   if (!parsed.ok) return no(parsed.reason);
@@ -178,7 +187,7 @@ export async function goIdea({ planText, code, config, configFile = null, fs, ao
   state.go = { root: config.root, configFile: configFile ?? null };
   saveIdea({ stateDir: config.stateDir, state, fs });
 
-  const { started, waiting, failed } = await startReady({ state, config, fs, ao, now, rulesText, prOf });
+  const { started, waiting, failed } = await startReady({ state, config, fs, ao, now, rulesText, prOf, gapMs, sleep });
 
   for (const card of cardList(state)) if (card.doc.state === 'started') setRow(card.doc.row, (r) => (r?.status === 'planned' ? { ...r, status: 'building' } : null));
 

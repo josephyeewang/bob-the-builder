@@ -12,7 +12,7 @@ import { aoClient } from './ao-client.mjs';
 import { ideaPath } from './cards-store.mjs';
 import { PLAN_EXAMPLE, PLANNER_WORDING, cardBranch, checkIdeaPlan, planCode, readBackPlan, spawnRequest } from './idea-plan.mjs';
 import { spawnSync } from 'node:child_process';
-import { goIdea } from './go.mjs';
+import { SPAWN_GAP_MS, goIdea } from './go.mjs';
 import { runIdea } from './idea.mjs';
 import { checksWords, ghPrOf, whereAreWe } from './status.mjs';
 import { HOME, ROOT, RULES, fakeAo, landHere, memFs, plan, productFs } from './fakes.test-helper.mjs';
@@ -419,4 +419,22 @@ test('go re-runs a started card whose worker ended with no pull request open or 
   await go();
   assert.equal(spawnsOf(ao).length, 3);
   assert.equal(spawnsOf(ao)[2].body.clientRequestId, 'bob-csv-export-C-1-r2');
+});
+
+// 1 Dec runs 2 and 3: 20 starts ~0.3 s apart, and 2 then 5 workers never sent AO a hook call. Starts are spaced out.
+test('go: the cards of one wave start SPAWN_GAP_MS apart, the first at once', async () => {
+  const fs = memFs(productFs());
+  const config = cfgOf(fs);
+  const p = plan();
+  p.cards.push({ ...p.cards[0], id: 'C-3', title: 'Third', brief: { ...p.cards[0].brief, files: ['src/third.js'] } });
+  p.cards[1] = { ...p.cards[1], wave: 1, depends_on: [] };
+  const text = JSON.stringify(p);
+  const ao = fakeAo();
+  const at = [];
+  const spawn = ao.spawn;
+  ao.spawn = async (req) => { at.push(`start ${req.clientRequestId}`); return spawn(req); };
+  const r = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere(), sleep: async (ms) => { at.push(`wait ${ms}`); } });
+  assert.equal(r.ok, true, r.text);
+  assert.equal(SPAWN_GAP_MS, 1_000);
+  assert.deepEqual(at, ['start bob-csv-export-C-1', 'wait 1000', 'start bob-csv-export-C-2', 'wait 1000', 'start bob-csv-export-C-3']);
 });

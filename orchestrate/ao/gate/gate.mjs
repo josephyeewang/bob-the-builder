@@ -7,7 +7,8 @@
 // reading is refused by GitHub too. After a merge it calls the repository's deploy hook, if one is set; the hook's
 // address is read from an owner-only file and never printed. Then it marks the card's roadmap row done and pushes that
 // to the base branch as the owner (roadmap.mjs, L1375); a pull request no /idea card is linked to is a NOTE in the log.
-// The owner is alerted (alert.mjs, once a day per key) when a pull request waits for "/merge", when its head moved past
+// A merge GitHub answers with a passing error (5xx, "Something went wrong") is tried once more ~3 s later; gh failing
+// after the merge itself (deleting the branch) still counts as merged. The owner is alerted (alert.mjs, once a day per key) when a pull request waits for "/merge", when its head moved past
 // its stamp, when GitHub refuses a merge, when the deploy hook fails, and when gh is signed in as someone else.
 
 import { appendFileSync, existsSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,6 +22,9 @@ import { registerSecret } from '../../shared/secret-guard.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 import { withLock } from './lock.mjs';
 import { watchIdle } from './idle.mjs';
+import { nodeFs } from '../front-door/config.mjs';
+import { cardList, loadAll, waitingOn } from '../front-door/cards-store.mjs';
+import { cardBranch } from '../front-door/idea-plan.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 const linkOf = (repo, n) => `https://github.com/${repo}/pull/${n}`;
@@ -90,16 +94,44 @@ export async function gatePr({ cfg, io, rc, n }) {
   }
   const args = ['pr', 'merge', String(n), '--repo', repo, `--${cfg.merge.method}`, '--match-head-commit', stamp.sha];
   if (cfg.merge.deleteBranch) args.push('--delete-branch');
-  const r = await io.gh(args);
-  if (r.code !== 0) {
+  let r = await io.gh(args);
+  let merged = r.code === 0 || await mergedAt(io, repo, n, stamp.sha);
+  // One retry, ~3 s later, for an error GitHub itself calls passing (1 Dec run 3: a GraphQL "Something went wrong" cost a
+  // whole pass). Only after GitHub says the pull request is still open, and with the same --match-head-commit.
+  if (!merged && isTransient(r.stderr)) {
+    await (io.sleep ?? sleep)(MERGE_RETRY_MS);
+    r = await io.gh(args);
+    merged = r.code === 0 || await mergedAt(io, repo, n, stamp.sha);
+  }
+  if (!merged) {
     const said = String(r.stderr).trim().split('\n')[0].slice(0, 200);
     await alert(`GitHub refused to merge ${repo}#${n} at ${short(stamp.sha)}: ${said || `gh ended ${r.code}`}. ${linkOf(repo, n)}`, `merge-refused ${repo}#${n} ${short(stamp.sha)}`, { cfg, io });
     return { action: 'refused', why: said };
   }
   const at = io.now().toISOString();
   try { appendFileSync(join(cfg.stateDir, 'merged.jsonl'), `${JSON.stringify({ repo, pr: n, sha: stamp.sha, time: at, ask: ask.length > 0 })}\n`, { mode: 0o600 }); } catch { /* the merge stands; only the log line is lost */ }
+  // gh merged but then failed to delete the branch (1 Dec run 3: #129, "failed to delete remote branch ... HTTP 500"):
+  // the merge stands, so its row is ticked like any other; the branch is tried once more here, and left if that fails.
+  const branchNote = r.code === 0 ? null : await deleteBranchAgain(io, repo, cfg.merge.deleteBranch ? view.branch : null, r.stderr);
   const deploy = await callDeployHook({ cfg, io, rc, n });
-  return { action: 'merged', why: `merged at ${short(stamp.sha)}${deploy ? `; ${deploy}` : ''}` };
+  return { action: 'merged', why: `merged at ${short(stamp.sha)}${branchNote ? `; ${branchNote}` : ''}${deploy ? `; ${deploy}` : ''}` };
+}
+
+export const MERGE_RETRY_MS = 3_000;
+const sleep = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
+/** An error GitHub itself calls passing: a 5xx, or GraphQL's "Something went wrong". Nothing else is retried. */
+export const isTransient = (stderr) => /something went wrong|\bHTTP 5\d\d\b|\b50[234] (bad gateway|service unavailable|gateway time-?out)/i.test(String(stderr));
+
+/** Whether GitHub says the pull request merged with `sha` as its head (gh may fail after the merge itself). */
+async function mergedAt(io, repo, n, sha) {
+  try { const v = await readPr(io, repo, n); return v.state === 'MERGED' && v.head === sha; } catch { return false; }
+}
+
+async function deleteBranchAgain(io, repo, branch, stderr) {
+  const said = String(stderr).trim().split('\n')[0].slice(0, 160);
+  if (!branch) return `gh ended with an error after the merge (${said})`;
+  const d = await io.gh(['api', '-X', 'DELETE', `repos/${repo}/git/refs/heads/${branch}`]);
+  return d.code === 0 ? `its branch was deleted on a second try (gh said: ${said})` : `its branch ${branch} was not deleted (gh said: ${said}); left as it is`;
 }
 
 /** After a merge: the repository's deploy hook, if set. The address is never printed, not even in an error. */
@@ -117,6 +149,17 @@ export async function callDeployHook({ cfg, io, rc, n }) {
     return `deploy hook failed${status ? ` (HTTP ${status})` : ''}`;
   }
   return `deploy hook HTTP ${status}`;
+}
+
+/** Whether the card on `branch` (idea/<idea>/<card>) is the last card some unstarted card of its idea waits for. */
+export function unblocksACard(cfg, repo, branch) {
+  try {
+    for (const state of loadAll({ stateDir: cfg.frontDoor.stateDir, repo, fs: nodeFs }).ideas) {
+      const card = cardList(state).find((c) => cardBranch(state.idea, c.id) === branch);
+      if (card && cardList(state).some((c) => c.doc.state === 'draft' && (c.doc.depends_on ?? []).includes(card.id) && waitingOn(state, c).every((id) => id === card.id))) return true;
+    }
+  } catch { /* the end of the pass still ticks it */ }
+  return false;
 }
 
 /** One pass. → the log lines. `roadmap`: roadmap.mjs tickOne's deps (tests swap the pieces). */
@@ -138,6 +181,11 @@ export async function gatePass({ cfg, io, roadmap = {} }) {
       try {
         const r = await gatePr({ cfg, io, rc, n: p.number });
         said.push(`${rc.repo}#${p.number}: ${r.action}: ${r.why}`);
+        // A merge that was the last thing a card waited for: tick its row now, which starts that card, not at the
+        // pass's end (1 Dec run 3: wave 2 waited for the whole pass). Other merges' rows still land together below.
+        if (r.action === 'merged' && unblocksACard(cfg, rc.repo, p.branch)) {
+          try { said.push(...await tickPending({ cfg, io, deps: roadmap })); } catch (e) { said.push(`roadmap rows: ${e.message}`); }
+        }
       } catch (e) { said.push(`${rc.repo}#${p.number}: ${e.message}`); }
     }
   }
