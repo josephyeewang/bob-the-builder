@@ -182,7 +182,7 @@ export async function startNext({ cfg, io, repo, idea, deps = {} }) {
   else if (!config.workerRulesFile || !fs.exists(config.workerRulesFile)) r = { started: [], failed: [`the worker rules file ${config.workerRulesFile ?? '(none set)'} isn't there`] };
   else {
     const ao = (deps.makeAo ?? ((port) => aoClient({ baseUrl: `http://127.0.0.1:${port}/api/v1` })))(config.aoPort);
-    r = await startReady({ state, config, fs, ao, now: io.now().toISOString(), rulesText: fs.read(config.workerRulesFile), prOf: deps.prOf ?? ghPrOf(io) });
+    r = await startReady({ state, config, fs, ao, now: io.now().toISOString(), rulesText: fs.read(config.workerRulesFile), prOf: deps.prOf ?? ghPrOf(io), ...(deps.sleep ? { sleep: deps.sleep } : {}) });
   }
   const lines = r.started.map((s) => `${repo} idea ${idea}: started ${s}`);
   if (r.failed.length) {

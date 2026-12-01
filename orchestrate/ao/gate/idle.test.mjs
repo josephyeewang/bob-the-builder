@@ -8,18 +8,18 @@ import { ideaPath } from '../front-door/cards-store.mjs';
 import { fakeAo } from '../front-door/fakes.test-helper.mjs';
 import { FakeGitHub, REPO, ALERTS, fakeIo, makeCfg, tempRoot } from './fake-world.test-helper.mjs';
 import { gatePass } from './gate.mjs';
-import { IDLE_ALERT_MS, watchIdle } from './idle.mjs';
+import { IDLE_ALERT_MS, NO_TURN_MS, watchIdle } from './idle.mjs';
 
 const T0 = Date.parse('2026-12-01T12:00:00Z');
 const ago = (ms) => new Date(T0 - ms).toISOString();
 
-function world(session) {
+function world(session, doc = {}) {
   const t = tempRoot();
   const cfg = makeCfg(t.root);
   const file = ideaPath(cfg.frontDoor.stateDir, REPO, 'speed');
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({ idea: 'speed', repo: REPO, said: 'x', plan_sha256: 'x', milestone: null, cards: {
-    'C-01': { rev: 2, doc: { state: 'started', depends_on: [], session: 'ao-1', started_at: ago(10 * 60_000), title: 'One line' } },
+    'C-01': { rev: 2, doc: { state: 'started', depends_on: [], session: 'ao-1', started_at: ago(10 * 60_000), title: 'One line', ...doc } },
   } }));
   const github = new FakeGitHub();
   const io = fakeIo({ github, clock: { t: T0 } });
@@ -52,7 +52,7 @@ test('stopped over 3 min with no pull request: one alert with its last words, on
 });
 
 test('AO refuses the restart (SERVICE_UNAVAILABLE, no signal): the alert still goes out and says so', async () => {
-  const w = world({ refuse: ['exit', 'resume'], displayStatus: 'No signal', turns: [] });
+  const w = world({ refuse: ['exit', 'resume'], displayStatus: 'No signal', turns: [] }, { noturn_restarted: 'ao-1' });
   try {
     await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps });
     assert.equal(w.alerts().length, 1);
@@ -155,4 +155,46 @@ test('the gate\'s every pass looks for stopped workers', async () => {
     assert.ok(said.some((l) => l.startsWith('acme/app card speed/C-01: stopped with no pull request; owner alerted')), said.join('\n'));
     assert.equal(w.alerts().length, 1);
   } finally { w.t.done(); }
+});
+
+// 1 Dec run 3: 5 of 20 workers never sent AO a hook call until the 3-min restart. The gate restarts one with no first turn
+// after NO_TURN_MS, quietly and once per session; the 3-min rule still alerts if it stays stopped.
+test('no first turn after 75 s: one quiet restart, then the 3-min rule as before', async () => {
+  const made = ago(NO_TURN_MS + 5_000);
+  const w = world({ activity: { state: 'idle', lastActivityAt: made }, createdAt: made, turns: [] }, { started_at: made });
+  try {
+    const said = await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps });
+    assert.deepEqual(w.posts(), ['/sessions/ao-1/exit-agent', '/sessions/ao-1/resume-agent']);
+    assert.deepEqual(said, ['acme/app card speed/C-01: no first turn 80 s after it started; restart: stopping it done, starting it again done']);
+    assert.equal(w.alerts().length, 0);
+    assert.equal(JSON.parse(readFileSync(w.file, 'utf8')).cards['C-01'].doc.noturn_restarted, 'ao-1');
+    w.io.clock.t += 30_000;
+    assert.deepEqual(await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps }), [], 'once per session');
+    w.io.clock.t += IDLE_ALERT_MS;
+    await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps });
+    assert.equal(w.alerts().length, 1, 'still silent past 3 min: the alert and its restart, as before');
+    assert.equal(w.posts().length, 4);
+  } finally { w.t.done(); }
+  // AO's own "No signal" counts too.
+  const n = world({ displayStatus: 'No signal', status: 'no_signal', activity: { state: 'idle', lastActivityAt: ago(100_000) }, turns: [] }, { started_at: ago(100_000) });
+  try {
+    await watchIdle({ cfg: n.cfg, io: n.io, deps: n.deps });
+    assert.equal(n.posts().length, 2);
+    assert.equal(n.alerts().length, 0);
+  } finally { n.t.done(); }
+});
+
+test('no quick restart before 75 s, or once a hook has moved its activity, or while it works', async () => {
+  const made = ago(NO_TURN_MS + 5_000);
+  for (const [s, doc] of [
+    [{ activity: { state: 'idle', lastActivityAt: ago(NO_TURN_MS - 5_000) }, createdAt: ago(NO_TURN_MS - 5_000) }, { started_at: ago(NO_TURN_MS - 5_000) }],
+    [{ activity: { state: 'idle', lastActivityAt: ago(30_000) }, createdAt: made }, { started_at: made }],
+    [{ displayStatus: 'Working', activity: { state: 'active', lastActivityAt: made }, createdAt: made }, { started_at: made }],
+  ]) {
+    const w = world({ ...s, turns: [] }, doc);
+    try {
+      assert.deepEqual(await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps }), [], JSON.stringify(s));
+      assert.deepEqual(w.posts(), []);
+    } finally { w.t.done(); }
+  }
 });

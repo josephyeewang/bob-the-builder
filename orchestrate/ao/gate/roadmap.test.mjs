@@ -309,3 +309,22 @@ test('a stamp asked for during a gate run gets one more pass in the same run', a
     assert.equal(logins, 1, 'no rerun asked: one pass');
   } finally { w.t.done(); }
 });
+
+// 1 Dec run 3: wave 2 started only at the end of the gate pass. A merge that was the last thing a card waited for now
+// ticks its row and starts that card right away, before the pass goes on to the next pull request.
+test('a merge that unblocks a card starts it before the pass merges the next pull request', async () => {
+  const w = await twoWaves();
+  try {
+    w.github.pr(REPO, 1).branch = 'idea/csv-export/C-1';
+    const p2 = w.github.addPr(REPO, { number: 2, head: 'b'.repeat(40), branch: 'other' });
+    writeStamp(w.cfg.stampDir, { repo: REPO, pr: 2, sha: p2.head, time: new Date(T0 - 60_000).toISOString(), reviewerModel: 'opus', role: 'reviewer', ask: [] });
+    const order = [];
+    const gh = w.io.gh;
+    w.io.gh = async (args, o) => { if (args[0] === 'pr' && args[1] === 'merge') order.push(`merge #${args[2]}`); return gh(args, o); };
+    const spawn = w.ao.spawn;
+    w.ao.spawn = async (req) => { order.push(`start ${req.clientRequestId}`); return spawn(req); };
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.deepEqual(order, ['merge #1', 'start bob-csv-export-C-2', 'merge #2'], said.join('\n'));
+    assert.equal(cardFile(w).cards['C-2'].doc.state, 'started');
+  } finally { w.t.done(); }
+});
