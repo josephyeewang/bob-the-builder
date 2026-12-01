@@ -14,6 +14,7 @@
 // line (the secret guard throws if it were), and only this one claude is given it, in its environment. It writes only
 // claude's own settings in builder's home (and its own temp folder, removed after), and needs no lock: it starts no
 // session of the runner's.
+// L1379: a PASS proves `-p` only; an interactive AO worker also needs first-time setup done (ao/setup/ao-setup.mjs seed-claude).
 import { lstatSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

@@ -22,6 +22,7 @@ import {
   managedCloudflared,
 } from './settings.mjs';
 import { JOBS, logFile } from './launchd.mjs';
+import { claudeConfigPath, missingSetup, SETUP_UNFINISHED } from './claude-seed.mjs';
 
 export const SERVICE_NAME = 'agent-orchestrator-daemon'; // backend/internal/daemonmeta/meta.go 6
 /** The desktop app's bundle id (frontend/forge.config.ts appBundleId), for finding a copy anywhere Spotlight can see. */
@@ -222,6 +223,23 @@ export function checkGuard(io, v) {
   return [Array.isArray(hooks) && hooks.length > 0 ? pass(what) : fail(what, 'it holds no check that runs before each tool')];
 }
 
+/**
+ * Claude Code's first-time setup is finished for the run user (L1379): without hasCompletedOnboarding and a theme in
+ * its ~/.claude.json, an interactive worker opens on the text-style picker and waits there for ever.
+ */
+export function checkClaudeSetup(io, v) {
+  const file = claudeConfigPath(v);
+  const what = `Claude Code's first-time setup is finished for ${v.runUser}`;
+  const fix = `run as ${v.runUser}: node ao-setup.mjs seed-claude --values <file>`;
+  let cfg;
+  try { cfg = JSON.parse(io.readFile(file)); } catch (e) {
+    const why = e instanceof SyntaxError ? `${file} is not valid JSON` : codeOf(e) === 'ENOENT' ? `${file} does not exist` : `${file} can't be read (${codeOf(e)})`;
+    return [fail(what, `${SETUP_UNFINISHED(v.runUser)}: ${why}; ${fix}`)];
+  }
+  const missing = missingSetup(cfg);
+  return [missing.length === 0 ? pass(what) : fail(what, `${SETUP_UNFINISHED(v.runUser)}: ${file} lacks ${missing.join(' and ')}; ${fix}`)];
+}
+
 /** The robot's GitHub token: is it set, does it work, and can it change workflows or settings? */
 export async function checkToken(io, v) {
   const token = io.env(v.robotTokenEnv);
@@ -285,7 +303,7 @@ export async function checkProjects(io, v) {
 export async function runDoctor(io, v) {
   const rows = [...checkRunUser(io, v), ...checkJob(io, v), ...checkLogFiles(io, v), ...checkBinary(io, v), ...checkTmux(io, v)];
   const live = await checkLive(io, v);
-  rows.push(...live.rows, ...checkNoOtherAo(io, v), ...checkPrivacy(io, v), ...checkWall(io, v), ...checkGuard(io, v));
+  rows.push(...live.rows, ...checkNoOtherAo(io, v), ...checkPrivacy(io, v), ...checkWall(io, v), ...checkClaudeSetup(io, v), ...checkGuard(io, v));
   rows.push(...await checkToken(io, v));
   if (live.up) rows.push(...await checkProjects(io, v));
   return rows;

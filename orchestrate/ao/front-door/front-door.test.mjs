@@ -10,10 +10,11 @@ import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 import { DEFAULT_PORT, readConfig, SAFE_PERMISSIONS } from './config.mjs';
 import { aoClient } from './ao-client.mjs';
 import { ideaPath } from './cards-store.mjs';
-import { PLAN_EXAMPLE, PLANNER_WORDING, checkIdeaPlan, planCode, readBackPlan, spawnRequest } from './idea-plan.mjs';
+import { PLAN_EXAMPLE, PLANNER_WORDING, cardBranch, checkIdeaPlan, planCode, readBackPlan, spawnRequest } from './idea-plan.mjs';
+import { spawnSync } from 'node:child_process';
 import { goIdea } from './go.mjs';
 import { runIdea } from './idea.mjs';
-import { whereAreWe } from './status.mjs';
+import { checksWords, ghPrOf, whereAreWe } from './status.mjs';
 import { HOME, ROOT, RULES, fakeAo, landHere, memFs, plan, productFs } from './fakes.test-helper.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -43,7 +44,7 @@ test('card → AO request: every field explicit, permission from config, rules f
   const config = cfgOf(memFs(productFs({ config: { permission: { codex: 'accept-edits' } } })));
   const p = plan();
   const req = spawnRequest({ idea: p.idea, card: p.cards[0], config, rulesText: RULES });
-  assert.deepEqual(Object.keys(req).sort(), ['approvalMode', 'async', 'attachments', 'clientRequestId', 'displayName', 'displayNameExplicit', 'effort', 'harness', 'kind', 'model', 'projectId', 'prompt', 'terminateOnPrMerge'].sort());
+  assert.deepEqual(Object.keys(req).sort(), ['approvalMode', 'async', 'attachments', 'branch', 'clientRequestId', 'displayName', 'displayNameExplicit', 'effort', 'harness', 'kind', 'model', 'projectId', 'prompt', 'terminateOnPrMerge'].sort());
   assert.equal(req.projectId, 'proj-1');
   assert.equal(req.kind, 'worker');
   assert.equal(req.harness, 'claude-code');
@@ -51,6 +52,7 @@ test('card → AO request: every field explicit, permission from config, rules f
   assert.equal(req.effort, 'high');
   assert.equal(req.approvalMode, 'auto');
   assert.equal(req.clientRequestId, 'bob-csv-export-C-1');
+  assert.equal(req.branch, 'idea/csv-export/C-1', 'named for the card, not from the prompt\'s first words (ao/you-are-a/...)');
   assert.equal(req.terminateOnPrMerge, true);
   assert.equal(req.displayName, 'C-1 Export button on the report page');
   assert.equal(Buffer.from(req.attachments[0].data, 'base64').toString('utf8'), RULES);
@@ -67,6 +69,23 @@ test('card → AO request: every field explicit, permission from config, rules f
   // A long title is cut to AO's 100-character name limit (controllers/sessions.go:53, 392).
   const long = spawnRequest({ idea: p.idea, card: { ...p.cards[0], id: 'C-'.padEnd(64, 'x'), title: 't'.repeat(80) }, config, rulesText: RULES });
   assert.ok(long.displayName.length <= 100);
+});
+
+test('card branch: idea/<idea>/<card>, git-ref-safe whatever comes in; cards whose branches would clash are refused', () => {
+  assert.equal(cardBranch('readme-hello', 'C-1'), 'idea/readme-hello/C-1');
+  const odd = [['a', '..x..'], ['a', '-C.lock'], ['a', 'x y/z~^:?*[\\'], ['a', ''], ['a', 'a'.repeat(80)], ['a', '.hidden'], ['a', 'x@{1}'], ['-bad', 'C-1']];
+  for (const [idea, id] of odd) {
+    const b = cardBranch(idea, id);
+    assert.match(b, /^idea\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/, b);
+    assert.ok(!/\.\.|\.lock(\/|$)|\/[.-]|[.-]$/.test(b), b);
+    const git = spawnSync('git', ['check-ref-format', '--branch', b], { encoding: 'utf8' });
+    if (!git.error) assert.equal(git.status, 0, `git refuses ${b}: ${git.stderr}`);
+  }
+  const p = plan();
+  p.cards[1].id = 'c-1';
+  p.cards[1].depends_on = [];
+  p.cards[1].wave = 1;
+  assert.match(checkIdeaPlan(p, { permission: { 'claude-code': 'auto', codex: 'auto' }, modules: ['M1', 'M2'] }).join('\n'), /cards C-1 and c-1 would get the same branch \(idea\/csv-export\/c-1\)/);
 });
 
 test('plan check: the example passes; permission, wait, unknown AI, module and date-shaped ids are refused', () => {
@@ -223,21 +242,65 @@ test('where are we: AO status, pull request, stamp, waiting and AO down, in plai
   const text = JSON.stringify(plan());
   const ao = fakeAo();
   await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere() });
-  ao.sessions['ao-1'] = { displayStatus: 'CI failing', prs: [{ number: 12, repo: 'acme/shop', state: 'open', headSha: 'abc1234def', ci: { state: 'failing' } }] };
+  ao.sessions['ao-1'] = { displayStatus: 'CI failing', prs: [{ number: 12, repo: 'acme/shop', state: 'open', headSha: 'abc1234def', ci: { state: 'failing' }, observedAt: '2026-11-30T09:15:02.123Z' }] };
   const asked = [];
   let saved = null;
-  const r = await whereAreWe({ config, fs, ao, stampOf: (x) => { asked.push(x); return 'none'; }, save: (s) => { saved = s; } });
+  const noGitHub = async () => ({ ok: false });
+  const r = await whereAreWe({ config, fs, ao, stampOf: (x) => { asked.push(x); return 'none'; }, prOf: noGitHub, save: (s) => { saved = s; } });
   assert.match(r.text, /csv-export: 0 of 2 cards merged\./);
-  assert.match(r.text, /- C-1 Export button on the report page: CI failing; pull request #12 open, checks failing, no review stamp on this version yet/);
+  assert.match(r.text, /- C-1 Export button on the report page: CI failing; pull request #12 open, checks failing, no review stamp on this version yet \(GitHub didn't answer; AO's view from 2026-11-30 09:15:02 UTC\)/);
   assert.match(r.text, /- C-2 Export matches the table: waiting for C-1 to merge/);
   assert.deepEqual(asked, [{ repo: 'acme/shop', sha: 'abc1234def' }]);
   assert.deepEqual(saved.cards['C-1'].doc.prs, [12], 'the pull request number is kept for tick-row');
-  const stamped = await whereAreWe({ config, fs, ao, stampOf: () => 'stamped' });
+  const stamped = await whereAreWe({ config, fs, ao, stampOf: () => 'stamped', prOf: noGitHub });
   assert.match(stamped.text, /review stamp: 0 problems on this exact version/);
-  const down = await whereAreWe({ config, fs, ao: fakeAo({ down: true }), stampOf: () => 'none' });
+  const down = await whereAreWe({ config, fs, ao: fakeAo({ down: true }), stampOf: () => 'none', prOf: noGitHub });
   assert.match(down.text, /C-1 Export button on the report page: AO session ao-1; live status unknown \(AO isn't answering\)/);
-  const nothing = await whereAreWe({ config: { ...config, repo: 'acme/other' }, fs, ao, stampOf: () => 'none' });
+  const nothing = await whereAreWe({ config: { ...config, repo: 'acme/other' }, fs, ao, stampOf: () => 'none', prOf: noGitHub });
   assert.match(nothing.text, /Nothing has been started from \/idea for acme\/other yet\./);
+});
+
+test('where are we: the pull request\'s state and checks come from GitHub, not AO\'s stale snapshot', async () => {
+  const fs = memFs(productFs());
+  const config = cfgOf(fs);
+  const text = JSON.stringify(plan());
+  const ao = fakeAo();
+  await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere() });
+  // The first live card: AO still said open / unknown after GitHub merged it (orchestrate-test #66).
+  ao.sessions['ao-1'] = { displayStatus: 'PR open', prs: [{ number: 66, repo: 'acme/shop', state: 'open', headSha: 'old1234', ci: { state: 'unknown' }, observedAt: '2026-11-30T21:00:00Z' }] };
+  const asked = [];
+  const stampAsked = [];
+  const merged = await whereAreWe({ config, fs, ao, stampOf: (x) => { stampAsked.push(x); return 'none'; }, prOf: async (x) => { asked.push(x); return { ok: true, state: 'merged', headSha: 'new5678', checks: 'checks passing' }; } });
+  assert.deepEqual(asked, [{ repo: 'acme/shop', number: 66 }]);
+  assert.match(merged.text, /pull request #66 merged(;|$)/m);
+  assert.doesNotMatch(merged.text, /unknown|#66 open|AO's view/);
+  assert.deepEqual(stampAsked, [], 'no stamp line for a merged pull request');
+  // Open on GitHub: GitHub's checks and GitHub's head (newer than AO's) are the ones read.
+  const open = await whereAreWe({ config, fs, ao, stampOf: (x) => { stampAsked.push(x); return 'stamped'; }, prOf: async () => ({ ok: true, state: 'open', headSha: 'new5678', checks: 'checks running' }) });
+  assert.match(open.text, /pull request #66 open, checks running, review stamp: 0 problems on this exact version$/m);
+  assert.deepEqual(stampAsked, [{ repo: 'acme/shop', sha: 'new5678' }]);
+  // AO's copy with no time on it says so.
+  ao.sessions['ao-1'].prs[0].observedAt = '0001-01-01T00:00:00Z';
+  const old = await whereAreWe({ config, fs, ao, stampOf: () => 'none', prOf: async () => ({ ok: false }) });
+  assert.match(old.text, /#66 open, checks unknown, no review stamp on this version yet \(GitHub didn't answer; AO's view from an unknown time\)/);
+});
+
+test('ghPrOf reads GitHub through gh the gate\'s way; checksWords leaves the stamp mirror out', async () => {
+  const seen = [];
+  const roll = [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }, { __typename: 'StatusContext', context: 'bob/review', state: 'PENDING' }];
+  const io = (body, code = 0) => ({ gh: async (args) => { seen.push(args); return { code, stdout: JSON.stringify(body), stderr: code ? 'boom' : '' }; } });
+  const merged = await ghPrOf(io({ number: 66, state: 'MERGED', headRefOid: 'abc', isDraft: false, statusCheckRollup: roll }))({ repo: 'acme/shop', number: 66 });
+  assert.deepEqual(merged, { ok: true, state: 'merged', headSha: 'abc', checks: 'checks passing' });
+  assert.deepEqual(seen[0].slice(0, 5), ['pr', 'view', '66', '--repo', 'acme/shop']);
+  assert.equal((await ghPrOf(io({ state: 'OPEN', isDraft: true, headRefOid: 'abc', statusCheckRollup: [] }))({ repo: 'acme/shop', number: 1 })).state, 'draft');
+  assert.deepEqual(await ghPrOf(io({}, 1))({ repo: 'acme/shop', number: 1 }), { ok: false });
+  assert.deepEqual(await ghPrOf(io({ state: 'WEIRD' }))({ repo: 'acme/shop', number: 1 }), { ok: false });
+  assert.deepEqual(await ghPrOf(io({}))({ repo: 'not a repo', number: 1 }), { ok: false });
+  assert.equal(checksWords([]), 'no checks yet');
+  assert.equal(checksWords([roll[1]]), 'no checks yet', 'the stamp mirror alone is not a check');
+  assert.equal(checksWords([roll[0], { __typename: 'CheckRun', name: 'lint', status: 'IN_PROGRESS' }]), 'checks running');
+  assert.equal(checksWords([{ __typename: 'CheckRun', name: 'lint', status: 'IN_PROGRESS' }, { __typename: 'StatusContext', context: 'ci', state: 'FAILURE' }, roll[0]]), 'checks failing (1 of 3)');
+  assert.equal(checksWords([roll[0], { __typename: 'CheckRun', name: 'x', status: 'COMPLETED', conclusion: 'SKIPPED' }]), 'checks passing');
 });
 
 test('the command: check, readback and go through runIdea, with the code the read-back printed', async () => {

@@ -5,6 +5,7 @@
 //   readPr(io, repo, n)        → { number, state, head, base, draft, title, labels, checks, mergeable, comments }
 //   removedAndPaths(io, repo, n) → { paths: [..], removed: [..] }
 //   checksGreen(checks, { allowNoChecks }) → { green, why }
+//   checkState(check) → 'ok' | 'running' | 'failed'
 //   postStatus(io, repo, sha, state, description)
 
 import { STATUS_CONTEXT } from '../review/stamp.mjs';
@@ -47,22 +48,30 @@ export async function removedAndPaths(io, repo, n) {
 }
 
 const OK_RUN = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+const WAITING_STATUS = new Set(['PENDING', 'EXPECTED']);
+
+/** Our own mirror status (the review stamp), which is not a check. */
+export const isStampStatus = (c) => c?.__typename === 'StatusContext' && c.context === STATUS_CONTEXT;
+
+/** One check, as 'ok' | 'running' | 'failed': the same reading checksGreen makes, for "where are we?" to word. */
+export function checkState(c) {
+  if (c?.__typename === 'StatusContext') return c.state === 'SUCCESS' ? 'ok' : WAITING_STATUS.has(c.state) ? 'running' : 'failed';
+  if (c?.status !== 'COMPLETED') return 'running';
+  return OK_RUN.has(c.conclusion) ? 'ok' : 'failed';
+}
 
 /**
  * Green: every check on the head finished well, our own mirror status left out, and at least one check there unless the
  * repository says it has none. A check still running, or one that failed, is not green.
  */
 export function checksGreen(checks, { allowNoChecks = false } = {}) {
-  const real = checks.filter((c) => !(c?.__typename === 'StatusContext' && c.context === STATUS_CONTEXT));
+  const real = checks.filter((c) => !isStampStatus(c));
   if (!real.length) return allowNoChecks ? { green: true, why: 'no checks (allowed for this repository)' } : { green: false, why: 'no checks have run on this commit' };
   for (const c of real) {
-    if (c?.__typename === 'StatusContext') {
-      if (c.state !== 'SUCCESS') return { green: false, why: `${c.context} is ${String(c.state).toLowerCase()}` };
-    } else if (c?.status !== 'COMPLETED') {
-      return { green: false, why: `${c?.name ?? 'a check'} is still running` };
-    } else if (!OK_RUN.has(c.conclusion)) {
-      return { green: false, why: `${c.name ?? 'a check'} ended ${String(c.conclusion).toLowerCase()}` };
-    }
+    const st = checkState(c);
+    if (st === 'ok') continue;
+    if (c?.__typename === 'StatusContext') return { green: false, why: `${c.context} is ${String(c.state).toLowerCase()}` };
+    return { green: false, why: st === 'running' ? `${c?.name ?? 'a check'} is still running` : `${c.name ?? 'a check'} ended ${String(c.conclusion).toLowerCase()}` };
   }
   return { green: true, why: `${real.length} check(s) passed` };
 }

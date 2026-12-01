@@ -13,10 +13,15 @@ It also fails when any AO app is found, or when any other AO program runs. tmux 
 | `settings.mjs` | The one list of safe settings: every switch and the value it must have, the allowed permission modes, and the values-file check. The writer and the check both read it. |
 | `launchd.mjs` | The two background jobs: AO itself (always on) and the daily check. Neither job holds a secret; both read their logins from files when they start. |
 | `doctor.mjs` | The daily check. It only reads. It prints a PASS, FAIL or NOTE line for each item and exits with 1 on any FAIL. |
-| `ao-setup.mjs` | `write --values f --out dir` writes the jobs, `install-logs.sh` (makes each job's log file owned by the run user; launchd cannot start a job whose log it cannot open) and AO's project settings. `doctor --values f` runs the check. |
+| `ao-setup.mjs` | `write --values f --out dir` writes the jobs, `install-logs.sh` (makes each job's log file owned by the run user; launchd cannot start a job whose log it cannot open) and AO's project settings. `doctor --values f` runs the check. `seed-claude --values f`, run as builder, finishes Claude Code's first-time setup (below). |
+| `claude-seed.mjs` | Adds `hasCompletedOnboarding: true` and a `theme` to builder's `~/.claude.json`, keeping every other key (temp file, then rename; mode 600). The check fails while either is missing. |
 | `values.example.json` | Every value that depends on the Mac. A filled copy stays outside the repo. |
 
 Run the tests with `node --test orchestrate/ao/setup/*.test.mjs`. CI already runs them.
+
+## Claude Code's first-time setup (L1379)
+
+An interactive Claude Code that never finished its first-time setup opens on the "Choose the text style" picker and waits for a key. AO's workers run that way, so the first live card sat there 2.5 hours. AO 0.15.8 records folder trust before each start (`backend/internal/adapters/agent/claudecode/claudecode.go` 262-292) but not first-time setup. `seed-claude` adds the two keys; it adds no folder trust, because Claude 2.1.316 looks trust up at the git root only and AO trusts each worktree itself (checked: claude-code 2.1.316, 1 Dec 2026). It reads the home folder from `runHome`, not `$HOME`, which macOS `sudo -u` keeps from the caller.
 
 ## Runs without a desktop (checked in AO's source, tag v0.15.8, commit 5e44c43)
 
