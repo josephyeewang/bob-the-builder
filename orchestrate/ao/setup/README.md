@@ -23,8 +23,6 @@ Run the tests with `node --test orchestrate/ao/setup/*.test.mjs`. CI already run
 
 An interactive Claude Code that never finished its first-time setup opens on the "Choose the text style" picker and waits for a key. AO's workers run that way, so the first live card sat there 2.5 hours. AO 0.15.8 records folder trust before each start (`backend/internal/adapters/agent/claudecode/claudecode.go` 262-292) but not first-time setup. `seed-claude` adds the two keys; it adds no folder trust, because Claude 2.1.316 looks trust up at the git root only and AO trusts each worktree itself (checked: claude-code 2.1.316, 1 Dec 2026). It reads the home folder from `runHome`, not `$HOME`, which macOS `sudo -u` keeps from the caller.
 
-No live proof starts a real interactive claude to watch for the picker. It would need the Claude sign-in in the check's environment, a trust entry written for its temp folder (the check only reads), and reading a screen whose words change between Claude versions. The key check plus the repro above (`CLAUDE_CONFIG_DIR=<empty folder> claude -- 'hi'` in tmux shows the picker) is what we rely on.
-
 ## Runs without a desktop (checked in AO's source, tag v0.15.8, commit 5e44c43)
 
 These are capability notes about v0.15.8. Re-check them before pinning another version.
