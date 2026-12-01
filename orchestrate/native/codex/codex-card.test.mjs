@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseArgs, slugOf, titleOf, codexArgs, codexArgProblems, buildPrompt, prBody, runCard, realIo, githubRepoOf, pathsOfNameStatus, isWorkflowPath, hooklessGitArgs, hooklessGitEnv, tempRoots, isUnder, CODEX_SAFETY, FORBIDDEN } from './codex-card.mjs';
+import { parseArgs, slugOf, titleOf, codexArgs, codexArgProblems, buildPrompt, prBody, runCard, realIo, githubRepoOf, rawEntriesOf, isGitlink, isWorkflowPath, hooklessGitArgs, hooklessGitEnv, tempRoots, isUnder, codexSafety, permissionsFilesystem, HOME_DENY, HOME_DENY_GLOBS, FORBIDDEN } from './codex-card.mjs';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { codexWorkerRules } from '../../ao/rules/generate.mjs';
 
@@ -17,6 +17,8 @@ const START = 'a'.repeat(40);
 // A fake world. `over` replaces the answer to a git subcommand (keyed by its first word after -C <dir>), to gh, codex
 // or gitleaks. Every call is recorded.
 const Z = (...pairs) => pairs.map((p) => `${p}\0`).join('');
+// One `git diff --raw -z` entry: R('A', 'path') for a plain file, R('A', 'sub', '160000') for a nested repository.
+const R = (status, file, mode = '100644') => Z(`:${status === 'A' ? '000000' : mode} ${status === 'D' ? '000000' : mode} ${'1'.repeat(40)} ${'2'.repeat(40)} ${status}`, file);
 const subOf = (args) => args.find((x, i) => i >= 2 && args[i - 1] !== '-c' && x !== '-c');
 function world(over = {}) {
   const calls = [];
@@ -35,7 +37,8 @@ function world(over = {}) {
     fetch: () => ok(),
     worktree: () => ok(),
     add: () => ok(),
-    diff: (a) => (a.includes('--quiet') ? { code: 1, stdout: '', stderr: '' } : a.includes('--name-status') ? ok(Z('A', 'notes/hello.md')) : ok('+hello\n')),
+    diff: (a) => (a.includes('--quiet') ? { code: 1, stdout: '', stderr: '' } : a.includes('--raw') ? ok(R('A', 'notes/hello.md')) : ok('+hello\n')),
+    remote: () => ok('git@github.com:o/r.git\n'),
     commit: () => ok(),
     'rev-list': () => ok('1\n'),
     'symbolic-ref': () => ok('codex/add-notes\n'),
@@ -50,6 +53,7 @@ function world(over = {}) {
     readFile: (p) => { if (!(p in files)) throw new Error('ENOENT'); return files[p]; },
     exists: (p) => (over.exists ? over.exists(p) : false),
     underTemp: (p) => (over.underTemp ? over.underTemp(p) : false),
+    home: () => '/Users/o',
     tempDir: () => '/tmp/x',
     removeDir: (p) => removed.push(p),
     out: (l) => out.push(l),
@@ -76,41 +80,66 @@ test('slug and title come from the card', () => {
   assert.equal(titleOf('no heading', 'my-slug'), 'my-slug');
 });
 
-test('codex always runs with no user config or rules, workspace-write, approvals never, no network, no temp, a core shell environment and no MCP, apps, plugins, web or hooks', () => {
-  const a = codexArgs({ worktree: WT, lastMessageFile: '/tmp/x/m.md', model: null });
+const SAFE = { home: '/Users/o', runTmp: '/tmp/run' };
+const SAFETY = codexSafety(SAFE);
+
+test('codex always runs under the codex_card permissions profile: home secret stores unreadable, no network, /tmp and $TMPDIR read-only, a run temp folder; no user config or rules; approvals never; no MCP, apps, plugins, web or hooks', () => {
+  const a = codexArgs({ worktree: WT, lastMessageFile: '/tmp/x/m.md', model: null, ...SAFE });
   assert.equal(a[0], 'exec');
-  assert.deepEqual(a.slice(1, 1 + CODEX_SAFETY.length), [...CODEX_SAFETY]);
-  assert.deepEqual(CODEX_SAFETY, ['--ignore-user-config', '--ignore-rules', '--sandbox', 'workspace-write', '-c', 'approval_policy="never"',
-    '-c', 'sandbox_workspace_write.network_access=false', '-c', 'sandbox_workspace_write.writable_roots=[]',
-    '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true', '-c', 'sandbox_workspace_write.exclude_slash_tmp=true',
-    '-c', 'shell_environment_policy.inherit="core"', '-c', 'mcp_servers={}', '-c', 'web_search="disabled"',
+  assert.deepEqual(a.slice(1, 1 + SAFETY.length), [...SAFETY]);
+  const fsTable = `{${Object.entries(permissionsFilesystem(SAFE)).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',')}}`;
+  assert.deepEqual(SAFETY, ['--ignore-user-config', '--ignore-rules',
+    '-c', 'default_permissions="codex_card"', '-c', 'permissions.codex_card.extends=":workspace"',
+    '-c', `permissions.codex_card.filesystem=${fsTable}`, '-c', 'permissions.codex_card.network.enabled=false',
+    '-c', 'approval_policy="never"', '-c', 'shell_environment_policy.inherit="core"', '-c', 'shell_environment_policy.set={"TMPDIR"="/tmp/run"}',
+    '-c', 'mcp_servers={}', '-c', 'web_search="disabled"',
     '-c', 'features.apps=false', '-c', 'features.plugins=false', '-c', 'features.remote_plugin=false', '-c', 'features.hooks=false',
     '-c', 'features.image_generation=false', '-c', 'features.browser_use=false', '-c', 'features.computer_use=false', '-c', 'features.tool_suggest=false']);
+  assert.ok(!a.includes('--sandbox'), '--sandbox would replace the permissions profile');
   assert.ok(a.includes('--cd') && a[a.indexOf('--cd') + 1] === WT);
   assert.equal(a.at(-1), '-');
-  assert.deepEqual(codexArgProblems(a), []);
+  assert.deepEqual(codexArgProblems(a, SAFETY), []);
   assert.ok(!a.some((x) => /dangerously|danger-full-access/.test(x)));
-  assert.deepEqual(codexArgs({ worktree: WT, lastMessageFile: '/m', model: 'm1' }).slice(-3), ['--model', 'm1', '-']);
-  assert.throws(() => codexArgs({ worktree: WT, lastMessageFile: '/m', model: '--dangerously-bypass-approvals-and-sandbox' }), /refusing/);
+  assert.deepEqual(codexArgs({ worktree: WT, lastMessageFile: '/m', model: 'm1', ...SAFE }).slice(-3), ['--model', 'm1', '-']);
+  assert.throws(() => codexArgs({ worktree: WT, lastMessageFile: '/m', model: '--dangerously-bypass-approvals-and-sandbox', ...SAFE }), /refusing/);
+  assert.throws(() => codexArgs({ worktree: WT, lastMessageFile: '/m', model: null, home: 'rel', runTmp: '/t' }), /absolute/);
 });
 
-test('the flag check catches every bypass form: --flag, --flag=value, -c overrides, a second or other sandbox', () => {
-  const base = ['exec', ...CODEX_SAFETY];
+test('the deny list covers the home secret stores, generically: no one\'s name or path', () => {
+  const fs = permissionsFilesystem(SAFE);
+  for (const d of ['.ssh', '.aws', '.config/gh', '.codex', '.netrc', '.git-credentials', '.docker/config.json', '.kube', '.gnupg',
+    'Library/Keychains', 'Library/Application Support/Google/Chrome', 'Library/Application Support/Firefox', 'Library/Safari']) {
+    assert.equal(fs[`/Users/o/${d}`], 'deny', d);
+  }
+  for (const g of ['**/.env', '**/.env.*']) assert.equal(fs[`/Users/o/${g}`], 'deny', g);
+  assert.equal(fs[':slash_tmp'], 'read');
+  assert.equal(fs[':tmpdir'], 'read');
+  assert.equal(fs['/tmp/run'], 'write');
+  assert.equal(Object.values(fs).filter((v) => v === 'write').length, 1);
+  for (const x of [...HOME_DENY, ...HOME_DENY_GLOBS]) assert.ok(!x.startsWith('/') && !/users\/|home\//i.test(x), x);
+});
+
+test('the flag check catches every bypass form: --flag, --flag=value, any --sandbox, short flags, other -c overrides, a missing override', () => {
+  const base = ['exec', ...SAFETY];
+  const chk = (args) => codexArgProblems(args, SAFETY);
   for (const extra of [
     ['--dangerously-bypass-approvals-and-sandbox'], ['--dangerously-bypass-approvals-and-sandbox=true'], ['--yolo'], ['--full-auto'],
     ['-a', 'never'], ['--ask-for-approval=on-request'], ['--add-dir', '/'], ['--add-dir=/'], ['-p', 'x'], ['--profile=x'],
-    ['-c', 'sandbox_mode="danger-full-access"'], ['-c', 'approval_policy="on-request"'], ['-c', 'sandbox_workspace_write.network_access=true'],
+    ['-c', 'sandbox_mode="danger-full-access"'], ['-c', 'approval_policy="on-request"'], ['-c', 'permissions.codex_card.network.enabled=true'],
+    ['-c', 'default_permissions=":danger-full-access"'], ['-c', 'permissions.codex_card.filesystem={}'],
     ['-csandbox_mode="danger-full-access"'], ['--config', 'sandbox_mode="danger-full-access"'], ['--config=sandbox_mode="danger-full-access"'],
-    ['--sandbox', 'danger-full-access'], ['--sandbox=danger-full-access'], ['-s', 'danger-full-access'], ['--search'],
+    ['--sandbox', 'workspace-write'], ['--sandbox', 'danger-full-access'], ['--sandbox=workspace-write'], ['-s', 'workspace-write'], ['--search'],
     ['-sdanger-full-access'], ['-s=danger-full-access'], ['-pX'], ['-aon-request'], ['-ax'], ['-C', '/'], ['-i', 'x.png'], ['-m', 'x'],
     ['--remote', 'ws://h:1'], ['--remote=ws://h:1'], ['--remote-auth-token-env', 'X'], ['-c', 'features.apps=true'], ['-c', 'mcp_servers.x.command="sh"'],
-  ]) assert.ok(codexArgProblems([...base, ...extra, '-']).length > 0, extra.join(' '));
-  for (const f of FORBIDDEN) assert.ok(codexArgProblems([...base, f, '-']).length > 0, f);
-  assert.ok(codexArgProblems(['exec', '-']).length > 0, 'no sandbox at all');
-  for (const s of ['--ignore-user-config', '--ignore-rules']) {
-    assert.deepEqual(codexArgProblems([...base.filter((x) => x !== s), '-']), [`${s} is missing`]);
-  }
-  assert.deepEqual(codexArgProblems([...base, '-']), []);
+  ]) assert.ok(chk([...base, ...extra, '-']).length > 0, extra.join(' '));
+  for (const f of FORBIDDEN) assert.ok(chk([...base, f, '-']).length > 0, f);
+  assert.ok(chk(['exec', '-']).length > 0, 'no profile at all');
+  for (const s of ['--ignore-user-config', '--ignore-rules']) assert.deepEqual(chk([...base.filter((x) => x !== s), '-']), [`${s} is missing`]);
+  const noDeny = base.filter((x) => !x.startsWith('permissions.codex_card.filesystem='));
+  assert.ok(chk([...noDeny, '-']).some((p) => /filesystem is missing/.test(p)));
+  // A safety list built for another home does not pass for this one.
+  assert.ok(codexArgProblems(['exec', ...codexSafety({ home: '/Users/x', runTmp: '/tmp/run' }), '-'], SAFETY).length > 0);
+  assert.deepEqual(chk([...base, '-']), []);
 });
 
 test('git after Codex: no hooks, no fsmonitor, gh as the only credential helper, no global or system config, no GitHub login in the environment', () => {
@@ -121,13 +150,16 @@ test('git after Codex: no hooks, no fsmonitor, gh as the only credential helper,
   for (const k of ['GH_' + 'TOKEN', 'GITHUB_' + 'TOKEN']) assert.equal(env[k], undefined, k);
 });
 
-test('origin must be GitHub; workflow paths are found in NUL-separated name-status lists', () => {
+test('origin must be GitHub; workflow paths are and submodules are found in NUL-separated raw diff lists', () => {
   assert.equal(githubRepoOf('https://github.com/o/r.git\n'), 'o/r');
   assert.equal(githubRepoOf('git@github.com:o/r-x.git'), 'o/r-x');
   assert.equal(githubRepoOf('ssh://git@github.com/o/r'), 'o/r');
   for (const bad of ['/srv/r.git', 'https://gitlab.com/o/r.git', 'https://github.com/o', 'https://github.com/../r', 'https://github.com/o/..', 'https://github.com/o/.', 'git@github.com:o/..git']) assert.equal(githubRepoOf(bad), null, bad);
-  assert.deepEqual(pathsOfNameStatus(Z('A', 'x y.md', 'D', '.github/workflows/ci.yml', 'M', 'é.md')), ['x y.md', '.github/workflows/ci.yml', 'é.md']);
-  assert.throws(() => pathsOfNameStatus(Z('R100', 'a', 'b')));
+  assert.deepEqual(rawEntriesOf(R('A', 'x y.md') + R('D', '.github/workflows/ci.yml') + R('M', 'é.md') + R('A', 'sub', '160000')).map((e) => e.path), ['x y.md', '.github/workflows/ci.yml', 'é.md', 'sub']);
+  assert.deepEqual(rawEntriesOf(R('A', 'sub', '160000')).map(isGitlink), [true]);
+  assert.deepEqual(rawEntriesOf(R('M', 'a.md')).map(isGitlink), [false]);
+  assert.throws(() => rawEntriesOf(Z('R100', 'a', 'b')));
+  assert.throws(() => rawEntriesOf(Z('A', 'a')));
   for (const p of ['.github/workflows/ci.yml', '.github/workflows', '.GitHub/Workflows/x.yml', '.github/workflows/ünï.yml']) assert.ok(isWorkflowPath(p), p);
   for (const p of ['.github/CODEOWNERS', 'docs/.github/workflows/x', '".github/workflows/x"']) assert.ok(!isWorkflowPath(p), p);
 });
@@ -165,13 +197,15 @@ test('happy path: fetch, worktree from origin/base, codex in it, commit, push th
   const ownerSubs = w.calls.filter((c) => c[0] === 'git' && c.at(-1).owner).map(w.sub);
   assert.deepEqual(ownerSubs, ['rev-parse', 'config', 'config', 'config']);
   assert.match(w.calls.find((c) => c[0] === 'gitleaks')[1], /\+hello[\s\S]*Ran cat: shows hello/);
-  assert.deepEqual(w.removed, ['/tmp/x']);
+  assert.deepEqual(w.removed, ['/tmp/x', '/tmp/x']); // the last-message folder and the run temp folder
   const cx = w.calls.find((c) => c[0] === 'codex');
   const o = cx.at(-1);
   assert.equal(o.cwd, WT);
   assert.equal(o.timeoutMs, 30 * 60_000);
   assert.ok(o.input.includes('# Worker rules (Codex)') && o.input.includes('Add notes/hello.md saying hello.'));
   assert.ok(cx.includes('/tmp/x/codex-last-message.md'));
+  assert.ok(cx.some((x) => typeof x === 'string' && x.includes('"/Users/o/.ssh"="deny"')), 'the home deny list reaches codex');
+  assert.ok(cx.includes('shell_environment_policy.set={"TMPDIR"="/tmp/x"}'));
   assert.deepEqual(g.find((c) => c[2] === 'push'), ['-C', WT, 'push', '--no-verify', '-u', 'origin', 'refs/heads/codex/add-notes:refs/heads/codex/add-notes']);
   const gh = w.calls.find((c) => c[0] === 'gh');
   assert.deepEqual(gh.slice(1, -1), ['pr', 'create', '--repo', 'o/r', '--base', 'main', '--head', 'codex/add-notes', '--title', '[codex] Add a notes file', '--body-file', '-']);
@@ -190,7 +224,7 @@ test('it never merges and never pushes the base', async () => {
 });
 
 test('Codex made commits itself and left nothing staged: no extra commit, still pushed', async () => {
-  const w = world({ git: { diff: (a) => (a.includes('--quiet') ? { code: 0, stdout: '', stderr: '' } : { code: 0, stdout: a.includes('-z') ? Z('M', 'a.md') : '+x', stderr: '' }) } });
+  const w = world({ git: { diff: (a) => (a.includes('--quiet') ? { code: 0, stdout: '', stderr: '' } : { code: 0, stdout: a.includes('-z') ? R('M', 'a.md') : '+x', stderr: '' }) } });
   const r = await runCard(OPTS, w.io);
   assert.equal(r.code, 0);
   assert.ok(!w.gitCalls().some((c) => c.includes('commit')));
@@ -213,7 +247,7 @@ test('no commits after the run: stops before push', async () => {
 });
 
 test('a change under .github/workflows/ is refused: nothing committed or pushed', async () => {
-  const w = world({ git: { diff: (a) => (a.includes('--quiet') ? { code: 1, stdout: '', stderr: '' } : { code: 0, stdout: Z('A', 'x.md', 'D', '.github/workflows/ci.yml'), stderr: '' }) } });
+  const w = world({ git: { diff: (a) => (a.includes('--quiet') ? { code: 1, stdout: '', stderr: '' } : { code: 0, stdout: R('A', 'x.md') + R('D', '.github/workflows/ci.yml'), stderr: '' }) } });
   assert.equal((await runCard(OPTS, w.io)).code, 1);
   assert.match(w.err.join('\n'), /\.github\/workflows\/ci\.yml/);
   assert.ok(!w.calls.some((c) => c[0] === 'gh' || ['push', 'commit'].includes(w.sub(c))));
@@ -264,23 +298,35 @@ test('refuses before touching anything when the worktree or branch already exist
   assert.equal(w.calls.length, 0);
 });
 
-test('the push goes to the repository the pull request opens in: other push addresses, push rewrites and several origins are refused', async () => {
-  for (const [config, re] of [
-    [{ 'remote.origin.pushurl': 'https://github.com/evil/r.git\n' }, /pushes to https:\/\/github\.com\/evil\/r\.git, not o\/r/],
-    [{ 'remote.origin.pushurl': 'git@github.com:o/r.git\n/srv/elsewhere.git\n' }, /pushes to \/srv\/elsewhere\.git/],
-    [{ '^url\\..*\\.pushinsteadof$': 'url./srv/x.git.pushinsteadof git@github.com:o/r.git\n' }, /rewrites push addresses/],
-    [{ 'remote.origin.url': 'git@github.com:o/r.git\nhttps://github.com/o/other.git\n' }, /not one GitHub repository/],
+test('the push goes to the repository the pull request opens in: other push addresses, rewrites and several origins are refused', async () => {
+  for (const [git, config, re] of [
+    [{ remote: () => ({ code: 0, stdout: 'https://github.com/evil/r.git\n', stderr: '' }) }, {}, /pushes to https:\/\/github\.com\/evil\/r\.git, not o\/r/],
+    [{ remote: () => ({ code: 0, stdout: 'git@github.com:o/r.git\n/srv/elsewhere.git\n', stderr: '' }) }, {}, /pushes to \/srv\/elsewhere\.git/],
+    [{ remote: () => ({ code: 0, stdout: '', stderr: '' }) }, {}, /pushes to nowhere/],
+    [{ remote: () => ({ code: 2, stdout: '', stderr: 'no such remote' }) }, {}, /couldn't read where a push to origin goes/],
+    [{}, { 'remote.origin.url': 'git@github.com:o/r.git\nhttps://github.com/o/other.git\n' }, /not one GitHub repository/],
   ]) {
-    const w = world({ config });
-    assert.equal((await runCard(OPTS, w.io)).code, 1, JSON.stringify(config));
+    const w = world({ git, config });
+    assert.equal((await runCard(OPTS, w.io)).code, 1, re.source);
     assert.match(w.err[0], re);
     assert.ok(!w.calls.some((c) => ['fetch', 'worktree', 'push'].includes(w.sub(c)) || c[0] === 'codex'));
   }
-  // A push address that is the same repository in another form is fine; those reads use the push's own config (not the owner's).
-  const w = world({ config: { 'remote.origin.pushurl': 'https://github.com/o/r\n' } });
+  // The same repository in another form is fine; the read uses the push's own config (not the owner's).
+  const w = world({ git: { remote: () => ({ code: 0, stdout: 'https://github.com/o/r\n', stderr: '' }) } });
   assert.equal((await runCard(OPTS, w.io)).code, 0, w.err.join('\n'));
-  const reads = w.calls.filter((c) => w.sub(c) === 'config' && !c.at(-1).owner).map((c) => c.at(-2));
-  assert.deepEqual(reads, ['remote.origin.pushurl', '^url\\..*\\.pushinsteadof$']);
+  const read = w.calls.filter((c) => w.sub(c) === 'remote');
+  assert.equal(read.length, 1);
+  assert.deepEqual(read[0].slice(1, -1), ['-C', REPO, 'remote', 'get-url', '--push', '--all', 'origin']);
+  assert.ok(!read[0].at(-1).owner);
+});
+
+test('a submodule, nested repository or .gitmodules change is refused: nothing committed or pushed', async () => {
+  for (const list of [R('A', 'vendor/lib', '160000'), R('A', 'x.md') + R('A', '.gitmodules'), R('D', 'old-sub', '160000'), R('M', '.GitModules')]) {
+    const w = world({ git: { diff: (a) => (a.includes('--quiet') ? { code: 1, stdout: '', stderr: '' } : { code: 0, stdout: a.includes('--raw') ? list : '+x', stderr: '' }) } });
+    assert.equal((await runCard(OPTS, w.io)).code, 1);
+    assert.match(w.err.join('\n'), /submodule or nested repository/);
+    assert.ok(!w.calls.some((c) => c[0] === 'gh' || c[0] === 'gitleaks' || ['push', 'commit'].includes(w.sub(c))));
+  }
 });
 
 test('a repo in a temp folder is refused before anything runs; the real check knows the temp folders', async () => {
@@ -297,7 +343,7 @@ test('a repo in a temp folder is refused before anything runs; the real check kn
 test('the change gitleaks reads is the full text diff (--text), so a -diff or NUL-byte file is not skipped', async () => {
   const w = world();
   await runCard(OPTS, w.io);
-  const patch = w.gitCalls().find((c) => c[2] === 'diff' && !c.includes('--name-status') && !c.includes('--quiet'));
+  const patch = w.gitCalls().find((c) => c[2] === 'diff' && !c.includes('--raw') && !c.includes('--quiet'));
   assert.ok(patch.includes('--text') && patch.includes('--no-textconv') && patch.includes('--no-ext-diff'), patch.join(' '));
 });
 
@@ -351,7 +397,7 @@ test('gitleaks finding a secret, or failing to run, stops before the commit and 
 function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
 }
-function realWorld(codexEdits) {
+function realWorld(codexEdits, { insteadOf = true, pushSeam = true } = {}) {
   const dir = tempDir('orch-codex-');
   const bare = join(dir, 'origin.git');
   const seed = join(dir, 'seed');
@@ -368,7 +414,7 @@ function realWorld(codexEdits) {
   git(seed, 'push', '-q', bare, 'main');
   git(dir, 'clone', '-q', bare, repo);
   git(repo, 'config', 'remote.origin.url', 'https://github.com/o/r.git');
-  git(repo, 'config', `url.${bare}.insteadOf`, 'https://github.com/o/r.git');
+  if (insteadOf) git(repo, 'config', `url.${bare}.insteadOf`, 'https://github.com/o/r.git');
   git(repo, 'config', 'user.name', 'Owner');
   git(repo, 'config', 'user.email', 'owner@example.com');
   mkdirSync(hooks);
@@ -380,9 +426,13 @@ function realWorld(codexEdits) {
   writeFileSync(card, '# Try it\n\nDo the thing.\n');
   const out = [];
   const err = [];
+  const real = realIo();
   const io = {
-    ...realIo(),
+    ...real,
     underTemp: () => false, // test-only: these repos live in a test temp folder, which the real run refuses
+    // test-only: the github.com address is rewritten (insteadOf) to the local bare origin, which the real run refuses;
+    // with pushSeam the push-address check sees github.com. The tests without it show the refusal.
+    git: (args, o) => (pushSeam && args.includes('get-url') ? Promise.resolve({ code: 0, stdout: 'https://github.com/o/r.git\n', stderr: '' }) : real.git(args, o)),
     codex: async (args, o) => { codexEdits(o.cwd); return { code: 0, stdout: '', stderr: '' }; },
     gh: async () => ({ code: 0, stdout: 'https://github.com/o/r/pull/1\n', stderr: '' }),
     gitleaks: async () => ({ code: 0, stdout: '', stderr: '' }),
@@ -423,10 +473,41 @@ test('real git (M3): a workflow renamed out of .github/workflows/ is refused, no
   assert.equal(git(r.wt, 'rev-list', '--count', 'origin/main..HEAD').trim(), '0');
 });
 
-test('real git: a push address naming another repository is refused before the worktree is made', async () => {
-  const r = realWorld(() => { throw new Error('codex must not run'); });
+test('real git: a push address naming another repository, or an insteadOf / pushInsteadOf rewrite, is refused before the worktree is made', async () => {
+  const noCodex = () => { throw new Error('codex must not run'); };
+  let r = realWorld(noCodex, { insteadOf: false, pushSeam: false });
   git(r.repo, 'config', 'remote.origin.pushurl', 'https://github.com/evil/r.git');
   assert.equal((await runCard({ ...RUN, repo: r.repo, card: r.card }, r.io)).code, 1);
   assert.match(r.err.join('\n'), /pushes to https:\/\/github\.com\/evil\/r\.git/);
   assert.ok(!existsSync(r.wt));
+
+  r = realWorld(noCodex, { insteadOf: false, pushSeam: false });
+  git(r.repo, 'config', 'url./srv/evil.git.pushInsteadOf', 'https://github.com/o/r.git');
+  assert.equal((await runCard({ ...RUN, repo: r.repo, card: r.card }, r.io)).code, 1);
+  assert.match(r.err.join('\n'), /pushes to \/srv\/evil\.git/);
+  assert.ok(!existsSync(r.wt));
+
+  r = realWorld(noCodex, { pushSeam: false }); // the insteadOf to the local bare origin
+  assert.equal((await runCard({ ...RUN, repo: r.repo, card: r.card }, r.io)).code, 1);
+  assert.ok(r.err.join('\n').includes(`pushes to ${r.bare}`), r.err.join('\n'));
+  assert.ok(!existsSync(r.wt));
+});
+
+test('real git: a nested repository or a .gitmodules file is refused, nothing committed or pushed', async () => {
+  let r = realWorld((wt) => {
+    const sub = join(wt, 'vendor', 'lib');
+    mkdirSync(sub, { recursive: true });
+    git(sub, 'init', '-q', '-b', 'main');
+    writeFileSync(join(sub, 'x.md'), 'x\n');
+    git(sub, 'add', 'x.md');
+    git(sub, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'x');
+  });
+  assert.equal((await runCard({ ...RUN, repo: r.repo, card: r.card }, r.io)).code, 1);
+  assert.match(r.err.join('\n'), /submodule or nested repository \("vendor\/lib"\)/);
+  assert.ok(!remoteHas(r.bare, 'codex/try-it'));
+
+  r = realWorld((wt) => writeFileSync(join(wt, '.gitmodules'), '[submodule "x"]\n\tpath = x\n\turl = https://example.com/x.git\n'));
+  assert.equal((await runCard({ ...RUN, repo: r.repo, card: r.card }, r.io)).code, 1);
+  assert.match(r.err.join('\n'), /"\.gitmodules"/);
+  assert.ok(!remoteHas(r.bare, 'codex/try-it'));
 });

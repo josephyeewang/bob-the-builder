@@ -6,16 +6,20 @@
 //   node orchestrate/native/codex/codex-card.mjs <repo-path> <card-file.md> [--base main] [--timeout-min 30] [--model M]
 //
 // What it does, in order, stopping with a plain reason at the first thing that fails:
-//   1. checks origin is a GitHub repo and codex/<slug> exists neither here nor on origin, fetches <base>, and makes a
-//      git worktree at <repo>/.claude/worktrees/codex-<slug> on a new branch codex/<slug> from origin/<base> (the slug
+//   1. checks the repo is not in a temp folder, origin is one GitHub repo and every push address of origin (after any
+//      pushurl or url rewrite) is that same repo, and codex/<slug> exists neither here nor on origin; fetches <base>,
+//      and makes a git worktree at <repo>/.claude/worktrees/codex-<slug> on a new branch codex/<slug> from origin/<base> (the slug
 //      is the card file's name);
 //   2. runs `codex exec` there with the Codex worker rules (../../ao/rules/codex-worker-rules.md, made by
 //      ../../ao/rules/generate.mjs from Bob's own worker wording) and the card as the prompt, under an explicit
-//      sandbox, approval mode and shell environment, none of the owner's Codex config, rules, MCP servers, apps,
-//      plugins or hooks, and a time limit (CODEX_SAFETY below);
+//      permissions profile (home secret stores unreadable, no network, writes only to the worktree and a per-run temp
+//      folder), approvals never, a basic shell environment, none of the owner's Codex config.toml, exec-policy rules,
+//      MCP servers, apps, plugins or hooks, and a time limit (codexSafety below). Codex still reads the owner's global
+//      AGENTS.md and skills from its home folder: no setting of codex-cli 0.172.0 turns those off;
 //   3. commits what Codex changed (Codex can't: its sandbox keeps git's own folder read-only), refusing any path under
-//      .github/workflows/ (every path, old and new, NUL-separated: no quoting or rename hides one), refusing when there
-//      is nothing to commit, and refusing when gitleaks finds a secret in the change or in Codex's report;
+//      .github/workflows/ (every path, old and new, NUL-separated: no quoting or rename hides one), any submodule or
+//      nested repository (mode 160000) and any .gitmodules change, refusing when there is nothing to commit, and
+//      refusing when gitleaks finds a secret in the change or in Codex's report;
 //   4. pushes codex/<slug> (never <base>, never main) and opens one pull request with `gh pr create --repo`, titled
 //      "[codex] <card title>", the card and Codex's report in its body;
 //   5. prints the pull request's link as the last line on stdout.
@@ -30,7 +34,7 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { codexWorkerRules } from '../../ao/rules/generate.mjs';
@@ -40,34 +44,74 @@ export const USAGE = 'usage: codex-card.mjs <repo-path> <card-file.md> [--base m
 const MAX_REPORT = 20_000;
 const MAX_CARD = 30_000;
 
+// Where Codex's commands may not read, under the home folder of whoever runs this card: secret stores, sign-in files,
+// browser profiles and the keychain. It mirrors the kind of deny list a personal Codex permissions profile keeps, kept
+// generic (Bob is public: no one's names or paths). The one copy; codexSafety turns it into the run's profile.
+export const HOME_DENY = Object.freeze([
+  '.ssh', '.aws', '.config/gh', '.codex', '.netrc', '.git-credentials', '.config/git/credentials', '.docker/config.json',
+  '.kube', '.gnupg', '.npmrc', '.pypirc', '.config/gcloud', '.azure', '.password-store', '.claude', '.claude.json',
+  '.mozilla', '.config/google-chrome', '.config/chromium', '.config/BraveSoftware', '.local/share/keyrings',
+  'Library/Keychains', 'Library/Cookies', 'Library/Safari', 'Library/Application Support/Google/Chrome',
+  'Library/Application Support/BraveSoftware', 'Library/Application Support/Firefox',
+  'Library/Application Support/Microsoft Edge', 'Library/Application Support/Arc',
+]);
+// Environment files anywhere under home (inside the worktree too: a worker has no need to read one).
+export const HOME_DENY_GLOBS = Object.freeze(['**/.env', '**/.env.*', '**/.envrc']);
+export const PROFILE = 'codex_card';
+
+/** The run's filesystem permissions: home secret stores denied, /tmp and $TMPDIR read-only, runTmp writable (the
+ *  worktree is writable through the ":workspace" profile this extends). */
+export function permissionsFilesystem({ home, runTmp }) {
+  const fs = {};
+  for (const d of HOME_DENY) fs[path.join(home, d)] = 'deny';
+  for (const g of HOME_DENY_GLOBS) fs[`${home}/${g}`] = 'deny';
+  fs[':slash_tmp'] = 'read';
+  fs[':tmpdir'] = 'read';
+  fs[runTmp] = 'write';
+  return fs;
+}
+const tomlInline = (o) => `{${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',')}}`;
+const FEATURES_OFF = ['apps', 'plugins', 'remote_plugin', 'hooks', 'image_generation', 'browser_use', 'computer_use', 'tool_suggest'];
+
 // Codex's sandbox, approvals, shell environment and tools are all set here, never left to Codex's or the owner's
 // defaults (design §16.4: an orchestrator's "default" Codex mode passed the flag that turns sandbox and approvals off).
-// --ignore-user-config: the owner's ~/.codex/config.toml is not read (sign-in still is), so none of its MCP servers
-// (whose tools run outside the sandbox), hooks, instructions, profiles or project trust apply; with no trust entry, a
-// repo's own .codex/config.toml is refused as untrusted too. --ignore-rules: no user or project exec-policy rules.
-// workspace-write with no extra writable folders and neither $TMPDIR nor /tmp: Codex writes only inside the worktree;
-// no network; approval "never": a command the sandbox refuses fails back to Codex instead of waiting for a person who
-// isn't there; shell environment "core": Codex's commands get only the basic variables (HOME, PATH, ...), no keys.
-// The account's own extras are switched off too: ChatGPT apps (connectors), plugins, web search, image generation,
-// browser and computer use, hooks, and any MCP server. Checked against codex-cli 0.172.0 (2026-12-01): a real run
-// listed no MCP, app, web or plugin tool, and a repo .codex/config.toml with an MCP server did not start it.
-export const CODEX_SAFETY = Object.freeze([
-  '--ignore-user-config', '--ignore-rules',
-  '--sandbox', 'workspace-write',
-  '-c', 'approval_policy="never"',
-  '-c', 'sandbox_workspace_write.network_access=false',
-  '-c', 'sandbox_workspace_write.writable_roots=[]',
-  '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true',
-  '-c', 'sandbox_workspace_write.exclude_slash_tmp=true',
-  '-c', 'shell_environment_policy.inherit="core"',
-  '-c', 'mcp_servers={}',
-  '-c', 'web_search="disabled"',
-  ...['apps', 'plugins', 'remote_plugin', 'hooks', 'image_generation', 'browser_use', 'computer_use', 'tool_suggest'].flatMap((f) => ['-c', `features.${f}=false`]),
-]);
+// - --ignore-user-config: the owner's ~/.codex/config.toml is not read (sign-in still is), so none of its MCP servers
+//   (whose tools run outside the sandbox), hooks, profiles, developer instructions or project trust apply; with no
+//   trust entry a repo's own .codex/config.toml is refused as untrusted. --ignore-rules: no exec-policy rules.
+// - The sandbox is a named permissions profile, not --sandbox: an explicit --sandbox workspace-write replaces any
+//   profile with plain workspace-write, which reads all of / (so ~/.ssh and the rest). The profile extends ":workspace"
+//   (write the worktree, read the rest) with HOME_DENY, /tmp and $TMPDIR read-only, a per-run temp folder writable
+//   (the shell's TMPDIR points there), and no network.
+// - approval "never": a command the sandbox refuses fails back to Codex instead of waiting for a person who isn't
+//   there; shell environment "core": Codex's commands get only the basic variables (HOME, PATH, ...), no keys.
+// - The account's own extras are off: ChatGPT apps (connectors), plugins, web search, image generation, browser and
+//   computer use, hooks, MCP servers (the list_mcp_resources tools remain, with no server behind them).
+// Checked against codex-cli 0.172.0 (2026-12-01) with real runs on a planted fake home: the denied files gave
+// "Operation not permitted", /tmp was not writable, the run temp folder was, no network, and the session file's
+// permission_profile listed each deny; no MCP, app, web or plugin tool was listed, and a repo .codex/config.toml with
+// an MCP server did not start it.
+export function codexSafety({ home, runTmp }) {
+  if (!path.isAbsolute(home || '') || !path.isAbsolute(runTmp || '')) throw new Error('codexSafety needs an absolute home and run temp folder');
+  return Object.freeze([
+    '--ignore-user-config', '--ignore-rules',
+    '-c', `default_permissions="${PROFILE}"`,
+    '-c', `permissions.${PROFILE}.extends=":workspace"`,
+    '-c', `permissions.${PROFILE}.filesystem=${tomlInline(permissionsFilesystem({ home, runTmp }))}`,
+    '-c', `permissions.${PROFILE}.network.enabled=false`,
+    '-c', 'approval_policy="never"',
+    '-c', 'shell_environment_policy.inherit="core"',
+    '-c', `shell_environment_policy.set=${tomlInline({ TMPDIR: runTmp })}`,
+    '-c', 'mcp_servers={}',
+    '-c', 'web_search="disabled"',
+    ...FEATURES_OFF.flatMap((f) => ['-c', `features.${f}=false`]),
+  ]);
+}
 const REQUIRED_SWITCHES = ['--ignore-user-config', '--ignore-rules'];
-// Flags never passed to codex, in either the "--flag value" or the "--flag=value" form.
+// Flags never passed to codex, in either the "--flag value" or the "--flag=value" form. --sandbox is one: it would
+// replace the permissions profile.
 export const FORBIDDEN = Object.freeze(['--dangerously-bypass-approvals-and-sandbox', '--approve-for-me', '--yolo', '--full-auto', '--search',
-  '-a', '--ask-for-approval', '--add-dir', '-p', '--profile', '--config', '--enable', '--disable', '--dangerously-bypass-hook-trust', '--trust']);
+  '-a', '--ask-for-approval', '--add-dir', '-p', '--profile', '--config', '--enable', '--disable', '--dangerously-bypass-hook-trust', '--trust',
+  '--sandbox', '-s']);
 
 // git, after Codex has written: no hooks, no fsmonitor, gh as the only credential helper. With hooklessGitEnv's empty global
 // and system config, the only config left is the repo's own .git/config, which Codex's sandbox can't write.
@@ -135,11 +179,14 @@ export function isUnder(p, roots) {
   return roots.some((r) => p === r || p.startsWith(r.endsWith(path.sep) ? r : r + path.sep));
 }
 
-/** The problems in a codex argument list: a forbidden flag (either form), any short flag but a lone -c (so no -s, -a,
- *  -p, and no joined form like -sX), a remote connection, a config override CODEX_SAFETY does not set, or a missing
- *  --ignore-user-config / --ignore-rules. */
-export function codexArgProblems(args) {
-  const allowedConfig = new Set(CODEX_SAFETY.filter((_, i) => CODEX_SAFETY[i - 1] === '-c'));
+/** The problems in a codex argument list, against the run's codexSafety list: a forbidden flag (either form, so any
+ *  --sandbox), any short flag but a lone -c (so no -s, -a, -p, and no joined form like -sX), a remote connection, a
+ *  config override the safety list does not set, one of its overrides missing, or a missing --ignore-user-config /
+ *  --ignore-rules. */
+export function codexArgProblems(args, safety) {
+  const want = safety.filter((_, i) => safety[i - 1] === '-c');
+  const allowedConfig = new Set(want);
+  const given = new Set();
   const bad = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -147,20 +194,23 @@ export function codexArgProblems(args) {
     if (flag && FORBIDDEN.includes(flag)) bad.push(a);
     if (/^-[^-]/.test(a) && a !== '-c') bad.push(a);
     if (/^--remote/.test(a)) bad.push(a);
-    if (a === 'danger-full-access' || /^--sandbox=/.test(a)) bad.push(a);
-    if (a === '--sandbox' && args[i + 1] !== 'workspace-write') bad.push(`${a} ${args[i + 1]}`);
-    if (a === '-c' && !allowedConfig.has(args[i + 1])) bad.push(`-c ${args[i + 1]}`);
+    if (a === 'danger-full-access') bad.push(a);
+    if (a === '-c') {
+      if (!allowedConfig.has(args[i + 1])) bad.push(`-c ${args[i + 1]}`);
+      else given.add(args[i + 1]);
+    }
   }
-  if (args.filter((a) => a === '--sandbox').length !== 1) bad.push('--sandbox must appear exactly once');
+  for (const w of want) if (!given.has(w)) bad.push(`-c ${w.split('=')[0]} is missing`);
   for (const s of REQUIRED_SWITCHES) if (!args.includes(s)) bad.push(`${s} is missing`);
   return bad;
 }
 
-export function codexArgs({ worktree, lastMessageFile, model }) {
-  const args = ['exec', ...CODEX_SAFETY, '--cd', worktree, '--output-last-message', lastMessageFile, '--color', 'never'];
+export function codexArgs({ worktree, lastMessageFile, model, home, runTmp }) {
+  const safety = codexSafety({ home, runTmp });
+  const args = ['exec', ...safety, '--cd', worktree, '--output-last-message', lastMessageFile, '--color', 'never'];
   if (model) args.push('--model', model);
   args.push('-'); // the prompt comes on stdin
-  const bad = codexArgProblems(args);
+  const bad = codexArgProblems(args, safety);
   if (bad.length) throw new Error(`refusing to run codex with ${bad.join(', ')}`);
   return args;
 }
@@ -176,7 +226,7 @@ const cap = (s, n) => (s.length > n ? `${s.slice(0, n)}\n\n…(cut at ${n} chara
 
 export function prBody({ cardText, report, base, commits }) {
   return [
-    '**Built by Codex** (OpenAI Codex CLI, run by `orchestrate/native/codex/codex-card.mjs`: workspace-write sandbox, no network, approvals never). '
+    '**Built by Codex** (OpenAI Codex CLI, run by `orchestrate/native/codex/codex-card.mjs`: a workspace sandbox with home secret stores unreadable, no network, approvals never). '
       + `${commits} commit(s) on top of \`${base}\`.`,
     '**Not merged, and not to be merged by this runner.** Before merge it goes through the same review as every card: `orchestrate/native/review/review-pr.mjs`.',
     `## Codex's report\n\n${cap(report.trim() || '(Codex left no final message.)', MAX_REPORT)}`,
@@ -184,17 +234,20 @@ export function prBody({ cardText, report, base, commits }) {
   ].join('\n\n') + '\n';
 }
 
-/** Paths from `git diff --name-status --no-renames -z`: status NUL path NUL, ... → every path. */
-export function pathsOfNameStatus(z) {
+/** Entries of `git diff --raw --no-renames -z`: ":oldmode newmode oldsha newsha status" NUL path NUL, ... */
+export function rawEntriesOf(z) {
   const parts = z.split('\0');
   if (parts.at(-1) === '') parts.pop();
-  const paths = [];
+  const entries = [];
   for (let i = 0; i < parts.length; i += 2) {
-    if (!/^[ACDMTUX]$/.test(parts[i]) || parts[i + 1] === undefined) throw new Error(`unexpected diff entry ${JSON.stringify(parts[i])}`);
-    paths.push(parts[i + 1]);
+    const m = /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ [0-9a-f]+ ([ACDMTUX])$/.exec(parts[i]);
+    if (!m || parts[i + 1] === undefined) throw new Error(`unexpected diff entry ${JSON.stringify(parts[i])}`);
+    entries.push({ oldMode: m[1], newMode: m[2], status: m[3], path: parts[i + 1] });
   }
-  return paths;
+  return entries;
 }
+// A submodule pointer or a nested repository: git records it as mode 160000.
+export const isGitlink = (e) => e.oldMode === '160000' || e.newMode === '160000';
 // Any case, since a case-insensitive disk (the Mac's) takes .GitHub/Workflows/ as the same folder.
 export const isWorkflowPath = (p) => /^\.github\/workflows(\/|$)/i.test(p);
 
@@ -205,7 +258,8 @@ const tail = (s, n = 1500) => (s || '').trim().slice(-n);
  *   git(args, {owner}) → {code, stdout, stderr}   (owner: true runs with the owner's own git config, used only before
  *                                                  Codex runs; otherwise hooklessGitArgs + hooklessGitEnv)
  *   gh(args, {cwd, input}), codex(args, {cwd, input, timeoutMs}), gitleaks(text) → {code, stdout, stderr}
- *   readFile(p) → string (throws if missing), exists(p) → bool, underTemp(p) → bool (p is in a temp folder),
+ *   readFile(p) → string (throws if missing), exists(p) → bool, underTemp(p) → bool (p is in a temp folder), home() → the
+ *   home folder whose secret stores Codex may not read,
  *   tempDir() → a new empty folder, removeDir(p),
  *   out(line), err(line)
  * → { code, url? }
@@ -231,16 +285,16 @@ export async function runCard(opts, io) {
   const urls = origin.code === 0 ? origin.stdout.split('\n').filter((l) => l.trim()) : [];
   const ghRepo = urls.length === 1 ? githubRepoOf(urls[0]) : null;
   if (!ghRepo) return stop(`origin in ${repo} is not one GitHub repository (${urls.join(', ') || 'no origin'}); the pull request needs one`);
-  // The push goes where the pull request is opened: no push address for origin that names another repository, and no
-  // pushInsteadOf rewriting (read as the push will read config: the repo's own, no global or system).
-  const pushUrls = await io.git(['-C', repo, 'config', '--get-all', 'remote.origin.pushurl']);
-  if (pushUrls.code === 0) {
-    const other = pushUrls.stdout.split('\n').filter((l) => l.trim()).filter((u) => githubRepoOf(u) !== ghRepo);
-    if (other.length) return stop(`origin in ${repo} pushes to ${other.join(', ')}, not ${ghRepo} where the pull request opens; remove remote.origin.pushurl first`);
-  } else if (pushUrls.code !== 1) return stop(`couldn't read origin's push address: ${tail(pushUrls.stderr)}`);
-  const rewrites = await io.git(['-C', repo, 'config', '--get-regexp', '^url\\..*\\.pushinsteadof$']);
-  if (rewrites.code === 0 && rewrites.stdout.trim()) return stop(`${repo} rewrites push addresses (url.*.pushInsteadOf): ${tail(rewrites.stdout, 300)}; the push must go to ${ghRepo}`);
-  if (rewrites.code !== 0 && rewrites.code !== 1) return stop(`couldn't read ${repo}'s push rewrites: ${tail(rewrites.stderr)}`);
+  // The push goes where the pull request is opened. git's own answer for where a push to origin goes takes in
+  // remote.origin.pushurl and any url.*.insteadOf or pushInsteadOf rewrite; it is read as the push reads config (the
+  // repo's own, no global or system), and every address must be the same GitHub repository.
+  const pushTo = await io.git(['-C', repo, 'remote', 'get-url', '--push', '--all', 'origin']);
+  if (pushTo.code !== 0) return stop(`couldn't read where a push to origin goes: ${tail(pushTo.stderr)}`);
+  const pushUrls = pushTo.stdout.split('\n').filter((l) => l.trim());
+  const elsewhere = pushUrls.filter((u) => githubRepoOf(u) !== ghRepo);
+  if (!pushUrls.length || elsewhere.length) {
+    return stop(`origin in ${repo} pushes to ${elsewhere.join(', ') || 'nowhere'}, not ${ghRepo} where the pull request opens (remote.origin.pushurl or a url.*.insteadOf / pushInsteadOf rewrite); remove it first`);
+  }
   const who = {};
   for (const k of ['name', 'email']) {
     const r = await io.git(['-C', repo, 'config', '--get', `user.${k}`], { owner: true });
@@ -265,24 +319,35 @@ export async function runCard(opts, io) {
   const left = `The worktree is left at ${worktree} (branch ${branch}) for inspection.`;
   io.err(`codex-card: worktree ${worktree} on ${branch} from origin/${base} (${start.slice(0, 12)}); running Codex (limit ${opts.timeoutMin} min)`);
 
+  // Two fresh folders outside the worktree: one Codex can't write, for its last message; one it can, for its temp files.
   const scratch = io.tempDir();
+  const runTmp = io.tempDir();
   const lastMessageFile = path.join(scratch, 'codex-last-message.md');
   const prompt = buildPrompt({ rules: codexWorkerRules(), cardText, branch, base });
-  const ran = await io.codex(codexArgs({ worktree, lastMessageFile, model: opts.model }), { cwd: worktree, input: prompt, timeoutMs: opts.timeoutMin * 60_000 });
+  let args;
+  try { args = codexArgs({ worktree, lastMessageFile, model: opts.model, home: io.home(), runTmp }); } catch (e) {
+    io.removeDir(scratch); io.removeDir(runTmp);
+    return stop(`${e.message}\n${left}`);
+  }
+  const ran = await io.codex(args, { cwd: worktree, input: prompt, timeoutMs: opts.timeoutMin * 60_000 });
   let report = '';
   try { report = io.readFile(lastMessageFile); } catch { /* no final message: said in the body */ }
   io.removeDir(scratch);
+  io.removeDir(runTmp);
   if (ran.code !== 0) return stop(`Codex did not finish cleanly (exit ${ran.code}): ${tail(ran.stderr) || '(no error text)'}\n${left}`);
 
   const staged = await io.git(['-C', worktree, 'add', '-A']);
   if (staged.code !== 0) return stop(`couldn't stage Codex's changes: ${tail(staged.stderr)}\n${left}`);
-  const changed = await io.git(['-C', worktree, 'diff', '--cached', '--name-status', '--no-renames', '-z', start]);
+  const changed = await io.git(['-C', worktree, 'diff', '--cached', '--raw', '--no-renames', '--no-abbrev', '-z', start]);
   if (changed.code !== 0) return stop(`couldn't list Codex's changes: ${tail(changed.stderr)}\n${left}`);
-  let files;
-  try { files = pathsOfNameStatus(changed.stdout); } catch (e) { return stop(`couldn't read Codex's change list: ${e.message}\n${left}`); }
+  let entries;
+  try { entries = rawEntriesOf(changed.stdout); } catch (e) { return stop(`couldn't read Codex's change list: ${e.message}\n${left}`); }
+  const files = entries.map((e) => e.path);
   if (!files.length) return stop(`Codex made no changes, so there is nothing to commit and no pull request. Its last message:\n${tail(report) || '(none)'}\n${left}`);
   const workflows = files.filter(isWorkflowPath);
   if (workflows.length) return stop(`Codex changed ${workflows.map((f) => JSON.stringify(f)).join(', ')}; a worker never touches .github/workflows/, so nothing is committed or pushed.\n${left}`);
+  const nested = entries.filter((e) => isGitlink(e) || /^\.gitmodules$/i.test(e.path)).map((e) => e.path);
+  if (nested.length) return stop(`Codex added or changed a submodule or nested repository (${nested.map((f) => JSON.stringify(f)).join(', ')}); a worker's change is plain files, so nothing is committed or pushed.\n${left}`);
 
   // --text: a file marked -diff, or with a NUL byte, is shown in full rather than as "Binary files differ", so it is scanned.
   const patch = await io.git(['-C', worktree, 'diff', '--cached', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '--text', start]);
@@ -361,6 +426,7 @@ export function realIo({ codexPath = process.env.CODEX_PATH || 'codex', gitPath 
     readFile: (p) => readFileSync(p, 'utf8'),
     exists: (p) => existsSync(p),
     underTemp: (p) => isUnder(realpathSync(p), tempRoots()),
+    home: () => homedir(),
     tempDir: () => mkdtempSync(path.join(tmpdir(), 'codex-card-')),
     removeDir: (p) => rmSync(p, { recursive: true, force: true }),
     out: (line) => console.log(line),
