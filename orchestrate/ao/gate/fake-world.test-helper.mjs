@@ -58,8 +58,8 @@ export class FakeGitHub {
     const [a, b] = args;
     if (a === 'api' && b === 'user') return args.includes('--jq') ? ok(`${this.login}\n`) : ok({ login: this.login, id: 4242, name: 'Owner Person' });
     if (a === 'pr' && b === 'list') {
-      // Newest first, as gh lists them.
-      return ok([...this.prs.values()].filter((p) => p.repo === opt('--repo') && p.state === 'OPEN').sort((x, y) => y.number - x.number).map((p) => ({ number: p.number, headRefOid: p.head, headRefName: p.branch, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })), statusCheckRollup: p.checks })));
+      // Newest first, as gh lists them; --state open unless it says otherwise.
+      return ok([...this.prs.values()].filter((p) => p.repo === opt('--repo') && p.state === String(opt('--state') ?? 'open').toUpperCase() && (opt('--base') === undefined || p.base === opt('--base'))).sort((x, y) => y.number - x.number).map((p) => ({ number: p.number, headRefOid: p.head, headRefName: p.branch, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })), statusCheckRollup: p.checks })));
     }
     if (a === 'pr' && b === 'view') {
       const p = this.pr(opt('--repo'), Number(args[2]));
