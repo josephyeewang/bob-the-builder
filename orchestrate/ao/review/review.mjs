@@ -62,7 +62,10 @@ export async function cardContext({ cfg, repo, pr, fs = nodeFs }) {
 const roleOf = (cfg, labels) => (labels.some((l) => cfg.reviewer.tier1Labels.includes(l)) ? 'auditor' : 'reviewer');
 const shq = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 
-/** The bob/review failure status's words, and the pattern that tells a Material verdict from any other failure. */
+/**
+ * The bob/review failure status's words, and the pattern that tells a Material verdict from any other failure.
+ * settleReview spells the same words out, so its alert pins stay as ruled; review-pr.test's M1 test checks they match.
+ */
 export const failedDescription = (material) => `${material} Material finding(s); see the comment`;
 export const MATERIAL_FAILURE = /^\d+ Material finding\(s\); see the comment$/;
 
@@ -162,7 +165,7 @@ export async function settleReview({ cfg, io, repo, pr, res }) {
   if (res.outcome === 'blocked') {
     writeReviewed(cfg, repo, head, { pr: n, result: 'material', material: res.material, time: now });
     const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: findingsComment({ head, ...res }) });
-    await postStatus(io, repo, head, 'failure', failedDescription(res.material));
+    await postStatus(io, repo, head, 'failure', `${res.material} Material finding(s); see the comment`);
     await alert(`The review of ${repo}#${n} at ${short(head)} found ${res.material} Material problem(s)${c.code === 0 ? '; the findings are on the pull request for the worker' : ', and the comment with them could not be posted'}: ${link}`, `material ${repo}#${n} ${short(head)}`, { cfg, io });
     return `blocked ${repo}#${n} at ${short(head)}: ${res.material} Material`;
   }
