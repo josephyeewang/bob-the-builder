@@ -7,8 +7,9 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseValues, projectConfig, daemonEnvironment, SWITCHES, optOutMarker, mobileConfig, managedCloudflared, daemonBinary } from './settings.mjs';
 import { toPlist, daemonJob, doctorJob, DAEMON_SCRIPT, JOBS, logFile, installLogsScript } from './launchd.mjs';
-import { runDoctor, report, checkToken, checkLogFiles, SERVICE_NAME } from './doctor.mjs';
-import { main, parseArgs, buildFiles } from './ao-setup.mjs';
+import { runDoctor, report, checkToken, checkLogFiles, checkClaudeSetup, SERVICE_NAME } from './doctor.mjs';
+import { main, parseArgs, buildFiles, realSeedIo } from './ao-setup.mjs';
+import { seedClaude, seededText, missingSetup, claudeConfigPath } from './claude-seed.mjs';
 import { tempDir, removeAll } from '../../shared/test-tmp.mjs';
 
 test.after(() => removeAll());
@@ -29,6 +30,7 @@ function fakeMac(over = {}) {
   const job = JSON.parse(JSON.stringify(daemonJob(V)));
   const files = {
     [V.guardFile]: JSON.stringify({ hooks: { PreToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: '/x' }] }] } }),
+    [claudeConfigPath(V)]: JSON.stringify({ hasCompletedOnboarding: true, theme: 'dark', projects: {} }),
     ...over.files,
   };
   const stats = {
@@ -354,4 +356,103 @@ test('fault: a job log file is missing', () => oneFail({ stats: { [logFile(V, 'a
 test('fault: a job log file belongs to root', () => oneFail({ stats: { [logFile(V, 'ao-doctor')]: { uid: 0, mode: 0o100644, isFile: true } } }, /safety check's log file can't be written/));
 test('checkLogFiles passes on a clean Mac', () => {
   assert.ok(checkLogFiles({ lstat: () => ({ uid: 601, isFile: true }), uid: () => 601 }, V).every((r) => r.state === 'PASS'));
+});
+
+// ---- Claude Code's first-time setup for the run user (L1379) ----
+
+const SETUP_RE = /first-time setup isn't finished for builder, so workers would sit on the text-style picker/;
+test('fault: builder never finished Claude Code\'s first-time setup (the 2.5-hour stall)', () => oneFail({ files: { [claudeConfigPath(V)]: JSON.stringify({ projects: { '/w': { hasTrustDialogAccepted: true } } }) } }, SETUP_RE));
+test('fault: onboarding done but no theme', () => oneFail({ files: { [claudeConfigPath(V)]: JSON.stringify({ hasCompletedOnboarding: true }) } }, /lacks theme/));
+test('fault: a theme but onboarding not marked done', () => oneFail({ files: { [claudeConfigPath(V)]: JSON.stringify({ theme: 'light', hasCompletedOnboarding: false }) } }, /lacks hasCompletedOnboarding;/));
+test('fault: builder has no ~/.claude.json at all', () => oneFail({ files: { [claudeConfigPath(V)]: undefined } }, /\.claude\.json does not exist; run as builder: node ao-setup\.mjs seed-claude/));
+test('fault: builder\'s ~/.claude.json is not JSON', () => oneFail({ files: { [claudeConfigPath(V)]: '{' } }, /\.claude\.json is not valid JSON/));
+test('checkClaudeSetup passes a finished setup and names it', () => {
+  assert.deepEqual(checkClaudeSetup(fakeMac(), V).map((r) => r.state), ['PASS']);
+  assert.equal(missingSetup({ hasCompletedOnboarding: 'yes', theme: ' ' }).join(','), 'hasCompletedOnboarding,theme');
+});
+
+/** A fake home for seed-claude: one Map of files, with modes. */
+function fakeHome(files = {}, { user = V.runUser, failRename = false } = {}) {
+  const m = new Map(Object.entries(files).map(([p, t]) => [p, { text: t, mode: 0o644 }]));
+  const calls = [];
+  return {
+    m, calls,
+    user: () => user,
+    readFile: (p) => { if (!m.has(p)) throw errno('ENOENT'); return m.get(p).text; },
+    writeFile: (p, t, o) => { calls.push(['write', p, o]); if (o?.flag === 'wx' && m.has(p)) throw errno('EEXIST'); m.set(p, { text: t, mode: o?.mode ?? 0o644 }); },
+    chmod: (p, mode) => { calls.push(['chmod', p, mode]); if (m.has(p)) m.get(p).mode = mode; },
+    rename: (a, b) => { calls.push(['rename', a, b]); if (failRename) throw errno('EXDEV'); m.set(b, m.get(a)); m.delete(a); },
+    remove: (p) => { calls.push(['remove', p]); m.delete(p); },
+    pid: () => 77,
+  };
+}
+
+test('seed-claude: adds the two keys, keeps every other key, writes temp-then-rename at mode 600', () => {
+  const file = claudeConfigPath(V);
+  const before = { userID: 'u1', projects: { '/w': { hasTrustDialogAccepted: true } }, numStartups: 3 };
+  const h = fakeHome({ [file]: JSON.stringify(before) });
+  const r = seedClaude(h, V);
+  assert.equal(r.ok, true, r.text);
+  const after = JSON.parse(h.m.get(file).text);
+  assert.deepEqual(after, { ...before, hasCompletedOnboarding: true, theme: 'dark' });
+  assert.equal(h.m.get(file).mode, 0o600);
+  assert.deepEqual(h.calls.map((c) => c[0]), ['write', 'chmod', 'rename']);
+  assert.equal(h.calls[0][1], `${file}.seed-77.tmp`);
+  assert.equal(h.calls[0][2].flag, 'wx');
+  assert.equal([...h.m.keys()].length, 1, 'no temp file left');
+  // The doctor now passes it.
+  assert.deepEqual(fails(checkClaudeSetup({ readFile: (p) => h.readFile(p) }, V)), []);
+});
+
+test('seed-claude: keeps a theme already chosen; creates the file when missing; a second run changes nothing', () => {
+  const file = claudeConfigPath(V);
+  const kept = fakeHome({ [file]: JSON.stringify({ theme: 'light' }) });
+  seedClaude(kept, V);
+  assert.deepEqual(JSON.parse(kept.m.get(file).text), { theme: 'light', hasCompletedOnboarding: true });
+  const none = fakeHome();
+  assert.equal(seedClaude(none, V).ok, true);
+  assert.deepEqual(JSON.parse(none.m.get(file).text), { hasCompletedOnboarding: true, theme: 'dark' });
+  const again = seedClaude(none, V);
+  assert.match(again.text, /already finished.*nothing changed/);
+  assert.ok(!none.calls.slice(3).some((c) => c[0] === 'write' || c[0] === 'rename'));
+});
+
+test('seed-claude: refuses the wrong user, a broken file, and tidies its temp file when the rename fails', () => {
+  const file = claudeConfigPath(V);
+  const owner = fakeHome({}, { user: 'owner' });
+  const w = seedClaude(owner, V);
+  assert.equal(w.ok, false);
+  assert.match(w.text, /must run as builder \(it runs as owner\)/);
+  assert.equal(owner.calls.length, 0);
+  for (const bad of ['{', '[1,2]', 'null']) {
+    const h = fakeHome({ [file]: bad });
+    const r = seedClaude(h, V);
+    assert.equal(r.ok, false, bad);
+    assert.equal(h.m.get(file).text, bad, 'a file it cannot read as one object is left alone');
+  }
+  const h = fakeHome({ [file]: '{}' }, { failRename: true });
+  const r = seedClaude(h, V);
+  assert.equal(r.ok, false);
+  assert.match(r.text, /could not be written \(EXDEV\); nothing changed/);
+  assert.deepEqual([...h.m.keys()], [file]);
+  assert.equal(h.m.get(file).text, '{}');
+  assert.equal(seededText('').changed, true);
+});
+
+test('seed-claude through main, and on a real temp folder', async () => {
+  const out = Object.assign((s) => { out.text += s; }, { text: '' });
+  const h = fakeHome();
+  assert.equal(await main(['seed-claude', '--values', 'v.json'], { readFile: () => JSON.stringify(EXAMPLE), seedIo: h, out, err: out }), 0);
+  assert.match(out.text, /finished Claude Code's first-time setup for builder/);
+  assert.equal(await main(['seed-claude', '--values', 'v.json'], { readFile: () => JSON.stringify(EXAMPLE), seedIo: fakeHome({}, { user: 'owner' }), out, err: out }), 1);
+  assert.ok(parseArgs(['seed-claude']).error);
+  // The real io: a real file, kept keys, mode 600, no temp file left.
+  const dir = tempDir('orch-ao-seed-');
+  const real = { ...realSeedIo(), user: () => V.runUser };
+  const v = { ...V, runHome: dir };
+  fs.writeFileSync(`${dir}/.claude.json`, JSON.stringify({ keep: 1 }), { mode: 0o644 });
+  assert.equal(seedClaude(real, v).ok, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(`${dir}/.claude.json`, 'utf8')), { keep: 1, hasCompletedOnboarding: true, theme: 'dark' });
+  assert.equal(fs.statSync(`${dir}/.claude.json`).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readdirSync(dir), ['.claude.json']);
 });

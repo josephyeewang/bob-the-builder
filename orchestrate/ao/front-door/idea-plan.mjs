@@ -25,7 +25,15 @@ export const ROW_REF = /^R-[A-Za-z0-9._-]{1,120}$/;
 export const planName = (idea) => `plan-${idea}.json`; // #682 setup/lead.mjs oneShotPlanName
 export const planCode = (text) => createHash('sha256').update(String(text)).digest('hex').slice(0, 12);
 export const rowIdOf = (idea, card) => card.row ?? `R-${card.module}-${idea}-${card.id}`;
-export const clientRequestId = (idea, cardId) => `bob-${idea}-${cardId}`; // AO replays a repeat with the same body (session_manager/manager.go:1130-1141, 1919-1927)
+export const clientRequestId = (idea, cardId) => `bob-${idea}-${cardId}`;
+/** One path part of a git branch name: letters, digits, dots, dashes and underscores; no leading dot or dash, no "..", no ".lock" end. */
+const refPart = (s) => String(s ?? '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/\.{2,}/g, '.').replace(/^[.-]+|[.-]+$/g, '').replace(/\.lock$/i, '-lock').slice(0, 64).replace(/[.-]+$/g, '') || 'x';
+/**
+ * The card's branch, idea/<idea>/<card id> (L1379). Without one AO names the branch from the prompt's first words
+ * (ao/you-are-a/...; session_manager/task_naming.go 28, manager.go 1551-1555), so every card's branch looked the same.
+ * Both ids are already git-safe by their checks (IDEA_ID; M3 lead-wording ID); refPart keeps it so whatever comes in.
+ */
+export const cardBranch = (idea, cardId) => `idea/${refPart(idea)}/${refPart(cardId)}`; // AO replays a repeat with the same body (session_manager/manager.go:1130-1141, 1919-1927)
 
 const EXAMPLE = Object.freeze({
   idea: 'csv-export',
@@ -79,6 +87,13 @@ export function checkIdeaPlan(plan, { permission, modules = null }) {
   if (!text(plan.said)) out.push('"said" must hold the owner\'s words');
   if (plan.milestone != null && !text(plan.milestone)) out.push('"milestone" must be a milestone id or null');
   out.push(...checkPlan(plan));
+  const byBranch = new Map();
+  for (const c of Array.isArray(plan.cards) ? plan.cards : []) {
+    if (!c || typeof c !== 'object') continue;
+    const key = cardBranch(plan.idea, c.id).toLowerCase(); // a Mac's disk ignores capitals, so C-1 and c-1 would share a branch
+    if (byBranch.has(key) && byBranch.get(key) !== String(c.id)) out.push(`cards ${byBranch.get(key)} and ${String(c.id).slice(0, 64)} would get the same branch (${key}); give one a different id`);
+    else byBranch.set(key, String(c.id));
+  }
   for (const c of Array.isArray(plan.cards) ? plan.cards : []) {
     if (!c || typeof c !== 'object') continue;
     const id = String(c.id).slice(0, 64);
@@ -154,6 +169,7 @@ export function spawnRequest({ idea, card, config, rulesText }) {
   return {
     clientRequestId: clientRequestId(idea, card.id),
     projectId: config.aoProjectId,
+    branch: cardBranch(idea, card.id),
     kind: 'worker',
     harness: card.ai.harness,
     model: card.ai.model,

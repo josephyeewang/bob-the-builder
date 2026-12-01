@@ -38,7 +38,7 @@ export function parseArgs(argv) {
 }
 
 /** Runs one command. → { code: exit code, text }. `io` carries fs, the AO client maker and the clock (tests pass fakes). */
-export async function runIdea(argv, { fs = nodeFs, makeAo = (url) => aoClient({ baseUrl: url }), now = () => new Date().toISOString(), stampOf, land } = {}) {
+export async function runIdea(argv, { fs = nodeFs, makeAo = (url) => aoClient({ baseUrl: url }), now = () => new Date().toISOString(), stampOf, prOf, land } = {}) {
   const o = parseArgs(argv);
   if (o.error) return { code: 2, text: `${o.error}\n${USAGE}` };
   if (o.cmd === 'wording') return { code: 0, text: PLANNER_WORDING.join('\n\n') };
@@ -47,7 +47,7 @@ export async function runIdea(argv, { fs = nodeFs, makeAo = (url) => aoClient({ 
   if (!cfg.ok) return { code: 2, text: `Can't run: ${cfg.reason}.` };
   const config = cfg.config;
   if (o.cmd === 'status') {
-    const r = await whereAreWe({ config, fs, ao: makeAo(config.aoUrl), stampOf, idea: o.args[0] ?? null, save: (state) => saveIdea({ stateDir: config.stateDir, state, fs }) });
+    const r = await whereAreWe({ config, fs, ao: makeAo(config.aoUrl), stampOf, prOf, idea: o.args[0] ?? null, save: (state) => saveIdea({ stateDir: config.stateDir, state, fs }) });
     return { code: 0, text: r.text };
   }
   const file = o.args[0];

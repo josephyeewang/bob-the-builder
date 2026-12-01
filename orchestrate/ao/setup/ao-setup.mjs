@@ -3,9 +3,12 @@
 //
 //   node ao-setup.mjs write  --values <file> --out <folder>   write the two launchd jobs, the script that makes their log files, and AO's project settings
 //   node ao-setup.mjs doctor --values <file>                  the daily safety check; exit 1 on any FAIL
+//   node ao-setup.mjs seed-claude --values <file>             as the run user (sudo -H -u builder ...): finish Claude Code's
+//                                                             first-time setup in its ~/.claude.json, so workers never sit
+//                                                             on the text-style picker (claude-seed.mjs)
 //
 // `write` only writes files into --out; installing them (sudo install, launchctl) is the owner's step, in the install guide.
-// `doctor` changes nothing.
+// `doctor` changes nothing. `seed-claude` changes only two keys in the run user's own ~/.claude.json.
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -16,6 +19,7 @@ import { pathToFileURL } from 'node:url';
 import { parseValues, projectConfig, DAEMON_JOB, DOCTOR_JOB, jobLabel } from './settings.mjs';
 import { toPlist, daemonJob, doctorJob, installLogsScript } from './launchd.mjs';
 import { runDoctor, report } from './doctor.mjs';
+import { seedClaude } from './claude-seed.mjs';
 
 export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
@@ -24,7 +28,7 @@ export function parseArgs(argv) {
     if (!['--values', '--out'].includes(rest[i]) || rest[i + 1] === undefined) return { error: `unknown or incomplete option ${rest[i]}` };
     opts[rest[i].slice(2)] = rest[i + 1];
   }
-  if (!['write', 'doctor'].includes(cmd)) return { error: 'say write or doctor' };
+  if (!['write', 'doctor', 'seed-claude'].includes(cmd)) return { error: 'say write, doctor or seed-claude' };
   if (!opts.values) return { error: '--values <file> is needed' };
   if (cmd === 'write' && !opts.out) return { error: '--out <folder> is needed' };
   return { cmd, ...opts };
@@ -44,6 +48,19 @@ export function buildFiles(v) {
     'project-config.json': `${JSON.stringify(projectConfig(v), null, 2)}\n`,
     'install-logs.sh': installLogsScript(v),
     'permissions.json': `${JSON.stringify(v.permissions, null, 2)}\n`,
+  };
+}
+
+/** The real io for seed-claude: the run user's own config file only. */
+export function realSeedIo() {
+  return {
+    user: () => os.userInfo().username,
+    readFile: (p) => fs.readFileSync(p, 'utf8'),
+    writeFile: (p, t, o) => fs.writeFileSync(p, t, o),
+    chmod: (p, m) => fs.chmodSync(p, m),
+    rename: (a, b) => fs.renameSync(a, b),
+    remove: (p) => fs.rmSync(p, { force: true }),
+    pid: () => process.pid,
   };
 }
 
@@ -67,7 +84,7 @@ export function realIo() {
   };
 }
 
-export async function main(argv, { io = realIo(), out = (s) => process.stdout.write(s), err = (s) => process.stderr.write(s), readFile = (p) => fs.readFileSync(p, 'utf8'), writeFile = fs.writeFileSync, mkdir = fs.mkdirSync } = {}) {
+export async function main(argv, { io = realIo(), seedIo = realSeedIo(), out = (s) => process.stdout.write(s), err = (s) => process.stderr.write(s), readFile = (p) => fs.readFileSync(p, 'utf8'), writeFile = fs.writeFileSync, mkdir = fs.mkdirSync } = {}) {
   const a = parseArgs(argv);
   if (a.error) { err(`ao-setup: ${a.error}\n`); return 2; }
   const { values, problems } = loadValues(readFile, a.values);
@@ -79,6 +96,11 @@ export async function main(argv, { io = realIo(), out = (s) => process.stdout.wr
       out(`wrote ${path.join(a.out, name)}\n`);
     }
     return 0;
+  }
+  if (a.cmd === 'seed-claude') {
+    const r = seedClaude(seedIo, values);
+    (r.ok ? out : err)(`${r.ok ? '' : 'ao-setup: '}${r.text}\n`);
+    return r.ok ? 0 : 1;
   }
   const rows = await runDoctor(io, values);
   const { text, code } = report(rows, new Date(io.now()).toISOString());

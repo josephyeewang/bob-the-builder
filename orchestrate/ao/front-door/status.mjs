@@ -7,10 +7,18 @@
 // read through `stampOf({ repo, sha })`, which answers 'stamped' | 'none' | 'unknown'. The default asks GitHub for the
 // "bob/review" commit status, the stamp reviewer's public mirror of its stamp (ADOPTION-PLAN §5.3); the merge gate
 // trusts the stamp file, not this mirror, so this line is for reading, never for deciding a merge.
+//
+// A pull request's state and checks come from GitHub, through `prOf({ repo, number })` (default: gh as the owner, read
+// the way the merge gate reads them, gate/github.mjs readPr and checkState). AO's own copy (/sessions/{id}/pr) is a
+// snapshot: in v0.15.8 its refresh fails on every poll when the robot's classic token lacks read:org (the detail query
+// asks a review-request team's name), so it kept saying "open, checks unknown" after GitHub merged the pull request
+// (L1379). AO's copy is used only when GitHub can't be read, and then says when AO last looked.
 
 import { execFileSync } from 'node:child_process';
 import { cardList, loadAll, waitingOn } from './cards-store.mjs';
 import { REPO_NAME } from './config.mjs';
+import { checkState, isStampStatus, readPr } from '../gate/github.mjs';
+import { ghEnv, runCmd } from '../review/io.mjs';
 
 export const STAMP_CONTEXT = 'bob/review';
 
@@ -23,6 +31,45 @@ export function ghStampOf({ repo, sha }) {
   } catch { return 'unknown'; }
 }
 
+/** gh as the owner, the gate's way (review/io.mjs: no robot token from this process's environment). */
+export const ownerGh = { gh: (args) => runCmd('gh', args, { env: ghEnv(), timeoutMs: 15000 }) };
+
+/** A pull request's checks in a few words, the stamp mirror left out. */
+export function checksWords(checks) {
+  const states = (Array.isArray(checks) ? checks : []).filter((c) => !isStampStatus(c)).map(checkState);
+  if (!states.length) return 'no checks yet';
+  if (states.includes('failed')) return `checks failing (${states.filter((x) => x === 'failed').length} of ${states.length})`;
+  if (states.includes('running')) return 'checks running';
+  return 'checks passing';
+}
+
+/**
+ * The default pull request read: GitHub's own state, head and checks. → { ok: true, state, headSha, checks } with state
+ * one of open | draft | merged | closed (AO's words), or { ok: false } when GitHub can't be read.
+ */
+export function ghPrOf(io = ownerGh) {
+  return async ({ repo, number }) => {
+    if (!REPO_NAME.test(String(repo)) || !Number.isInteger(number)) return { ok: false };
+    try {
+      const p = await readPr(io, repo, number);
+      const gs = String(p.state ?? '').toUpperCase();
+      const state = gs === 'MERGED' ? 'merged' : gs === 'CLOSED' ? 'closed' : gs === 'OPEN' ? (p.draft ? 'draft' : 'open') : null;
+      if (!state) return { ok: false };
+      return { ok: true, state, headSha: typeof p.head === 'string' ? p.head : null, checks: checksWords(p.checks) };
+    } catch { return { ok: false }; }
+  };
+}
+
+const whenSeen = (t) => (typeof t === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(t) && !t.startsWith('0001-') ? t.replace(/\.\d+/, '').replace('T', ' ').replace(/Z$|([+-]\d{2}:\d{2})$/, (z) => (z === 'Z' ? ' UTC' : ` ${z}`)) : 'an unknown time');
+
+/** One pull request's facts: GitHub's, else AO's snapshot labelled with when AO saw it. */
+async function prFacts(repo, pr, prOf) {
+  const g = Number.isInteger(pr.number) ? await prOf({ repo, number: pr.number }) : { ok: false };
+  if (g?.ok) return { state: g.state, headSha: g.headSha ?? pr.headSha, checks: g.state === 'open' || g.state === 'draft' ? g.checks : null, note: '' };
+  const ci = pr.ci?.state ? `checks ${pr.ci.state}` : null;
+  return { state: pr.state, headSha: pr.headSha, checks: ci, note: ` (GitHub didn't answer; AO's view from ${whenSeen(pr.observedAt)})` };
+}
+
 const STAMP_WORDS = { stamped: 'review stamp: 0 problems on this exact version', none: 'no review stamp on this version yet', unknown: 'review stamp unknown (GitHub didn\'t answer)' };
 
 /** Remembers the pull request numbers a card's session opened, so tick-row finds the card without asking AO. */
@@ -33,7 +80,7 @@ const notePRs = (card, prs) => {
   return grew;
 };
 
-async function cardLine({ state, card, repo, ao, stampOf }) {
+async function cardLine({ state, card, repo, ao, stampOf, prOf }) {
   const d = card.doc;
   const head = `${card.id} ${d.title ?? ''}`.trim();
   if (d.state === 'merged') return { text: `${head}: merged (${repo}#${d.merged?.number} at ${String(d.merged?.sha ?? '').slice(0, 12)}, ${d.merged?.on}); roadmap row ${d.row} done` };
@@ -51,17 +98,18 @@ async function cardLine({ state, card, repo, ao, stampOf }) {
   if (!prs.length) return { text: `${head}: ${doing}; no pull request yet`, grew };
   const parts = [];
   for (const pr of prs) {
-    const stamp = pr.state === 'open' || pr.state === 'draft' ? (pr.headSha ? STAMP_WORDS[stampOf({ repo, sha: pr.headSha })] ?? STAMP_WORDS.unknown : STAMP_WORDS.unknown) : null;
-    parts.push(`pull request #${pr.number} ${pr.state}${pr.ci?.state ? `, checks ${pr.ci.state}` : ''}${stamp ? `, ${stamp}` : ''}`);
+    const f = await prFacts(repo, pr, prOf);
+    const stamp = f.state === 'open' || f.state === 'draft' ? (f.headSha ? STAMP_WORDS[stampOf({ repo, sha: f.headSha })] ?? STAMP_WORDS.unknown : STAMP_WORDS.unknown) : null;
+    parts.push(`pull request #${pr.number} ${f.state}${f.checks ? `, ${f.checks}` : ''}${stamp ? `, ${stamp}` : ''}${f.note}`);
   }
   return { text: `${head}: ${doing}; ${parts.join('; ')}`, grew };
 }
 
 /**
  * The answer to "where are we?" for one product, optionally one idea. `save(state)` keeps pull request numbers it
- * learned. → { text }
+ * learned. `prOf` reads a pull request from GitHub (tests pass a fake). → { text }
  */
-export async function whereAreWe({ config, fs, ao, stampOf = ghStampOf, idea = null, save = null }) {
+export async function whereAreWe({ config, fs, ao, stampOf = ghStampOf, prOf = ghPrOf(), idea = null, save = null }) {
   const { ideas, unread } = loadAll({ stateDir: config.stateDir, repo: config.repo, fs });
   const chosen = idea ? ideas.filter((s) => s.idea === idea) : ideas;
   const L = [];
@@ -72,7 +120,7 @@ export async function whereAreWe({ config, fs, ao, stampOf = ghStampOf, idea = n
     L.push(`${state.idea}: ${merged} of ${cards.length} card${cards.length === 1 ? '' : 's'} merged. "${String(state.said ?? '').replace(/\s+/g, ' ').slice(0, 100)}"`);
     let grew = false;
     for (const card of cards) {
-      const r = await cardLine({ state, card, repo: config.repo, ao, stampOf });
+      const r = await cardLine({ state, card, repo: config.repo, ao, stampOf, prOf });
       grew = grew || r.grew;
       L.push(`- ${r.text}`);
     }
