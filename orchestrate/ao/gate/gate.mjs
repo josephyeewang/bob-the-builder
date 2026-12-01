@@ -1,0 +1,140 @@
+// The merge gate (L1372, adoption plan §4 row 5 and §5), a launchd job as the owner, once a minute. It is the only thing
+// that merges. A pull request merges only when, on one reading of it:
+//   - its checks are green on its current head (github.mjs checksGreen);
+//   - a stamp from the owner's stamp folder names this repository, this pull request and exactly that head;
+//   - it is routine, or it is ask-type and the owner commented "/merge" after the stamp was written;
+// and the merge itself names that head (`gh pr merge --match-head-commit <stamped sha>`), so a commit pushed after the
+// reading is refused by GitHub too. After a merge it calls the repository's deploy hook, if one is set; the hook's
+// address is read from an owner-only file and never printed.
+// The owner is alerted (alert.mjs, once a day per key) when a pull request waits for "/merge", when its head moved past
+// its stamp, when GitHub refuses a merge, when the deploy hook fails, and when gh is signed in as someone else.
+
+import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { listStamps } from '../review/stamp.mjs';
+import { readOwnerFile } from '../review/config.mjs';
+import { openPrs, readPr, checksGreen, removedAndPaths } from './github.mjs';
+import { alert } from './alert.mjs';
+import { registerSecret } from '../../shared/secret-guard.mjs';
+import { pastTime } from '../../shared/still-waiting.mjs';
+
+const short = (sha) => String(sha).slice(0, 7);
+const linkOf = (repo, n) => `https://github.com/${repo}/pull/${n}`;
+
+/** A path pattern: `*` within one folder, `**` across folders, `?` one character. */
+export function globMatch(pattern, path) {
+  let re = '';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '*' && pattern[i + 1] === '*') {
+      if (pattern[i + 2] === '/') { re += '(?:.*/)?'; i += 2; } else { re += '.*'; i += 1; }
+    } else if (ch === '*') re += '[^/]*';
+    else if (ch === '?') re += '[^/]';
+    else re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`).test(path);
+}
+
+/** Why this pull request must wait for the owner's "/merge": [] when it is routine. */
+export async function askReasons({ cfg, io, repo, view, stamp }) {
+  const why = new Map();
+  const add = (name, how) => { if (!why.has(name)) why.set(name, `${name} (${how})`); };
+  for (const t of cfg.askTypes) for (const l of t.labels) if (view.labels.includes(l)) add(t.name, `label ${l}`);
+  if (cfg.askTypes.some((t) => t.paths.length || t.removedFiles)) {
+    let files;
+    try { files = await removedAndPaths(io, repo, view.number); } catch { files = null; }
+    if (!files) add('unknown', 'the list of changed files could not be read');
+    else for (const t of cfg.askTypes) {
+      const hit = files.paths.find((p) => t.paths.some((g) => globMatch(g, p)));
+      if (hit) add(t.name, `touches ${hit}`);
+      if (t.removedFiles && files.removed.length) add(t.name, `removes ${files.removed[0]}${files.removed.length > 1 ? ` and ${files.removed.length - 1} more` : ''}`);
+    }
+  }
+  if (stamp.ask === null) add('unclassified', 'the reviewer did not say whether it is ask-type');
+  else for (const c of stamp.ask) add(c, 'the reviewer says so');
+  return [...why.values()];
+}
+
+/** The owner's "/merge": a comment by the owner's login, first line "/merge", made after the stamp. */
+export function ownerSaidMerge(comments, owner, stampTime, now) {
+  const after = pastTime(stampTime, now);
+  if (after === null) return false;
+  return comments.some((c) => c.author === owner && /^\/merge\s*$/.test(c.body.trim().split('\n')[0].trim()) && (pastTime(c.at, now) ?? -Infinity) > after);
+}
+
+/** One pull request. → { action: 'merged'|'wait'|'refused'|'skip', why } */
+export async function gatePr({ cfg, io, rc, n }) {
+  const repo = rc.repo;
+  const view = await readPr(io, repo, n);
+  if (view.state !== 'OPEN' || view.draft || view.base !== rc.base) return { action: 'skip', why: 'not an open pull request into the base branch' };
+  const g = checksGreen(view.checks, { allowNoChecks: rc.allowNoChecks });
+  if (!g.green) return { action: 'wait', why: g.why };
+  const now = io.now().getTime();
+  const mine = listStamps(cfg.stampDir, repo).stamps.filter((s) => s.pr === n);
+  const stamp = mine.find((s) => s.sha === view.head);
+  if (!stamp) {
+    const old = mine.filter((s) => s.sha !== view.head).sort((a, b) => (pastTime(b.time, now) ?? 0) - (pastTime(a.time, now) ?? 0))[0];
+    if (!old) return { action: 'wait', why: 'not reviewed at this commit yet' };
+    await alert(`${repo}#${n} changed after its review: the stamp is for ${short(old.sha)}, the pull request is now at ${short(view.head)}. Nothing merges until the new commit is reviewed: ${linkOf(repo, n)}`, `stamp-mismatch ${repo}#${n} ${short(view.head)}`, { cfg, io });
+    return { action: 'refused', why: `stamp is for ${short(old.sha)}, head is ${short(view.head)}` };
+  }
+  if (view.mergeable === 'CONFLICTING') return { action: 'wait', why: 'it conflicts with the base branch' };
+  const ask = await askReasons({ cfg, io, repo, view, stamp });
+  if (ask.length && !ownerSaidMerge(view.comments, cfg.ownerLogin, stamp.time, now)) {
+    await alert(`${repo}#${n} ("${view.title}") is reviewed with 0 Material at ${short(stamp.sha)} and waits for you, because: ${ask.join('; ')}. To merge it, comment /merge on the pull request (the GitHub app works): ${linkOf(repo, n)}`, `merge-wait ${repo}#${n} ${short(stamp.sha)}`, { cfg, io });
+    return { action: 'wait', why: `waits for /merge: ${ask.join('; ')}` };
+  }
+  const args = ['pr', 'merge', String(n), '--repo', repo, `--${cfg.merge.method}`, '--match-head-commit', stamp.sha];
+  if (cfg.merge.deleteBranch) args.push('--delete-branch');
+  const r = await io.gh(args);
+  if (r.code !== 0) {
+    const said = String(r.stderr).trim().split('\n')[0].slice(0, 200);
+    await alert(`GitHub refused to merge ${repo}#${n} at ${short(stamp.sha)}: ${said || `gh ended ${r.code}`}. ${linkOf(repo, n)}`, `merge-refused ${repo}#${n} ${short(stamp.sha)}`, { cfg, io });
+    return { action: 'refused', why: said };
+  }
+  const at = io.now().toISOString();
+  try { appendFileSync(join(cfg.stateDir, 'merged.jsonl'), `${JSON.stringify({ repo, pr: n, sha: stamp.sha, time: at, ask: ask.length > 0 })}\n`, { mode: 0o600 }); } catch { /* the merge stands; only the log line is lost */ }
+  const deploy = await callDeployHook({ cfg, io, rc, n });
+  return { action: 'merged', why: `merged at ${short(stamp.sha)}${deploy ? `; ${deploy}` : ''}` };
+}
+
+/** After a merge: the repository's deploy hook, if set. The address is never printed, not even in an error. */
+export async function callDeployHook({ cfg, io, rc, n }) {
+  if (!rc.deployHookFile) return null;
+  let status = null;
+  try {
+    const url = registerSecret(readOwnerFile(rc.deployHookFile, 'the deploy hook file'));
+    if (!url.startsWith('https://')) throw new Error('not https');
+    const res = await io.fetch(url, { method: 'POST', signal: AbortSignal.timeout(30_000) });
+    status = res.status;
+    if (!res.ok) throw new Error('refused');
+  } catch {
+    await alert(`${rc.repo}#${n} merged, but its deploy hook ${status ? `answered HTTP ${status}` : 'could not be called'}, so production may not have updated. Check the deploy, or check the hook file the config names.`, `deploy-failed ${rc.repo}#${n}`, { cfg, io });
+    return `deploy hook failed${status ? ` (HTTP ${status})` : ''}`;
+  }
+  return `deploy hook HTTP ${status}`;
+}
+
+/** One pass. → the log lines. */
+export async function gatePass({ cfg, io }) {
+  const said = [];
+  const who = await io.gh(['api', 'user', '--jq', '.login']);
+  const login = String(who.stdout).trim();
+  if (who.code !== 0 || login !== cfg.ownerLogin) {
+    const as = who.code === 0 ? login : 'no one (gh could not answer)';
+    await alert(`The merge gate is signed in to GitHub as ${as}, not ${cfg.ownerLogin}, so it merged nothing. Sign gh in as ${cfg.ownerLogin} in the owner's account.`, 'gate-login', { cfg, io });
+    return [`gh is signed in as ${as}; nothing merged`];
+  }
+  for (const rc of cfg.repos) {
+    let prs;
+    try { prs = await openPrs(io, rc.repo); } catch (e) { said.push(e.message); continue; }
+    for (const p of prs) {
+      if (p.draft || p.base !== rc.base) continue;
+      try {
+        const r = await gatePr({ cfg, io, rc, n: p.number });
+        said.push(`${rc.repo}#${p.number}: ${r.action}: ${r.why}`);
+      } catch (e) { said.push(`${rc.repo}#${p.number}: ${e.message}`); }
+    }
+  }
+  return said;
+}

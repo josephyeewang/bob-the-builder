@@ -52,6 +52,7 @@ import { WALL_SCRIPT, wallCheckPlist, wallPlist } from '../../../setup/builder-w
 import { BUILDER_PROXY_SCRIPT, builderProxyPlist } from '../../../setup/builder-proxy.mjs';
 import { workerRulesPlist, WORKER_RULES_SCRIPT } from '../../../setup/worker-rules.mjs';
 import { copierAgentPlist } from '../../M13-ledger/handoff-copier.mjs';
+import { plist as aoPlist } from '../../../ao/gate/launchd.mjs';
 import { updateOnce, MAIN } from './review-updater.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
@@ -135,7 +136,11 @@ const JOB_BUILDERS = Object.freeze({
 const NO_COPY_SCRIPT = Object.freeze({
   // The pf wall's LaunchDaemon runs /bin/sh with its own script text, as root, and loads no module of the copy.
   'setup/builder-wall.mjs': () => [wallPlist({ base: SAMPLE_BASE, label: LABEL })],
+  // AO layer jobs run ao/*/run.mjs from the checkout, not M4's install copy (L1372, L1374).
+  'ao/gate/launchd.mjs': () => [aoPlist({ job: 'gate', configFile: join(SAMPLE_BASE, 'ao.json'), stateDir: join(SAMPLE_BASE, 'ao') })],
 });
+// The NO_COPY_SCRIPT entries that start a script of the checkout itself (never of the copy): only these files, nothing else.
+const CHECKOUT_SCRIPTS = Object.freeze({ 'ao/gate/launchd.mjs': ['ao/gate/run.mjs', 'ao/review/run.mjs'] });
 const READS_JOB_FILES = Object.freeze({
   'shared/credential-args.mjs': 'the no-credential-as-argument scan reads every job file\'s start command; it builds none',
 });
@@ -643,7 +648,9 @@ test('L136 m1: the programs to start come from every job-file builder of the cop
     for (const j of jobs) {
       const args = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(j)?.[1];
       assert.ok(args, `${f}: its job file has a start command`);
-      assert.ok(!args.includes(SAMPLE_ROOT) && !/\.mjs\b/.test(args), `${f}: its job starts no script of the copy, so it belongs on JOB_BUILDERS if it ever does`);
+      const mine = (CHECKOUT_SCRIPTS[f] ?? []).map((s) => join(REPO, SOURCE, s));
+      const rest = mine.reduce((a, s) => a.split(`<string>${s}</string>`).join(''), args);
+      assert.ok(!args.includes(SAMPLE_ROOT) && !/\.mjs\b/.test(rest), `${f}: its job starts no script of the copy, so it belongs on JOB_BUILDERS if it ever does`);
     }
     // #604: one job file per start command the module writes, of either kind, so a new job in it is on one list or the other.
     const both = jobs.length + (Object.hasOwn(JOB_BUILDERS, f) ? JOB_BUILDERS[f]().length : 0);
