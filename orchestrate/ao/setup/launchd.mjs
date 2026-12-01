@@ -51,6 +51,22 @@ export const doctorScript = (envName) => [
   'exec "$2" "$3" doctor --values "$4"',
 ].join('\n');
 
+/** Both jobs, by name: the one list the plists and the log-file script are made from. */
+export const JOBS = [DAEMON_JOB, DOCTOR_JOB];
+/** Where a job's log goes. launchd opens it as the job's user, so that user must own the file (see installLogsScript). */
+export const logFile = (v, job) => `${v.logDir}/${job}.log`;
+
+/**
+ * install-logs.sh: makes each job's log file, owned by the run user. launchd opens StandardOutPath as the job's user and
+ * exits 78 (EX_CONFIG) with no log if it cannot, which a root-owned log folder causes. Run it with sudo, before bootstrap.
+ */
+export function installLogsScript(v) {
+  const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+  return ['#!/bin/sh', '# Makes the log files for AO\'s launchd jobs, owned by the user the jobs run as. Run with sudo before launchctl bootstrap.',
+    'set -e', `mkdir -p ${q(v.logDir)}`,
+    ...JOBS.map((j) => `install -o ${q(v.runUser)} -g ${q(v.runUser)} -m 644 /dev/null ${q(logFile(v, j))}`), ''].join('\n');
+}
+
 /** The AO daemon, always on, as the run user. */
 export function daemonJob(v) {
   return {
@@ -63,8 +79,8 @@ export function daemonJob(v) {
     KeepAlive: true,
     ThrottleInterval: 30,
     Umask: 0o077,
-    StandardOutPath: `${v.logDir}/${DAEMON_JOB}.log`,
-    StandardErrorPath: `${v.logDir}/${DAEMON_JOB}.log`,
+    StandardOutPath: logFile(v, DAEMON_JOB),
+    StandardErrorPath: logFile(v, DAEMON_JOB),
   };
 }
 
@@ -79,7 +95,7 @@ export function doctorJob(v) {
     StartCalendarInterval: { Hour: v.doctorTime.hour, Minute: v.doctorTime.minute },
     RunAtLoad: false,
     Umask: 0o022,
-    StandardOutPath: `${v.logDir}/${DOCTOR_JOB}.log`,
-    StandardErrorPath: `${v.logDir}/${DOCTOR_JOB}.log`,
+    StandardOutPath: logFile(v, DOCTOR_JOB),
+    StandardErrorPath: logFile(v, DOCTOR_JOB),
   };
 }

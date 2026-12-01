@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseValues, projectConfig, daemonEnvironment, SWITCHES, optOutMarker, mobileConfig, managedCloudflared, daemonBinary } from './settings.mjs';
-import { toPlist, daemonJob, doctorJob, DAEMON_SCRIPT } from './launchd.mjs';
-import { runDoctor, report, checkToken, SERVICE_NAME } from './doctor.mjs';
+import { toPlist, daemonJob, doctorJob, DAEMON_SCRIPT, JOBS, logFile, installLogsScript } from './launchd.mjs';
+import { runDoctor, report, checkToken, checkLogFiles, SERVICE_NAME } from './doctor.mjs';
 import { main, parseArgs, buildFiles } from './ao-setup.mjs';
 import { tempDir, removeAll } from '../../shared/test-tmp.mjs';
 
@@ -32,6 +32,7 @@ function fakeMac(over = {}) {
     ...over.files,
   };
   const stats = {
+    ...Object.fromEntries(JOBS.map((j) => [logFile(V, j), { uid: 601, mode: 0o100644, isFile: true }])),
     [optOutMarker(V)]: { uid: 601, mode: 0o100600, isFile: true },
     [V.guardFile]: { uid: 0, mode: 0o100644, isFile: true },
     [V.aoBinary]: { uid: 0, mode: 0o100755, isFile: true },
@@ -56,6 +57,7 @@ function fakeMac(over = {}) {
   const seen = [];
   const io = {
     user: () => over.user ?? V.runUser,
+    uid: () => 601,
     readFile: (p) => { if (files[p] !== undefined) return files[p]; throw errno('ENOENT'); },
     lstat: (p) => { if (stats[p]) return stats[p]; throw errno('ENOENT'); },
     sha256: (p) => { if (sums[p] && stats[p]) return sums[p]; throw errno('ENOENT'); },
@@ -183,8 +185,8 @@ test('write makes the two jobs and the settings files; doctor exits 1 on a fault
     readFile: () => JSON.stringify(EXAMPLE), writeFile: (p, t) => { written[p] = t; }, mkdir: () => {}, out, err: out,
   });
   assert.equal(code, 0);
-  assert.deepEqual(Object.keys(written).sort(), ['/o/com.example.ao-daemon.plist', '/o/com.example.ao-doctor.plist', '/o/permissions.json', '/o/project-config.json']);
-  assert.deepEqual(Object.keys(buildFiles(V)).length, 4);
+  assert.deepEqual(Object.keys(written).sort(), ['/o/com.example.ao-daemon.plist', '/o/com.example.ao-doctor.plist', '/o/install-logs.sh', '/o/permissions.json', '/o/project-config.json']);
+  assert.deepEqual(Object.keys(buildFiles(V)).length, 5);
   const bad = await main(['write', '--values', 'v.json', '--out', '/o'], { readFile: () => JSON.stringify({ ...EXAMPLE, permissions: { codex: 'default' } }), out, err: out });
   assert.equal(bad, 2);
   assert.match(out.text, /permissions\.codex/);
@@ -336,4 +338,20 @@ test('the daemon start script hands both logins to AO and stops if one is missin
   assert.equal(sh(path.join(dir, 'nope')).status, 78);
   fs.writeFileSync(s, '');
   assert.equal(sh(t).status, 78);
+});
+
+test('install-logs.sh makes every plist log path, owned by the run user (one job list)', () => {
+  const sh = installLogsScript(V);
+  for (const j of [daemonJob(V), doctorJob(V)]) {
+    assert.equal(j.StandardOutPath, j.StandardErrorPath);
+    assert.ok(sh.includes(`install -o '${V.runUser}' -g '${V.runUser}' -m 644 /dev/null '${j.StandardOutPath}'`), j.StandardOutPath);
+  }
+  assert.equal(sh.split('\n').filter((l) => l.startsWith('install ')).length, JOBS.length);
+  assert.match(sh, /^#!\/bin\/sh\n/);
+});
+
+test('fault: a job log file is missing', () => oneFail({ stats: { [logFile(V, 'ao-daemon')]: undefined } }, /AO engine's log file can't be written by .*launchd can't start it/));
+test('fault: a job log file belongs to root', () => oneFail({ stats: { [logFile(V, 'ao-doctor')]: { uid: 0, mode: 0o100644, isFile: true } } }, /safety check's log file can't be written/));
+test('checkLogFiles passes on a clean Mac', () => {
+  assert.ok(checkLogFiles({ lstat: () => ({ uid: 601, isFile: true }), uid: () => 601 }, V).every((r) => r.state === 'PASS'));
 });
