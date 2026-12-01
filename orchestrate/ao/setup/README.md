@@ -13,7 +13,7 @@ It also fails when any AO app is found, or when any other AO program runs. tmux 
 | `settings.mjs` | The one list of safe settings: every switch and the value it must have, the allowed permission modes, and the values-file check. The writer and the check both read it. |
 | `launchd.mjs` | The two background jobs: AO itself (always on) and the daily check. Neither job holds a secret; both read their logins from files when they start. |
 | `doctor.mjs` | The daily check. It only reads. It prints a PASS, FAIL or NOTE line for each item and exits with 1 on any FAIL. |
-| `ao-setup.mjs` | `write --values f --out dir` writes the jobs and AO's project settings. `doctor --values f` runs the check. |
+| `ao-setup.mjs` | `write --values f --out dir` writes the jobs, `install-logs.sh` (makes each job's log file owned by the run user; launchd cannot start a job whose log it cannot open) and AO's project settings. `doctor --values f` runs the check. |
 | `values.example.json` | Every value that depends on the Mac. A filled copy stays outside the repo. |
 
 Run the tests with `node --test orchestrate/ao/setup/*.test.mjs`. CI already runs them.

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ao-setup.mjs — the AO layer's front for setup (L1372 PR 1).
 //
-//   node ao-setup.mjs write  --values <file> --out <folder>   write the two launchd jobs and AO's project settings
+//   node ao-setup.mjs write  --values <file> --out <folder>   write the two launchd jobs, the script that makes their log files, and AO's project settings
 //   node ao-setup.mjs doctor --values <file>                  the daily safety check; exit 1 on any FAIL
 //
 // `write` only writes files into --out; installing them (sudo install, launchctl) is the owner's step, in the install guide.
@@ -14,7 +14,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { parseValues, projectConfig, DAEMON_JOB, DOCTOR_JOB, jobLabel } from './settings.mjs';
-import { toPlist, daemonJob, doctorJob } from './launchd.mjs';
+import { toPlist, daemonJob, doctorJob, installLogsScript } from './launchd.mjs';
 import { runDoctor, report } from './doctor.mjs';
 
 export function parseArgs(argv) {
@@ -42,6 +42,7 @@ export function buildFiles(v) {
     [`${jobLabel(v, DAEMON_JOB)}.plist`]: toPlist(daemonJob(v)),
     [`${jobLabel(v, DOCTOR_JOB)}.plist`]: toPlist(doctorJob(v)),
     'project-config.json': `${JSON.stringify(projectConfig(v), null, 2)}\n`,
+    'install-logs.sh': installLogsScript(v),
     'permissions.json': `${JSON.stringify(v.permissions, null, 2)}\n`,
   };
 }
@@ -51,6 +52,7 @@ export function realIo() {
   const wrap = (e) => Object.assign(new Error(e.code ?? 'error'), { code: e.code });
   return {
     user: () => os.userInfo().username,
+    uid: () => os.userInfo().uid,
     readFile: (p) => { try { return fs.readFileSync(p, 'utf8'); } catch (e) { throw wrap(e); } },
     lstat: (p) => { try { const s = fs.lstatSync(p); return { uid: s.uid, mode: s.mode, isFile: s.isFile() }; } catch (e) { throw wrap(e); } },
     readdir: (p) => { try { return fs.readdirSync(p); } catch (e) { throw wrap(e); } },
@@ -73,7 +75,7 @@ export async function main(argv, { io = realIo(), out = (s) => process.stdout.wr
   if (a.cmd === 'write') {
     mkdir(a.out, { recursive: true });
     for (const [name, text] of Object.entries(buildFiles(values))) {
-      writeFile(path.join(a.out, name), text, { mode: 0o644 });
+      writeFile(path.join(a.out, name), text, { mode: name.endsWith('.sh') ? 0o755 : 0o644 });
       out(`wrote ${path.join(a.out, name)}\n`);
     }
     return 0;

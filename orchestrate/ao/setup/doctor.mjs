@@ -7,6 +7,7 @@
 //
 // io (all injected; tests pass fakes):
 //   user() -> string                      the user this runs as
+//   uid() -> number                       that user's numeric id (compared with a file's owner)
 //   readFile(path) -> string              throws { code } like fs
 //   lstat(path) -> { uid, mode, isFile }  throws { code }
 //   readdir(path) -> string[]             throws { code }
@@ -20,6 +21,7 @@ import {
   SWITCHES, FORBIDDEN_ENV, SECRET_NAME, ALLOWED_PERMISSIONS, DAEMON_JOB, jobLabel, daemonBinary, optOutMarker, mobileConfig,
   managedCloudflared,
 } from './settings.mjs';
+import { JOBS, logFile } from './launchd.mjs';
 
 export const SERVICE_NAME = 'agent-orchestrator-daemon'; // backend/internal/daemonmeta/meta.go 6
 /** The desktop app's bundle id (frontend/forge.config.ts appBundleId), for finding a copy anywhere Spotlight can see. */
@@ -68,6 +70,24 @@ export function checkJob(io, v) {
   const bad = Object.keys(env).filter((k) => FORBIDDEN_ENV.includes(k) || SECRET_NAME.test(k));
   rows.push(bad.length === 0 ? pass('the job\'s settings hold no keys or tokens') : fail('the job\'s settings hold no keys or tokens', `it sets ${bad.join(', ')} (the file is readable by every user)`));
   return rows;
+}
+
+const JOB_WORDS = { 'ao-daemon': 'the AO engine', 'ao-doctor': 'the daily safety check' };
+
+/**
+ * Each job's log file exists and belongs to the run user. launchd opens it as that user; if it cannot, the job fails to start
+ * ("spawn failed, exit 78") and writes no log, so nothing else would say why.
+ */
+export function checkLogFiles(io, v) {
+  return JOBS.map((j) => {
+    const p = logFile(v, j);
+    const who = JOB_WORDS[j] ?? j;
+    const what = `${who}'s log file ${p} can be written by ${v.runUser}`;
+    const fix = 'run install-logs.sh with sudo (ao-setup write makes it)';
+    let st; try { st = io.lstat(p); } catch { return fail(what, `${who}'s log file can't be written by ${v.runUser}, so launchd can't start it: the file is missing; ${fix}`); }
+    if (!st.isFile || st.uid !== io.uid()) return fail(what, `${who}'s log file can't be written by ${v.runUser}, so launchd can't start it: ${st.isFile ? 'the file belongs to another user' : 'it is not a plain file'}; ${fix}`);
+    return pass(what);
+  });
 }
 
 const shortSha = (h) => `${String(h).slice(0, 12)}…`;
@@ -263,7 +283,7 @@ export async function checkProjects(io, v) {
 
 /** Every check, in the order a person reads them. */
 export async function runDoctor(io, v) {
-  const rows = [...checkRunUser(io, v), ...checkJob(io, v), ...checkBinary(io, v), ...checkTmux(io, v)];
+  const rows = [...checkRunUser(io, v), ...checkJob(io, v), ...checkLogFiles(io, v), ...checkBinary(io, v), ...checkTmux(io, v)];
   const live = await checkLive(io, v);
   rows.push(...live.rows, ...checkNoOtherAo(io, v), ...checkPrivacy(io, v), ...checkWall(io, v), ...checkGuard(io, v));
   rows.push(...await checkToken(io, v));
