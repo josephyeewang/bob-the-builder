@@ -22,6 +22,7 @@ import { findCard, tickRow } from '../blueprint/tick-row.mjs';
 import { runScript } from '../blueprint/rows.mjs';
 import { landRoadmap } from '../blueprint/land-roadmap.mjs';
 import { alert } from './alert.mjs';
+import { pastTime } from '../../shared/still-waiting.mjs';
 
 export const MAX_TRIES = 5;
 export const INTAKE_FIRST_MS = 15 * 60_000;
@@ -72,7 +73,7 @@ export function intakeMerges(cfg, now) {
     let m;
     try { m = JSON.parse(line); } catch { continue; }
     if (typeof m?.repo !== 'string' || !Number.isInteger(m?.pr)) continue;
-    if (from === null && !(now - Date.parse(m.time) <= INTAKE_FIRST_MS)) continue;
+    if (from === null && !(now - (pastTime(m.time, now) ?? -Infinity) <= INTAKE_FIRST_MS)) continue;
     const rc = cfg.repos.find((r) => r.repo === m.repo);
     if (rc) queueTick(cfg, { repo: m.repo, pr: m.pr, base: rc.base });
   }

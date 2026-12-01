@@ -25,12 +25,12 @@
 
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
+import { REPO_NAME } from '../front-door/config.mjs';
+import { HEX40 } from '../review/stamp.mjs';
 
 export const LAND_RETRIES = 3;
 export const ROADMAP_PREFIX = 'docs/blueprint/';
 const BRANCH = /^(?!.*\.\.)(?!\/)(?!.*\/$)[A-Za-z0-9._/-]{1,200}$/;
-const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-const HEX40 = /^[0-9a-f]{40}$/;
 // Tokens git's credential helper (gh) would use before the owner's keychain sign-in: blanked for every git call.
 const NO_TOKENS = { GH_TOKEN: '', GITHUB_TOKEN: '', GH_ENTERPRISE_TOKEN: '', GITHUB_ENTERPRISE_TOKEN: '', AO_GITHUB_TOKEN: '' };
 const RACE = /stale info|\[rejected\]|fetch first|non-fast-forward|cannot lock ref|failed to update ref/i;
@@ -71,7 +71,7 @@ function writeList(dir, list) {
 }
 
 export async function landRoadmap({ repo, base = 'main', files, message, io, gitUrl = 'https://github.com/{repo}.git', ghPath = 'gh', ownerLogin = null, retries = LAND_RETRIES }) {
-  if (!REPO.test(String(repo ?? ''))) return { ok: false, reason: `"${String(repo).slice(0, 80)}" is not a repo written owner/name` };
+  if (!REPO_NAME.test(String(repo ?? ''))) return { ok: false, reason: `the repo must be written owner/name, not "${String(repo).slice(0, 80)}"` };
   if (!BRANCH.test(String(base ?? ''))) return { ok: false, reason: `"${String(base).slice(0, 80)}" is not a branch name` };
   if (typeof message !== 'string' || !message.trim()) return { ok: false, reason: 'a roadmap commit needs a message' };
   if (typeof files !== 'function' && !Array.isArray(files)) return { ok: false, reason: 'no roadmap files were given' };
