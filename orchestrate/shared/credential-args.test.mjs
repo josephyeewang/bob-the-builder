@@ -53,10 +53,16 @@ const GITLEAKS_ARGS = "runScanner's words: a gitleaks subcommand (version, git, 
 // The live proofs (setup/live-proofs, lane 4) ask claude its version before a run.
 const CLAUDE_VERSION = "claude's path (the worker runner config's claudeBin, or the one the proof is handed), asked only --version";
 const LIVE_TESTS = "settings-names' TESTS: each run(side, dir) gives claude fixed flags (with, per test, an --effort level, the --mcp-config JSON of an empty or test tool-server list, or a random --session-id), the path of a settings file written in the proof's own temp folder (the settings object goes in the file, not on the command line) and a prompt made of fixed text and paths in that folder (dir)";
-const SHARED = { SETUP_CFG, SETUP_IO, DESTRUCTURED, GIT_ANSWER, RECORD_DOC, CLAUDE_START, INSTALL_PATHS, PROOF_ROWS, CAPTURE_TOOL, REVIEW_CONFIG, GITLEAKS_SETUP, GITLEAKS_ARGS, CLAUDE_VERSION, LIVE_TESTS };
-const SHARED_COUNT = { SETUP_CFG: 4, SETUP_IO: 17, DESTRUCTURED: 9, GIT_ANSWER: 15, RECORD_DOC: 17, CLAUDE_START: 13, INSTALL_PATHS: 13, PROOF_ROWS: 31, CAPTURE_TOOL: 6, REVIEW_CONFIG: 4, GITLEAKS_SETUP: 2, GITLEAKS_ARGS: 1, CLAUDE_VERSION: 3, LIVE_TESTS: 3 };
+// orchestrate/ao/main-guard (L1372) runs in a product repo's GitHub Action, not on the Mac.
+const MAIN_GUARD = "the main-guard Action's words: git fetch and push of the earlier commit (40-hex, checked by decide) to refs/heads/main with a lease on the pushed commit (40-hex), and gh issue list/create with the repo name, a fixed title search, and an issue title and body made of the pusher's login, commit ids, the allowed logins (checked as logins), the run's address and git's error text; the workflow's own values come from named variables, and gh reads its token from the environment, never a word";
+const SHARED = { SETUP_CFG, SETUP_IO, DESTRUCTURED, GIT_ANSWER, RECORD_DOC, CLAUDE_START, INSTALL_PATHS, PROOF_ROWS, CAPTURE_TOOL, REVIEW_CONFIG, GITLEAKS_SETUP, GITLEAKS_ARGS, CLAUDE_VERSION, LIVE_TESTS, MAIN_GUARD };
+const SHARED_COUNT = { SETUP_CFG: 4, SETUP_IO: 17, DESTRUCTURED: 9, GIT_ANSWER: 15, RECORD_DOC: 17, CLAUDE_START: 13, INSTALL_PATHS: 13, PROOF_ROWS: 31, CAPTURE_TOOL: 6, REVIEW_CONFIG: 4, GITLEAKS_SETUP: 2, GITLEAKS_ARGS: 1, CLAUDE_VERSION: 3, LIVE_TESTS: 3, MAIN_GUARD: 25 };
 const FRONT_DOOR_WORDS = "the Front Door's start (Track A step 6): claude's words are M4's fixed role flags (roleArgs, sourcesArgs, the locked DESIGN_PROFILES tools and mode), the settings file's path, a model name, a fresh session uuid and the product's name; no key reaches them, and the tab's environment is cut to its basics (frontDoorEnv)";
 const REVIEWED = {
+  "ao/review/io.mjs unread runCmd's cmd reaches spawn(…, cmd), and runCmd is called from other modules @05a73463": "L1372: the AO layer's one process port; cmd is the gh, git or claude path from the owner's config (realIo), or a test's fake",
+  "ao/review/io.mjs unread runCmd's args reaches spawn(…, args), and runCmd is called from other modules @2202c9c9": "L1372: the AO layer's one process port; its callers are realIo's gh, git and claude, each read below, and a test's local git",
+  "ao/review/io.mjs unread gh's args reaches runCmd(…, args), and gh is called from other modules @8bd43d7b": "L1372: gh words from ao/gate/github.mjs, alert.mjs, gate.mjs and review.mjs: fixed words, a checked owner/name, a PR number, a 40-hex sha, a status description and an alert title; bodies go on stdin (--body-file -) and the alerts token by GH_TOKEN in the environment, registered with secret-guard",
+  "ao/review/io.mjs unread claude's args reaches runCmd(…, args), and claude is called from other modules @45a24d7e": "L1372: claudeArgs in ao/review/review.mjs: fixed flags, the configured model name and the review package's folder; the prompt goes on stdin",
   "modules/M11-dispatcher/cleanup.mjs unread git(…, ['merge-base', '--is-ancestor', a.merge_commit, 'refs/heads/): rec.list('merge') is a call whose answer is not read @d02e91a1": "rec is the Record store: rec.list('merge') gives merge records, whose merge_commit is a 40-hex commit id (checked before git sees it), and rec.list('product') gives product ids",
   "modules/M11-dispatcher/cleanup.mjs unread mirrorTree's sha reaches git(…, ['ls-tree', '-r', '-z', '--full-tree', sha]), and mirrorTree is called from other modules @879170a7": "mirrorTree(git, mirror, sha): git ls-tree on a commit id; its callers pass a card's recorded commit",
   "modules/M11-dispatcher/cleanup.mjs unread git(…, ['merge-base', '--is-ancestor', a.merge_commit, 'refs/heads/): rec.list('product') is a call whose answer is not read @616aedfb": "rec is the Record store: rec.list('merge') gives merge records, whose merge_commit is a 40-hex commit id (checked before git sees it), and rec.list('product') gives product ids",
@@ -304,6 +310,40 @@ const REVIEWED = {
   "setup/proofs.mjs unread noList(…, homeOf(cfg, u)): homeOf(cfg, u) is a call whose answer is not read @af83e728": PROOF_ROWS,
   "setup/proofs.mjs unread noWrite(…, d): a parameter of an unnamed function @8767b4f0": PROOF_ROWS,
   "setup/proofs.mjs unread runProofs's cfg reaches proofList(…, cfg), and runProofs is called from other modules @3746eaba": PROOF_ROWS,
+  "ao/main-guard/main-guard.mjs unread parseAllowed's raw reaches run(…, ['fetch', '--no-tags', 'origin', d.target]), and parseAllowed is called from other modules @dfe1127f": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['fetch', '--no-tags', 'origin', d.target]): ref is given no value here that is read @e23621d0": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread parseAllowed(…, allowed): allowed is given no value here that is read @acdfcee2": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['fetch', '--no-tags', 'origin', d.target]): actor is given no value here that is read @ee912a34": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['fetch', '--no-tags', 'origin', d.target]): actor is given no value here that is read @ee912a34 #2": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['fetch', '--no-tags', 'origin', d.target]): after is given no value here that is read @a8ffb97c": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['fetch', '--no-tags', 'origin', d.target]): actor is given no value here that is read @ee912a34 #3": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['issue', 'create', '--repo', x.repo, '--title', issue.title): logins.map((l) => `@${l.replace(/\\[bot\\]$/, '')}`) is given a function whose answer is not read @698c6560": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread parseAllowed(…, allowed): allowed is given no value here that is read @acdfcee2 #2": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['issue', 'create', '--repo', x.repo, '--title', issue.title): after is given no value here that is read @eefa5711": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['issue', 'create', '--repo', x.repo, '--title', issue.title): actor is given no value here that is read @cc21b8a1": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['issue', 'create', '--repo', x.repo, '--title', issue.title): after is given no value here that is read @eefa5711 #2": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['issue', 'create', '--repo', x.repo, '--title', issue.title): after is given no value here that is read @eefa5711 #3": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['issue', 'create', '--repo', x.repo, '--title', issue.title): actor is given no value here that is read @cc21b8a1 #2": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['issue', 'create', '--repo', x.repo, '--title', issue.title): repo is given no value here that is read @f6a41251": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['issue', 'create', '--repo', x.repo, '--title', issue.title): after is given no value here that is read @eefa5711 #4": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['issue', 'create', '--repo', x.repo, '--title', issue.title): actor is given no value here that is read @cc21b8a1 #3": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread guard's env reaches run(…, ['issue', 'list', '--repo', x.repo, '--state', 'open', '--se), and guard is called from other modules @80e06167": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs unread run(…, ['issue', 'create', '--repo', x.repo, '--title', issue.title): e is given no value here that is read @f98bb3ed": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs value process.env.GITHUB_REPOSITORY @e9f57eca": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs value process.env.GUARD_REF @2882ac42": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs value process.env.GUARD_ACTOR @8e27af72": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs value process.env.GUARD_AFTER @3573ba16": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs value process.env.GUARD_RUN_URL @5533dc22": MAIN_GUARD,
+  "ao/main-guard/main-guard.mjs value process.env.MAIN_GUARD_ALLOWED @a7a620f2": MAIN_GUARD,
+  // The AO layer (L1372 PR3 + PR7): the Blueprint scripts get a product folder, an ISO time and a commit id; no secret.
+  "ao/blueprint/rows.mjs unread runScript's args reaches spawnSync(…, [join(dir, name), ...args]), and runScript is called from other modules @4eceb6a4": "runScript(name, args) runs one of Bob's Blueprint scripts; its callers (refreshBlueprint, tick-row) pass a product folder, --now with an ISO time and --commit with a commit id",
+  "ao/blueprint/rows.mjs unread run(…, args): root is given no value here that is read @5ce3ab41": "refreshBlueprint's root is the product folder from .bob/ao.json's location or tick-row's --root, a path",
+  "ao/blueprint/rows.mjs unread run(…, args): now is given no value here that is read @dcbaebf9": "refreshBlueprint's now is an ISO time (tick-row checks its shape; go passes the clock)",
+  "ao/blueprint/rows.mjs unread run(…, [root]): root is given no value here that is read @b40e672c": "refreshBlueprint's root is the product folder, a path",
+  "ao/blueprint/tick-row.mjs unread parseArgs's argv reaches run(…, [root]), and parseArgs is called from other modules @787ff7f8": "tick-row's --root is the product checkout the merge gate names, a path; repo, number and commit are checked by pattern before anything runs",
+  "ao/front-door/go.mjs unread spawn(…, req): spawnRequest({ idea: plan.idea, card: { id: card.id, ...card is a call whose answer is not read @2c3729ed": "ao.spawn is AO's HTTP API (POST /api/v1/sessions on 127.0.0.1), not a process: req is the JSON body, never a command line",
+  "ao/front-door/status.mjs unread execFileSync(…, ['api', `repos/${repo}/commits/${sha}/status`, '--jq', `[.st): repo is given no value here that is read @dde1f4d6": "ghStampOf checks repo against owner/name before gh runs; gh reads its token from its own login, never a word",
+  "ao/front-door/status.mjs unread execFileSync(…, ['api', `repos/${repo}/commits/${sha}/status`, '--jq', `[.st): sha is given no value here that is read @65ab6ee6": "ghStampOf checks sha is 7 to 40 hex digits before gh runs",
 };
 /** A finding's key in REVIEWED: file, kind, what, @site, and #n for the nth time that text is met in the file. */
 function keysOf(rel, src) {

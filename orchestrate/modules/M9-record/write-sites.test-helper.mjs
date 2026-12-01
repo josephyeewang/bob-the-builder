@@ -28,6 +28,7 @@ export const NOT_RECORD_RECEIVERS = Object.freeze([
   { receiver: 'client', files: ['setup/builder-proxy.mjs'], reason: "the builder proxy's socket from a session: bytes on the wire, never the Record" },
   { receiver: 'upstream', files: ['setup/builder-proxy.mjs'], reason: "the builder proxy's socket to the allowed host: bytes on the wire, never the Record" },
   { receiver: 'up', files: ['setup/builder-proxy.mjs'], reason: "the builder proxy's socket to the allowed host: bytes on the wire, never the Record" },
+  { receiver: 'fs', files: ['ao/blueprint/rows.mjs', 'ao/front-door/cards-store.mjs'], reason: "the AO layer's plain file writer (ao/front-door/config.mjs nodeFs): Blueprint row files and the /idea card links, never the Record" },
   { receiver: 'io', files: ['setup/users-folders.mjs', 'setup/daemons.mjs', 'setup/install.mjs', 'setup/dispatcher-setup.mjs', 'setup/bob-manifest.mjs', 'setup/managed-settings.mjs', 'setup/owner-answer-setup.mjs', 'setup/live-proofs/runlocked.mjs'], reason: "the setup's file io, which writes plain files" },
 ]);
 const notRecord = (file, receiver) => NOT_RECORD_RECEIVERS.some((x) => x.receiver === receiver && (!x.files || x.files.includes(file)));
