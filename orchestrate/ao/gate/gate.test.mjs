@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as gate from './gate.mjs';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { checksGreen } from './github.mjs';
 import { GATE_SCENARIOS } from './scenarios.test-helper.mjs';
 import { writeStamp } from '../review/stamp.mjs';
@@ -128,5 +128,22 @@ test('a stamp written during the pass, after its pull request\'s turn, merges in
     assert.equal(github.merges[1].args[github.merges[1].args.indexOf('--match-head-commit') + 1], early.head);
     assert.ok(said.includes(`${REPO}#133: wait: ${gate.NOT_REVIEWED}`), said.join('\n'));
     assert.ok(said.includes(`${REPO}#133: its stamp came in during this pass: tried again now`), said.join('\n'));
+  } finally { t.done(); }
+});
+
+// 1 Dec run 5: #175 and #176 were reviewed and blocked (1 Material each), and every pass logged "not reviewed" all the same.
+test('a pull request the review blocked at its head waits "blocked by review", not "not reviewed"', async () => {
+  const t = tempRoot();
+  const cfg = makeCfg(t.root);
+  const github = new FakeGitHub();
+  const p = github.addPr(REPO, { number: 175, head: 'f'.repeat(40) });
+  const io = fakeIo({ github, clock: { t: Date.parse('2026-12-01T16:54:00Z') } });
+  try {
+    assert.deepEqual(await gate.gatePr({ cfg, io, rc: cfg.repos[0], n: 175 }), { action: 'wait', why: gate.NOT_REVIEWED }, 'no review yet');
+    const f = join(cfg.stateDir, 'reviewed', ...REPO.split('/'), `${p.head}.json`);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify({ pr: 175, result: 'material', material: 1, time: '2026-12-01T16:52:03.277Z' }));
+    assert.deepEqual(await gate.gatePr({ cfg, io, rc: cfg.repos[0], n: 175 }), { action: 'wait', why: 'blocked by review: 1 Material problem(s) at fffffff' });
+    assert.equal(github.merges.length, 0);
   } finally { t.done(); }
 });

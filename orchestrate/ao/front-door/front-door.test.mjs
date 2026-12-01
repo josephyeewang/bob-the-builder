@@ -9,7 +9,7 @@ import { READBACK_OPTIONS } from '../../modules/M1-front-door/sort.mjs';
 import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 import { DEFAULT_PORT, readConfig, SAFE_PERMISSIONS } from './config.mjs';
 import { aoClient } from './ao-client.mjs';
-import { ideaPath } from './cards-store.mjs';
+import { ideaPath, saveIdea } from './cards-store.mjs';
 import { PLAN_EXAMPLE, PLANNER_WORDING, cardBranch, checkIdeaPlan, planCode, readBackPlan, spawnRequest } from './idea-plan.mjs';
 import { spawnSync } from 'node:child_process';
 import { SPAWN_GAP_MS, goIdea } from './go.mjs';
@@ -437,4 +437,49 @@ test('go: the cards of one wave start SPAWN_GAP_MS apart, the first at once', as
   assert.equal(r.ok, true, r.text);
   assert.equal(SPAWN_GAP_MS, 1_000);
   assert.deepEqual(at, ['start bob-csv-export-C-1', 'wait 1000', 'start bob-csv-export-C-2', 'wait 1000', 'start bob-csv-export-C-3']);
+});
+
+// 1 Dec run 5: "where are we?" read the card file, spent ~2 min asking AO and GitHub, and saved its whole copy over what
+// the merge gate wrote meanwhile (C-1 merged, C-2 started), so C-1 read "started" and C-2 "waiting" for good.
+test('where are we: saving what it learned keeps what the gate wrote while it was reading', async () => {
+  const fs = memFs(productFs());
+  const config = cfgOf(fs);
+  const text = JSON.stringify(plan());
+  const ao = fakeAo();
+  await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere() });
+  ao.sessions['ao-1'] = { displayStatus: 'PR open', prs: [{ number: 12, repo: 'acme/shop', state: 'open', headSha: 'abc1234' }] };
+  const gateWrites = () => { // the gate, mid-read: C-1 merged and C-2 started, on its own fresh read of the file
+    const s = stateOf(fs);
+    s.cards['C-1'].doc = { ...s.cards['C-1'].doc, state: 'merged', merged: { number: 12, sha: 'd'.repeat(40), on: '2026-11-30' }, prs: [12] };
+    s.cards['C-2'].doc = { ...s.cards['C-2'].doc, state: 'started', session: 'ao-9', started_at: NOW };
+    fs.write(ideaPath('/h/state', 'acme/shop', 'csv-export'), JSON.stringify(s));
+  };
+  const session = ao.session;
+  let once = true;
+  ao.session = async (id) => { if (once) { once = false; gateWrites(); } return session(id); };
+  const save = (s) => saveIdea({ stateDir: config.stateDir, state: s, fs });
+  await whereAreWe({ config, fs, ao, stampOf: () => 'none', prOf: async () => ({ ok: false }), save });
+  const s = stateOf(fs);
+  assert.equal(s.cards['C-1'].doc.state, 'merged');
+  assert.equal(s.cards['C-1'].doc.merged.number, 12);
+  assert.deepEqual(s.cards['C-1'].doc.prs, [12]);
+  assert.equal(s.cards['C-2'].doc.state, 'started');
+  assert.equal(s.cards['C-2'].doc.session, 'ao-9');
+  // What only the reader changed still lands: a pull request number the file didn't have.
+  ao.sessions['ao-9'] = { displayStatus: 'PR open', prs: [{ number: 13, repo: 'acme/shop', state: 'open', headSha: 'abc5678' }] };
+  await whereAreWe({ config, fs, ao, stampOf: () => 'none', prOf: async () => ({ ok: false }), save });
+  assert.deepEqual(stateOf(fs).cards['C-2'].doc.prs, [13]);
+  assert.equal(stateOf(fs).cards['C-2'].doc.state, 'started');
+});
+
+test('card → AO request: a card after merged cards first brings its branch up to their merge commits', () => {
+  const config = cfgOf(memFs(productFs()));
+  const p = plan();
+  const req = spawnRequest({ idea: p.idea, card: p.cards[1], config: { ...config, permission: { codex: 'auto' } }, rulesText: RULES, after: [{ id: 'C-1', sha: 'd'.repeat(40) }] });
+  assert.ok(req.prompt.includes(`This card builds on cards that have merged: C-1 (merge commit ${'d'.repeat(40)}).`), req.prompt);
+  assert.ok(req.prompt.includes('`git fetch origin main` and `git rebase origin/main`'));
+  assert.ok(req.prompt.includes('`git merge-base --is-ancestor <merge commit> HEAD`'));
+  assert.equal(Object.hasOwn(req, 'baseBranch'), false, 'never baseBranch: AO would have the pull request opened against it');
+  const first = spawnRequest({ idea: p.idea, card: p.cards[0], config, rulesText: RULES });
+  assert.ok(!first.prompt.includes('builds on cards that have merged'));
 });

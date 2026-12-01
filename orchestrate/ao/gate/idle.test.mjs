@@ -198,3 +198,24 @@ test('no quick restart before 75 s, or once a hook has moved its activity, or wh
     } finally { w.t.done(); }
   }
 });
+
+// 1 Dec run 5: #175 was blocked by the review while AO showed its worker as "CI failing", idle since the PR opened, never
+// terminated. The gone check ran only for terminated workers, and the idle check skips a card with a pull request.
+test('run 5: a pull request blocked by the review whose worker has stopped (not ended) for 3 min: one alert saying to tell it what to fix', async () => {
+  const alive = { displayStatus: 'CI failing', status: 'ci_failed', isTerminated: false, activity: { state: 'idle', lastActivityAt: ago(IDLE_ALERT_MS + 60_000) } };
+  const w = goneWorld({ session: alive });
+  try {
+    const said = await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps });
+    assert.equal(w.goneAlerts().length, 1, said.join('\n'));
+    assert.match(w.goneAlerts()[0].body, /pull request #7 waits on its worker \(the review found 2 Material problem\(s\) at eeeeeee\), but the worker has stopped \(AO session ao-1 says "CI failing"\), so nothing is fixing it\. Open AO session ao-1 and tell it what to fix/);
+    assert.ok(said.some((l) => l.includes('#7 waits on a worker that has stopped; owner alerted')), said.join('\n'));
+    w.io.clock.t += 3600_000;
+    await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps });
+    assert.equal(w.goneAlerts().length, 1, 'once per session');
+  } finally { w.t.done(); }
+  const fresh = goneWorld({ session: { ...alive, activity: { state: 'idle', lastActivityAt: ago(60_000) } } });
+  try {
+    await watchIdle({ cfg: fresh.cfg, io: fresh.io, deps: fresh.deps });
+    assert.equal(fresh.goneAlerts().length, 0, 'stopped under 3 min: not yet');
+  } finally { fresh.t.done(); }
+});

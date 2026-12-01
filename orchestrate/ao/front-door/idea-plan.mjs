@@ -155,15 +155,28 @@ export const WORKER_HEAD = (repo) => [
 ];
 
 /**
+ * The first step of a card that builds on merged cards (`after`: [{ id, sha }], their merge commits). AO v0.15.8 can't
+ * be given a base commit, and it cuts a worker's branch from its own copy of the default branch, which it refetches
+ * without waiting while its last fetch is under 10 min old (session_manager/manager.go:2386-2500,
+ * defaultBranchFreshWindow); its baseBranch names only a branch, and then the worker opens its pull request against that
+ * branch (session_manager/prompt.go:62-71). 1 Dec runs 3, 4 and 5: every wave-2 branch started from a main without the
+ * card it depended on. So the worker brings its branch up to date itself and checks each merge commit is in it.
+ */
+export const AFTER_MERGES = (base, after) => `This card builds on cards that have merged: ${after.map((a) => `${a.id} (merge commit ${a.sha})`).join(', ')}. `
+  + `Your branch may have been started from an older copy of ${base}, so before anything else run \`git fetch origin ${base}\` and \`git rebase origin/${base}\`, `
+  + `then check that \`git merge-base --is-ancestor <merge commit> HEAD\` succeeds for each merge commit named here. If one is not in your branch, stop and say so in your report; don't build on the older copy.`;
+
+/**
  * The POST /api/v1/sessions body that starts one card (SpawnSessionRequest, controllers/dto.go:698-764).
  * Throws when the AI has no safe permission, so a card is never started without one.
  */
-export function spawnRequest({ idea, card, config, rulesText, restart = 0 }) {
+export function spawnRequest({ idea, card, config, rulesText, restart = 0, after = [] }) {
   const approvalMode = config.permission?.[card.ai?.harness];
   if (!SAFE_PERMISSIONS.includes(approvalMode)) throw new Error(`card ${card.id}: ${card.ai?.harness} has no safe permission, so it is not started`);
   if (!config.aoProjectId) throw new Error('no aoProjectId in .bob/ao.json');
   const row = rowIdOf(idea, card);
   const prompt = [...WORKER_HEAD(config.repo), '',
+    ...(after.length ? [AFTER_MERGES(config.base ?? 'main', after), ''] : []),
     briefText(card.id, card.brief).trimEnd(), '',
     `Put this line in the pull request's description: Card: ${idea}/${card.id} (roadmap row ${row}).`].join('\n');
   if (Buffer.byteLength(prompt) > 100 * 1024) throw new Error(`card ${card.id}: its brief is longer than AO takes (100 KiB)`); // sessions.go:50, 383

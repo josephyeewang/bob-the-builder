@@ -94,7 +94,9 @@ export async function startReady({ state, config, fs, ao, now, rulesText, prOf =
     if (!rerun && wait.length) { waiting.push(`${card.id} waits for ${wait.join(' and ')} to merge`); continue; }
     const restart = rerun ? (card.doc.restarts ?? 0) + 1 : 0;
     let req;
-    try { req = spawnRequest({ idea: state.idea, card: { id: card.id, ...card.doc, brief: card.doc.brief }, config, rulesText, restart }); } catch (e) { failed.push(`${card.id}: ${e.message}`); continue; }
+    // The merge commits of the cards it builds on (tick-row records each), so its worker brings its branch up to them.
+    const after = (card.doc.depends_on ?? []).map((d) => ({ id: d, sha: state.cards[d]?.doc.merged?.sha })).filter((a) => a.sha);
+    try { req = spawnRequest({ idea: state.idea, card: { id: card.id, ...card.doc, brief: card.doc.brief }, config, rulesText, restart, after }); } catch (e) { failed.push(`${card.id}: ${e.message}`); continue; }
     if (spawned > 0 && gapMs > 0) await sleep(gapMs);
     spawned += 1;
     const r = await ao.spawn(req);
