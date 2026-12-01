@@ -38,7 +38,7 @@ test('readAnswer: a verdict for another pull request is refused', () => {
 test('config: refuses what is off, fills defaults', () => {
   const t = tempRoot();
   try {
-    const base = { ownerLogin: 'o', repos: ['a/b'], stampDir: join(t.root, 's'), stateDir: join(t.root, 'st'), alerts: { repo: 'a/alerts' } };
+    const base = { ownerLogin: 'o', repos: ['a/b'], stampDir: join(t.root, 's'), stateDir: join(t.root, 'st'), alerts: { repo: 'a/alerts', tokenFile: join(t.root, 'tok') } };
     const c = parseConfig(base);
     assert.equal(c.repos[0].base, 'main');
     assert.equal(c.reviewer.model, 'opus');
@@ -47,6 +47,8 @@ test('config: refuses what is off, fills defaults', () => {
       { gitUrl: 'https://x-access-token:abc@github.com/{repo}.git' }, { gitUrl: 'https://github.com/a/b.git' }]) {
       assert.throws(() => parseConfig({ ...base, ...bad }), /config:/);
     }
+    // L1374: no second login's token, no config; the reason says why in plain words.
+    assert.throws(() => parseConfig({ ...base, alerts: { repo: 'a/alerts' } }), /second GitHub login.*never notifies you of your own posts/);
   } finally { t.done(); }
 });
 

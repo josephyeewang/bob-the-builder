@@ -7,6 +7,7 @@ import { ownerDir } from './stamp.mjs';
 import { realIo } from './io.mjs';
 import { reviewPass } from './review.mjs';
 import { withLock } from '../gate/lock.mjs';
+import { alertsToken } from '../gate/alert.mjs';
 
 export function configPath(argv, vars) {
   const i = argv.indexOf('--config');
@@ -17,6 +18,7 @@ export async function main(argv = process.argv.slice(2), vars = process.env) {
   const cfg = loadConfig(configPath(argv, vars));
   ownerDir(cfg.stampDir);
   ownerDir(cfg.stateDir);
+  alertsToken(cfg); // no way to tell the owner, no reviewing (L1374)
   const io = realIo(cfg);
   // A review can take many minutes; a lock older than twice the pass's longest run is from a pass that died.
   const r = await withLock(cfg.stateDir, 'review', 2 * cfg.reviewer.timeoutMin * 60_000 * cfg.reviewer.maxPerPass, () => reviewPass({ cfg, io }));

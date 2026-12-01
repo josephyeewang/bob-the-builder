@@ -26,10 +26,11 @@ can't finish.
 
 1. Copy `config.example.json` somewhere in your own account and fill it in. Make `stampDir` and `stateDir` folders only
    you can open (`chmod 700`).
-2. **Alerts must be posted by a login that is not yours.** GitHub never notifies you of your own actions, so an issue your
-   own login opens reaches neither your phone nor your email (email only with "Include your own updates" on). Give a
-   second account (the worker robot will do) a fine-grained token that can write issues in the alerts repository only,
-   save it in the file `alerts.tokenFile` names, `chmod 600`. It is handed to gh in its environment, never on a command line.
+2. **Alerts must be posted by a login that is not yours (required, L1374).** GitHub never notifies you of your own
+   actions, so an issue your own login opens reaches neither your phone nor your email. Give a second account (the
+   worker robot will do) a fine-grained token that can write issues in the alerts repository only, save it in the file
+   `alerts.tokenFile` names, `chmod 600`. Without it, or with a file others can read, neither job starts. The token is
+   handed to gh in its environment, never on a command line.
 3. Each deploy hook address goes in its own file (`deployHookFile`), `chmod 600`. It is never printed.
 4. `gh auth status` must show your own login: the gate refuses to merge as anyone else.
 5. Print the two launchd jobs and load them:

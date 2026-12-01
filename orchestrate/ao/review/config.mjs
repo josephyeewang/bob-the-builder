@@ -27,6 +27,7 @@ export const DEFAULT_ASK_TYPES = Object.freeze([
 ]);
 
 const no = (why) => { throw new Error(`config: ${why}`); };
+export const NO_ALERTS_TOKEN = 'alerts.tokenFile is needed: alerts must be posted by a second GitHub login (for example the worker robot), because GitHub never notifies you of your own posts, so alerts sent as you would reach neither your phone nor your email';
 const abs = (v, what) => (typeof v === 'string' && isAbsolute(v) ? v : no(`${what} must be an absolute path`));
 const strList = (v, what) => (v === undefined ? [] : Array.isArray(v) && v.every((x) => typeof x === 'string' && x) ? [...v] : no(`${what} must be a list of text`));
 const posInt = (v, dflt, what) => (v === undefined ? dflt : Number.isInteger(v) && v > 0 ? v : no(`${what} must be a whole number above 0`));
@@ -59,7 +60,8 @@ export function parseConfig(c) {
     repos,
     stampDir: abs(c.stampDir, 'stampDir'),
     stateDir: abs(c.stateDir, 'stateDir'),
-    alerts: { repo: alerts.repo, tokenFile: alerts.tokenFile === undefined ? null : abs(alerts.tokenFile, 'alerts.tokenFile') },
+    // L1374: alerts are posted by a second login, never the owner's own: GitHub does not notify you of what you post.
+    alerts: { repo: alerts.repo, tokenFile: alerts.tokenFile === undefined ? no(NO_ALERTS_TOKEN) : abs(alerts.tokenFile, 'alerts.tokenFile') },
     reviewer: {
       model: typeof rv.model === 'string' && rv.model ? rv.model : 'opus',
       timeoutMin: posInt(rv.timeoutMin, 30, 'reviewer.timeoutMin'),

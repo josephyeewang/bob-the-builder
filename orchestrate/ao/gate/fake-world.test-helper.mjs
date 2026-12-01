@@ -8,6 +8,7 @@ import { runCmd, gitEnv } from '../review/io.mjs';
 export const OWNER = 'owner-login';
 export const REPO = 'acme/app';
 export const ALERTS = 'acme/alerts';
+export const ALERTS_TOKEN = 'github_pat_FAKEROBOTFAKEROBOT000000';
 export const sha = (c) => c.repeat(40).slice(0, 40);
 
 export function tempRoot() {
@@ -20,7 +21,9 @@ export function makeCfg(root, over = {}) {
   const stateDir = join(root, 'state');
   mkdirSync(stampDir, { mode: 0o700, recursive: true });
   mkdirSync(stateDir, { mode: 0o700, recursive: true });
-  return parseConfig({ ownerLogin: OWNER, repos: [{ repo: REPO }], stampDir, stateDir, alerts: { repo: ALERTS }, ...over });
+  const tokenFile = join(root, 'robot-alerts-token');
+  writeFileSync(tokenFile, `${ALERTS_TOKEN}\n`, { mode: 0o600 });
+  return parseConfig({ ownerLogin: OWNER, repos: [{ repo: REPO }], stampDir, stateDir, alerts: { repo: ALERTS, tokenFile }, ...over });
 }
 
 export const green = () => [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }];

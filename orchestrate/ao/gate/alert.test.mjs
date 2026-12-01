@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { alert } from './alert.mjs';
+import { alert, alertsToken } from './alert.mjs';
 import { withLock } from './lock.mjs';
-import { FakeGitHub, OWNER, ALERTS, tempRoot, makeCfg, fakeIo } from './fake-world.test-helper.mjs';
+import { FakeGitHub, OWNER, ALERTS, ALERTS_TOKEN, tempRoot, makeCfg, fakeIo } from './fake-world.test-helper.mjs';
 
 function setup(over) {
   const t = tempRoot();
@@ -23,6 +23,20 @@ test('the first alert for a key opens an issue assigned to the owner, naming the
     assert.equal(i.repo, ALERTS);
     assert.equal(i.assignee, OWNER);
     assert.match(i.body, new RegExp(`^@${OWNER} something needs you`));
+  } finally { w.t.done(); }
+});
+
+test('L1374: without the second login\'s token nothing is sent, and the jobs refuse to start', async () => {
+  const w = setup();
+  try {
+    const cfg = { ...w.cfg, alerts: { repo: ALERTS, tokenFile: null } };
+    const r = await alert('x', 'k1', { cfg, io: w.io });
+    assert.equal(r.sent, false);
+    assert.match(r.error, /second GitHub login/);
+    assert.equal(w.github.calls.length, 0);
+    assert.throws(() => alertsToken(cfg), /second GitHub login/);
+    assert.throws(() => alertsToken({ ...cfg, alerts: { repo: ALERTS, tokenFile: join(w.t.root, 'missing') } }), /ENOENT/);
+    assert.equal(alertsToken(w.cfg), ALERTS_TOKEN);
   } finally { w.t.done(); }
 });
 

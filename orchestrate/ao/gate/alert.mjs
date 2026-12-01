@@ -15,7 +15,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readOwnerFile } from '../review/config.mjs';
+import { readOwnerFile, NO_ALERTS_TOKEN } from '../review/config.mjs';
 import { registerSecret } from '../../shared/secret-guard.mjs';
 
 export const TITLE_PREFIX = 'Bob alert: ';
@@ -35,14 +35,21 @@ function markSent(cfg, key, now) {
   renameSync(tmp, file);
 }
 
+/**
+ * The second login's token, read from its owner-only file (L1374: no token, no alerts). Throws a plain reason. The jobs
+ * call it at start, so a missing or open token file stops them before anything is reviewed or merged unannounced.
+ */
+export function alertsToken(cfg) {
+  if (!cfg.alerts?.tokenFile) throw new Error(NO_ALERTS_TOKEN);
+  return registerSecret(readOwnerFile(cfg.alerts.tokenFile, 'the alerts token file'));
+}
+
 export async function alert(text, key, { cfg, io }) {
   const now = io.now();
   if (typeof key !== 'string' || !key.trim()) return { sent: false, error: 'an alert needs a key' };
   if (sentToday(cfg, key, now)) return { sent: false, deduped: true };
-  let env = {};
-  if (cfg.alerts.tokenFile) {
-    try { env = { GH_TOKEN: registerSecret(readOwnerFile(cfg.alerts.tokenFile, 'the alerts token file')) }; } catch (e) { return { sent: false, error: e.message }; }
-  }
+  let env;
+  try { env = { GH_TOKEN: alertsToken(cfg) }; } catch (e) { return { sent: false, error: e.message }; }
   const repo = cfg.alerts.repo;
   const title = `${TITLE_PREFIX}${key}`.slice(0, 200);
   const body = `@${cfg.ownerLogin} ${text}\n\n<sub>key: ${key} · ${now.toISOString()} · sent at most once a day per key</sub>\n`;
