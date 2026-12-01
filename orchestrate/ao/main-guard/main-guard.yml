@@ -25,7 +25,7 @@ jobs:
     # The guard's own restore push is made with GITHUB_TOKEN, which starts no workflow; the script also skips it.
     if: github.actor != 'github-actions[bot]'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           # A push that deleted main has no commit to check out; the earlier one holds the same guard.
           ref: ${{ github.event.deleted && github.event.before || github.sha }}
