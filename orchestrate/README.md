@@ -2,7 +2,7 @@
 
 ORCHESTRATE runs a Bob product through one loop: talk, roadmap, build, check, back to the roadmap. This folder holds its code, every module except M8. M8, the Blueprint & Roadmap, is Bob's `templates/blueprint-roadmap/` and `scripts/blueprint/`.
 
-**Status: being built.** Nothing here is switched on for any product yet.
+**Status (1 Dec 2026, D-041): ORCHESTRATE is Bob's Rule 34, on by default in the owner's own Claude Code and Codex tabs.** It builds on the native tools (helpers, worktrees, background runs, alerts, tab-to-tab messages) and adds only what they lack: the review before merge, the usage slow-down, a second AI's path and the roadmap tick, in `native/`. The earlier engine (`modules/` M2, M4, M6, M9–M13, `setup/`, `wiring/`) and the AO layer (`ao/`, apart from the rules, reviewer and roadmap pieces `native/` reuses) are parked: kept, not run.
 
 ## Rules for this folder
 - **Code:** plain Node with **no dependencies**, written as ES modules (`.mjs`). Tests sit beside the code as `*.test.mjs`. Run them with `node --test $(find orchestrate -name '*.test.mjs')`.

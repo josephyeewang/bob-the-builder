@@ -139,6 +139,17 @@ Bob writes the important stuff to disk so context survives session boundaries:
 - An audit record that a script can check, so "five clean audits in a row on this kind of work — relax it" is counted, not guessed
 - The file every session reads first holds pointers, not status — and a check fails when a pointer breaks or the status page falls a week behind the decisions
 - Every Bob-built project ships with both `CLAUDE.md` and `AGENTS.md` so you can switch to Codex, Cursor, or Aider later without losing context
+### 7. Coordination (on by default, no command)
+
+When you ask for something with several independent parts, Bob splits it across Claude Code's own helpers, each in its own copy of the code, and keeps the work honest on top of the native tools:
+
+- Anything medium or larger is read back as a short plan and waits for your go
+- Helpers open pull requests; only your main tab merges, and only a version a fresh reviewer passed
+- Work slows before your usage limit instead of hitting it
+- A card can go to Codex under the same rules and review
+- The roadmap row is ticked when the work merges
+
+Details: `rules.md` Rule 34 and `orchestrate/README.md`.
 
 ---
 
