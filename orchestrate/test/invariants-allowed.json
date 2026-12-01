@@ -1046,6 +1046,7 @@
    "kind": "definition",
    "copy": "SHA = /^[0-9a-f]{40}$/",
    "files": [
+    "ao/main-guard/main-guard.mjs",
     "modules/M10-rules/carry-over.mjs",
     "modules/M10-rules/engine.mjs",
     "modules/M10-rules/exact-reverse.mjs",
@@ -1076,7 +1077,7 @@
     "wiring/runner-checks.mjs",
     "wiring/runner-ports.mjs"
    ],
-   "why": "baseline (L1078) #543 adds a copy in setup/approve-rules.mjs (L1151). #544 adds a copy in setup/live-proofs/slice-dry-run.mjs (L1153)."
+   "why": "baseline (L1078) #543 adds a copy in setup/approve-rules.mjs (L1151). #544 adds a copy in setup/live-proofs/slice-dry-run.mjs (L1153). ao/main-guard/main-guard.mjs keeps its own (L1372): a product repo copies that one file alone into .github/workflows/, so it can import nothing from orchestrate/."
   },
   {
    "kind": "definition",
