@@ -19,7 +19,7 @@
 //      "[codex] <card title>", the card and Codex's report in its body;
 //   5. prints the pull request's link as the last line on stdout.
 // Every git call after Codex has written runs with no hooks, no fsmonitor and no global or system git config
-// (SAFE_GIT_ARGS, safeGitEnv): Codex wrote the files, so nothing the owner's hooks would run from them may run
+// (SAFE_GIT_ARGS, hooklessGitEnv): Codex wrote the files, so nothing the owner's hooks would run from them may run
 // outside Codex's sandbox. The owner's name and e-mail are read once, before, and passed to the commit; the push signs
 // in through gh's own credential helper.
 // It never merges. The review that runs before merge is orchestrate/native/review/review-pr.mjs; the pull request's body
@@ -55,13 +55,13 @@ export const CODEX_SAFETY = Object.freeze([
 export const FORBIDDEN = Object.freeze(['--dangerously-bypass-approvals-and-sandbox', '--approve-for-me', '--yolo', '--full-auto', '--search',
   '-a', '--ask-for-approval', '--add-dir', '-p', '--profile', '--config', '--enable', '--disable', '--dangerously-bypass-hook-trust', '--trust']);
 
-// git, after Codex has written: no hooks, no fsmonitor, gh as the only credential helper. With safeGitEnv's empty global
+// git, after Codex has written: no hooks, no fsmonitor, gh as the only credential helper. With hooklessGitEnv's empty global
 // and system config, the only config left is the repo's own .git/config, which Codex's sandbox can't write.
-export function safeGitArgs(ghPath = 'gh') {
+export function hooklessGitArgs(ghPath = 'gh') {
   return ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'credential.helper=', '-c', `credential.helper=!${ghPath} auth git-credential`];
 }
 // As ao/review/io.mjs gitEnv, and with GitHub tokens left out (ghEnv): gh's helper signs in with the owner's own login.
-export function safeGitEnv(extra = {}) {
+export function hooklessGitEnv(extra = {}) {
   return { ...ghEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', ...extra };
 }
 
@@ -174,7 +174,7 @@ const tail = (s, n = 1500) => (s || '').trim().slice(-n);
 /**
  * Runs one card. io:
  *   git(args, {owner}) → {code, stdout, stderr}   (owner: true runs with the owner's own git config, used only before
- *                                                  Codex runs; otherwise safeGitArgs + safeGitEnv)
+ *                                                  Codex runs; otherwise hooklessGitArgs + hooklessGitEnv)
  *   gh(args, {cwd, input}), codex(args, {cwd, input, timeoutMs}), gitleaks(text) → {code, stdout, stderr}
  *   readFile(p) → string (throws if missing), exists(p) → bool, tempDir() → a new empty folder, removeDir(p),
  *   out(line), err(line)
@@ -299,7 +299,7 @@ export function realIo({ codexPath = process.env.CODEX_PATH || 'codex', gitPath 
   return {
     git: (args, { owner = false } = {}) => (owner
       ? runCmd(gitPath, args, { env: { ...ghEnv(), GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
-      : runCmd(gitPath, [...safeGitArgs(ghPath), ...args], { env: safeGitEnv(), timeoutMs: 10 * 60_000 })),
+      : runCmd(gitPath, [...hooklessGitArgs(ghPath), ...args], { env: hooklessGitEnv(), timeoutMs: 10 * 60_000 })),
     gh: (args, { cwd, input } = {}) => runCmd(ghPath, args, { cwd, input, env: ghEnv(), timeoutMs: 5 * 60_000 }),
     codex: (args, o) => runCodex(codexPath, args, o),
     // Run from an empty folder with no config of the worktree's (Codex could have written a .gitleaks.toml or a

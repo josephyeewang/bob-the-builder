@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseArgs, slugOf, titleOf, codexArgs, codexArgProblems, buildPrompt, prBody, runCard, realIo, githubRepoOf, pathsOfNameStatus, isWorkflowPath, safeGitArgs, safeGitEnv, CODEX_SAFETY, FORBIDDEN } from './codex-card.mjs';
+import { parseArgs, slugOf, titleOf, codexArgs, codexArgProblems, buildPrompt, prBody, runCard, realIo, githubRepoOf, pathsOfNameStatus, isWorkflowPath, hooklessGitArgs, hooklessGitEnv, CODEX_SAFETY, FORBIDDEN } from './codex-card.mjs';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { codexWorkerRules } from '../../ao/rules/generate.mjs';
 
@@ -100,8 +100,8 @@ test('the flag check catches every bypass form: --flag, --flag=value, -c overrid
 });
 
 test('git after Codex: no hooks, no fsmonitor, gh as the only credential helper, no global or system config, no GitHub login in the environment', () => {
-  assert.deepEqual(safeGitArgs('gh'), ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential']);
-  const env = safeGitEnv();
+  assert.deepEqual(hooklessGitArgs('gh'), ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential']);
+  const env = hooklessGitEnv();
   assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null');
   assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
   for (const k of ['GH_' + 'TOKEN', 'GITHUB_' + 'TOKEN']) assert.equal(env[k], undefined, k);
