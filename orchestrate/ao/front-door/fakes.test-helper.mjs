@@ -36,7 +36,8 @@ export function fakeAo({ sessions = {}, spawnFails = new Set(), down = false } =
     session: async (id) => {
       calls.push({ method: 'GET', path: `/sessions/${id}` });
       if (down) return { ok: false, status: 0, reason: 'AO isn\'t answering' };
-      return sessions[id] ? { ok: true, status: 200, body: { session: { id, displayStatus: sessions[id].displayStatus, ...(sessions[id].activity ? { activity: sessions[id].activity } : {}) } } } : err(404, 'SESSION_NOT_FOUND', 'no such session');
+      const x = sessions[id];
+      return x ? { ok: true, status: 200, body: { session: { id, displayStatus: x.displayStatus, ...(x.activity ? { activity: x.activity } : {}), ...(x.status ? { status: x.status } : {}), ...(x.isTerminated ? { isTerminated: true } : {}) } } } : err(404, 'SESSION_NOT_FOUND', 'no such session');
     },
     sessionPRs: async (id) => {
       calls.push({ method: 'GET', path: `/sessions/${id}/pr` });

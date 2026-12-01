@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, chmodSync, symlinkSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, chmodSync, symlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import * as review from './review.mjs';
 import { REVIEW_SCENARIOS } from './scenarios.test-helper.mjs';
@@ -8,7 +8,10 @@ import { readAnswer } from './prompt.mjs';
 import { parseConfig, DEFAULT_ASK_TYPES } from './config.mjs';
 import { ownerDir, writeStamp, listStamps } from './stamp.mjs';
 import { tempRoot, sha, verdictAnswer, REPO, localRemote, makeCfg, FakeGitHub, fakeClaude, fakeIo } from '../gate/fake-world.test-helper.mjs';
-import { reviewThenGate, serialGate } from './run.mjs';
+import { reviewThenKick, kickGate } from './run.mjs';
+import { rerunFile } from '../gate/gate.mjs';
+import { ideaPath } from '../front-door/cards-store.mjs';
+import { cardContext, findingsComment } from './review.mjs';
 import { JOBS, plist } from '../gate/launchd.mjs';
 
 for (const [name, run] of REVIEW_SCENARIOS) test(name, () => run(review));
@@ -139,31 +142,61 @@ test('two passes that overlap never review the same head twice', async () => {
   } finally { w.t.done(); }
 });
 
-test('a stamp runs the merge gate straight away; a Material finding does not', async () => {
+test('a stamp starts the gate\'s own launchd job at once and the pass never waits for merges; a Material finding does not', async () => {
   for (const pass of [true, false]) {
     const w = await manyPrs([1], { answer: (pr, heads) => verdictAnswer({ pr, head: heads[pr], pass, notes: pass ? [] : [{ level: 'material', says: 'wrong sum', on: 'correct' }] }) });
     try {
-      const gates = [];
-      const lines = await reviewThenGate({ cfg: w.cfg, io: w.io, gate: async (a) => { gates.push(a.retries); return ['acme/app#1: merged: merged at aaaaaaa']; } });
-      assert.equal(gates.length, pass ? 1 : 0);
-      if (pass) {
-        assert.deepEqual(gates, [6], 'it waits for a gate pass launchd is running rather than leave the stamp to the next minute');
-        assert.ok(lines.includes('gate: acme/app#1: merged: merged at aaaaaaa'), lines.join('\n'));
-      }
+      const lines = await reviewThenKick({ cfg: w.cfg, io: w.io });
+      assert.deepEqual(w.io.kicks, pass ? [['kickstart', `gui/${process.getuid()}/local.bob.ao-gate`]] : []);
+      assert.equal(existsSync(rerunFile(w.cfg)), pass, 'a gate already running makes one more pass');
+      assert.equal(w.github.merges.length, 0, 'no merge runs inside the review pass');
+      assert.ok(!lines.some((l) => l.startsWith('gate:')), lines.join('\n'));
     } finally { w.t.done(); }
   }
 });
 
-test('serialGate: a stamp written while the gate runs gets one more gate pass', async () => {
-  let runs = 0;
-  let release;
-  const trigger = serialGate(async () => { runs += 1; if (runs === 1) await new Promise((ok) => { release = ok; }); });
-  trigger();
-  trigger();
-  trigger();
-  release();
-  await trigger.idle();
-  assert.equal(runs, 2);
+test('a kick that fails says the gate\'s 60 s pass will merge it', async () => {
+  const w = await manyPrs([1], { answer: (pr, heads) => verdictAnswer({ pr, head: heads[pr] }) });
+  try {
+    w.io.launchctl = async () => ({ code: 113, stdout: '', stderr: 'Could not find service "local.bob.ao-gate" in domain' });
+    const lines = await reviewThenKick({ cfg: w.cfg, io: w.io });
+    assert.ok(lines.some((l) => /^gate: the gate could not be started now \(launchctl ended 113: Could not find service/.test(l) && l.endsWith('its own 60 s pass will merge it')), lines.join('\n'));
+    assert.equal(await kickGate({ cfg: w.cfg, io: w.io, uid: 501 }), 'the gate could not be started now (launchctl ended 113: Could not find service "local.bob.ao-gate" in domain); its own 60 s pass will merge it');
+  } finally { w.t.done(); }
+});
+
+// 1 Dec run: two ideas both had C-01..C-10; the reviewer blocked parallel-timing-test-2's C-10 against the other idea's row.
+test('the reviewer is told the idea, card, row and dependencies from the branch; card ids alone never pick them', async () => {
+  const w = await manyPrs([1], { answer: (pr, heads) => verdictAnswer({ pr, head: heads[pr] }) });
+  try {
+    const card = (row, extra = {}) => ({ rev: 1, doc: { state: 'started', module: 'M1', depends_on: [], row, ...extra } });
+    const write = (idea, cards) => {
+      const f = ideaPath(w.cfg.frontDoor.stateDir, REPO, idea);
+      mkdirSync(join(f, '..'), { recursive: true });
+      writeFileSync(f, JSON.stringify({ idea, repo: REPO, said: 'x', plan_sha256: 'x', milestone: null, cards }));
+    };
+    write('timing', { 'C-02': card('R-M1-timing-C-02'), 'C-10': card('R-M1-timing-C-10', { depends_on: ['C-02'], prs: [1] }) });
+    write('timing-2', {
+      'C-02': card('R-M1-timing-2-C-02', { state: 'merged', merged: { number: 78 } }),
+      'C-10': card('R-M1-timing-2-C-10', { depends_on: ['C-02'] }),
+    });
+    w.github.pr(REPO, 1).branch = 'idea/timing-2/C-10';
+    await review.reviewPass({ cfg: w.cfg, io: w.io });
+    const prompt = w.reviewer.seen[0].input;
+    assert.match(prompt, /This pull request builds card C-10 of the idea "timing-2" \(known from its branch "idea\/timing-2\/C-10"\)\. Its roadmap row is R-M1-timing-2-C-10 \(docs\/blueprint\/rows\/R-M1-timing-2-C-10\.yaml\)\./);
+    assert.match(prompt, /C-02 of the same idea \(row R-M1-timing-2-C-02\): merged \(pull request 78\)/);
+    assert.ok(!prompt.includes('R-M1-timing-C-10') && !prompt.includes('R-M1-timing-C-02'), 'nothing from the other idea with the same card ids');
+    // A branch not in the idea/ form: the card file's pull request number, and nothing else.
+    const byNumber = await cardContext({ cfg: w.cfg, repo: REPO, pr: { number: 1, branch: 'feature' } });
+    assert.equal(byNumber.idea, 'timing');
+    assert.equal(byNumber.row, 'R-M1-timing-C-10');
+    // Neither: today's review, and it says so in the prompt and on the findings.
+    const none = await cardContext({ cfg: w.cfg, repo: REPO, pr: { number: 9, branch: 'feature' } });
+    assert.equal(none.scoped, false);
+    assert.match(none.text, /could not be told: its branch "feature" is not idea\/<idea>\/<card>.*say in that finding that the match is a guess/);
+    assert.match(findingsComment({ head: sha('a'), role: 'reviewer', material: 1, notes: [], scoped: false }), /matched by card id alone, which repeats across ideas/);
+    assert.doesNotMatch(findingsComment({ head: sha('a'), role: 'reviewer', material: 1, notes: [] }), /card id alone/);
+  } finally { w.t.done(); }
 });
 
 test('the reviewer\'s launchd job runs every 15 s', () => {

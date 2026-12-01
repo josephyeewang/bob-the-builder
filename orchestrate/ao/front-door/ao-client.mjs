@@ -48,6 +48,15 @@ const STOPPED_WORDS = new Set(['Idle', 'Blocked', 'Needs input', 'Exited', 'No s
 export const isStopped = (s) => STOPPED_STATES.has(s?.activity?.state) || STOPPED_WORDS.has(s?.displayStatus);
 
 /**
+ * Whether a session's worker is gone for good, from GET /sessions/{id}'s answer `r`: AO says it is terminated
+ * (SessionView isTerminated / status "terminated" / displayStatus "Terminated", as AO v0.15.8 answered for the 1 Dec
+ * test's ended workers), or AO doesn't know the session (404). AO not answering is not gone: it can't be told.
+ */
+export const isGone = (r) => (r?.ok
+  ? r.body?.session?.isTerminated === true || r.body?.session?.status === 'terminated' || r.body?.session?.displayStatus === 'Terminated'
+  : r?.status === 404);
+
+/**
  * The worker's own last words: the newest turn with an agentResponse, from GET /sessions/{id}/history (newest first,
  * SessionHistoryResponse, dto.go:3657-3662; HandoffTurn.agentResponse, domain/handoff_note.go:30-35), on one line,
  * at most `max` characters. → the text, or null when AO gives none.

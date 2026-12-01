@@ -6,6 +6,7 @@
 // a later plan may change only cards that haven't started, never a card's module or depends_on, and a card a later
 // plan leaves out is dropped (its row, if still planned, is marked dropped). Running Go again is safe: started cards
 // are skipped, a card that failed to start is tried again, and AO itself replays a repeated start (clientRequestId).
+// A started card whose worker ended with no pull request open or merged is started again (startReady, endedWithNoPr).
 // A card starts once every card it depends on has merged (tick-row marks that); the merge gate then starts it on its own
 // (startReady, the same path), so the owner's one Go covers the whole plan. "Where are we?" says what is waiting.
 //
@@ -24,6 +25,8 @@ import { loadConfig } from '../review/config.mjs';
 import { realIo } from '../review/io.mjs';
 import { alert } from '../gate/alert.mjs';
 import { cardList, loadIdea, saveIdea, waitingOn } from './cards-store.mjs';
+import { isGone } from './ao-client.mjs';
+import { ghPrOf } from './status.mjs';
 import { checkIdeaPlan, parsePlan, planCode, rowIdOf, spawnRequest } from './idea-plan.mjs';
 
 /**
@@ -45,19 +48,46 @@ export async function realLand(args, vars = process.env) {
 const no = (reason) => ({ ok: false, reason, text: `Nothing was started: ${reason}.` });
 
 /**
+ * A started card whose worker is gone for good (AO says its session is terminated, or doesn't know it) and that has no
+ * pull request open or merged: it would wait forever, and everything depending on it too (1 Dec test: C-02's worker
+ * ended with no pull request). Its pull requests are read from GitHub (`prOf`, status.mjs ghPrOf), since AO's copy can
+ * lag; a pull request GitHub doesn't answer for counts as open. → { rerun: true, from } | { rerun: false }
+ */
+export async function endedWithNoPr({ card, repo, ao, prOf }) {
+  const d = card.doc;
+  if (d.state !== 'started' || !d.session) return { rerun: false };
+  if (!isGone(await ao.session(d.session))) return { rerun: false };
+  const p = await ao.sessionPRs(d.session);
+  if (!p.ok && p.status !== 404) return { rerun: false }; // AO keeps an ended session's pull requests; unread is unknown
+  const nums = new Set([...(d.prs ?? []), ...(p.ok && Array.isArray(p.body?.prs) ? p.body.prs.map((x) => x?.number) : [])].filter(Number.isInteger));
+  for (const number of nums) {
+    const g = await prOf({ repo, number });
+    if (!g?.ok || g.state !== 'closed') return { rerun: false };
+  }
+  return { rerun: true, from: d.session };
+}
+
+/**
  * Starts every card of one idea that hasn't started and whose depends_on have all merged, one AO session each, saving
  * the card file after each start, so a card that has started is never started again (AO also replays a repeated start,
- * clientRequestId). Go calls it, and the merge gate calls it after a merge (gate/roadmap.mjs startNext), so the owner's
- * one Go covers every wave. → { started, waiting, failed } (plain lines)
+ * clientRequestId). A started card whose worker ended with no pull request open or merged (endedWithNoPr) is started
+ * again, once per ended session: never while its worker may still be alive. Go calls it, and the merge gate calls it
+ * after a merge (gate/roadmap.mjs startNext), so the owner's one Go covers every wave. → { started, waiting, failed }
  */
-export async function startReady({ state, config, fs, ao, now, rulesText }) {
+export async function startReady({ state, config, fs, ao, now, rulesText, prOf = ghPrOf() }) {
   const started = []; const waiting = []; const failed = [];
   for (const card of cardList(state)) {
-    if (card.doc.state !== 'draft') continue;
+    let rerun = null;
+    if (card.doc.state === 'started') {
+      const r = await endedWithNoPr({ card, repo: config.repo, ao, prOf });
+      if (!r.rerun) continue;
+      rerun = r.from;
+    } else if (card.doc.state !== 'draft') continue;
     const wait = waitingOn(state, card);
-    if (wait.length) { waiting.push(`${card.id} waits for ${wait.join(' and ')} to merge`); continue; }
+    if (!rerun && wait.length) { waiting.push(`${card.id} waits for ${wait.join(' and ')} to merge`); continue; }
+    const restart = rerun ? (card.doc.restarts ?? 0) + 1 : 0;
     let req;
-    try { req = spawnRequest({ idea: state.idea, card: { id: card.id, ...card.doc, brief: card.doc.brief }, config, rulesText }); } catch (e) { failed.push(`${card.id}: ${e.message}`); continue; }
+    try { req = spawnRequest({ idea: state.idea, card: { id: card.id, ...card.doc, brief: card.doc.brief }, config, rulesText, restart }); } catch (e) { failed.push(`${card.id}: ${e.message}`); continue; }
     const r = await ao.spawn(req);
     const sid = r.ok ? r.body?.session?.id : null;
     if (!sid) {
@@ -67,10 +97,11 @@ export async function startReady({ state, config, fs, ao, now, rulesText }) {
       saveIdea({ stateDir: config.stateDir, state, fs });
       continue;
     }
-    state.cards[card.id].doc = { ...card.doc, state: 'started', session: sid, started_at: now, start_error: undefined };
+    const again = rerun ? { restarts: restart, ended_sessions: [...(card.doc.ended_sessions ?? []), rerun] } : {};
+    state.cards[card.id].doc = { ...card.doc, ...again, state: 'started', session: sid, started_at: now, start_error: undefined };
     state.cards[card.id].rev += 1;
     saveIdea({ stateDir: config.stateDir, state, fs });
-    started.push(`${card.id} (${card.doc.title}) on ${card.doc.ai.harness}: AO session ${sid}`);
+    started.push(`${card.id} (${card.doc.title}) on ${card.doc.ai.harness}: AO session ${sid}${rerun ? ` (a re-run: its worker in AO session ${rerun} had ended with no pull request open or merged)` : ''}`);
   }
   return { started, waiting, failed };
 }
@@ -80,7 +111,7 @@ export async function startReady({ state, config, fs, ao, now, rulesText }) {
  * `now`: an ISO time; `land`: land-roadmap.mjs's landRoadmap with its io bound (tests pass one that lands in place).
  * → { ok, text, started, waiting, failed, changed: [roadmap files landed, relative], landed: the landing's answer }
  */
-export async function goIdea({ planText, code, config, configFile = null, fs, ao, now, run = runScript, land = realLand }) {
+export async function goIdea({ planText, code, config, configFile = null, fs, ao, now, run = runScript, land = realLand, prOf = ghPrOf() }) {
   if (planCode(planText) !== code) return no(`the plan changed after it was read back (its code is now ${planCode(planText)}, not ${code}); read it back again first`);
   const parsed = parsePlan(planText);
   if (!parsed.ok) return no(parsed.reason);
@@ -147,7 +178,7 @@ export async function goIdea({ planText, code, config, configFile = null, fs, ao
   state.go = { root: config.root, configFile: configFile ?? null };
   saveIdea({ stateDir: config.stateDir, state, fs });
 
-  const { started, waiting, failed } = await startReady({ state, config, fs, ao, now, rulesText });
+  const { started, waiting, failed } = await startReady({ state, config, fs, ao, now, rulesText, prOf });
 
   for (const card of cardList(state)) if (card.doc.state === 'started') setRow(card.doc.row, (r) => (r?.status === 'planned' ? { ...r, status: 'building' } : null));
 

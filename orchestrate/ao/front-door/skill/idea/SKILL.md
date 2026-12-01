@@ -24,7 +24,7 @@ folders above this skill's real folder (the installed skill is a link into Bob):
 7. Report what `go` printed: which cards started in AO, which wait for an earlier card to merge, and which couldn't start.
    Go puts the cards' roadmap rows on the default branch itself, as the owner; your working copy is not changed (pull to see them). If it says the rows couldn't be put there, say Go again on the same plan.
 
-Later cards start on their own: after a pull request merges, the merge gate starts each card whose earlier cards have all merged, the same way Go does. The owner's one Go covers the whole plan. A card already started is never started twice.
+Later cards start on their own: after a pull request merges, the merge gate starts each card whose earlier cards have all merged, the same way Go does. The owner's one Go covers the whole plan. A card already started is never started twice while its worker may be alive. A card whose worker ended (AO says Terminated) with no pull request open or merged is started again by Go, or by the gate after the next merge; if its pull request is blocked and its worker has ended, the owner is alerted to close the pull request and say Go again.
 
 ## "Where are we?"
 

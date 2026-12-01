@@ -23,6 +23,7 @@ const cfgOf = (fs) => { const r = readConfig(ROOT, { fs, home: HOME }); assert.o
 const okRun = () => ({ status: 0, stdout: '', stderr: '' });
 const rowOf = (fs, id) => parseYaml(fs.read(`${ROOT}/docs/blueprint/rows/${id}.yaml`), id);
 const stateOf = (fs) => JSON.parse(fs.read(ideaPath('/h/state', 'acme/shop', 'csv-export')));
+const spawnsOf = (ao) => ao.calls.filter((c) => c.method === 'POST' && c.path === '/sessions');
 
 test('config: port defaults to 47100; permission is always named and only auto or accept-edits', () => {
   const fs = memFs(productFs());
@@ -164,7 +165,7 @@ test('go: only the read-back plan starts; wave 1 starts with explicit settings, 
 
   const again =await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere() });
   assert.equal(again.ok, true, again.text);
-  assert.equal(ao.calls.length, 1, 'a started card is never started twice');
+  assert.equal(spawnsOf(ao).length, 1, 'a started card is never started twice');
 
   // A changed brief on a started card refuses the whole plan.
   const changed = plan(); changed.cards[0].brief.goal = 'Something else.';
@@ -217,7 +218,7 @@ test('go lands the rows on the base branch, never in the working copy; a landing
   const land = landHere();
   const again = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land });
   assert.equal(again.ok, true, again.text);
-  assert.equal(ao.calls.length, 1);
+  assert.equal(spawnsOf(ao).length, 1);
   assert.equal(rowOf(fs, 'R-M1-csv-export-C-1').status, 'building');
   assert.equal(rowOf(fs, 'R-M2-csv-export-C-2').status, 'planned');
   assert.match(again.text, /Roadmap rows are on trunk \(commit ccccccc: docs\/blueprint\/rows\/R-M1-csv-export-C-1\.yaml, docs\/blueprint\/rows\/R-M2-csv-export-C-2\.yaml, docs\/blueprint\/BLUEPRINT\.md\)\. Pull trunk to see them here\./);
@@ -373,4 +374,49 @@ test('the skill names the command it runs and every step of the flow', () => {
   const skill = readFileSync(join(HERE, 'skill', 'idea', 'SKILL.md'), 'utf8');
   assert.match(skill, /^---\nname: idea\n/);
   for (const w of ['idea.mjs wording', 'idea.mjs check', 'idea.mjs readback', 'idea.mjs go', '--code', 'idea.mjs status', 'Go, Change, Not now']) assert.ok(skill.includes(w), w);
+});
+
+// 1 Dec run: C-02's worker was Terminated with no pull request, so Go skipped it ("started") and C-10 waited forever.
+test('go re-runs a started card whose worker ended with no pull request open or merged; never one that may be alive', async () => {
+  const fs = memFs(productFs());
+  const config = cfgOf(fs);
+  const text = JSON.stringify(plan());
+  const ao = fakeAo();
+  const prs = {};
+  const prOf = async ({ number }) => prs[number] ?? { ok: false };
+  const go = () => goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: okRun, land: landHere(), prOf });
+  assert.equal((await go()).ok, true);
+  assert.equal(stateOf(fs).cards['C-1'].doc.session, 'ao-1');
+
+  // Alive (Working): never a second session.
+  await go();
+  assert.equal(spawnsOf(ao).length, 1);
+  // Ended, but its pull request is open or merged on GitHub, or GitHub doesn't answer: not re-run.
+  Object.assign(ao.sessions['ao-1'], { displayStatus: 'Terminated', status: 'terminated', isTerminated: true, prs: [{ number: 5, repo: 'acme/shop', state: 'open' }] });
+  for (const p of [{ ok: true, state: 'open' }, { ok: true, state: 'merged' }, { ok: false }]) {
+    prs[5] = p;
+    await go();
+    assert.equal(spawnsOf(ao).length, 1, JSON.stringify(p));
+  }
+  // Ended, and its only pull request was closed unmerged: started again, with a new start id, once.
+  prs[5] = { ok: true, state: 'closed' };
+  const r = await go();
+  assert.equal(spawnsOf(ao).length, 2, r.text);
+  assert.equal(spawnsOf(ao)[1].body.clientRequestId, 'bob-csv-export-C-1-r1', 'not AO\'s replay of the ended start');
+  assert.equal(spawnsOf(ao)[1].body.branch, cardBranch('csv-export', 'C-1'));
+  assert.match(r.text, /C-1 \(Export button on the report page\) on claude-code: AO session ao-2 \(a re-run: its worker in AO session ao-1 had ended with no pull request open or merged\)/);
+  const d = stateOf(fs).cards['C-1'].doc;
+  assert.deepEqual([d.state, d.session, d.restarts, d.ended_sessions], ['started', 'ao-2', 1, ['ao-1']]);
+  await go();
+  assert.equal(spawnsOf(ao).length, 2, 'the new worker is alive: no third start');
+  assert.equal(stateOf(fs).cards['C-2'].doc.state, 'draft', 'its dependent still waits for it to merge');
+
+  // AO doesn't know the session at all (404), with no pull request: re-run too. AO not answering: never.
+  const down = fakeAo({ down: true });
+  await goIdea({ planText: text, code: planCode(text), config, fs, ao: down, now: NOW, run: okRun, land: landHere(), prOf });
+  assert.equal(spawnsOf(down).length, 0);
+  delete ao.sessions['ao-2'];
+  await go();
+  assert.equal(spawnsOf(ao).length, 3);
+  assert.equal(spawnsOf(ao)[2].body.clientRequestId, 'bob-csv-export-C-1-r2');
 });

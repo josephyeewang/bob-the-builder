@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ideaPath } from '../front-door/cards-store.mjs';
 import { fakeAo } from '../front-door/fakes.test-helper.mjs';
 import { FakeGitHub, REPO, ALERTS, fakeIo, makeCfg, tempRoot } from './fake-world.test-helper.mjs';
@@ -90,6 +90,62 @@ test('no alert while it works, has a pull request, or has been stopped under 3 m
     writeFileSync(w.file, JSON.stringify(raw));
     assert.deepEqual(await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps }), []);
   } finally { w.t.done(); }
+});
+
+// 1 Dec run: #93 and #96 were blocked by the review, their workers Terminated; the findings reached no one, no alert.
+function goneWorld({ session = {}, pr = {}, reviewed = 'material' } = {}) {
+  const w = world({ displayStatus: 'Terminated', status: 'terminated', isTerminated: true, activity: { state: 'exited', lastActivityAt: ago(60_000) }, prs: [{ number: 7, repo: REPO, state: 'open' }], ...session });
+  const head = 'e'.repeat(40);
+  w.github = new FakeGitHub();
+  w.github.addPr(REPO, { number: 7, head, branch: 'idea/speed/C-01', ...pr });
+  w.io = fakeIo({ github: w.github, clock: { t: T0 } });
+  if (reviewed) {
+    const f = join(w.cfg.stateDir, 'reviewed', 'acme', 'app', `${head}.json`);
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, JSON.stringify({ pr: 7, result: reviewed, material: 2, time: ago(60_000) }));
+  }
+  w.goneAlerts = () => w.github.issues.filter((i) => i.repo === ALERTS && i.title.includes('worker-gone'));
+  return w;
+}
+
+test('a pull request blocked by the review whose worker has ended: one alert saying to close it and say Go, then quiet', async () => {
+  const w = goneWorld();
+  try {
+    const said = await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps });
+    assert.equal(w.goneAlerts().length, 1, said.join('\n'));
+    assert.equal(w.goneAlerts()[0].title, 'Bob alert: worker-gone acme/app speed/C-01 #7');
+    assert.match(w.goneAlerts()[0].body, /Card speed\/C-01 in acme\/app: pull request #7 waits on its worker \(the review found 2 Material problem\(s\) at eeeeeee\), but the worker has ended \(AO session ao-1 says "Terminated"\), so nothing will fix it\. To re-run the card: close #7 \(https:\/\/github\.com\/acme\/app\/pull\/7\), then say Go again/);
+    assert.deepEqual(w.posts(), [], 'no restart of an ended session');
+    assert.equal(JSON.parse(readFileSync(w.file, 'utf8')).cards['C-01'].doc.gone_alerted, 'ao-1');
+    w.io.clock.t += 24 * 3600_000;
+    await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps });
+    await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.equal(w.goneAlerts().length, 1);
+    assert.equal(w.goneAlerts()[0].comments.length, 0, 'not every pass, not every day');
+  } finally { w.t.done(); }
+  // Failing checks, or a conflict, wait on the worker too.
+  for (const pr of [{ checks: [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'FAILURE' }] }, { mergeable: 'CONFLICTING' }]) {
+    const f = goneWorld({ pr, reviewed: null });
+    try {
+      await watchIdle({ cfg: f.cfg, io: f.io, deps: f.deps });
+      assert.equal(f.goneAlerts().length, 1, JSON.stringify(pr));
+    } finally { f.t.done(); }
+  }
+});
+
+test('no worker-gone alert while the worker is alive, or when the pull request waits on no one', async () => {
+  for (const o of [
+    { session: { displayStatus: 'Working', status: 'working', isTerminated: false, activity: { state: 'active', lastActivityAt: ago(60_000) } } },
+    { reviewed: null }, // green and not reviewed yet: the reviewer takes it
+    { reviewed: 'error' },
+    { pr: { state: 'MERGED' } },
+  ]) {
+    const w = goneWorld(o);
+    try {
+      await watchIdle({ cfg: w.cfg, io: w.io, deps: w.deps });
+      assert.equal(w.goneAlerts().length, 0, JSON.stringify(o));
+    } finally { w.t.done(); }
+  }
 });
 
 test('the gate\'s every pass looks for stopped workers', async () => {

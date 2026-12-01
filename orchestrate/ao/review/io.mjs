@@ -3,6 +3,7 @@
 //   git(args, { env })                       → { code, stdout, stderr }
 //   claude(args, { cwd, input, timeoutMs })  → { code, stdout, stderr }
 //   fetch(url, init)                         → a Response (the deploy hook)
+//   launchctl(args)                          → { code, stdout, stderr }   (the reviewer starts the gate's job)
 //   now() → Date;  tmpdir() → a folder;  log(line)
 //
 // gh runs as the owner's own login (the keychain one `gh auth login` made): any GH_TOKEN, GITHUB_TOKEN or AO token in
@@ -54,6 +55,7 @@ export function realIo(cfg) {
     git: (args, { env } = {}) => runCmd(cfg.gitPath, args, { env: gitEnv(env), timeoutMs: 10 * 60_000 }),
     claude: (args, { cwd, input, timeoutMs }) => runCmd(cfg.claudePath, args, { cwd, input, env: process.env, timeoutMs }),
     fetch: (url, init) => globalThis.fetch(url, init),
+    launchctl: (args) => runCmd('/bin/launchctl', args, { env: process.env, timeoutMs: 15_000 }),
     now: () => new Date(),
     tmpdir: () => tmpdir(),
     log: (line) => console.log(`${new Date().toISOString()} ${line}`),

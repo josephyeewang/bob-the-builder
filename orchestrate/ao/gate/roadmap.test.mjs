@@ -2,7 +2,7 @@
 // alert spam for a pull request no card is linked to, and with one alert per pull request when it can't.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { writeStamp } from '../review/stamp.mjs';
 import { ideaPath } from '../front-door/cards-store.mjs';
@@ -10,7 +10,7 @@ import { fakeAo } from '../front-door/fakes.test-helper.mjs';
 import { rowYaml } from '../blueprint/rows.mjs';
 import { bareRemote } from '../blueprint/land-scenarios.test-helper.mjs';
 import { FakeGitHub, OWNER, REPO, ALERTS, fakeIo, makeCfg, tempRoot } from './fake-world.test-helper.mjs';
-import { gatePass } from './gate.mjs';
+import { askGateRerun, gateOnce, gatePass, rerunFile } from './gate.mjs';
 import { MAX_TRIES, intakeMerges, pendingTicks, queueTick, tickKey, tickPending } from './roadmap.mjs';
 
 const T0 = Date.parse('2026-11-30T12:00:00Z');
@@ -208,4 +208,104 @@ test('a next card that can\'t start alerts the owner; an idea from before Go rec
     assert.ok(said.includes('NOTE acme/app idea csv-export: its next cards can start; it was started before Go recorded its settings, so say Go again'), said.join('\n'));
     assert.equal(old.ao.calls.filter((c) => c.path === '/sessions').length, 0);
   } finally { old.t.done(); }
+});
+
+// 1 Dec run: C-02's worker ended with no pull request; the gate's after-merge start skipped it, so C-10 waited forever.
+test('after a merge, the gate also re-runs a card whose worker ended with no pull request open or merged', async () => {
+  const w = await twoWaves();
+  try {
+    const state = cardFile(w);
+    state.cards['C-3'] = { rev: 2, doc: { ...C2, id: undefined, state: 'started', depends_on: [], row: 'R-M1-csv-export-C-3', title: 'Third', session: 'ao-gone', prs: [] } };
+    writeFileSync(w.file, JSON.stringify(state));
+    w.ao.sessions['ao-gone'] = { displayStatus: 'Terminated', status: 'terminated', isTerminated: true, prs: [] };
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    const spawns = w.ao.calls.filter((c) => c.method === 'POST' && c.path === '/sessions');
+    assert.deepEqual(spawns.map((s) => s.body.clientRequestId).sort(), ['bob-csv-export-C-2', 'bob-csv-export-C-3-r1'], said.join('\n'));
+    assert.deepEqual(cardFile(w).cards['C-3'].doc.ended_sessions, ['ao-gone']);
+  } finally { w.t.done(); }
+});
+
+/** `n` stamped pull requests, each its own card with a row on main, added to GitHub in `order`. */
+async function manyMerges(n, order) {
+  const t = tempRoot();
+  const remote = await bareRemote(t.root, REPO);
+  const cfg = makeCfg(t.root, { gitUrl: remote.gitUrl });
+  const cards = {};
+  for (let i = 1; i <= n; i += 1) {
+    await remote.put(`docs/blueprint/rows/R-M1-csv-export-C-${i}.yaml`, rowYaml(row({ id: `R-M1-csv-export-C-${i}` })));
+    cards[`C-${i}`] = { rev: 1, doc: { state: 'started', module: 'M1', depends_on: [], row: `R-M1-csv-export-C-${i}`, session: `ao-${i}`, prs: [i], title: `Card ${i}` } };
+  }
+  const file = ideaPath(cfg.frontDoor.stateDir, REPO, 'csv-export');
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ idea: 'csv-export', repo: REPO, said: 'x', plan_sha256: 'x', milestone: null, cards }));
+  const clock = { t: T0 };
+  const github = new FakeGitHub({ now: () => new Date(clock.t) });
+  github.mergeCommitFor = () => MERGE;
+  for (const i of order) {
+    const p = github.addPr(REPO, { number: i, head: String.fromCharCode(96 + i).repeat(40) });
+    writeStamp(cfg.stampDir, { repo: REPO, pr: i, sha: p.head, time: new Date(T0 - 60_000).toISOString(), reviewerModel: 'opus', role: 'reviewer', ask: [] });
+  }
+  const io = fakeIo({ github, clock });
+  const fetches = [];
+  const real = io.git;
+  io.git = (args, o) => { if (args.includes('fetch')) fetches.push(args); return real(args, o); };
+  const ao = fakeAo({ sessions: Object.fromEntries(Object.keys(cards).map((_, i) => [`ao-${i + 1}`, { displayStatus: 'Working', prs: [] }])) });
+  return { t, remote, cfg, github, io, fetches, deps: { run: okRun, makeAo: () => ao } };
+}
+
+test('the gate merges the oldest pull request first, though gh lists the newest first', async () => {
+  const w = await manyMerges(3, [1, 2, 3]);
+  try {
+    assert.deepEqual(JSON.parse((await w.github.gh(['pr', 'list', '--repo', REPO])).stdout).map((p) => p.number), [3, 2, 1], 'the fake lists as gh does');
+    await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.deepEqual(w.github.merges.map((m) => m.number), [1, 2, 3]);
+  } finally { w.t.done(); }
+});
+
+test('several merges in one pass land their roadmap rows in one copy and one push', async () => {
+  const w = await manyMerges(3, [1, 2, 3]);
+  try {
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.equal(w.github.merges.length, 3);
+    assert.equal(w.fetches.length, 1, 'one clone of main for the three rows');
+    const top = await w.remote.log('%s');
+    assert.equal(top[0], 'Roadmap: R-M1-csv-export-C-1, R-M1-csv-export-C-2, R-M1-csv-export-C-3 done (merged acme/app#1, acme/app#2, acme/app#3)');
+    assert.equal(top.filter((l) => l.startsWith('Roadmap')).length, 1);
+    for (let i = 1; i <= 3; i += 1) {
+      assert.match(await w.remote.show(`docs/blueprint/rows/R-M1-csv-export-C-${i}.yaml`), new RegExp(`status: "done"[\\s\\S]*merged acme/app#${i} at dddddddddddd`));
+      assert.ok(said.some((l) => new RegExp(`^acme/app#${i}: roadmap row done, landed on main at [0-9a-f]{7}$`).test(l)), said.join('\n'));
+    }
+    assert.deepEqual(pendingTicks(w.cfg), []);
+  } finally { w.t.done(); }
+});
+
+test('in a batch, a tick that can\'t be done fails alone; the others land', async () => {
+  const w = await manyMerges(2, [1, 2]);
+  try {
+    w.github.mergeCommitFor = (p) => (p.number === 2 ? null : MERGE);
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.ok(said.some((l) => /^acme\/app#1: roadmap row done, landed on main/.test(l)), said.join('\n'));
+    assert.ok(said.some((l) => l.includes('acme/app#2: roadmap row not marked done yet (try 1 of')), said.join('\n'));
+    assert.deepEqual(pendingTicks(w.cfg).map((e) => e.pr), [2]);
+  } finally { w.t.done(); }
+});
+
+test('a stamp asked for during a gate run gets one more pass in the same run', async () => {
+  const w = await manyMerges(1, [1]);
+  try {
+    const real = w.github.gh;
+    let logins = 0;
+    let ask = true;
+    w.io.gh = async (args, o) => {
+      if (args[0] === 'api' && args[1] === 'user' && args.includes('--jq')) { logins += 1; if (ask) { ask = false; askGateRerun(w.cfg); } }
+      return real(args, o);
+    };
+    const said = await gateOnce({ cfg: w.cfg, io: w.io });
+    assert.equal(logins, 2, said.join('\n'));
+    assert.ok(said.includes('a stamp came in during this pass: one more pass'));
+    assert.equal(existsSync(rerunFile(w.cfg)), false);
+    logins = 0;
+    await gateOnce({ cfg: w.cfg, io: w.io });
+    assert.equal(logins, 1, 'no rerun asked: one pass');
+  } finally { w.t.done(); }
 });

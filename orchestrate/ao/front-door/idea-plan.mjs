@@ -25,7 +25,8 @@ export const ROW_REF = /^R-[A-Za-z0-9._-]{1,120}$/;
 export const planName = (idea) => `plan-${idea}.json`; // #682 setup/lead.mjs oneShotPlanName
 export const planCode = (text) => createHash('sha256').update(String(text)).digest('hex').slice(0, 12);
 export const rowIdOf = (idea, card) => card.row ?? `R-${card.module}-${idea}-${card.id}`;
-export const clientRequestId = (idea, cardId) => `bob-${idea}-${cardId}`;
+/** AO replays a start with the same id; a card re-run after its worker ended (go.mjs startReady) is start number `restart` + 1. */
+export const clientRequestId = (idea, cardId, restart = 0) => `bob-${idea}-${cardId}${restart ? `-r${restart}` : ''}`;
 /** One path part of a git branch name: letters, digits, dots, dashes and underscores; no leading dot or dash, no "..", no ".lock" end. */
 const refPart = (s) => String(s ?? '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/\.{2,}/g, '.').replace(/^[.-]+|[.-]+$/g, '').replace(/\.lock$/i, '-lock').slice(0, 64).replace(/[.-]+$/g, '') || 'x';
 /**
@@ -157,7 +158,7 @@ export const WORKER_HEAD = (repo) => [
  * The POST /api/v1/sessions body that starts one card (SpawnSessionRequest, controllers/dto.go:698-764).
  * Throws when the AI has no safe permission, so a card is never started without one.
  */
-export function spawnRequest({ idea, card, config, rulesText }) {
+export function spawnRequest({ idea, card, config, rulesText, restart = 0 }) {
   const approvalMode = config.permission?.[card.ai?.harness];
   if (!SAFE_PERMISSIONS.includes(approvalMode)) throw new Error(`card ${card.id}: ${card.ai?.harness} has no safe permission, so it is not started`);
   if (!config.aoProjectId) throw new Error('no aoProjectId in .bob/ao.json');
@@ -167,7 +168,7 @@ export function spawnRequest({ idea, card, config, rulesText }) {
     `Put this line in the pull request's description: Card: ${idea}/${card.id} (roadmap row ${row}).`].join('\n');
   if (Buffer.byteLength(prompt) > 100 * 1024) throw new Error(`card ${card.id}: its brief is longer than AO takes (100 KiB)`); // sessions.go:50, 383
   return {
-    clientRequestId: clientRequestId(idea, card.id),
+    clientRequestId: clientRequestId(idea, card.id, restart),
     projectId: config.aoProjectId,
     branch: cardBranch(idea, card.id),
     kind: 'worker',

@@ -20,6 +20,8 @@ import { listStamps, writeStamp, HEX40 } from './stamp.mjs';
 import { openPrs, readPr, checksGreen, postStatus } from '../gate/github.mjs';
 import { alert } from '../gate/alert.mjs';
 import { withLock } from '../gate/lock.mjs';
+import { findCard } from '../blueprint/tick-row.mjs';
+import { nodeFs } from '../front-door/config.mjs';
 
 export const REVIEW_TOOLS = 'Read,Grep,Glob';
 const short = (sha) => sha.slice(0, 7);
@@ -28,6 +30,33 @@ export function claudeArgs(cfg, pkgDir) {
   return ['-p', '--model', cfg.reviewer.model, '--output-format', 'json', '--restricted',
     '--tools', REVIEW_TOOLS, '--allowedTools', REVIEW_TOOLS, '--strict-mcp-config',
     '--permission-mode', 'dontAsk', '--no-session-persistence', '--add-dir', pkgDir];
+}
+
+/**
+ * Which /idea card the pull request builds, for the reviewer. Card ids repeat across ideas (two ideas can both have
+ * C-10), so the card is found by the branch, idea/<idea>/<card>, or the card files' pull request numbers (tick-row.mjs
+ * findCard), never by a card id alone. → { scoped: true, idea, card, row, text } | { scoped: false, text }
+ */
+export async function cardContext({ cfg, repo, pr, fs = nodeFs }) {
+  let f = null;
+  try { if (cfg.frontDoor?.stateDir) f = await findCard({ repo, number: pr.number, stateDir: cfg.frontDoor.stateDir, fs, ao: null, branch: pr.branch || null }); } catch { f = null; }
+  if (!f?.state) {
+    return { scoped: false, text: `Which /idea card this pull request builds could not be told: its branch ${JSON.stringify(pr.branch ?? '')} is not idea/<idea>/<card>, and no card file lists pull request ${pr.number}. Card ids repeat across ideas (C-10 of one idea is not C-10 of another), so if you match this change to a roadmap row or another card by a card id, say in that finding that the match is a guess, and do not block on a row or card that may belong to another idea.` };
+  }
+  const { state, card } = f;
+  const row = card.doc.row ?? null;
+  const deps = (card.doc.depends_on ?? []).map((d) => {
+    const c = state.cards[d]?.doc;
+    const now = !c ? 'not in this idea\'s card file' : c.state === 'merged' ? `merged (pull request ${c.merged?.number ?? '?'})` : c.state === 'started' ? 'started, not merged yet' : 'not started';
+    return `${d} of the same idea (row ${c?.row ?? 'unknown'}): ${now}`;
+  });
+  const from = f.how === 'branch' ? `its branch ${JSON.stringify(pr.branch)}` : `the card file, which lists pull request ${pr.number}`;
+  const text = [
+    `This pull request builds card ${card.id} of the idea ${JSON.stringify(state.idea)} (known from ${from}). Its roadmap row is ${row ?? '(none recorded)'}${row ? ` (docs/blueprint/rows/${row}.yaml)` : ''}.`,
+    `Card ids repeat across ideas: ${card.id} of another idea is a different card with a different row. Judge this change only against this idea's row and cards, never a row or card of another idea with the same card id.`,
+    deps.length ? `It depends on these cards; their state now, from the card file: ${deps.join('; ')}.` : 'It depends on no other card.',
+  ].join(' ');
+  return { scoped: true, idea: state.idea, card: card.id, row, text };
 }
 
 const roleOf = (cfg, labels) => (labels.some((l) => cfg.reviewer.tier1Labels.includes(l)) ? 'auditor' : 'reviewer');
@@ -55,7 +84,8 @@ export async function reviewPr({ cfg, io, repo, pr }) {
     await step(['-C', copy, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '--detach', head], 'checking out the head');
     const pkg = await reviewPackage({ copy, head, dir: pkgDir });
     if (!pkg.ok) return { outcome: 'error', reason: `no review package: ${pkg.reason}` };
-    const prompt = stampReviewPrompt({ role, repo, pr: n, head, title, pkg, askTypes: cfg.askTypes });
+    const scope = await cardContext({ cfg, repo, pr });
+    const prompt = stampReviewPrompt({ role, repo, pr: n, head, title, pkg, askTypes: cfg.askTypes, cardText: scope.text });
     const out = await io.claude(claudeArgs(cfg, pkgDir), { cwd: copy, input: prompt, timeoutMs: cfg.reviewer.timeoutMin * 60_000 });
     if (out.code !== 0) return { outcome: 'error', reason: `the reviewer stopped (${out.code}): ${String(out.stderr).trim().slice(0, 200)}` };
     let result;
@@ -72,7 +102,7 @@ export async function reviewPr({ cfg, io, repo, pr }) {
       notes = [];
       for (const f of ans.notes) notes.push((await quoteFound(f, readFile, readBase, squashed)) ? f : { ...f, quote_found: false });
     } catch { /* unlabelled: the finding stands as written */ }
-    return { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed };
+    return { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped };
   } catch (e) {
     return { outcome: 'error', reason: e.message };
   } finally {
@@ -80,9 +110,10 @@ export async function reviewPr({ cfg, io, repo, pr }) {
   }
 }
 
-export function findingsComment({ head, role, material, notes }) {
+export function findingsComment({ head, role, material, notes, scoped = true }) {
   const head7 = short(head);
   const lines = [`**Bob ${role === 'auditor' ? 'audit' : 'review'}: ${material} Material finding(s) on \`${head7}\`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.`, ''];
+  if (!scoped) lines.push('_Which /idea card this pull request builds could not be told (its branch is not idea/<idea>/<card>), so any roadmap row or card named below was matched by card id alone, which repeats across ideas._', '');
   if (!notes.length) lines.push('The review did not pass but listed no finding; it will run again on the next commit.');
   notes.forEach((f, i) => {
     const at = f.file ? ` \`${f.file}${f.line ? `:${f.line}` : ''}\`` : '';
@@ -144,7 +175,7 @@ const done = (cfg, prev) => prev && (prev.result !== 'error' || prev.attempts >=
  * pull request first (gh lists newest first); each time one ends, and every RESCAN_MS, the pass looks again for newly
  * eligible pull requests, and it ends when nothing is running and nothing is left. Each head is claimed while it is
  * reviewed (a folder under <stateDir>/reviewing, gate/lock.mjs), so two passes that overlap never review the same head
- * twice. `onStamp()` runs after each stamp is written (run.mjs runs the merge gate then). → the log lines.
+ * twice. `onStamp()` runs after each stamp is written (run.mjs starts the merge gate's job then). → the log lines.
  */
 export async function reviewPass({ cfg, io, onStamp = null }) {
   const said = [];
@@ -181,7 +212,7 @@ export async function reviewPass({ cfg, io, onStamp = null }) {
         if (view.head !== p.head || view.state !== 'OPEN' || view.draft) continue;
         if (!checksGreen(view.checks, { allowNoChecks: rc.allowNoChecks }).green) continue;
         tried.add(key);
-        const pr = { number: p.number, head: view.head, base: view.base, title: view.title, labels: view.labels };
+        const pr = { number: p.number, head: view.head, branch: view.branch, base: view.base, title: view.title, labels: view.labels };
         const job = reviewOne(rc, pr).catch((e) => { said.push(`review of ${rc.repo}#${p.number}: ${e.message}`); }).finally(() => running.delete(job));
         running.add(job);
       }
