@@ -17,7 +17,7 @@ import { listStamps } from '../review/stamp.mjs';
 import { readOwnerFile } from '../review/config.mjs';
 import { openPrs, readPr, checksGreen, removedAndPaths } from './github.mjs';
 import { alert } from './alert.mjs';
-import { tickPending } from './roadmap.mjs';
+import { sweepMerged, tickPending } from './roadmap.mjs';
 import { registerSecret } from '../../shared/secret-guard.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 import { withLock } from './lock.mjs';
@@ -70,6 +70,8 @@ export function ownerSaidMerge(comments, owner, stampTime, now) {
   return comments.some((c) => c.author === owner && /^\/merge\s*$/.test(c.body.trim().split('\n')[0].trim()) && (pastTime(c.at, now) ?? -Infinity) > after);
 }
 
+export const NOT_REVIEWED = 'not reviewed at this commit yet';
+
 /** One pull request. → { action: 'merged'|'wait'|'refused'|'skip', why } */
 export async function gatePr({ cfg, io, rc, n }) {
   const repo = rc.repo;
@@ -82,7 +84,7 @@ export async function gatePr({ cfg, io, rc, n }) {
   const stamp = mine.find((s) => s.sha === view.head);
   if (!stamp) {
     const old = mine.filter((s) => s.sha !== view.head).sort((a, b) => (pastTime(b.time, now) ?? 0) - (pastTime(a.time, now) ?? 0))[0];
-    if (!old) return { action: 'wait', why: 'not reviewed at this commit yet' };
+    if (!old) return { action: 'wait', why: NOT_REVIEWED };
     await alert(`${repo}#${n} changed after its review: the stamp is for ${short(old.sha)}, the pull request is now at ${short(view.head)}. Nothing merges until the new commit is reviewed: ${linkOf(repo, n)}`, `stamp-mismatch ${repo}#${n} ${short(view.head)}`, { cfg, io });
     return { action: 'refused', why: `stamp is for ${short(old.sha)}, head is ${short(view.head)}` };
   }
@@ -176,19 +178,35 @@ export async function gatePass({ cfg, io, roadmap = {} }) {
     let prs;
     try { prs = await openPrs(io, rc.repo); } catch (e) { said.push(e.message); continue; }
     // Oldest first (gh lists newest first): the pull request that has waited longest merges first.
-    for (const p of [...prs].sort((a, b) => a.number - b.number)) {
-      if (p.draft || p.base !== rc.base) continue;
+    const byNumber = (a, b) => a.number - b.number;
+    const queue = prs.filter((p) => !p.draft && p.base === rc.base).sort(byNumber);
+    // A stamp written after its pull request's turn in this pass (1 Dec run 4: #133's stamp landed 1 s after the pass
+    // read it, and it waited a whole extra pass). After each pull request the stamps are read again, and one that has a
+    // stamp now goes back in the queue, oldest first, once; gatePr makes every check again.
+    const unstamped = [];
+    while (queue.length) {
+      const p = queue.shift();
       try {
         const r = await gatePr({ cfg, io, rc, n: p.number });
         said.push(`${rc.repo}#${p.number}: ${r.action}: ${r.why}`);
+        if (r.action === 'wait' && r.why === NOT_REVIEWED && !p.again) unstamped.push(p);
         // A merge that was the last thing a card waited for: tick its row now, which starts that card, not at the
         // pass's end (1 Dec run 3: wave 2 waited for the whole pass). Other merges' rows still land together below.
         if (r.action === 'merged' && unblocksACard(cfg, rc.repo, p.branch)) {
           try { said.push(...await tickPending({ cfg, io, deps: roadmap })); } catch (e) { said.push(`roadmap rows: ${e.message}`); }
         }
       } catch (e) { said.push(`${rc.repo}#${p.number}: ${e.message}`); }
+      if (!unstamped.length) continue;
+      const stamped = new Set(listStamps(cfg.stampDir, rc.repo).stamps.map((s) => s.pr));
+      for (const late of unstamped.filter((x) => stamped.has(x.number))) {
+        unstamped.splice(unstamped.indexOf(late), 1);
+        queue.push({ ...late, again: true });
+        said.push(`${rc.repo}#${late.number}: its stamp came in during this pass: tried again now`);
+      }
+      queue.sort(byNumber);
     }
   }
+  try { said.push(...await sweepMerged({ cfg, io })); } catch (e) { said.push(`merged cards: ${e.message}`); }
   try { said.push(...await tickPending({ cfg, io, deps: roadmap })); } catch (e) { said.push(`roadmap rows: ${e.message}`); }
   try { said.push(...await watchIdle({ cfg, io, deps: roadmap })); } catch (e) { said.push(`idle workers: ${e.message}`); }
   return said;

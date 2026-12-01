@@ -105,3 +105,28 @@ test('a passing GitHub error on the merge is tried once more ~3 s later, with th
   } finally { y.t.done(); }
   assert.ok(!gate.isTransient('GraphQL: Base branch was modified'));
 });
+
+// 1 Dec run 4: #133's stamp landed 1 s after the pass had passed it ("not reviewed at this commit yet"), and #133 waited a
+// whole extra pass while the others merged. A stamp that comes in during the pass is taken in that same pass.
+test('a stamp written during the pass, after its pull request\'s turn, merges in that same pass, at its stamped head', async () => {
+  const t = tempRoot();
+  const cfg = makeCfg(t.root);
+  const clock = { t: Date.parse('2026-12-01T15:45:07Z') };
+  const github = new FakeGitHub({ now: () => new Date(clock.t) });
+  const early = github.addPr(REPO, { number: 133, head: 'b'.repeat(40) });
+  const kicked = github.addPr(REPO, { number: 134, head: 'c'.repeat(40) });
+  const stamp = (p) => writeStamp(cfg.stampDir, { repo: REPO, pr: p.number, sha: p.head, time: new Date(clock.t).toISOString(), reviewerModel: 'opus', role: 'reviewer', ask: [] });
+  stamp(kicked);
+  const real = github.gh;
+  github.gh = async (args, o) => {
+    if (args[0] === 'pr' && args[1] === 'merge' && args[2] === '134') stamp(early); // #133's review finishes mid-pass
+    return real(args, o);
+  };
+  try {
+    const said = await gate.gatePass({ cfg, io: fakeIo({ github, clock }) });
+    assert.deepEqual(github.merges.map((m) => m.number), [134, 133], said.join('\n'));
+    assert.equal(github.merges[1].args[github.merges[1].args.indexOf('--match-head-commit') + 1], early.head);
+    assert.ok(said.includes(`${REPO}#133: wait: ${gate.NOT_REVIEWED}`), said.join('\n'));
+    assert.ok(said.includes(`${REPO}#133: its stamp came in during this pass: tried again now`), said.join('\n'));
+  } finally { t.done(); }
+});

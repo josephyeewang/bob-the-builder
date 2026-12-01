@@ -24,7 +24,7 @@ const okRun = (name, args) => {
 const row = (over = {}) => ({ id: ROW_ID, what: 'Export button', module: 'M1', milestone: null, capability: null, owner: 'Owner', date: null, trigger: 'started from the idea csv-export', done_when: 'Clicking Export downloads report.csv.', status: 'building', receipts: [], ...over });
 
 /** A product repo with card C-1's row on main, the card linked to pull request #1, and #1 green and stamped. */
-async function world({ withRow = true, linked = true, mergeCommit = MERGE } = {}) {
+async function world({ withRow = true, linked = true, mergeCommit = MERGE, card = {} } = {}) {
   const t = tempRoot();
   const remote = await bareRemote(t.root, REPO);
   if (withRow) await remote.put(ROW, rowYaml(row()), 'add row');
@@ -32,7 +32,7 @@ async function world({ withRow = true, linked = true, mergeCommit = MERGE } = {}
   if (linked) {
     const file = ideaPath(cfg.frontDoor.stateDir, REPO, 'csv-export');
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, JSON.stringify({ idea: 'csv-export', repo: REPO, said: 'x', plan_sha256: 'x', milestone: null, cards: { 'C-1': { rev: 2, doc: { state: 'started', module: 'M1', depends_on: [], row: ROW_ID, session: 'ao-1', prs: [1], title: 'Export button' } } } }));
+    writeFileSync(file, JSON.stringify({ idea: 'csv-export', repo: REPO, said: 'x', plan_sha256: 'x', milestone: null, cards: { 'C-1': { rev: 2, doc: { state: 'started', module: 'M1', depends_on: [], row: ROW_ID, session: 'ao-1', prs: [1], title: 'Export button', ...card } } } }));
   }
   const clock = { t: T0 };
   const github = new FakeGitHub({ now: () => new Date(clock.t) });
@@ -157,8 +157,8 @@ const C2 = {
   brief: { goal: 'Make every exported figure equal the table.', done_when: 'A test compares each CSV cell with the table.', files: ['src/export.js'], not_in_scope: 'Number formats on screen.' },
 };
 /** world(), plus card C-2 waiting on C-1 and, unless `recorded` is false, the settings Go recorded. */
-async function twoWaves({ recorded = true, spawnFails } = {}) {
-  const w = await world();
+async function twoWaves({ recorded = true, spawnFails, card } = {}) {
+  const w = await world({ card });
   const product = join(w.t.root, 'product');
   mkdirSync(join(product, '.bob'), { recursive: true });
   writeFileSync(join(product, '.bob', 'ao.json'), JSON.stringify({ repo: REPO, aoProjectId: 'proj-1', workerRulesFile: '.bob/worker-rules.md' }));
@@ -326,5 +326,26 @@ test('a merge that unblocks a card starts it before the pass merges the next pul
     const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
     assert.deepEqual(order, ['merge #1', 'start bob-csv-export-C-2', 'merge #2'], said.join('\n'));
     assert.equal(cardFile(w).cards['C-2'].doc.state, 'started');
+  } finally { w.t.done(); }
+});
+
+// 1 Dec run 3/4: #129 merged, gh then failed to delete its branch (HTTP 500), and the gate of the day called that refused,
+// so no merge was logged and card C-09 stayed "started" for good (the gate reads only open pull requests).
+test('a started card whose pull request merged without the gate logging it: the first pass ticks its row and starts the next card', async () => {
+  const w = await twoWaves({ card: { prs: [] } }); // the card file never learned the number; its branch names the card
+  try {
+    w.github.prs.clear();
+    w.github.addPr(REPO, { number: 129, state: 'MERGED', branch: 'idea/csv-export/C-1', mergeCommit: MERGE });
+    const said = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.ok(said.includes('acme/app#129: merged, but card csv-export/C-1 was still started; its row is ticked now'), said.join('\n'));
+    assert.ok(said.some((l) => /^acme\/app#129: roadmap row done, landed on main at [0-9a-f]{7}$/.test(l)), said.join('\n'));
+    assert.match(await w.remote.show(ROW), /merged acme\/app#129 at dddddddddddd/);
+    assert.equal(cardFile(w).cards['C-1'].doc.state, 'merged');
+    assert.equal(cardFile(w).cards['C-2'].doc.state, 'started', 'the card that waited for it starts');
+    assert.equal(alerts(w.github).length, 0);
+    // Nothing is merged twice or ticked twice on later passes.
+    const again = await gatePass({ cfg: w.cfg, io: w.io, roadmap: w.deps });
+    assert.ok(!again.some((l) => l.includes('#129')), again.join('\n'));
+    assert.equal(w.github.merges.length, 0);
   } finally { w.t.done(); }
 });

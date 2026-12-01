@@ -14,14 +14,18 @@
 // Every pending tick of one repository lands in one copy and one push (tickMany). A tick that fails alerts the owner
 // once for that pull request (key `roadmap-tick <repo>#<n>`), and is tried again on
 // later passes, MAX_TRIES in all; then it is dropped from the queue with a log line.
+// sweepMerged (each pass, before tickPending) finds a started card whose pull request merged without a line in
+// merged.jsonl (merged by hand, or by a gate that called a merge refused when only the branch delete failed: 1 Dec run 3,
+// #129) and writes that line, so the tick above handles it like any other merge.
 // After a card merges, startNext starts the idea's draft cards whose depends_on have all merged, through Go's own
 // startReady and the settings Go recorded (state.go), so the owner's one Go covers the whole plan.
 
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, renameSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { aoClient } from '../front-door/ao-client.mjs';
 import { nodeFs, readConfig } from '../front-door/config.mjs';
-import { cardList, loadIdea, waitingOn } from '../front-door/cards-store.mjs';
+import { cardList, loadAll, loadIdea, saveIdea, waitingOn } from '../front-door/cards-store.mjs';
+import { cardBranch } from '../front-door/idea-plan.mjs';
 import { startReady } from '../front-door/go.mjs';
 import { ghPrOf } from '../front-door/status.mjs';
 import { findCard, tickRow } from '../blueprint/tick-row.mjs';
@@ -85,6 +89,47 @@ export function intakeMerges(cfg, now) {
   }
   mkdirSync(queueDir(cfg), { recursive: true, mode: 0o700 });
   writeFileSync(cursorFile, `${JSON.stringify({ offset: Math.max(end, from ?? 0) })}\n`, { mode: 0o600 });
+}
+
+/**
+ * Started cards whose pull request merged but never reached merged.jsonl: their merge is logged now (`swept: true`), so
+ * this pass's tickPending ticks the row and starts the next cards. A card is matched by its branch (idea/<idea>/<card>)
+ * or the pull request numbers its file keeps; the number is added to the card file, so tick-row finds the card without
+ * AO. One gh call per repository, and only while a card of it is started. → log lines.
+ */
+export async function sweepMerged({ cfg, io, fs = nodeFs }) {
+  const lines = [];
+  const logPath = join(cfg.stateDir, 'merged.jsonl');
+  const logged = new Set();
+  try {
+    for (const l of readFileSync(logPath, 'utf8').split('\n')) {
+      try { const m = JSON.parse(l); if (Number.isInteger(m?.pr)) logged.add(`${m.repo}#${m.pr}`); } catch { /* a partial line */ }
+    }
+  } catch { /* nothing merged yet */ }
+  for (const rc of cfg.repos) {
+    const started = [];
+    for (const state of loadAll({ stateDir: cfg.frontDoor.stateDir, repo: rc.repo, fs }).ideas) {
+      for (const c of cardList(state)) if (c.doc.state === 'started') started.push({ state, id: c.id, branch: cardBranch(state.idea, c.id) });
+    }
+    if (!started.length) continue;
+    const r = await io.gh(['pr', 'list', '--repo', rc.repo, '--state', 'merged', '--base', rc.base, '--limit', '100', '--json', 'number,headRefName,headRefOid']);
+    let merged;
+    try { if (r.code !== 0) throw new Error(String(r.stderr).trim().slice(0, 200)); merged = JSON.parse(r.stdout); } catch (e) { lines.push(`${rc.repo}: merged pull requests not read: ${e.message}`); continue; }
+    for (const { state, id, branch } of started) {
+      const card = state.cards[id];
+      const hit = merged.find((p) => p.headRefName === branch || (card.doc.prs ?? []).includes(p.number));
+      if (!hit || logged.has(`${rc.repo}#${hit.number}`)) continue;
+      if (!(card.doc.prs ?? []).includes(hit.number)) {
+        card.doc = { ...card.doc, prs: [...new Set([...(card.doc.prs ?? []), hit.number])].sort((a, b) => a - b) };
+        card.rev = (card.rev ?? 0) + 1;
+        saveIdea({ stateDir: cfg.frontDoor.stateDir, state, fs });
+      }
+      appendFileSync(logPath, `${JSON.stringify({ repo: rc.repo, pr: hit.number, sha: hit.headRefOid ?? null, time: io.now().toISOString(), swept: true })}\n`, { mode: 0o600 });
+      logged.add(`${rc.repo}#${hit.number}`);
+      lines.push(`${rc.repo}#${hit.number}: merged, but card ${state.idea}/${id} was still started; its row is ticked now`);
+    }
+  }
+  return lines;
 }
 
 /** The merge commit of a merged pull request, or null. */
