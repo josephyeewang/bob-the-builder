@@ -6,6 +6,13 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.79 — 2026-12-01 — ORCHESTRATE runs on AO: a thin layer, live on the Mini, fast and safe at 20 cards
+
+- ORCHESTRATE now runs on Orchestrator.inc (AO) with a thin Bob layer (`orchestrate/ao/`): the `/idea` front door plans an idea as cards and starts them on Go; a stamp reviewer checks each PR; a merge gate merges only reviewed PRs, ticks roadmap rows and starts the next wave; a main-guard Action, setup and a daily safety check (#685–#697).
+- Speed, measured on a test product: a 22-card idea in two waves went from 11.5 min for 8 cards to 3 min 25 s for 22. Reviews run in parallel, oldest first; one Go covers dependent waves; a stamp kicks the gate; merges go oldest first with one roadmap push per pass; worker starts are spaced 1 s apart (#698–#705).
+- Reliability: the reviewer is told each PR's idea, card and row (card ids repeat across ideas); a worker with no first turn in 75 s, or idle with a waiting PR, is restarted or alerted once; Go re-runs a card whose worker ended without a PR; a branch-delete or brief GitHub error no longer stalls a merged card; a dependent's worker is told to rebase onto its dependency's merge, since AO cannot take a base commit; card files save field by field so a stale copy cannot overwrite the gate's writes (#700–#707).
+- Guards: a slice or jq path in a command no longer reads as naming a protected file (#689).
+
 v2.78 — 2026-11-26 — Design gallery: a brief first, a gate before showing, motion as code
 
 - A fifth design-gallery lane, motion mockups: moving, scroll-driven directions reviewed before a lock, each with a shot list naming its reference and engine. Motion is written as code by default; a scroll-scrubbed image sequence is an optional path for shots that need photographic material. A motion vocabulary lists each move with when it fits and its performance and reduced-motion note.
