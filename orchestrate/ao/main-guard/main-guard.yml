@@ -1,0 +1,43 @@
+# main-guard: puts main back when someone not allowed pushed it, and opens an issue naming the commit and the pusher.
+# Install: copy this file and main-guard.mjs into the product repo's .github/workflows/ (see README.md beside it).
+# The allowed mergers are the repository variable MAIN_GUARD_ALLOWED (GitHub logins, comma-separated).
+# Unset or empty: nothing is undone, and one issue says the guard is not set up.
+
+name: main-guard
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write   # to force-push main back
+  issues: write     # to open the issue
+
+# One guard run at a time, in push order; none is cancelled.
+concurrency:
+  group: main-guard
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The guard's own restore push is made with GITHUB_TOKEN, which starts no workflow; the script also skips it.
+    if: github.actor != 'github-actions[bot]'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A push that deleted main has no commit to check out; the earlier one holds the same guard.
+          ref: ${{ github.event.deleted && github.event.before || github.sha }}
+      - name: Judge the push and put main back if needed
+        # Every value reaches the script as an environment variable, never pasted into the shell line.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GUARD_REF: ${{ github.ref }}
+          GUARD_ACTOR: ${{ github.actor }}
+          GUARD_BEFORE: ${{ github.event.before }}
+          GUARD_AFTER: ${{ github.event.after }}
+          GUARD_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MAIN_GUARD_ALLOWED: ${{ vars.MAIN_GUARD_ALLOWED }}
+        run: node .github/workflows/main-guard.mjs
