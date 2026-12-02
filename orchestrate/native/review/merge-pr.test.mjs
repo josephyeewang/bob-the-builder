@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-helper.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
 import { main, mayMerge, mergeOne, parseArgs } from './merge-pr.mjs';
-import { nativeGh } from './fake-native.test-helper.mjs';
+import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 import { passedDescription } from './pr.mjs';
 
 const STAMP = (state) => ({ __typename: 'StatusContext', context: 'bob/review', state });
@@ -50,7 +50,7 @@ test('a success counts only in a review\'s own words; a Tier 1 label asks for th
   const t1 = world({ labels: ['tier-1'] });
   assert.equal(await mergeOne({ io: t1.io, repo: REPO, n: 1, print: t1.print }), 1);
   assert.match(t1.out[0], /carries a Tier 1 label but was passed by the reviewer, not an audit: run review-pr\.mjs/);
-  const audited = world({ labels: ['tier-1'] }, { review: [['success', { description: passedDescription('auditor') }]] });
+  const audited = world({ labels: ['tier-1'] }, { review: [['success', { description: passedDescription('auditor', { base: 'main', mergeBase: MERGE_BASE }) }]] });
   assert.equal(await mergeOne({ io: audited.io, repo: REPO, n: 1, print: audited.print }), 0, audited.out.join('\n'));
 });
 
@@ -73,8 +73,25 @@ test('refused, with the reason printed, when the head is unreviewed, failed, not
     assert.match(w.out[0], why);
     assert.equal(w.github.mergeCalls().length, 0);
   }
-  const w = world({ base: 'release' });
+  const w = world({ base: 'release' }, { review: [['success', { description: passedDescription('reviewer', { base: 'release', mergeBase: MERGE_BASE }) }]] });
   assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, base: 'release', print: w.print }), 0, '--base names another target');
+});
+
+test('M1: a pass given on a stacked pull request\'s diff does not survive a retarget to main, nor a rewritten base', async () => {
+  // #2 was passed on feat-a..feat-b, then retargeted to main, where it would merge all of feat-a too.
+  const stacked = world({ base: 'main' }, { review: [['success', { description: passedDescription('reviewer', { base: 'feat-a', mergeBase: MERGE_BASE }) }]] });
+  assert.equal(await mergeOne({ io: stacked.io, repo: REPO, n: 1, print: stacked.print }), 1);
+  assert.match(stacked.out[0], /was passed on its diff against feat-a, not against main, which it targets now: run review-pr\.mjs/);
+  assert.equal(stacked.github.mergeCalls().length, 0);
+  // main moved on with other work: the diff that merges now starts later, inside the reviewed one.
+  const later = sha('d');
+  const moved = world({}, { mergeBases: { main: later }, ahead: [`${MERGE_BASE.slice(0, 12)}...${later}`] });
+  assert.equal(await mergeOne({ io: moved.io, repo: REPO, n: 1, print: moved.print }), 0, moved.out.join('\n'));
+  // main was rewritten: the merge base the pass names is no longer behind what would merge.
+  const rewritten = world({}, { mergeBases: { main: later } });
+  assert.equal(await mergeOne({ io: rewritten.io, repo: REPO, n: 1, print: rewritten.print }), 1);
+  assert.match(rewritten.out[0], /was passed on its diff from ccccccc, which is not in what main would merge now \(from ddddddd\): run review-pr\.mjs/);
+  assert.equal(rewritten.github.mergeCalls().length, 0);
 });
 
 test('--allow-no-checks: merges on the review alone only where no checks can appear', async () => {

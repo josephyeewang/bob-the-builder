@@ -5,7 +5,7 @@
 # after-merge-check.mjs into the product repo's .github/workflows/ (see orchestrate/native/README.md), then set the
 # repository variable BOB_REVIEW_LOGINS (Settings → Secrets and variables → Actions → Variables) to the owner's GitHub
 # login, the one review-pr.mjs runs as. Until it is set, every merge is flagged. To check a branch other than main,
-# change both `branches` below and CHECK_BRANCH.
+# change both `branches` below and CHECK_BRANCH. A push whose commit message says [skip ci] skips this check too.
 
 name: after-merge-check
 
@@ -22,7 +22,8 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # A long direct push reads two things per commit; the waits for GitHub to link merges to pull requests are shared.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -43,4 +44,6 @@ jobs:
           REVIEW_LOGINS: ${{ vars.BOB_REVIEW_LOGINS }}
           # The files tick-row-native.mjs writes after a merge; a direct push changing only these is not flagged.
           TICK_PATHS: docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md
+          # The labels that make a pull request Tier 1, needing the auditor's pass (review-pr.mjs's tier1Labels).
+          TIER1_LABELS: tier-1
         run: node .github/workflows/after-merge-check.mjs

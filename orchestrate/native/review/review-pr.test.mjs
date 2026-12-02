@@ -11,7 +11,7 @@ import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { nativeConfig, readOverrides, settingsFile, DEFAULTS } from './config.mjs';
 import { main, parseArgs, reviewOne, reviewOpen, attemptsOf, materialMarks } from './review-pr.mjs';
 import { describeContext, reviewState, latestReview, passedDescription, MAX_BODY } from './pr.mjs';
-import { nativeGh } from './fake-native.test-helper.mjs';
+import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 
 const MATERIAL = { level: 'material', says: 'total subtracts instead of adding', file: 'app.js', line: 1, quote: 'a - b', on: 'correct' };
 const STAMP = (state) => ({ __typename: 'StatusContext', context: 'bob/review', state });
@@ -153,7 +153,7 @@ test('Material marker: kept before the red status is posted, so a failed post ca
   } finally { w.t.done(); }
 });
 
-test('a new commit with exactly the files of a commit that got a Material verdict is not reviewed again', async () => {
+test('a new commit, in any pull request of the repository, with exactly the files of one that got a Material verdict is not reviewed', async () => {
   const w = await world(() => verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] }));
   try {
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
@@ -163,7 +163,14 @@ test('a new commit with exactly the files of a commit that got a Material verdic
     w.n.set.trees[again] = mark.tree;
     w.out.length = 0;
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
-    assert.match(w.out[0], /^Not reviewed again: aaaaaaa has exactly the files of [0-9a-f]{7}, which got a Material verdict/);
+    assert.match(w.out[0], /^Not reviewed again: aaaaaaa has exactly the files of [0-9a-f]{7} \(#1\), which got a Material verdict/);
+    // The same files pushed as another pull request are refused too.
+    const other = 'b'.repeat(40);
+    w.github.addPr(REPO, { number: 2, head: other });
+    w.n.set.trees[other] = mark.tree;
+    w.out.length = 0;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 2, print: w.print }), 1);
+    assert.match(w.out[0], /^Not reviewed again: bbbbbbb has exactly the files of [0-9a-f]{7} \(#1\), which got a Material verdict/);
     assert.equal(w.reviewer.seen.length, 1);
   } finally { w.t.done(); }
 });
@@ -175,9 +182,26 @@ test('a reviewer\'s pass on a pull request that now carries a Tier 1 label is no
     w.n.plant(REPO, w.remote.head, 'success');
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
     assert.equal(w.reviewer.seen.length, 1);
-    assert.equal((await latestReview(w.io, REPO, w.remote.head)).description, passedDescription('auditor'));
+    assert.equal((await latestReview(w.io, REPO, w.remote.head)).description, passedDescription('auditor', { base: 'main', mergeBase: MERGE_BASE }));
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0);
     assert.equal(w.reviewer.seen.length, 1, 'the audit\'s pass counts');
+  } finally { w.t.done(); }
+});
+
+test('M1: a pass on a stacked pull request\'s diff is not "already reviewed" once it targets main, nor once its base is rewritten', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }));
+  try {
+    // #1 was passed on feat-a..head, then retargeted to main: the whole diff from main is reviewed now.
+    w.n.plant(REPO, w.remote.head, 'success', { description: passedDescription('reviewer', { base: 'feat-a', mergeBase: MERGE_BASE }) });
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+    assert.equal(w.reviewer.seen.length, 1);
+    assert.equal((await latestReview(w.io, REPO, w.remote.head)).description, passedDescription('reviewer', { base: 'main', mergeBase: MERGE_BASE }));
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0);
+    assert.equal(w.reviewer.seen.length, 1, 'that pass counts');
+    // main is rewritten under it: what would merge no longer starts inside the reviewed diff.
+    w.n.set.mergeBases.main = 'd'.repeat(40);
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+    assert.equal(w.reviewer.seen.length, 2);
   } finally { w.t.done(); }
 });
 

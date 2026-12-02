@@ -1148,7 +1148,7 @@
   },
   {
    "kind": "definition",
-   "copy": "PASSED = /^0 Material on this commit \\((reviewer|auditor)\\)$/",
+   "copy": "PASSED = /^0 Material on this commit \\((reviewer|auditor)\\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})$/",
    "files": [
     "native/review/after-merge-check.mjs",
     "native/review/pr.mjs"
@@ -1158,6 +1158,24 @@
   {
    "kind": "text",
    "copy": "has a bob/review success that says ",
+   "files": [
+    "native/review/after-merge-check.mjs",
+    "native/review/pr.mjs"
+   ],
+   "why": "the same refusal words in the after-merge Action template (copied alone into a product repo, so it can import nothing) and in pr.mjs's passProblem"
+  },
+  {
+   "kind": "text",
+   "copy": "carries a Tier 1 label but was passed by the reviewer, not an audit",
+   "files": [
+    "native/review/after-merge-check.mjs",
+    "native/review/pr.mjs"
+   ],
+   "why": "the same refusal words in the after-merge Action template (copied alone into a product repo, so it can import nothing) and in pr.mjs's passProblem"
+  },
+  {
+   "kind": "text",
+   "copy": "was passed on its diff against ",
    "files": [
     "native/review/after-merge-check.mjs",
     "native/review/pr.mjs"

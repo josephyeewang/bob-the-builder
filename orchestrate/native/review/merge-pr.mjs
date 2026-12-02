@@ -3,8 +3,10 @@
 // It merges only a pull request into the default branch (or --base) whose checks are all green on the current head
 // (the AO gate's own checksGreen, refusing a list gh may have cut at 100) AND whose head's newest bob/review status is a
 // success posted by the owner's own login (`gh api user`), in a review's own words ("0 Material on this commit (…)"),
-// with no Material verdict ever posted on that head, and from the auditor when the pull request carries a Tier 1 label
-// now (a label added after a reviewer's pass asks for an audit first). The merge
+// with no Material verdict ever posted on that head, from the auditor when the pull request carries a Tier 1 label
+// now (a label added after a reviewer's pass asks for an audit first), and given on the diff that would merge now: the
+// pass names the base branch and merge base it was given on, so a stacked pull request passed on feat-a..feat-b and
+// then retargeted to main (which would merge all of feat-a) is refused, as is one whose base was rewritten. The merge
 // names that head (`gh pr merge --squash --match-head-commit <sha>`), so a commit pushed after the reading is refused by
 // GitHub too. Otherwise it prints why and merges nothing.
 //
@@ -24,16 +26,17 @@ import { realIo } from '../../ao/review/io.mjs';
 import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
 import { nativeConfig, TIER1_LABELS } from './config.mjs';
-import { takeBase, latestReview, passProblem, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr } from './pr.mjs';
+import { takeBase, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr } from './pr.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 
 /**
  * → { merge: true, head } | { merge: false, why } — on one reading of the pull request and of its head's statuses.
  * facts: base (the branch it must target), login (the owner gh runs as), review (pr.mjs latestReview of the head),
- * ci (pr.mjs ciPresent, read only when the head has no checks and --allow-no-checks was given), tier1Labels.
+ * ci (pr.mjs ciPresent, read only when the head has no checks and --allow-no-checks was given), tier1Labels, drift
+ * (pr.mjs baseDrift: why the pass no longer covers the diff that would merge, or null).
  */
-export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS } = {}) {
+export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS, drift = null } = {}) {
   if (view.state !== 'OPEN') return { merge: false, why: `it is ${String(view.state).toLowerCase()}, not open` };
   if (view.draft) return { merge: false, why: 'it is a draft' };
   if (!HEX40.test(view.head ?? '')) return { merge: false, why: 'it names no head commit' };
@@ -47,7 +50,7 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
     if (ci.present) return { merge: false, why: `--allow-no-checks is only for a repository with no checks at all, and ${ci.why}` };
   }
   const tier1 = (view.labels ?? []).some((l) => tier1Labels.includes(l));
-  const why = passProblem(review, { login, tier1 });
+  const why = passProblem(review, { login, tier1, base: view.base }) ?? drift;
   if (why) {
     const next = !review ? 'run review-pr.mjs first' : review.materialSeen ? 'fix the findings on the pull request and push' : 'run review-pr.mjs';
     return { merge: false, why: `${short(view.head)} ${why}: ${next}` };
@@ -62,7 +65,8 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
     const [into, login, review] = await Promise.all([base ?? defaultBranch(io, repo), ownerLogin(io), HEX40.test(view.head ?? '') ? latestReview(io, repo, view.head) : null]);
     const noChecks = !view.checks.some((c) => !isStampStatus(c));
     const ci = allowNoChecks && noChecks && HEX40.test(view.head ?? '') ? await ciPresent(io, repo, { head: view.head, base: view.base }) : null;
-    d = mayMerge(view, { allowNoChecks, base: into, login, review, ci });
+    const drift = view.base === into && review && !passProblem(review, { login, base: view.base }) ? await baseDrift(io, repo, { review, base: view.base, head: view.head }) : null;
+    d = mayMerge(view, { allowNoChecks, base: into, login, review, ci, drift });
   } catch (e) { print(`Not merged: ${e.message}`); return 1; }
   if (!d.merge) { print(`Not merged: ${repo}#${n}: ${d.why}.`); return 1; }
   const r = await io.gh(['pr', 'merge', String(n), '--repo', repo, '--squash', '--match-head-commit', d.head]);

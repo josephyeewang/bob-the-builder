@@ -1,6 +1,7 @@
 // The after-merge flag: every commit a push adds is judged. A merged pull request's head needs a bob/review success
 // from an expected login; a commit no pull request made may only be a roadmap tick; a forced push, a push with nothing
-// to compare with, or any list too long to read whole is flagged. One issue names every offending commit.
+// to compare with, or any list too long to read whole is flagged. One issue names every offending commit. The pass must
+// be on the diff against this branch, from a merge base in the branch the merge landed on, and an audit for Tier 1.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -22,14 +23,15 @@ const HEAD = sha('d');
 const TICK = sha('e');
 const CODE = sha('f');
 const PR = { number: 7, merged_at: '2026-12-01T10:00:00Z', merge_commit_sha: MERGE, head: { sha: HEAD } };
-const PASS = passedDescription('reviewer');
+const MB = sha('a');
+const PASS = passedDescription('reviewer', { base: 'main', mergeBase: MB });
 const ST = (state, login = 'owner', description = state === 'success' ? PASS : '') => ({ context: 'bob/review', state, description, creator: { login } });
 const C = (s, parents = 1) => ({ sha: s, parents: Array.from({ length: parents }, () => ({ sha: BEFORE })) });
 
 test('one source: the context, the pass words and the Material words match the reviewer\'s', () => {
   assert.equal(CONTEXT, STATUS_CONTEXT);
   assert.equal(PASSED.source, PR_PASSED.source);
-  assert.ok(PASSED.test(passedDescription('auditor')));
+  assert.ok(PASSED.test(passedDescription('auditor', { base: 'release/2.0', mergeBase: MB })));
   assert.equal(reviewProblem([ST('failure', 'owner', failedDescription(2)), ST('success')], 'owner'), 'carries a Material verdict');
 });
 
@@ -43,6 +45,13 @@ test('reviewProblem: a success counts only from an expected login (any case), in
   assert.match(reviewProblem([], 'owner'), /bob\/review: none/);
   assert.match(reviewProblem([ST('success')], ''), /no reviewer login is set/);
   assert.match(reviewProblem(Array.from({ length: STATUS_MAX }, () => ST('success')), 'owner'), /100 or more statuses/);
+  // A pass on a stacked pull request's diff (against feat-a) does not cover what it merged into main.
+  const stacked = passedDescription('reviewer', { base: 'feat-a', mergeBase: MB });
+  assert.match(reviewProblem([ST('success', 'owner', stacked)], 'owner'), /passed on its diff against feat-a, not against main, which it merged into/);
+  assert.equal(reviewProblem([ST('success', 'owner', stacked)], 'owner', { base: 'feat-a' }), null);
+  // A Tier 1 pull request needs the auditor's pass.
+  assert.match(reviewProblem([ST('success')], 'owner', { tier1: true }), /Tier 1 label but was passed by the reviewer, not an audit/);
+  assert.equal(reviewProblem([ST('success', 'owner', passedDescription('auditor', { base: 'main', mergeBase: MB }))], 'owner', { tier1: true }), null);
 });
 
 test('pushProblem and commitVerdict: the push, then each commit', () => {
@@ -66,7 +75,8 @@ test('pushProblem and commitVerdict: the push, then each commit', () => {
 });
 
 /** commits: the push's, oldest first; pulls[sha] and files[sha] per commit; statuses: the pull request head's. */
-function fakeRun({ commits = [C(MERGE)], status = 'ahead', total = null, pulls = { [MERGE]: [PR] }, files = {}, statuses = [], open = [], fail = null, lateBy = 0 } = {}) {
+/** ancestry: "from...to" comparisons that answer 'ahead' (the pass's merge base is in the branch the merge landed on). */
+function fakeRun({ commits = [C(MERGE)], status = 'ahead', total = null, pulls = { [MERGE]: [PR] }, files = {}, statuses = [], open = [], fail = null, lateBy = 0, ancestry = [`${MB.slice(0, 12)}...${BEFORE}`] } = {}) {
   const calls = [];
   const lookups = {};
   const run = (cmd, args) => {
@@ -75,6 +85,8 @@ function fakeRun({ commits = [C(MERGE)], status = 'ahead', total = null, pulls =
     if (fail && a.includes(fail)) throw Object.assign(new Error('boom'), { stderr: 'HTTP 502' });
     let m = /^api repos\/acme\/app\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(a);
     if (m) return JSON.stringify({ status, total_commits: total ?? commits.length, commits });
+    m = /^api repos\/acme\/app\/compare\/([0-9a-f]{12})\.\.\.([0-9a-f]{40})$/.exec(a);
+    if (m) return JSON.stringify({ status: ancestry.includes(`${m[1]}...${m[2]}`) ? 'ahead' : 'diverged' });
     m = /^api repos\/acme\/app\/commits\/([0-9a-f]{40})\/pulls$/.exec(a);
     if (m) { lookups[m[1]] = (lookups[m[1]] ?? 0) + 1; return JSON.stringify(lookups[m[1]] > lateBy ? pulls[m[1]] ?? [] : []); }
     m = /^api repos\/acme\/app\/commits\/([0-9a-f]{40})\/statuses\?per_page=100$/.exec(a);
@@ -153,6 +165,28 @@ test('check: GitHub\'s lag linking a merge to its pull request is waited out; a 
   const code = fakeRun({ commits: [C(CODE)], pulls: {} });
   check({ ...ENV, CHECK_SHA: CODE }, { run: code.run, wait: () => {} });
   assert.equal(code.calls.filter((c) => String(c[2]).endsWith('/pulls')).length, LOOKUPS);
+  // A long direct push waits no longer than a short one: the commits still unlinked are looked up together.
+  const long = fakeRun({ commits: Array.from({ length: 40 }, (_, i) => C(i.toString(16).padStart(2, '0').repeat(20))), pulls: {} });
+  const w3 = [];
+  check({ ...ENV, CHECK_SHA: sha('9') }, { run: long.run, wait: (ms) => w3.push(ms) });
+  assert.equal(w3.length, LOOKUPS - 1);
+  assert.match(long.created()[0].title, /40 unreviewed change/);
+});
+
+test('M1: a stacked pull request passed against feat-a and merged into main, a pass from a merge base not in main, or a Tier 1 reviewer pass is flagged', () => {
+  const stacked = fakeRun({ statuses: [ST('success', 'owner', passedDescription('reviewer', { base: 'feat-a', mergeBase: MB }))] });
+  check(ENV, { run: stacked.run });
+  assert.match(stacked.created()[0].body, /\(#7\): merged with its head ddddddd, which was passed on its diff against feat-a, not against main/);
+  const rewritten = fakeRun({ statuses: [ST('success')], ancestry: [] });
+  check(ENV, { run: rewritten.run });
+  assert.match(rewritten.created()[0].body, /which was passed on its diff from aaaaaaa, which is not in the main it merged onto/);
+  assert.ok(rewritten.calls.some((c) => c[2] === `repos/acme/app/compare/${MB.slice(0, 12)}...${BEFORE}`), 'checked against the merge commit\'s first parent');
+  const tier1 = fakeRun({ pulls: { [MERGE]: [{ ...PR, labels: [{ name: 'tier-1' }] }] }, statuses: [ST('success')] });
+  check(ENV, { run: tier1.run });
+  assert.match(tier1.created()[0].body, /Tier 1 label but was passed by the reviewer, not an audit/);
+  const audited = fakeRun({ pulls: { [MERGE]: [{ ...PR, labels: [{ name: 'tier-1' }] }] }, statuses: [ST('success', 'owner', passedDescription('auditor', { base: 'main', mergeBase: MB }))] });
+  assert.equal(check(ENV, { run: audited.run }), 0);
+  assert.deepEqual(audited.created(), []);
 });
 
 test('check: an open issue with the same title is not opened twice; a failure to read or post is a red run', () => {
@@ -177,5 +211,8 @@ test('the workflow template: env values only, no kept credentials, the push rang
   assert.match(yml, /persist-credentials: false/);
   assert.match(yml, /REVIEW_LOGINS: \$\{\{ vars\.BOB_REVIEW_LOGINS \}\}/);
   assert.ok(yml.includes(`TICK_PATHS: ${DEFAULT_TICK_PATHS}`));
+  assert.match(yml, /TIER1_LABELS: tier-1/);
+  assert.match(yml, /\[skip ci\] skips this check/);
+  assert.match(yml, /timeout-minutes: 15/);
   assert.ok(!/run:.*\$\{\{/.test(yml), 'no value is pasted into the shell line');
 });

@@ -15,10 +15,11 @@
 //
 // A Material verdict is final for its commit, as in the AO reviewer: a head with a Material bob/review failure, or with
 // a local Material marker (written before the status is posted, so a failed post can't re-roll it), is not reviewed
-// again; nor is a new commit of the same pull request whose files (its git tree) are exactly those of a commit that
-// got a Material verdict here. A review that could not finish posts nothing and may be run again. An earlier success
-// counts only when the owner's own login posted it, in a review's own words, and from the auditor on a Tier 1 pull
-// request.
+// again; nor is a new commit, of any pull request in the repository, whose files (its git tree) are exactly those of a
+// commit that got a Material verdict here. A review that could not finish posts nothing and may be run again. An earlier
+// success counts only when the owner's own login posted it, in a review's own words, from the auditor on a Tier 1 pull
+// request, and on the diff that would merge now: the pass names the base branch and the merge base it was given on, so
+// a retargeted pull request (a stacked one moved onto main) or a rewritten base is reviewed again.
 //
 // --allow-no-checks: a repository with no checks at all may be reviewed (the reviewer is told nothing ran). Without it
 // a head needs at least one check, all green, as the AO gate asks. It is refused when the base branch or the head has
@@ -37,7 +38,7 @@ import { readPr, openPrs, checksGreen, postStatus, isStampStatus } from '../../a
 import { withLock } from '../../ao/gate/lock.mjs';
 import { nativeConfig } from './config.mjs';
 import {
-  takeBase, reviewState, latestReview, passProblem, passedDescription, headTree, ownerLogin, defaultBranch, ciPresent, checksCut, prBody,
+  takeBase, reviewState, latestReview, passProblem, passedDescription, mergeBaseOf, baseDrift, DESCRIPTION_MAX, headTree, ownerLogin, defaultBranch, ciPresent, checksCut, prBody,
   describeContext, badRepo, repoAndPr,
 } from './pr.mjs';
 
@@ -97,18 +98,29 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   let login;
   let prior;
   let tree;
-  try { [login, prior, tree] = await Promise.all([ownerLogin(io), latestReview(io, repo, head), headTree(io, repo, head)]); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
+  let mergeBase;
+  try {
+    [login, prior, tree, mergeBase] = await Promise.all([ownerLogin(io), latestReview(io, repo, head), headTree(io, repo, head), mergeBaseOf(io, repo, view.base, head)]);
+  } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
   const marks = materialMarks(cfg, repo);
   if (prior?.materialSeen || marks.some((m) => m.sha === head)) {
     print(`Not reviewed again: ${short(head)} already has a Material verdict. A verdict is final for a commit: fix the findings on the pull request and push a new one.`);
     return 1;
   }
-  const same = marks.find((m) => m.pr === n && m.tree === tree);
+  const same = marks.find((m) => m.tree === tree);
   if (same) {
-    print(`Not reviewed again: ${short(head)} has exactly the files of ${short(same.sha)}, which got a Material verdict. A new commit must change something: fix the findings and push.`);
+    print(`Not reviewed again: ${short(head)} has exactly the files of ${short(same.sha)} (#${same.pr}), which got a Material verdict. A new commit must change something: fix the findings and push.`);
     return 1;
   }
-  if (prior && !passProblem(prior, { login, tier1: tier1Of(cfg, view.labels) })) { print(`0 Material — stamped ${short(head)} (already reviewed)`); return 0; }
+  if (passedDescription('auditor', { base: view.base, mergeBase }).length > DESCRIPTION_MAX) {
+    print(`Not reviewed: the base branch name of ${repo}#${n} is too long to record in the review's status (${DESCRIPTION_MAX} characters at most).`);
+    return 1;
+  }
+  if (prior && !passProblem(prior, { login, tier1: tier1Of(cfg, view.labels), base: view.base })) {
+    let drift;
+    try { drift = await baseDrift(io, repo, { review: prior, base: view.base, head }); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
+    if (!drift) { print(`0 Material — stamped ${short(head)} (already reviewed)`); return 0; }
+  }
   if (allowNoChecks && noChecks) {
     let ci;
     try { ci = await ciPresent(io, repo, { head, base: view.base }); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
@@ -121,13 +133,13 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   const claimed = await withLock(claims, `${repo.replace('/', '__')}__${head}`, 2 * cfg.reviewer.timeoutMin * 60_000, async () => {
     const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels };
     const res = await reviewPr({ cfg, io, repo, pr, contextOf: async () => describeContext(body), readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
-    return settle({ cfg, io, repo, n, head, tree, res, print });
+    return settle({ cfg, io, repo, n, head, tree, res, print, on: { base: view.base, mergeBase } });
   });
   if (!claimed.ran) { print(`Not reviewed: a review of ${repo}#${n} at ${short(head)} is already running.`); return 1; }
   return claimed.result;
 }
 
-async function settle({ cfg, io, repo, n, head, tree, res, print }) {
+async function settle({ cfg, io, repo, n, head, tree, res, print, on }) {
   const now = io.now();
   if (res.outcome === 'pass') {
     const minor = res.notes.filter((f) => f.level === 'minor');
@@ -136,7 +148,7 @@ async function settle({ cfg, io, repo, n, head, tree, res, print }) {
       repo, pr: n, sha: head, time: now.toISOString(), reviewerModel: cfg.reviewer.model, modelsUsed: res.modelsUsed, role: res.role, ask: res.ask,
       minor: minor.length, cosmetic: cosmetic.length,
     });
-    if (!(await postStatus(io, repo, head, 'success', passedDescription(res.role)))) {
+    if (!(await postStatus(io, repo, head, 'success', passedDescription(res.role, on)))) {
       print(`0 Material on ${short(head)}, but the bob/review status could not be posted, so merge-pr.mjs will refuse it. Run this again.`);
       return 1;
     }
@@ -184,7 +196,7 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
         try {
           login = login ?? await ownerLogin(io);
           const prior = await latestReview(io, repo, p.head);
-          if (!prior || !passProblem(prior, { login, tier1: tier1Of(cfg, p.labels) }) || prior.materialSeen) continue;
+          if (!prior || !passProblem(prior, { login, tier1: tier1Of(cfg, p.labels), base: p.base }) || prior.materialSeen) continue;
         } catch (e) {
           if (!saidBefore(cfg, repo, p.head, e.message)) print(e.message);
           worst = 1;

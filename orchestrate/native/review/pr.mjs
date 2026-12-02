@@ -4,7 +4,9 @@
 //   reviewState(checks)   → 'SUCCESS' | 'FAILURE' | 'ERROR' | 'PENDING' | ... | null   the bob/review status in the rollup
 //                           (a cheap first look only: it does not say who posted it)
 //   latestReview(io, repo, sha) → { state, description, by } | null   the newest bob/review status and who posted it
-//   passProblem(review, { login, tier1 }) → why | null   whether that is a pass the owner posted, of the right kind
+//   passProblem(review, { login, tier1, base }) → why | null   whether that is a pass the owner posted, of the right
+//                           kind, against that base branch
+//   mergeBaseOf(io, repo, base, head), baseDrift(io, repo, { review, base, head })   the base the pass was given on
 //   headTree(io, repo, sha) → the commit's git tree
 //   ownerLogin(io), defaultBranch(io, repo), ciPresent(io, repo, { head, base }), checksCut(checks)
 //   prBody(io, repo, n)   → the description text ('' when it has none)
@@ -33,16 +35,22 @@ export async function latestReview(io, repo, sha) {
   return ours.length ? { ...ours[0], materialSeen: ours.some(isMaterialVerdict) } : null;
 }
 
-/** The words of a pass, as review-pr.mjs posts them; a success in any other words is not a review's pass. */
-export const passedDescription = (role) => `0 Material on this commit (${role})`;
-export const PASSED = /^0 Material on this commit \((reviewer|auditor)\)$/;
+/**
+ * The words of a pass, as review-pr.mjs posts them; a success in any other words is not a review's pass. They name the
+ * base branch and the merge base (its first 12 hex) the reviewer's diff started from, so a pass given on a stacked
+ * pull request's diff (feat-a..feat-b) does not count once it is retargeted to main, where it would merge all of feat-a.
+ */
+export const passedDescription = (role, { base, mergeBase }) => `0 Material on this commit (${role}) base=${base}@${String(mergeBase).slice(0, 12)}`;
+export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})$/;
+/** GitHub keeps at most this many characters of a status's description. */
+export const DESCRIPTION_MAX = 140;
 
 /**
  * Whether a head's newest bob/review (latestReview) is a pass that counts → null | why. It must be a success, in a
  * review's own words, posted by the owner's login, with no Material verdict ever on the commit; and a Tier 1 pull
  * request (tier1: it carries a Tier 1 label now) needs the auditor's pass, not the reviewer's.
  */
-export function passProblem(review, { login, tier1 = false }) {
+export function passProblem(review, { login, tier1 = false, base }) {
   if (!review) return 'has not been reviewed';
   if (review.materialSeen) return 'has a Material verdict';
   if (review.state !== 'SUCCESS') return `has a review that is ${review.state.toLowerCase()}, not passed`;
@@ -50,7 +58,36 @@ export function passProblem(review, { login, tier1 = false }) {
   if (!m) return `has a bob/review success that says ${JSON.stringify(review.description.slice(0, 80))}, not a review's pass`;
   if (!login || review.by !== login) return `has a bob/review success posted by ${review.by || 'an unknown login'}, not by ${login || 'you'}, so it is not trusted`;
   if (tier1 && m[1] !== 'auditor') return 'carries a Tier 1 label but was passed by the reviewer, not an audit';
+  if (m[2] !== base) return `was passed on its diff against ${m[2]}, not against ${base}, which it targets now`;
   return null;
+}
+
+const refPath = (ref) => String(ref).split('/').map(encodeURIComponent).join('/');
+async function compare(io, repo, from, to) {
+  const c = json(await io.gh(['api', `repos/${repo}/compare/${refPath(from)}...${refPath(to)}`]), `compare ${from} with ${to} in ${repo}`);
+  if (!c || typeof c !== 'object') throw new Error(`compare ${from} with ${to} in ${repo}: GitHub answered nothing`);
+  return c;
+}
+
+/** The commit a pull request's diff starts from: the merge base of its base branch and its head. → 40 hex; throws. */
+export async function mergeBaseOf(io, repo, base, head) {
+  const mb = String((await compare(io, repo, base, head)).merge_base_commit?.sha ?? '');
+  if (!/^[0-9a-f]{40}$/.test(mb)) throw new Error(`compare ${base} with ${short(head)} in ${repo}: GitHub named no merge base`);
+  return mb;
+}
+
+/**
+ * Whether a pass (passProblem said null, so its words are read) still covers what would merge now → why | null; throws
+ * when unread. The diff now is (merge base of base and head)..head; it is inside the reviewed one when the merge base
+ * the pass names is that commit or an ancestor of it. A base branch rewritten under the pass fails this.
+ */
+export async function baseDrift(io, repo, { review, base, head }) {
+  const was = PASSED.exec(review.description)[3];
+  const now = await mergeBaseOf(io, repo, base, head);
+  if (now.startsWith(was)) return null;
+  const st = String((await compare(io, repo, was, now)).status ?? '');
+  if (st === 'ahead' || st === 'identical') return null;
+  return `was passed on its diff from ${was.slice(0, 7)}, which is not in what ${base} would merge now (from ${short(now)})`;
 }
 
 export async function headTree(io, repo, sha) {

@@ -2,17 +2,22 @@
 // request's description, a commit's statuses with who posted them (newest first), a commit's git tree, the
 // repository's default branch, its workflow files (at a commit, or on a branch) and a commit's check suites. Statuses
 // live in the fake's own `statuses` list, so the ones postStatus posts (as the fake's login) and the ones a test plants
-// (`plant`, any login; a success says a reviewer's pass unless told otherwise) share one timeline.
+// (`plant`, any login; a success says a reviewer's pass on main from MERGE_BASE unless told otherwise) share one
+// timeline. Comparisons: a branch with a commit answers the merge base (`mergeBases`, by branch; MERGE_BASE by default);
+// two commits answer 'ahead' when `ahead` lists "from...to", else 'diverged'.
 import { passedDescription } from './pr.mjs';
+
+export const MERGE_BASE = `${'c'.repeat(12)}${'0'.repeat(28)}`;
 
 /**
  * → { gh, plant(repo, sha, state, { by, description }), set } ; `set` holds body, defaultBranch, workflows (file names
- * at any commit), baseWorkflows (on any branch), suites, and trees ({ sha: tree }; by default each commit its own tree).
+ * at any commit), baseWorkflows (on any branch), suites, trees ({ sha: tree }; by default each commit its own tree),
+ * mergeBases ({ branch: sha }) and ahead (["from...to"]).
  */
 export function nativeGh(github, settings = {}) {
-  const set = { body: '', defaultBranch: 'main', workflows: [], baseWorkflows: [], suites: 0, trees: {}, ...settings };
+  const set = { body: '', defaultBranch: 'main', workflows: [], baseWorkflows: [], suites: 0, trees: {}, mergeBases: {}, ahead: [], ...settings };
   const ok = (v) => ({ code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '' });
-  const plant = (repo, sha, state, { by = github.login, description = state === 'success' ? passedDescription('reviewer') : '' } = {}) => {
+  const plant = (repo, sha, state, { by = github.login, description = state === 'success' ? passedDescription('reviewer', { base: 'main', mergeBase: MERGE_BASE }) : '' } = {}) => {
     github.statuses.push({ repo, sha, state, context: 'bob/review', description, by });
   };
   const gh = async (args, o) => {
@@ -32,6 +37,12 @@ export function nativeGh(github, settings = {}) {
       }
       m = /^repos\/[^/]+\/[^/]+\/commits\/([0-9a-f]{40})$/.exec(b);
       if (m) return ok({ sha: m[1], commit: { tree: { sha: set.trees[m[1]] ?? [...m[1]].reverse().join('') } } });
+      m = /^repos\/[^/]+\/[^/]+\/compare\/(.+)\.\.\.([^.]+)$/.exec(b);
+      if (m) {
+        const [from, to] = [decodeURIComponent(m[1]), decodeURIComponent(m[2])];
+        if (/^[0-9a-f]{12,40}$/.test(from)) return ok({ status: set.ahead.includes(`${from}...${to}`) ? 'ahead' : 'diverged' });
+        return ok({ status: 'ahead', merge_base_commit: { sha: set.mergeBases[from] ?? MERGE_BASE } });
+      }
       m = /\/commits\/[0-9a-f]{40}\/check-suites$/.exec(b);
       if (m) return ok({ total_count: set.suites, check_suites: [] });
     }

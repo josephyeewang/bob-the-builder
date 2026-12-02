@@ -3,6 +3,9 @@
 // (github.event.before...github.sha) and judges EVERY commit the push added:
 //   - a commit a merged pull request made (its merge commit is in the push) passes only when that pull request's head
 //     carries a bob/review success posted by an expected login, with a review's own words, and no Material verdict;
+//     from the auditor when the pull request carries a Tier 1 label; given on its diff against this branch, from a
+//     merge base that is in the branch the merge landed on (so a stacked pull request passed on feat-a..feat-b and then
+//     retargeted here, which merged all of feat-a, is flagged);
 //   - a commit no pull request made passes only when it is not a merge commit and changes nothing but the roadmap files
 //     tick-row-native.mjs writes after a merge (TICK_PATHS);
 //   - anything else is flagged. So is a forced push, a push with no earlier commit to compare with, and any list longer
@@ -10,7 +13,8 @@
 // One issue names every offending commit. It undoes nothing.
 //
 // Advisory only: the same push can change this file or its workflow, so it catches a mistake, not a deliberate pusher.
-// A merge made with a workflow's GITHUB_TOKEN starts no workflow run, so it is not checked at all.
+// A merge made with a workflow's GITHUB_TOKEN starts no workflow run, so it is not checked at all; nor is a push whose
+// commit message says [skip ci] (or [skip actions], [no ci]): GitHub skips every push workflow for it.
 //
 // A product repo copies this file to .github/workflows/after-merge-check.mjs, beside after-merge-check.yml (the
 // pattern of ao/main-guard). Plain Node, no dependencies; gh is the runner's own, signed in with the job's token.
@@ -22,6 +26,7 @@
 //                  status's name is not proof: anyone with write access, or a workflow using GITHUB_TOKEN, can post
 //                  "bob/review: success".
 //   TICK_PATHS     the paths a direct push may change without a pull request; a path ending in / covers its folder.
+//   TIER1_LABELS   the labels that make a pull request Tier 1, needing the auditor's pass (default tier-1).
 
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
@@ -31,7 +36,8 @@ export const DEFAULT_BRANCH = 'main';
 export const CONTEXT = 'bob/review'; // ao/review/stamp.mjs STATUS_CONTEXT; this file is copied alone, so it is named here
 // ao/review/review.mjs MATERIAL_FAILURE and native/review/pr.mjs PASSED, named here for the same reason.
 const MATERIAL = /^\d+ Material finding\(s\); see the comment$/;
-export const PASSED = /^0 Material on this commit \((reviewer|auditor)\)$/;
+export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})$/;
+export const DEFAULT_TIER1_LABELS = 'tier-1';
 export const DEFAULT_TICK_PATHS = 'docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md';
 export const LOOKUPS = 3;
 // The most one reading shows: a compare's commits, a commit's files, a page of statuses.
@@ -61,9 +67,10 @@ export function pushProblem({ ref, branch = DEFAULT_BRANCH, before, sha, forced 
 }
 
 /**
- * Whether a pull request's head was reviewed. statuses: that head's, newest first, with creator.login. → null | why
+ * Whether a pull request's head was reviewed. statuses: that head's, newest first, with creator.login; base: the branch
+ * it merged into; tier1: it carries a Tier 1 label. → null | why. The merge base the pass names is checked by check().
  */
-export function reviewProblem(statuses, logins) {
+export function reviewProblem(statuses, logins, { base = DEFAULT_BRANCH, tier1 = false } = {}) {
   const trusted = words(logins).map((l) => l.toLowerCase());
   if (!trusted.length) return 'is unchecked: no reviewer login is set (REVIEW_LOGINS, from the BOB_REVIEW_LOGINS repository variable)';
   if (!Array.isArray(statuses)) return 'has statuses that could not be read';
@@ -73,11 +80,17 @@ export function reviewProblem(statuses, logins) {
   if (ours.some((s) => s.state === 'failure' && MATERIAL.test(String(s.description ?? '')))) return 'carries a Material verdict';
   const [newest] = ours;
   if (newest.state !== 'success') return `is not passed by the review (bob/review: ${newest.state})`;
-  if (!PASSED.test(String(newest.description ?? ''))) return `has a bob/review success that says ${JSON.stringify(String(newest.description ?? '').slice(0, 80))}, not a review's pass`;
+  const m = PASSED.exec(String(newest.description ?? ''));
+  if (!m) return `has a bob/review success that says ${JSON.stringify(String(newest.description ?? '').slice(0, 80))}, not a review's pass`;
   const by = String(newest.creator?.login ?? '');
   if (!trusted.includes(by.toLowerCase())) return `has a bob/review success that ${by || 'an unknown login'} posted, not ${words(logins).join(' or ')}`;
+  if (tier1 && m[1] !== 'auditor') return 'carries a Tier 1 label but was passed by the reviewer, not an audit';
+  if (m[2] !== base) return `was passed on its diff against ${m[2]}, not against ${base}, which it merged into`;
   return null;
 }
+
+/** The merge base (12 hex) the newest bob/review pass names, once reviewProblem said null. */
+export const passedFrom = (statuses) => PASSED.exec(String(statuses.find((s) => s?.context === CONTEXT).description))[3];
 
 /**
  * One commit of the push. prs: GitHub's pull requests for it; inPush: the push's commit shas; files: its changed
@@ -107,8 +120,9 @@ const readJson = (run, args) => JSON.parse(run('gh', args) || 'null');
 
 /**
  * The whole run, with gh given as `run(cmd, args)` so the tests can watch it, and `wait(ms)` between lookups: GitHub
- * can take a few seconds to link a fresh merge commit to its pull request, so a commit with none is looked up LOOKUPS
- * times. → exit code.
+ * can take a few seconds to link a fresh merge commit to its pull request, so the commits still with none are looked
+ * up again, all together, after one wait: LOOKUPS rounds at most, so a long push waits no longer than a short one.
+ * → exit code.
  */
 export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
   const repo = env.GITHUB_REPOSITORY;
@@ -129,23 +143,46 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
       else {
         const inPush = new Set(commits.map((c) => c?.sha));
         const prs = new Map();
-        for (const commit of commits) {
-          let found = null;
-          let files = null;
-          for (let i = 0; i < LOOKUPS; i += 1) {
-            if (i) wait(10_000);
+        const files = new Map();
+        let waiting = commits;
+        const found = new Map();
+        for (let i = 0; i < LOOKUPS && waiting.length; i += 1) {
+          if (i) wait(10_000);
+          const still = [];
+          for (const commit of waiting) {
             const v = commitVerdict({ commit, prs: readJson(run, ['api', `repos/${repo}/commits/${commit.sha}/pulls`]), inPush, files: null, tickPaths });
-            if (v.pr) { found = v; break; }
-            files = files ?? (readJson(run, ['api', `repos/${repo}/commits/${commit.sha}`])?.files ?? []).map((f) => f?.filename);
-            found = commitVerdict({ commit, prs: [], inPush, files, tickPaths });
-            if (found.tick) break; // a roadmap tick needs no pull request, so no wait for one
+            if (v.pr) { found.set(commit.sha, v); continue; }
+            if (!files.has(commit.sha)) files.set(commit.sha, (readJson(run, ['api', `repos/${repo}/commits/${commit.sha}`])?.files ?? []).map((f) => f?.filename));
+            const w = commitVerdict({ commit, prs: [], inPush, files: files.get(commit.sha), tickPaths });
+            found.set(commit.sha, w);
+            if (!w.tick) still.push(commit); // a roadmap tick needs no pull request, so no wait for one
           }
-          if (found.pr) prs.set(found.pr.number, found.pr);
-          else if (found.why) offenders.push({ sha: commit.sha, why: `${found.why}` });
+          waiting = still;
         }
+        const byMerge = new Map(commits.map((c) => [c.sha, c]));
+        for (const commit of commits) {
+          const v = found.get(commit.sha);
+          if (v.pr) prs.set(v.pr.number, v.pr);
+          else if (v.why) offenders.push({ sha: commit.sha, why: v.why });
+        }
+        const tier1Labels = words(env.TIER1_LABELS || DEFAULT_TIER1_LABELS);
         for (const pr of prs.values()) {
           const head = pr.head?.sha;
-          const why = SHA.test(String(head ?? '')) ? reviewProblem(readJson(run, ['api', `repos/${repo}/commits/${head}/statuses?per_page=${STATUS_MAX}`]), env.REVIEW_LOGINS) : 'names no head commit';
+          const tier1 = (pr.labels ?? []).some((l) => tier1Labels.includes(l?.name));
+          let why;
+          if (!SHA.test(String(head ?? ''))) why = 'names no head commit';
+          else {
+            const statuses = readJson(run, ['api', `repos/${repo}/commits/${head}/statuses?per_page=${STATUS_MAX}`]);
+            why = reviewProblem(statuses, env.REVIEW_LOGINS, { base: branch, tier1 });
+            if (!why) {
+              // The diff that merged starts at the merge base of the branch it landed on and the head; it is inside the
+              // reviewed diff when the merge base the pass names is in that branch.
+              const from = passedFrom(statuses);
+              const landedOn = byMerge.get(pr.merge_commit_sha)?.parents?.[0]?.sha;
+              const st = SHA.test(String(landedOn ?? '')) ? String(readJson(run, ['api', `repos/${repo}/compare/${from}...${landedOn}`])?.status ?? '') : '';
+              if (st !== 'ahead' && st !== 'identical') why = `was passed on its diff from ${from.slice(0, 7)}, which is not in the ${branch} it merged onto`;
+            }
+          }
           if (why) offenders.push({ sha: pr.merge_commit_sha, pr: pr.number, why: `merged with its head ${short(head)}, which ${why}` });
         }
       }
@@ -164,6 +201,6 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  const { GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, REVIEW_LOGINS, TICK_PATHS } = process.env;
-  process.exitCode = check({ GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, REVIEW_LOGINS, TICK_PATHS }, { run, wait, log: (m) => console.log(m) });
+  const { GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS } = process.env;
+  process.exitCode = check({ GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS }, { run, wait, log: (m) => console.log(m) });
 }
