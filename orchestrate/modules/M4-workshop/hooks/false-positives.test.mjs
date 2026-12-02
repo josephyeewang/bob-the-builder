@@ -58,6 +58,17 @@ const HARMLESS = {
   'wiki links in a note': `echo 'See [[keep-list-before-removal]] and [[refresh-branches]].' >> notes.md`,
   'a list of labels': `echo "[built-off] [built-on-unchecked] [not-built]" >> status.md`,
   'a spread in a code line': `echo 'total: tally([...held, ...[...holds.values()].filter((h) => h.ok)])' >> scratch.ts`,
+  // #709: a closed named class (`[[:space:]]`) threw in the pattern reader, and the guard refused on the throw even with
+  // no settings file listed. A sed, tr, grep or awk line using one is now read, and names nothing.
+  'sed: trim trailing blanks': `printf x | sed -e 's/[[:space:]]*$//'`,
+  'sed: trim a PR body in a pipeline': `cat body.md | sed 's/[[:space:]]*$//' | gh pr edit 5 --body-file -`,
+  'a log line quoting the sed word': `printf '%s\\n' 'trimmed with s/[[:space:]]*$// before commit' >> notes.md`,
+  'a here-document quoting the sed word': `cat >> notes.md <<'EOF'\nWe strip trailing blanks with sed 's/[[:space:]]*$//' first.\nEOF`,
+  'sed: a blank class': `sed 's/[[:blank:]]*$//' f.txt`,
+  'grep: a letter class with +': `grep -E '[[:alpha:]]+' f.txt`,
+  'tr: delete blanks': `tr -d '[:space:]' < f.txt`,
+  'awk: a class in a pattern': `awk '/[[:space:]]+/ {print $1}' f.txt`,
+  'sed: a not-class': `sed -E 's/^[^[:space:]]+[[:space:]]+//' f.txt`,
 };
 
 test('harmless command text passes the machine-wide guard, with a production settings file listed', () => {
@@ -92,14 +103,25 @@ test('harmless command text is not refused as naming a protected file in a role 
   }
 });
 
-test('the pattern reader: an unclosed letter-class opener is a plain member; a closed class still refuses', () => {
+test('the pattern reader: an unclosed letter-class opener is a plain member; a named class is read; others still refuse', () => {
   for (const g of ['l[:90]', '.[]|[.number,.mergedAt]|@tsv', 's[max0,m.start-400:m.start+400]', 'x[=y]', '.[.a]']) {
     assert.doesNotThrow(() => globRe(g), g);
   }
   assert.equal(globRe('l[:90]').test('l9'), true, 'the set holds its members');
   assert.equal(globRe('l[:90]').test(':'), false);
   assert.equal(globRe('a[[:b]').test('a['), true, 'an unclosed `[:` is a plain `[` in the set, as bash reads it');
-  for (const g of ['.[[:alpha:]]x', '[[=e=]]', '[[.a.]]', 'a[b[:digit:]]', `${DOT_ENV.slice(0, 2)}[[:alpha:]]v`]) {
+  // #709: a named class is read as its members (wide: never fewer names than bash 3.2 or zsh 5.9 match).
+  const E = DOT_ENV.slice(0, 2);
+  assert.equal(globRe(`${E}[[:alpha:]]v`).test(DOT_ENV), true);
+  assert.equal(globRe(`.[[:alpha:]]nv`).test(DOT_ENV), true);
+  assert.equal(globRe(`[[:punct:]]env`).test(DOT_ENV), true, '`.` is punctuation');
+  assert.equal(globRe(`.[![:space:]]nv`).test(DOT_ENV), true, 'a class in a "not" set is left out, so the set excludes less');
+  assert.equal(globRe('a[b[:digit:]]').test('a5'), true);
+  assert.equal(globRe('[[:alpha:]]+').test('é+'), true, 'a class holds every character outside plain ASCII');
+  assert.equal(globRe('[[:space:]]*$').test(DOT_ENV), false, 'the sed word names no settings file');
+  assert.equal(globRe('[[:space:]]*$').test(' x$'), true);
+  assert.equal(globRe('[[:digit:]]').test('a'), false);
+  for (const g of ['[[=e=]]', '[[.a.]]', '[[:nope:]]', '[[:alpha:]-z]', '[a-[:alpha:]]']) {
     assert.throws(() => globRe(g), /letter class/, g);
   }
   // A class whose content is `]` closes past the set's first `]`, where the shells look for it (fresh review of this
@@ -129,7 +151,9 @@ test('the machine-wide guard still blocks every real read or write of a producti
     `cat ${dir}/prod-settings.con[f]`,             // a set
     `cat ${dir}/prod-sett?ngs.conf`,               // a one-letter wildcard
     `cat ${dir}/prod-*.conf`,                      // a star
-    `cat ${dir}/prod-settings.c[[:alpha:]]nf`,     // a closed letter class: not modelled, refused
+    `cat ${dir}/prod-settings.c[[:alpha:]]nf`,     // a closed letter class: read as its members (#709), still names it
+    `cat ${dir}/prod-settings[[:punct:]]conf`,
+    `cat ${dir}/prod-settings.c[[=o=]]nf`,         // an equivalence class: not modelled, refused
     `cat ${dir}/prod-settings.con[[:f]`,           // an unclosed opener: the set still holds f, so it still names the file
     `cat ${dir}/prod-settings.con[[.f]`,
     `cat "${dir}/prod-settings.conf"`,
@@ -166,7 +190,11 @@ test('the secret-file block still blocks every real read or write of a secret fi
     `cat ${DOT_ENV.slice(0, 2)}[n]v`,               // a set
     `cat ${DOT_ENV.slice(0, 2)}?v`,                 // a one-letter wildcard
     `cat ${DOT_ENV}*`,                              // a star
-    `cat ${DOT_ENV.slice(0, 2)}[[:alpha:]]v`,       // a closed letter class: refused
+    `cat ${DOT_ENV.slice(0, 2)}[[:alpha:]]v`,       // a closed letter class: read as its members (#709)
+    `cat .[[:alpha:]]nv`,
+    `cat ${DOT_ENV}[[:punct:]]production`,
+    `cat ${DOT_ENV.slice(0, 2)}*v`,
+    `cat .[e]nv`,
     `cat ${DOT_ENV.slice(0, 2)}[[.n]v`,             // an unclosed opener: the set still holds n
     `cat ${DOT_ENV.slice(0, 2)}[[:n]v`,
     `cat id_r[s]a`,
@@ -179,4 +207,40 @@ test('the secret-file block still blocks every real read or write of a secret fi
   }
   // The allowed example file still passes.
   assert.equal(secret.decide(bash(`cat ${DOT_ENV}.example`), W.role).block, false);
+});
+
+// #709: the machine-wide guard with the usual settings files listed (`.env`, `.env.production`): the sed-class lines
+// pass, and every spelling of a read or write still blocks, from the files' own folder and by full path.
+test('machine-wide, with .env files listed: class lines pass, real reads and writes still block', () => {
+  const dir = join(W.root, 'envapp'); mkdirSync(dir, { recursive: true });
+  const files = [join(dir, DOT_ENV), join(dir, `${DOT_ENV}.production`)];
+  for (const f of files) writeFileSync(f, 'X=1\n');
+  const snapshot = join(W.root, 'env-rules.json');
+  writeFileSync(snapshot, makeSnapshot({ production: { env_files: files, programs: [], hosts: [] }, secrets: null })); chmodSync(snapshot, 0o644);
+  const args = { machineWide: true, snapshot, ownerUid: ME };
+  for (const [what, cmd] of Object.entries(HARMLESS)) {
+    for (const cwd of [dir, W.work]) {
+      const r = prodGuard.decide(bash(cmd, cwd), args);
+      assert.equal(r.block, false, `${what} (in ${cwd}): ${r.reason}`);
+    }
+  }
+  const E = DOT_ENV.slice(0, 2);
+  const blocked = [`cat ${DOT_ENV}`, `cat ${DOT_ENV}.production`, `echo X=2 >> ${DOT_ENV}`, `cp x ${DOT_ENV}.production`,
+    `cat ${E}*v`, `cat ${DOT_ENV}*`, `cat .[e]nv`, `cat .[[:alpha:]]nv`, `cat ${DOT_ENV}[[:punct:]]production`,
+    `cat ${E}[[:alpha:]]v`, `cat .[![:space:]]nv`, `cat ${E}[[=n=]]v`, `cat ${files[0]}`, `sed -i '' 's/[[:space:]]*$//' ${DOT_ENV}`];
+  for (const cmd of blocked) {
+    const r = prodGuard.decide(bash(cmd, dir), args);
+    assert.equal(r.block, true, cmd);
+    assert.match(r.reason, /production settings file/, cmd);
+  }
+});
+
+test('machine-wide: a pattern the reader can\'t build blocks only when a settings file is listed', () => {
+  const snapshot = join(W.root, 'empty-rules-2.json');
+  writeFileSync(snapshot, makeSnapshot({ production: { env_files: [], programs: [], hosts: [] }, secrets: null })); chmodSync(snapshot, 0o644);
+  for (const cmd of [`echo '[[=e=]]x'`, `grep '[[.a.]]' f.txt`, `echo [[:nope:]]x`]) {
+    assert.equal(prodGuard.decide(bash(cmd), { machineWide: true, snapshot, ownerUid: ME }).block, false, `${cmd}, nothing listed`);
+    const r = prodGuard.decide(bash(cmd), W.wide);
+    assert.equal(r.block, true, `${cmd}, a settings file listed`);
+  }
 });

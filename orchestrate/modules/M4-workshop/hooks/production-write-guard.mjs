@@ -608,7 +608,9 @@ export function decide(input, args) {
     // A name of stars alone (`dist/*`) names no file in particular (L46; round 3 MAT-14).
     if (!name || /^\*+$/.test(name)) return false;
     let re = null;
-    try { re = /[*?[]/.test(name) ? wordRe(name) : null; } catch { return true; }
+    // A pattern the reader can't build could name any listed file, so it blocks; with none listed it names nothing (#709:
+    // the machine-wide copy, whose list is empty, refused such a word on every session on the Mac).
+    try { re = /[*?[]/.test(name) ? wordRe(name) : null; } catch { return envFiles.length > 0; }
     if (!re) return envFiles.some((f) => basename(f) === fold(name));
     const dir = dirname(w);
     if (wildFolder === null || /[*?[~$]/.test(dir) || !expandedHere(w)) return envFiles.some((f) => re.test(basename(f)));
