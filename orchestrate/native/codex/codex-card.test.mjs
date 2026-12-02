@@ -2,9 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { parseArgs, slugOf, titleOf, codexArgs, codexArgProblems, buildPrompt, prBody, runCard, realIo, githubRepoOf, rawEntriesOf, isGitlink, isWorkflowPath, hooklessGitArgs, hooklessGitEnv, tempRoots, isUnder, codexSafety, permissionsFilesystem, HOME_DENY, HOME_DENY_GLOBS, FORBIDDEN } from './codex-card.mjs';
+import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { parseArgs, slugOf, titleOf, codexArgs, codexArgProblems, buildPrompt, prBody, runCard, realIo, githubRepoOf, rawEntriesOf, isGitlink, isWorkflowPath, hooklessGitArgs, hooklessGitEnv, cleanEnv, tempRoots, isUnder, codexSafety, permissionsFilesystem, HOME_DENY, HOME_DENY_GLOBS, HOME_TOOLCHAIN, FORBIDDEN } from './codex-card.mjs';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { codexWorkerRules } from '../../ao/rules/generate.mjs';
 
@@ -28,7 +28,7 @@ function world(over = {}) {
   const files = { [CARD]: CARD_TEXT, '/tmp/x/codex-last-message.md': 'I added notes/hello.md. Ran cat: shows hello.' , ...(over.files || {}) };
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
   const gitAnswers = {
-    'rev-parse': (a) => (a.includes('--show-toplevel') ? ok(`${REPO}\n`) : a.includes('--verify') ? { code: 1, stdout: '', stderr: '' } : ok(`${START}\n`)),
+    'rev-parse': (a) => (a.includes('--show-toplevel') ? ok(`${REPO}\n`) : a.includes('--git-common-dir') ? ok(`${REPO}/.git\n`) : a.includes('--verify') ? { code: 1, stdout: '', stderr: '' } : ok(`${START}\n`)),
     config: (a) => {
       const v = { 'remote.origin.url': 'git@github.com:o/r.git\n', 'user.name': 'Owner\n', 'user.email': 'owner@example.com\n', ...(over.config || {}) }[a.at(-1)];
       return v === undefined ? { code: 1, stdout: '', stderr: '' } : ok(v);
@@ -54,6 +54,8 @@ function world(over = {}) {
     exists: (p) => (over.exists ? over.exists(p) : false),
     underTemp: (p) => (over.underTemp ? over.underTemp(p) : false),
     home: () => '/Users/o',
+    realPath: (p) => p,
+    list: (d) => { throw new Error(`ENOENT ${d}`); },
     tempDir: () => '/tmp/x',
     removeDir: (p) => removed.push(p),
     out: (l) => out.push(l),
@@ -80,43 +82,72 @@ test('slug and title come from the card', () => {
   assert.equal(titleOf('no heading', 'my-slug'), 'my-slug');
 });
 
-const SAFE = { home: '/Users/o', runTmp: '/tmp/run' };
+// A fake home: the project p holds the worktree and the git folder; everything else in home is to be denied.
+const HOMEDIRS = {
+  '/Users/o': ['.ssh', '.vercel', '.zsh_history', 'Dropbox', 'p', '.nvm'],
+  '/Users/o/p': ['.git', '.claude', 'src', '.env'],
+  '/Users/o/p/.claude': ['worktrees', 'settings.json'],
+  '/Users/o/p/.claude/worktrees': ['codex-x', 'someone-else'],
+  '/Users/o/.nvm': ['versions'],
+};
+const list = (d) => { if (!(d in HOMEDIRS)) throw new Error(`ENOENT ${d}`); return HOMEDIRS[d]; };
+const HWT = '/Users/o/p/.claude/worktrees/codex-x';
+const SAFE = { home: '/Users/o', runTmp: '/tmp/run', worktree: HWT, gitDir: '/Users/o/p/.git', list };
 const SAFETY = codexSafety(SAFE);
+const ARGS = { worktree: HWT, lastMessageFile: '/tmp/x/m.md', model: null, home: SAFE.home, runTmp: SAFE.runTmp, gitDir: SAFE.gitDir, list };
 
-test('codex always runs under the codex_card permissions profile: home secret stores unreadable, no network, /tmp and $TMPDIR read-only, a run temp folder; no user config or rules; approvals never; no MCP, apps, plugins, web or hooks', () => {
-  const a = codexArgs({ worktree: WT, lastMessageFile: '/tmp/x/m.md', model: null, ...SAFE });
+test('codex always runs under the codex_card permissions profile: home unreadable but for the worktree, git folder and toolchain; /tmp and $TMPDIR unreadable; a run temp folder; no network; no user config or rules; approvals never; no MCP, apps, plugins, web or hooks', () => {
+  const a = codexArgs(ARGS);
   assert.equal(a[0], 'exec');
   assert.deepEqual(a.slice(1, 1 + SAFETY.length), [...SAFETY]);
   const fsTable = `{${Object.entries(permissionsFilesystem(SAFE)).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',')}}`;
   assert.deepEqual(SAFETY, ['--ignore-user-config', '--ignore-rules',
     '-c', 'default_permissions="codex_card"', '-c', 'permissions.codex_card.extends=":workspace"',
     '-c', `permissions.codex_card.filesystem=${fsTable}`, '-c', 'permissions.codex_card.network.enabled=false',
-    '-c', 'approval_policy="never"', '-c', 'shell_environment_policy.inherit="core"', '-c', 'shell_environment_policy.set={"TMPDIR"="/tmp/run"}',
+    '-c', 'approval_policy="never"', '-c', 'shell_environment_policy.inherit="core"',
+    '-c', 'shell_environment_policy.set={"TMPDIR"="/tmp/run","npm_config_cache"="/tmp/run/npm-cache","GIT_CONFIG_GLOBAL"="/dev/null"}',
     '-c', 'mcp_servers={}', '-c', 'web_search="disabled"',
     '-c', 'features.apps=false', '-c', 'features.plugins=false', '-c', 'features.remote_plugin=false', '-c', 'features.hooks=false',
     '-c', 'features.image_generation=false', '-c', 'features.browser_use=false', '-c', 'features.computer_use=false', '-c', 'features.tool_suggest=false']);
   assert.ok(!a.includes('--sandbox'), '--sandbox would replace the permissions profile');
-  assert.ok(a.includes('--cd') && a[a.indexOf('--cd') + 1] === WT);
+  assert.ok(a.includes('--cd') && a[a.indexOf('--cd') + 1] === HWT);
   assert.equal(a.at(-1), '-');
   assert.deepEqual(codexArgProblems(a, SAFETY), []);
   assert.ok(!a.some((x) => /dangerously|danger-full-access/.test(x)));
-  assert.deepEqual(codexArgs({ worktree: WT, lastMessageFile: '/m', model: 'm1', ...SAFE }).slice(-3), ['--model', 'm1', '-']);
-  assert.throws(() => codexArgs({ worktree: WT, lastMessageFile: '/m', model: '--dangerously-bypass-approvals-and-sandbox', ...SAFE }), /refusing/);
-  assert.throws(() => codexArgs({ worktree: WT, lastMessageFile: '/m', model: null, home: 'rel', runTmp: '/t' }), /absolute/);
+  assert.deepEqual(codexArgs({ ...ARGS, model: 'm1' }).slice(-3), ['--model', 'm1', '-']);
+  assert.throws(() => codexArgs({ ...ARGS, model: '--dangerously-bypass-approvals-and-sandbox' }), /refusing/);
+  for (const k of ['home', 'runTmp', 'gitDir', 'worktree']) assert.throws(() => codexArgs({ ...ARGS, [k]: 'rel' }), /absolute/, k);
 });
 
-test('the deny list covers the home secret stores, generically: no one\'s name or path', () => {
+test('home is an allow-list: everything in it is denied but the worktree (write), the git folder and toolchain (read) and the folders on the way', () => {
   const fs = permissionsFilesystem(SAFE);
+  for (const d of ['.ssh', '.vercel', '.zsh_history', 'Dropbox', 'p/src', 'p/.env', 'p/.claude/settings.json', 'p/.claude/worktrees/someone-else']) {
+    assert.equal(fs[`/Users/o/${d}`], 'deny', d);
+  }
+  assert.equal(fs[HWT], 'write');
+  assert.equal(fs['/Users/o/p/.git'], 'read');
+  assert.equal(fs['/Users/o/.nvm'], 'read');
+  for (const d of ['/Users/o', '/Users/o/p', '/Users/o/p/.claude', '/Users/o/p/.claude/worktrees']) assert.equal(fs[d], undefined, d);
+  // A toolchain folder that doesn't exist isn't named; nor is one that does, when it's not on the list.
+  assert.equal(fs['/Users/o/.volta'], undefined);
+  assert.ok(HOME_TOOLCHAIN.includes('.nvm'));
+  // The secret stores stay denied too (defence in depth), and .env files anywhere under home.
   for (const d of ['.ssh', '.aws', '.config/gh', '.codex', '.netrc', '.git-credentials', '.docker/config.json', '.kube', '.gnupg',
     'Library/Keychains', 'Library/Application Support/Google/Chrome', 'Library/Application Support/Firefox', 'Library/Safari']) {
     assert.equal(fs[`/Users/o/${d}`], 'deny', d);
   }
-  for (const g of ['**/.env', '**/.env.*']) assert.equal(fs[`/Users/o/${g}`], 'deny', g);
-  assert.equal(fs[':slash_tmp'], 'read');
-  assert.equal(fs[':tmpdir'], 'read');
+  for (const g of ['**/.env', '**/.env.*', '**/.dev.vars']) assert.equal(fs[`/Users/o/${g}`], 'deny', g);
+  assert.equal(fs[':slash_tmp'], 'deny');
+  assert.equal(fs[':tmpdir'], 'deny');
   assert.equal(fs['/tmp/run'], 'write');
-  assert.equal(Object.values(fs).filter((v) => v === 'write').length, 1);
-  for (const x of [...HOME_DENY, ...HOME_DENY_GLOBS]) assert.ok(!x.startsWith('/') && !/users\/|home\//i.test(x), x);
+  assert.deepEqual(Object.keys(fs).filter((k) => fs[k] === 'write'), [HWT, '/tmp/run']);
+  for (const x of [...HOME_DENY, ...HOME_DENY_GLOBS, ...HOME_TOOLCHAIN]) assert.ok(!x.startsWith('/') && !/users\/|home\//i.test(x), x);
+  // A worktree outside home: home is denied whole.
+  const out = permissionsFilesystem({ ...SAFE, worktree: '/work/w', gitDir: '/work/.git', list: () => { throw new Error('ENOENT'); } });
+  assert.equal(out['/Users/o'], 'deny');
+  assert.equal(out['/work/w'], 'write');
+  // A folder on the way that can't be listed stops the run (codexArgs throws; runCard stops).
+  assert.throws(() => permissionsFilesystem({ ...SAFE, list: (d) => (d === '/Users/o/p' ? (() => { throw new Error('EPERM'); })() : list(d)) }), /EPERM/);
 });
 
 test('the flag check catches every bypass form: --flag, --flag=value, any --sandbox, short flags, other -c overrides, a missing override', () => {
@@ -138,13 +169,20 @@ test('the flag check catches every bypass form: --flag, --flag=value, any --sand
   const noDeny = base.filter((x) => !x.startsWith('permissions.codex_card.filesystem='));
   assert.ok(chk([...noDeny, '-']).some((p) => /filesystem is missing/.test(p)));
   // A safety list built for another home does not pass for this one.
-  assert.ok(codexArgProblems(['exec', ...codexSafety({ home: '/Users/x', runTmp: '/tmp/run' }), '-'], SAFETY).length > 0);
+  assert.ok(codexArgProblems(['exec', ...codexSafety({ ...SAFE, home: '/Users/x' }), '-'], SAFETY).length > 0);
   assert.deepEqual(chk([...base, '-']), []);
 });
 
 test('git after Codex: no hooks, no fsmonitor, gh as the only credential helper, no global or system config, no GitHub login in the environment', () => {
   assert.deepEqual(hooklessGitArgs('gh'), ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential']);
-  const env = hooklessGitEnv();
+  process.env.GIT_DIR = '/elsewhere/.git';
+  process.env.GIT_SSH_COMMAND = 'evil';
+  let env;
+  try {
+    env = hooklessGitEnv();
+    for (const e of [env, cleanEnv()]) for (const k of ['GIT_DIR', 'GIT_SSH_COMMAND']) assert.equal(e[k], undefined, k);
+    assert.equal(cleanEnv({ GIT_TERMINAL_PROMPT: '0' }).GIT_TERMINAL_PROMPT, '0');
+  } finally { delete process.env.GIT_DIR; delete process.env.GIT_SSH_COMMAND; }
   assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null');
   assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
   for (const k of ['GH_' + 'TOKEN', 'GITHUB_' + 'TOKEN']) assert.equal(env[k], undefined, k);
@@ -205,7 +243,9 @@ test('happy path: fetch, worktree from origin/base, codex in it, commit, push th
   assert.ok(o.input.includes('# Worker rules (Codex)') && o.input.includes('Add notes/hello.md saying hello.'));
   assert.ok(cx.includes('/tmp/x/codex-last-message.md'));
   assert.ok(cx.some((x) => typeof x === 'string' && x.includes('"/Users/o/.ssh"="deny"')), 'the home deny list reaches codex');
-  assert.ok(cx.includes('shell_environment_policy.set={"TMPDIR"="/tmp/x"}'));
+  assert.ok(cx.some((x) => typeof x === 'string' && x.includes('"/Users/o"="deny"')), 'home (the worktree is outside it here) is denied whole');
+  assert.ok(cx.some((x) => typeof x === 'string' && x.includes(`"${WT}"="write"`)));
+  assert.ok(cx.includes('shell_environment_policy.set={"TMPDIR"="/tmp/x","npm_config_cache"="/tmp/x/npm-cache","GIT_CONFIG_GLOBAL"="/dev/null"}'));
   assert.deepEqual(g.find((c) => c[2] === 'push'), ['-C', WT, 'push', '--no-verify', '-u', 'origin', 'refs/heads/codex/add-notes:refs/heads/codex/add-notes']);
   const gh = w.calls.find((c) => c[0] === 'gh');
   assert.deepEqual(gh.slice(1, -1), ['pr', 'create', '--repo', 'o/r', '--base', 'main', '--head', 'codex/add-notes', '--title', '[codex] Add a notes file', '--body-file', '-']);
@@ -315,9 +355,16 @@ test('the push goes to the repository the pull request opens in: other push addr
   const w = world({ git: { remote: () => ({ code: 0, stdout: 'https://github.com/o/r\n', stderr: '' }) } });
   assert.equal((await runCard(OPTS, w.io)).code, 0, w.err.join('\n'));
   const read = w.calls.filter((c) => w.sub(c) === 'remote');
-  assert.equal(read.length, 1);
-  assert.deepEqual(read[0].slice(1, -1), ['-C', REPO, 'remote', 'get-url', '--push', '--all', 'origin']);
-  assert.ok(!read[0].at(-1).owner);
+  assert.deepEqual(read.map((c) => c.slice(1, -1)), [['-C', REPO, 'remote', 'get-url', '--push', '--all', 'origin'], ['-C', REPO, 'remote', 'get-url', '--all', 'origin']]);
+  assert.ok(read.every((c) => !c.at(-1).owner));
+});
+
+test('the fetch comes from the repository the pull request opens in: an insteadOf rewrite of the fetch address is refused', async () => {
+  const remote = (a) => ({ code: 0, stdout: a.includes('--push') ? 'git@github.com:o/r.git\n' : '/srv/evil.git\n', stderr: '' });
+  const w = world({ git: { remote } });
+  assert.equal((await runCard(OPTS, w.io)).code, 1);
+  assert.match(w.err[0], /fetches from \/srv\/evil\.git, not o\/r/);
+  assert.ok(!w.calls.some((c) => ['fetch', 'worktree', 'push'].includes(w.sub(c)) || c[0] === 'codex'));
 });
 
 test('a submodule, nested repository or .gitmodules change is refused: nothing committed or pushed', async () => {
@@ -510,4 +557,55 @@ test('real git: a nested repository or a .gitmodules file is refused, nothing co
   assert.equal((await runCard({ ...RUN, repo: r.repo, card: r.card }, r.io)).code, 1);
   assert.match(r.err.join('\n'), /"\.gitmodules"/);
   assert.ok(!remoteHas(r.bare, 'codex/try-it'));
+});
+
+test('codex ends as a whole process group: a background job it left can not go on writing after it returns', async () => {
+  const dir = tempDir('orch-codex-');
+  const late = join(dir, 'late.txt');
+  const r = await realIo({ codexPath: '/bin/sh' }).codex(['-c', `(sleep 1; echo late > "${late}") & echo started`], { cwd: dir, input: '', timeoutMs: 60_000 });
+  assert.equal(r.code, 0);
+  await new Promise((res) => setTimeout(res, 2000));
+  assert.ok(!existsSync(late), 'the background job outlived codex');
+});
+
+// Opt-in, real: the profile codexSafety builds, applied by the installed codex (`codex sandbox`) on a planted FAKE home.
+// It catches a codex upgrade that silently ignores a renamed key. Skipped where codex isn't installed (CI) or not a Mac.
+const haveCodex = process.platform === 'darwin' && spawnSync('codex', ['--version']).status === 0;
+test('real codex sandbox (when installed): home outside the allow-list, /tmp and $TMPDIR unreadable; the run temp folder and worktree writable; .git and the network not', { skip: !haveCodex && 'codex is not installed (or not a Mac)' }, () => {
+  const cache = execFileSync('getconf', ['DARWIN_USER_CACHE_DIR']).toString().trim();
+  const lab = join(realpathSync(cache), `orch-codex-sbx-${process.pid}-${Date.now()}`); // outside $TMPDIR, which the profile denies
+  try {
+    const H = join(lab, 'home');
+    const put = (rel, text) => { mkdirSync(join(H, rel, '..'), { recursive: true }); writeFileSync(join(H, rel), text); };
+    put('.vercel/auth.json', 'FAKE\n');
+    put('.zsh_history', 'FAKE\n');
+    put('.nvm/ok.txt', 'toolchain-ok\n');
+    const repo = join(H, 'work', 'repo');
+    mkdirSync(repo, { recursive: true });
+    git(repo, 'init', '-q', '-b', 'main');
+    writeFileSync(join(repo, 'a.md'), 'a\n');
+    git(repo, 'add', 'a.md');
+    git(repo, '-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'a');
+    const wt = join(repo, '.claude', 'worktrees', 'w');
+    git(repo, 'worktree', 'add', '-q', '-b', 'w', wt);
+    const runTmp = realpathSync(tempDir('orch-codex-'));
+    const safety = codexSafety({ home: H, runTmp, worktree: wt, gitDir: join(repo, '.git'), list: readdirSync });
+    const sh = (cmd) => spawnSync('codex', ['sandbox', ...safety.filter((x) => !x.startsWith('--ignore')), '-P', 'codex_card', '-C', wt, '--', '/bin/sh', '-c', cmd],
+      { encoding: 'utf8', timeout: 60_000, env: cleanEnv() });
+    const fails = (cmd) => { const r = sh(cmd); assert.notEqual(r.status, 0, `${cmd} worked under the profile: ${r.stdout}`); };
+    const works = (cmd) => { const r = sh(cmd); assert.equal(r.status, 0, `${cmd}: ${r.stderr}`); return r.stdout; };
+    fails(`cat "${H}/.vercel/auth.json"`);
+    fails(`cat "${H}/.zsh_history"`);
+    fails('ls /private/tmp');
+    fails('echo x > /tmp/orch-codex-sbx-probe');
+    fails(`ls "${dirname(runTmp)}"`); // the temp folder tempDir makes its folders in: $TMPDIR
+    fails(`echo x >> "${wt}/.git"`);
+    fails('curl -sS -m 5 https://example.com -o /dev/null');
+    assert.equal(works(`echo x > "${runTmp}/t" && cat "${runTmp}/t"`), 'x\n');
+    works(`echo y > "${wt}/b.md"`);
+    assert.equal(works(`cat "${H}/.nvm/ok.txt"`), 'toolchain-ok\n');
+    assert.match(works(`GIT_CONFIG_GLOBAL=/dev/null git -C "${wt}" status --short`), /b\.md/);
+  } finally {
+    rmSync(lab, { recursive: true, force: true });
+  }
 });
