@@ -13,30 +13,34 @@
 //   2. runs `codex exec` there with the Codex worker rules (../../ao/rules/codex-worker-rules.md, made by
 //      ../../ao/rules/generate.mjs from Bob's own worker wording) and the card as the prompt, under an explicit
 //      permissions profile (the home folder unreadable except the worktree, the repo's git folder and a few toolchain
-//      folders; /tmp and $TMPDIR unreadable; no network; writes only to the worktree and a per-run temp folder),
+//      folders; /tmp, $TMPDIR and the Mac's per-user temp folder unreadable; no network; writes only to the worktree and
+//      a per-run temp folder),
 //      approvals never, a basic shell environment, none of the owner's Codex config.toml, exec-policy rules,
 //      MCP servers, apps, plugins or hooks, and a time limit (codexSafety below). Codex runs in its own process group,
-//      killed whole when it ends, so nothing it started goes on writing. Codex itself (not its commands) still reads
-//      the owner's global AGENTS.md and skills from its home folder: no setting of codex-cli 0.172.0 turns those off;
+//      killed whole when it ends; then any process still in this run's sandbox (one that left the group) is killed
+//      and the run stops (sweepLeftovers), and it stops too if anything new appeared in a folder on the way down from
+//      home to the worktree, which Codex could have read. Codex itself (not its commands) still reads the owner's
+//      global AGENTS.md and skills from its home folder: no setting of codex-cli 0.172.0 turns those off;
 //   3. commits what Codex changed (Codex can't: its sandbox keeps git's own folder read-only), refusing any path under
-//      .github/workflows/ (every path, old and new, NUL-separated: no quoting or rename hides one), any submodule or
+//      .github/workflows/ or a file a tool runs by itself (.claude settings, hooks, agents; .vscode tasks, settings;
+//      every path, old and new, NUL-separated: no quoting or rename hides one), any submodule or
 //      nested repository (mode 160000) and any .gitmodules change, refusing when there is nothing to commit, and
 //      refusing when gitleaks finds a secret in the change or in Codex's report (a backstop: the barrier is that Codex
 //      can't read secrets in the first place; gitleaks misses a secret that is encoded);
 //   4. pushes codex/<slug> (never <base>, never main) and opens one pull request with `gh pr create --repo`, titled
-//      "[codex] <card title>", the card and Codex's report in its body;
-//   5. prints the pull request's link as the last line on stdout.
+//      "[codex] <card title>", the card first in its body and Codex's report last, short and fenced as unverified;
+//   5. prints the pull request's link as the last line on stdout, and removes the worktree (the branch is on origin).
 // No GIT_* variable of the caller's reaches git, gh, codex or gitleaks (cleanEnv); the ones wanted are set on purpose.
 // Every git call after Codex has written runs with no hooks, no fsmonitor and no global or system git config
 // (hooklessGitArgs, hooklessGitEnv): Codex wrote the files, so nothing the owner's hooks would run from them may run
 // outside Codex's sandbox. The owner's name and e-mail are read once, before, and passed to the commit; the push signs
 // in through gh's own credential helper.
 // It never merges. The review that runs before merge is orchestrate/native/review/review-pr.mjs; the pull request's body
-// says so. When it stops after making the worktree, the worktree is left as it is, for inspection.
+// says so. When it stops after making the worktree, the worktree is left as it is, for inspection (not for running).
 //
 // Exit codes: 0 a pull request was opened; 1 it stopped (the reason is on stderr); 2 bad arguments.
 
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -45,7 +49,7 @@ import { codexWorkerRules } from '../../ao/rules/generate.mjs';
 import { runCmd, ghEnv } from '../../ao/review/io.mjs';
 
 export const USAGE = 'usage: codex-card.mjs <repo-path> <card-file.md> [--base main] [--timeout-min 30] [--model M]';
-const MAX_REPORT = 20_000;
+const MAX_REPORT = 3_000;
 const MAX_CARD = 30_000;
 
 // The home folder is unreadable to Codex's commands but for what the card needs (an allow-list: a list of secret places
@@ -67,8 +71,17 @@ export const HOME_DENY = Object.freeze([
   'Library/Application Support/Microsoft Edge', 'Library/Application Support/Arc',
 ]);
 // Environment and local-secret files anywhere under home, the worktree included: a worker has no need to read one.
-export const HOME_DENY_GLOBS = Object.freeze(['**/.env', '**/.env.*', '**/.envrc', '**/.dev.vars', '**/.dev.vars.*']);
+// npm and pip config files can hold registry tokens.
+export const HOME_DENY_GLOBS = Object.freeze(['**/.env', '**/.env.*', '**/.envrc', '**/.dev.vars', '**/.dev.vars.*', '**/npmrc', '**/.npmrc', '**/pip.conf']);
+// Outside home: Homebrew's global npm config (it can hold a registry token), and the system temp folders that $TMPDIR
+// may not name (/private/var/tmp; the Mac's per-user temp folder is passed in as denyAlso, since $TMPDIR can be unset).
+export const OUTSIDE_DENY = Object.freeze(['/opt/homebrew/etc/npmrc', '/usr/local/etc/npmrc', '/private/var/tmp']);
 export const PROFILE = 'codex_card';
+// A file the runner makes inside the run temp folder, which the profile denies. With the folder itself writable, the
+// pair (may write the run temp folder, may not read this file in it) marks this run's sandbox and no other: the folder
+// is new and randomly named. sweepLeftovers finds Codex's leftover processes by it. The file must exist: the macOS
+// sandbox answers "no" for a missing file under many other profiles too.
+export const FINGERPRINT = '.codex-card-run';
 
 /** The run's filesystem permissions. Home is denied by listing: on the way down from home to each kept folder, every
  *  entry that is neither kept nor on the way to one is denied. (Denying home whole and re-allowing the kept folders
@@ -78,27 +91,52 @@ export const PROFILE = 'codex_card';
  *  Then the kept folders, the secret stores denied again, /tmp and $TMPDIR denied (other sessions' files are there),
  *  and the run temp folder writable. Outside home and the temp folders (the system, /opt) stays readable.
  *  list(dir) → the names in dir (it throws if dir can't be listed: the run then stops). All paths real (no links). */
-export function permissionsFilesystem({ home, runTmp, worktree, gitDir, list }) {
+/** The kept folders inside home (with their modes) and the folders on the way down to them, home included. */
+export function homeLayout({ home, worktree, gitDir, list }) {
   const toolchain = HOME_TOOLCHAIN.map((d) => path.join(home, d)).filter((d) => { try { list(d); return true; } catch { return false; } });
   const kept = [[worktree, 'write'], [gitDir, 'read'], ...toolchain.map((d) => [d, 'read'])].filter(([k]) => isUnder(k, [home]) && k !== home);
-  const fs = {};
-  if (!kept.length) fs[home] = 'deny';
   const onTheWay = new Set();
   for (const [k] of kept) for (let d = path.dirname(k); isUnder(d, [home]); d = path.dirname(d)) onTheWay.add(d);
+  return { kept, onTheWay: [...onTheWay].sort() };
+}
+/** The names in each folder on the way, before Codex runs; compared after (newInHome). Codex can't make an entry there,
+ *  and anything new there during the run was readable to it, so the run stops if one appears. */
+export function homeSnapshot({ home, worktree, gitDir, list }) {
+  return Object.fromEntries(homeLayout({ home, worktree, gitDir, list }).onTheWay.map((d) => [d, [...list(d)].sort()]));
+}
+/** The entries that appeared since the snapshot, as full paths (a folder that can't be listed now counts as changed). */
+export function newInHome(before, list) {
+  const found = [];
+  for (const [d, names] of Object.entries(before)) {
+    let now;
+    try { now = list(d); } catch { found.push(`${d} (can't be listed now)`); continue; }
+    const had = new Set(names);
+    for (const n of now) if (!had.has(n)) found.push(path.join(d, n));
+  }
+  return found;
+}
+
+export function permissionsFilesystem({ home, runTmp, worktree, gitDir, list, denyAlso = [] }) {
+  const { kept, onTheWay } = homeLayout({ home, worktree, gitDir, list });
+  const fs = {};
+  if (!kept.length) fs[home] = 'deny';
   const keptPaths = new Set(kept.map(([k]) => k));
-  for (const d of [...onTheWay].sort()) {
+  for (const d of onTheWay) {
     for (const name of list(d)) {
       const p = path.join(d, name);
-      if (!onTheWay.has(p) && !keptPaths.has(p)) fs[p] = 'deny';
+      if (!onTheWay.includes(p) && !keptPaths.has(p)) fs[p] = 'deny';
     }
   }
   for (const [k, mode] of kept) fs[k] = mode;
   if (!isUnder(worktree, [home])) fs[worktree] = 'write';
   for (const d of HOME_DENY) fs[path.join(home, d)] = 'deny';
   for (const g of HOME_DENY_GLOBS) fs[`${home}/${g}`] = 'deny';
+  for (const p of OUTSIDE_DENY) fs[p] = 'deny';
   fs[':slash_tmp'] = 'deny';
   fs[':tmpdir'] = 'deny';
+  for (const p of denyAlso) fs[p] = 'deny';
   fs[runTmp] = 'write';
+  fs[path.join(runTmp, FINGERPRINT)] = 'deny';
   return fs;
 }
 const tomlInline = (o) => `{${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',')}}`;
@@ -121,15 +159,15 @@ const FEATURES_OFF = ['apps', 'plugins', 'remote_plugin', 'hooks', 'image_genera
 // Checked against codex-cli 0.172.0 with real runs on a planted fake home (codex-card.test.mjs runs the same check with
 // `codex sandbox` when codex is installed, so an upgrade that drops a key is caught); no MCP, app, web or plugin tool
 // was listed, and a repo .codex/config.toml with an MCP server did not start it.
-export function codexSafety({ home, runTmp, worktree, gitDir, list }) {
-  for (const [k, v] of Object.entries({ home, runTmp, worktree, gitDir })) {
+export function codexSafety({ home, runTmp, worktree, gitDir, list, denyAlso = [] }) {
+  for (const [k, v] of Object.entries({ home, runTmp, worktree, gitDir, ...Object.fromEntries(denyAlso.map((d, i) => [`denyAlso[${i}]`, d])) })) {
     if (!path.isAbsolute(v || '')) throw new Error(`codexSafety needs an absolute ${k}`);
   }
   return Object.freeze([
     '--ignore-user-config', '--ignore-rules',
     '-c', `default_permissions="${PROFILE}"`,
     '-c', `permissions.${PROFILE}.extends=":workspace"`,
-    '-c', `permissions.${PROFILE}.filesystem=${tomlInline(permissionsFilesystem({ home, runTmp, worktree, gitDir, list }))}`,
+    '-c', `permissions.${PROFILE}.filesystem=${tomlInline(permissionsFilesystem({ home, runTmp, worktree, gitDir, list, denyAlso }))}`,
     '-c', `permissions.${PROFILE}.network.enabled=false`,
     '-c', 'approval_policy="never"',
     '-c', 'shell_environment_policy.inherit="core"',
@@ -249,8 +287,8 @@ export function codexArgProblems(args, safety) {
   return bad;
 }
 
-export function codexArgs({ worktree, lastMessageFile, model, home, runTmp, gitDir, list }) {
-  const safety = codexSafety({ home, runTmp, worktree, gitDir, list });
+export function codexArgs({ worktree, lastMessageFile, model, home, runTmp, gitDir, list, denyAlso = [] }) {
+  const safety = codexSafety({ home, runTmp, worktree, gitDir, list, denyAlso });
   const args = ['exec', ...safety, '--cd', worktree, '--output-last-message', lastMessageFile, '--color', 'never'];
   if (model) args.push('--model', model);
   args.push('-'); // the prompt comes on stdin
@@ -268,13 +306,20 @@ export function buildPrompt({ rules, cardText, branch, base }) {
 
 const cap = (s, n) => (s.length > n ? `${s.slice(0, n)}\n\n…(cut at ${n} characters)` : s);
 
+// A code fence longer than any run of backticks in the text, so the text can't close it and write outside it.
+export const fenceFor = (text) => '`'.repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
+
+// The card comes first, so a reviewer that reads only the start of the body (review-pr.mjs cuts it) always has the
+// brief. Codex's report is Codex's own words: short, last, and in a code block it can't break out of.
 export function prBody({ cardText, report, base, commits }) {
+  const said = cap(report.trim() || '(Codex left no final message.)', MAX_REPORT);
+  const fence = fenceFor(said);
   return [
     '**Built by Codex** (OpenAI Codex CLI, run by `orchestrate/native/codex/codex-card.mjs`: a sandbox where the home folder is unreadable except the worktree and the toolchain, no network, approvals never). '
       + `${commits} commit(s) on top of \`${base}\`.`,
     '**Not merged, and not to be merged by this runner.** Before merge it goes through the same review as every card: `orchestrate/native/review/review-pr.mjs`.',
-    `## Codex's report\n\n${cap(report.trim() || '(Codex left no final message.)', MAX_REPORT)}`,
-    `## Card\n\n<details><summary>The card Codex was given</summary>\n\n${cap(cardText.trim(), MAX_CARD)}\n\n</details>`,
+    `## Card\n\nThe card Codex was given:\n\n${cap(cardText.trim(), MAX_CARD)}`,
+    `## Codex's own account, unverified\n\nWhat Codex said it did, as it wrote it. It is not checked; the diff is what counts.\n\n${fence}text\n${said}\n${fence}`,
   ].join('\n\n') + '\n';
 }
 
@@ -294,8 +339,40 @@ export function rawEntriesOf(z) {
 export const isGitlink = (e) => e.oldMode === '160000' || e.newMode === '160000';
 // Any case, since a case-insensitive disk (the Mac's) takes .GitHub/Workflows/ as the same folder.
 export const isWorkflowPath = (p) => /^\.github\/workflows(\/|$)/i.test(p);
+// Files a tool runs or obeys by itself when the repo is opened or a session starts: Claude Code's project settings,
+// hooks and helper definitions, and VS Code's tasks and settings. A worker's change never needs one, and one written by
+// Codex would run outside its sandbox on the owner's Mac.
+export const isSelfRunningPath = (p) => isWorkflowPath(p)
+  || /^\.claude\/(settings[^/]*\.json$|hooks(\/|$)|agents(\/|$))/i.test(p)
+  || /^\.vscode\/(tasks|settings)\.json$/i.test(p);
 
 const tail = (s, n = 1500) => (s || '').trim().slice(-n);
+
+/** After Codex has exited: every process still running in this run's sandbox (found by its FINGERPRINT) is killed,
+ *  and the list is read again. A command can leave its process group (setsid), so the group kill alone doesn't reach
+ *  it; it can't leave the sandbox, so the sandbox is what is asked about. Only processes under exactly this run's
+ *  profile match: a test that matched any sandbox allowed to write a folder also took in system services, whose
+ *  profiles allow the user's cache and temp folders.
+ *  → { found: [{pid, command}], survivors: [...] } or { error } */
+// Two guards keep it from killing anything else: the fingerprint file must still be there (if it is gone the check
+// can't tell sandboxes apart, so nothing is killed and the run stops), and only processes that did not exist before
+// Codex started (`before`, a Set of process ids) are counted.
+export async function sweepLeftovers(io, runTmp, before) {
+  if (!io.exists(path.join(runTmp, FINGERPRINT))) return { error: `the run's marker file ${FINGERPRINT} in the run temp folder is gone, so leftover processes can't be told apart; nothing was killed` };
+  const ours = async () => {
+    const r = await io.sandboxed(runTmp);
+    return r.error ? r : { pids: r.pids.filter((p) => !before.has(p.pid)) };
+  };
+  const first = await ours();
+  if (first.error) return { error: first.error };
+  if (!first.pids.length) return { found: [], survivors: [] };
+  for (const p of first.pids) io.kill(p.pid);
+  await io.pause(500);
+  const again = await ours();
+  if (again.error) return { error: again.error };
+  return { found: first.pids, survivors: again.pids };
+}
+const procList = (ps) => ps.map((p) => `${p.pid} ${p.command}`).join(', ');
 
 /**
  * Runs one card. io:
@@ -372,7 +449,7 @@ export async function runCard(opts, io) {
   const common = await io.git(['-C', worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir']);
   if (common.code !== 0 || !path.isAbsolute(common.stdout.trim())) return stop(`couldn't find the repo's git folder: ${tail(common.stderr)}`);
   const gitDir = common.stdout.trim();
-  const left = `The worktree is left at ${worktree} (branch ${branch}) for inspection.`;
+  const left = `The worktree is left at ${worktree} (branch ${branch}) for inspection. Everything in it is Codex's: read it, but don't run its scripts or open it in a tool that runs project settings; remove it with git worktree remove --force when done.`;
   io.err(`codex-card: worktree ${worktree} on ${branch} from origin/${base} (${start.slice(0, 12)}); running Codex (limit ${opts.timeoutMin} min)`);
 
   // Two fresh folders outside the worktree: one Codex can't write, for its last message; one it can, for its temp files.
@@ -381,15 +458,34 @@ export async function runCard(opts, io) {
   const lastMessageFile = path.join(scratch, 'codex-last-message.md');
   const prompt = buildPrompt({ rules: codexWorkerRules(), cardText, branch, base });
   let args;
-  try { args = codexArgs({ worktree: io.realPath(worktree), lastMessageFile, model: opts.model, home: io.realPath(io.home()), runTmp, gitDir: io.realPath(gitDir), list: io.list }); } catch (e) {
+  let place;
+  let before;
+  let pidsBefore;
+  try {
+    place = { worktree: io.realPath(worktree), home: io.realPath(io.home()), gitDir: io.realPath(gitDir), list: io.list };
+    before = homeSnapshot(place);
+    args = codexArgs({ ...place, lastMessageFile, model: opts.model, runTmp, denyAlso: io.userTempDirs() });
+    io.writeFile(path.join(runTmp, FINGERPRINT), '');
+    pidsBefore = io.pids();
+  } catch (e) {
     io.removeDir(scratch); io.removeDir(runTmp);
     return stop(`${e.message}\n${left}`);
   }
   const ran = await io.codex(args, { cwd: worktree, input: prompt, timeoutMs: opts.timeoutMin * 60_000 });
+  const swept = await sweepLeftovers(io, runTmp, pidsBefore);
   let report = '';
   try { report = io.readFile(lastMessageFile); } catch { /* no final message: said in the body */ }
   io.removeDir(scratch);
   io.removeDir(runTmp);
+  if (swept.error) return stop(`couldn't check for processes Codex left running (${swept.error}), so nothing is committed or pushed.\n${left}`);
+  if (swept.found.length) {
+    return stop(`processes Codex started were still running after it ended (${procList(swept.found)})${swept.survivors.length ? `, and these survived being killed: ${procList(swept.survivors)}` : '; they were killed'}. A command that slips out of Codex's process group is not normal worker behaviour, so the run is treated as tampered with: nothing is committed or pushed.\n${left}`);
+  }
+  let appeared;
+  try { appeared = newInHome(before, io.list); } catch (e) { appeared = [`(couldn't list: ${e.message})`]; }
+  if (appeared.length) {
+    return stop(`while Codex ran, ${appeared.join(', ')} appeared in a folder on the way to the worktree, where Codex could read it (it can't write there, so something else made it). Nothing is committed or pushed; check what it is.\n${left}`);
+  }
   if (ran.code !== 0) return stop(`Codex did not finish cleanly (exit ${ran.code}): ${tail(ran.stderr) || '(no error text)'}\n${left}`);
 
   const staged = await io.git(['-C', worktree, 'add', '-A']);
@@ -400,8 +496,8 @@ export async function runCard(opts, io) {
   try { entries = rawEntriesOf(changed.stdout); } catch (e) { return stop(`couldn't read Codex's change list: ${e.message}\n${left}`); }
   const files = entries.map((e) => e.path);
   if (!files.length) return stop(`Codex made no changes, so there is nothing to commit and no pull request. Its last message:\n${tail(report) || '(none)'}\n${left}`);
-  const workflows = files.filter(isWorkflowPath);
-  if (workflows.length) return stop(`Codex changed ${workflows.map((f) => JSON.stringify(f)).join(', ')}; a worker never touches .github/workflows/, so nothing is committed or pushed.\n${left}`);
+  const selfRunning = files.filter(isSelfRunningPath);
+  if (selfRunning.length) return stop(`Codex changed ${selfRunning.map((f) => JSON.stringify(f)).join(', ')}; a worker never touches .github/workflows/ or a file a tool runs by itself (.claude/settings*.json, .claude/hooks/, .claude/agents/, .vscode/tasks.json, .vscode/settings.json), so nothing is committed or pushed.\n${left}`);
   const nested = entries.filter((e) => isGitlink(e) || /^\.gitmodules$/i.test(e.path)).map((e) => e.path);
   if (nested.length) return stop(`Codex added or changed a submodule or nested repository (${nested.map((f) => JSON.stringify(f)).join(', ')}); a worker's change is plain files, so nothing is committed or pushed.\n${left}`);
 
@@ -432,13 +528,18 @@ export async function runCard(opts, io) {
     { cwd: worktree, input: prBody({ cardText, report, base, commits }) });
   const url = (pr.stdout.match(/https:\/\/\S+\/pull\/\d+/g) || []).pop();
   if (pr.code !== 0 || !url) return stop(`${branch} is pushed but the pull request didn't open: ${tail(pr.stderr || pr.stdout)}\n${left}`);
+  // The branch is on origin and in the pull request, so the worktree is not needed; it goes, so nobody works on in
+  // Codex's files by mistake.
+  const gone = await io.git(['-C', repo, 'worktree', 'remove', '--force', worktree]);
+  if (gone.code !== 0) io.err(`couldn't remove the worktree ${worktree} (${tail(gone.stderr)}); remove it with git worktree remove --force.`);
   io.out(url);
   return { code: 0, url };
 }
 
 // Codex can run for many minutes, so its output streams to stderr as it comes rather than being held to the end.
 // Codex runs in its own process group, and the whole group is killed when it ends (on success too), so a background
-// job it started can't go on editing the worktree while the runner checks and commits it.
+// job it started can't go on editing the worktree while the runner checks and commits it. A job that left the group
+// (setsid) is caught after, by sweepLeftovers.
 function runCodex(cmd, args, { cwd, input, timeoutMs, env = cleanEnv() }) {
   return new Promise((resolve) => {
     let errText = '';
@@ -465,13 +566,49 @@ function runCodex(cmd, args, { cwd, input, timeoutMs, env = cleanEnv() }) {
   });
 }
 
+// The processes of this user (from ps, on stdin) that run in this run's sandbox: allowed to write runTmp, and not
+// allowed to read the FINGERPRINT file in it. The macOS sandbox is asked about each (sandbox_check, the call macOS's own
+// tools use), through Python's ctypes because Node can't call a C function without a dependency. sandbox_check takes
+// the path as a variadic argument, which Apple's arm64 passes on the stack: the five zero words fill the remaining
+// argument registers so the path lands there. Mac only; elsewhere it answers an error, so the run stops rather than
+// going on unchecked. (A per-run variable in the commands' environment was the first idea, but macOS's ps no longer
+// shows another process's environment, even unsandboxed; and lsof +D misses a process that has left the folder.)
+const SANDBOX_CHECK_PY = `
+import ctypes, os, platform, sys
+f = ctypes.CDLL('/usr/lib/system/libsystem_sandbox.dylib').sandbox_check
+f.restype = ctypes.c_int
+NO_REPORT, PATH = 0x40000000, 1
+pad = [ctypes.c_long(0)] * 5 if platform.machine() == 'arm64' else []
+for line in sys.stdin.read().splitlines():
+    parts = line.strip().split(None, 1)
+    if not parts or int(parts[0]) == os.getpid():
+        continue
+    pid = ctypes.c_int(int(parts[0]))
+    if f(pid, None, ctypes.c_int(NO_REPORT)) != 1:
+        continue
+    may = lambda op, p: f(pid, op, ctypes.c_int(PATH | NO_REPORT), *pad, ctypes.c_char_p(p.encode())) == 0
+    if may(b'file-write-data', sys.argv[1]) and not may(b'file-read-data', sys.argv[2]):
+        print(parts[0] + '\\t' + (parts[1] if len(parts) > 1 else ''))
+`;
+export async function inRunSandbox(runTmp, { python = '/usr/bin/python3' } = {}) {
+  if (process.platform !== 'darwin') return { error: 'the leftover-process check runs on a Mac only' };
+  const ps = await runCmd('/bin/ps', ['-U', String(process.getuid()), '-o', 'pid=,comm='], { env: cleanEnv(), timeoutMs: 60_000 });
+  if (ps.code !== 0) return { error: `ps failed: ${tail(ps.stderr, 300) || `exit ${ps.code}`}` };
+  const r = await runCmd(python, ['-I', '-c', SANDBOX_CHECK_PY, runTmp, path.join(runTmp, FINGERPRINT)], { input: ps.stdout, env: cleanEnv(), timeoutMs: 60_000 });
+  if (r.code !== 0) return { error: `the sandbox check failed: ${tail(r.stderr, 300) || `exit ${r.code}`}` };
+  const pids = r.stdout.split('\n').filter(Boolean).map((l) => { const [pid, command = ''] = l.split('\t'); return { pid: Number(pid), command }; })
+    .filter((p) => Number.isInteger(p.pid) && p.pid > 1 && p.pid !== process.pid);
+  return { pids };
+}
+
 export function realIo({ codexPath = process.env.CODEX_PATH || 'codex', gitPath = 'git', ghPath = 'gh', gitleaksPath = 'gitleaks' } = {}) {
   const scanDir = () => mkdtempSync(path.join(tmpdir(), 'codex-card-scan-'));
   return {
     git: (args, { owner = false } = {}) => (owner
       ? runCmd(gitPath, args, { env: cleanEnv({ GIT_TERMINAL_PROMPT: '0' }), timeoutMs: 60_000 })
       : runCmd(gitPath, [...hooklessGitArgs(ghPath), ...args], { env: hooklessGitEnv(), timeoutMs: 10 * 60_000 })),
-    gh: (args, { cwd, input } = {}) => runCmd(ghPath, args, { cwd, input, env: cleanEnv(), timeoutMs: 5 * 60_000 }),
+    // gh runs git for some commands: no global or system git config reaches it either.
+    gh: (args, { cwd, input } = {}) => runCmd(ghPath, args, { cwd, input, env: cleanEnv({ GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }), timeoutMs: 5 * 60_000 }),
     codex: (args, o) => runCodex(codexPath, args, o),
     // Run from a fresh empty folder with an explicit config that is gitleaks' own default rules (so no .gitleaks.toml or
     // .gitleaksignore of the worktree's, or of the folder it runs in, and no GITLEAKS_CONFIG applies) and with
@@ -493,6 +630,12 @@ export function realIo({ codexPath = process.env.CODEX_PATH || 'codex', gitPath 
     realPath: (p) => realpathSync(p),
     list: (dir) => readdirSync(dir),
     tempDir: () => realpathSync(mkdtempSync(path.join(tmpdir(), 'codex-card-'))),
+    userTempDirs: () => (process.platform === 'darwin' ? [realpathSync(execFileSync('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR']).toString().trim())] : []),
+    sandboxed: (runTmp) => inRunSandbox(runTmp),
+    pids: () => new Set(execFileSync('/bin/ps', ['-U', String(process.getuid()), '-o', 'pid=']).toString().split('\n').map((l) => Number(l.trim())).filter((n) => n > 0)),
+    writeFile: (p, text) => writeFileSync(p, text, { flag: 'wx' }),
+    kill: (pid) => { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } },
+    pause: (ms) => new Promise((res) => setTimeout(res, ms)),
     removeDir: (p) => rmSync(p, { recursive: true, force: true }),
     out: (line) => console.log(line),
     err: (line) => console.error(line),
