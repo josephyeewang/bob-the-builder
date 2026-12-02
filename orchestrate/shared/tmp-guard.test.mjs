@@ -2,9 +2,9 @@
 // test folders filled a Mac's disk). Run: node --test orchestrate/shared/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tempDir, OURS } from './test-tmp.mjs';
-import { readdirSync, readFileSync, writeFileSync, chmodSync, existsSync } from 'node:fs';
-import { join, dirname, relative } from 'node:path';
+import { tempDir, OURS, LEDGER, sweepKilled } from './test-tmp.mjs';
+import { readdirSync, readFileSync, writeFileSync, chmodSync, existsSync, mkdirSync, symlinkSync, lstatSync } from 'node:fs';
+import { join, dirname, relative, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
@@ -96,7 +96,8 @@ test('no orchestrate test code makes a temp folder except through test-tmp.mjs (
   for (const f of Object.keys(NOT_SWITCHED_YET)) assert.ok(existsSync(join(ROOT, f)), `${f} is gone: delete its line in NOT_SWITCHED_YET`);
 });
 
-test('a test that fails still removes its temp folder, even one it locked', () => {
+test('a test that fails still removes its temp folder, even one it locked, and its ledger', () => {
+  const tmp = tempDir('orch-guardfail-');
   const code = `import { test } from 'node:test';
 import { tempDir } from ${JSON.stringify(pathToFileURL(HELPER).href)};
 import { writeFileSync, chmodSync } from 'node:fs';
@@ -106,11 +107,112 @@ test('planned failure', () => {
   console.log('DIR=' + d);
   throw new Error('planned');
 });`;
-  const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: cleanEnv() });
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: cleanEnv({ TMPDIR: tmp }) });
   const dir = /DIR=(\S+)/.exec(run.stdout)?.[1];
   assert.ok(dir, run.stdout + run.stderr);
   assert.notEqual(run.status, 0, 'the planned failure fails the run');
   assert.equal(existsSync(dir), false, `${dir} was left behind`);
+  assert.deepEqual(readdirSync(tmp), [], 'the folder and its ledger are both gone');
+});
+
+// A process id that can't belong to a running process: a child that has ended and been reaped.
+const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid;
+
+test('a killed test run leaves its folders, and the next run that loads test-tmp.mjs removes them', () => {
+  const tmp = tempDir('orch-guardkill-');
+  const code = `import { tempDir } from ${JSON.stringify(pathToFileURL(HELPER).href)};
+import { writeFileSync, chmodSync } from 'node:fs';
+const a = tempDir('orch-killed-'); const b = tempDir('m2-killed-');
+writeFileSync(b + '/x.md', 'x'); chmodSync(b + '/x.md', 0o400); chmodSync(b, 0o500);
+console.log('DIRS=' + a + ',' + b);
+process.kill(process.pid, 'SIGKILL');`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: cleanEnv({ TMPDIR: tmp }) });
+  const dirs = /DIRS=(\S+)/.exec(run.stdout)?.[1]?.split(',');
+  assert.equal(run.signal, 'SIGKILL', run.stdout + run.stderr);
+  assert.ok(dirs?.every((d) => existsSync(d)), 'killed: neither the hook nor the exit handler ran');
+  const ledger = readdirSync(tmp).filter((n) => LEDGER.test(n));
+  assert.deepEqual(ledger, [`.bob-test-tmp-${run.pid}`], 'the killed process left its ledger, named by its (now ended) id');
+  // Lines the sweep must skip: a folder whose name tempDir() could not have made, and a folder tempDir() made but in
+  // another temp folder (the runner's own, not the one being swept).
+  const theirs = join(tmp, 'theirs-x'); mkdirSync(theirs);
+  const outside = tempDir('orch-outside-');
+  writeFileSync(join(tmp, ledger[0]), `${readFileSync(join(tmp, ledger[0]), 'utf8')}${theirs}\n${outside}\n../x\n`);
+  // While the ledger's process counts as running, nothing is touched.
+  assert.deepEqual(sweepKilled({ dir: tmp, isAlive: () => true }), []);
+  assert.ok(dirs.every((d) => existsSync(d)));
+  // The killed process has really ended (its id comes from spawnSync, which waited for it), so the real check sweeps.
+  assert.deepEqual(sweepKilled({ dir: tmp }).sort(), [...dirs].sort());
+  assert.ok(dirs.every((d) => !existsSync(d)), 'the killed run\'s folders are gone');
+  assert.deepEqual(readdirSync(tmp), ['theirs-x'], 'the ledger is gone; the folder it did not make is kept');
+  assert.ok(existsSync(outside), 'a folder outside the swept temp folder is kept');
+  // Loading test-tmp.mjs sweeps: a new process finishes a claim whose sweeper was killed mid-way (both ids ended).
+  const late = join(tmp, 'orch-late-Ab12Cd');
+  writeFileSync(join(tmp, `.bob-test-tmp-${deadPid()}.sweep-${deadPid()}-0a1b2c`), `${late}\n`); mkdirSync(late);
+  const next = spawnSync(process.execPath, ['--input-type=module', '-e', `import ${JSON.stringify(pathToFileURL(HELPER).href)};`], { encoding: 'utf8', env: cleanEnv({ TMPDIR: tmp }) });
+  assert.equal(next.status, 0, next.stderr);
+  assert.deepEqual(readdirSync(tmp), ['theirs-x'], 'a sweep that was itself killed is finished by the next one');
+});
+
+test('a ledger line can only remove a real folder tempDir() made directly in the temp folder', () => {
+  const tmp = tempDir('orch-guardline-');
+  // A folder outside the swept temp folder, with a name tempDir() could have made, holding a file.
+  const target = tempDir('orch-target-'); writeFileSync(join(target, 'keep.md'), 'keep');
+  const link = join(tmp, 'orch-link-Ab12Cd'); symlinkSync(target, link);
+  const short = join(tmp, 'orch-short-abc'); mkdirSync(short);       // suffix too short
+  const long = join(tmp, 'orch-long-abcdefg'); mkdirSync(long);      // suffix too long
+  const real = join(tmp, 'orch-real-Zz9Yy8'); mkdirSync(real);
+  const lines = [
+    `${link}/`,                                         // trailing slash: rmSync would follow the link to its target
+    link,                                               // the link itself: not a folder, left alone
+    `${join(tmp, 'orch-a')}/../../${basename(target)}`, // embedded '..' resolving to the target
+    short, long, `${real}/`, real,
+  ];
+  writeFileSync(join(tmp, `.bob-test-tmp-${deadPid()}`), `${lines.join('\n')}\n`);
+  assert.deepEqual(sweepKilled({ dir: tmp }), [real]);
+  assert.ok(existsSync(join(target, 'keep.md')), 'the link\'s target and its file are kept');
+  assert.ok(lstatSync(link).isSymbolicLink(), 'the link is kept');
+  assert.ok(existsSync(short) && existsSync(long), 'wrong-length suffixes are kept');
+  assert.deepEqual(readdirSync(tmp).sort(), ['orch-link-Ab12Cd', 'orch-long-abcdefg', 'orch-short-abc'], 'the ledger is gone');
+});
+
+test('a process id handed to a new process between the check and the claim gets its ledger back', () => {
+  const tmp = tempDir('orch-guardreuse-');
+  const mine = join(tmp, 'orch-live-Qw3Er4'); mkdirSync(mine);
+  const name = `.bob-test-tmp-${deadPid()}`;
+  writeFileSync(join(tmp, name), `${mine}\n`);
+  let calls = 0;
+  // Ended at the first check, running again (a new process with the same id) at the check after the claim.
+  assert.deepEqual(sweepKilled({ dir: tmp, isAlive: () => calls++ > 0 }), []);
+  assert.equal(calls, 2);
+  assert.ok(existsSync(mine), 'the new process\'s folder is kept');
+  assert.deepEqual(readdirSync(tmp).sort(), [name, 'orch-live-Qw3Er4'].sort(), 'the ledger is back under its own name');
+  assert.equal(readFileSync(join(tmp, name), 'utf8'), `${mine}\n`);
+});
+
+test('a folder that will not go does not stop the rest, and stays in the ledger', { skip: process.platform !== 'darwin' && 'needs chflags (macOS)' }, () => {
+  const tmp = tempDir('orch-guardstuck-');
+  const code = `import { tempDir, removeAll } from ${JSON.stringify(pathToFileURL(HELPER).href)};
+import { writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+const a = tempDir('orch-stuck-'); const b = tempDir('orch-fine-');
+writeFileSync(a + '/x', 'x'); execFileSync('chflags', ['uchg', a + '/x']);
+console.log('DIRS=' + a + ',' + b);
+try { removeAll(); } catch (e) { console.log('THREW=' + e.message); }
+process.exitCode = 0;`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: cleanEnv({ TMPDIR: tmp }) });
+  const [a, b] = /DIRS=(\S+)/.exec(run.stdout)?.[1]?.split(',') ?? [];
+  try {
+    assert.ok(a, run.stdout + run.stderr);
+    assert.match(run.stdout, /THREW=test temp folder left behind: \S*orch-stuck-/);
+    assert.ok(existsSync(a), 'the stuck folder is still there');
+    assert.equal(existsSync(b), false, 'the next folder was still removed');
+    assert.equal(readFileSync(join(tmp, `.bob-test-tmp-${run.pid}`), 'utf8'), `${a}\n`, 'the ledger keeps only the folder left');
+  } finally {
+    if (a) spawnSync('chflags', ['nouchg', join(a, 'x')]);
+  }
+  // With the flag off, the next sweep clears it.
+  assert.deepEqual(sweepKilled({ dir: tmp }), [a]);
+  assert.deepEqual(readdirSync(tmp), []);
 });
 
 test('a whole run of every orchestrate suite leaves no lane\'s temp folder behind', () => {
@@ -120,7 +222,7 @@ test('a whole run of every orchestrate suite leaves no lane\'s temp folder behin
   const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ...files], { encoding: 'utf8', env: cleanEnv({ TMPDIR: tmp, TMP: tmp, TEMP: tmp }), maxBuffer: 64 * 1024 * 1024 });
   assert.equal(run.status, 0, run.status === 0 ? '' : failedTests(run.stdout, run.stderr));
   const tolerated = Object.values(NOT_SWITCHED_YET);
-  const left = readdirSync(tmp).filter((n) => OURS.test(n) && !tolerated.some((p) => n.startsWith(p)));
+  const left = readdirSync(tmp).filter((n) => (OURS.test(n) || LEDGER.test(n)) && !tolerated.some((p) => n.startsWith(p)));
   assert.deepEqual(left, []);
 });
 
