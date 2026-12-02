@@ -10,7 +10,7 @@ import { listStamps } from '../../ao/review/stamp.mjs';
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { nativeConfig, readOverrides, settingsFile, DEFAULTS } from './config.mjs';
 import { main, parseArgs, reviewOne, reviewOpen, attemptsOf, materialMarks } from './review-pr.mjs';
-import { describeContext, reviewState, latestReview, passedDescription, MAX_BODY } from './pr.mjs';
+import { describeContext, reviewState, latestReview, passedDescription, passWordsProblem, earlierFindings, MAX_BODY } from './pr.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 
 const MATERIAL = { level: 'material', says: 'total subtracts instead of adding', file: 'app.js', line: 1, quote: 'a - b', on: 'correct' };
@@ -25,11 +25,13 @@ async function world(answer, { pr = {}, body = 'Adds the total.' } = {}) {
   const p = github.addPr(REPO, { head: remote.head, ...pr });
   const reviewer = fakeClaude(typeof answer === 'function' ? answer : () => answer);
   const io = fakeIo({ github, claude: reviewer.claude });
-  // The description, the statuses with who posted them and the default branch (fake-native.test-helper.mjs).
-  const n = nativeGh(github, { body });
+  // The description, the statuses with who posted them and the default branch (fake-native.test-helper.mjs). GitHub's
+  // comparison names the real merge base, the one the review package's diff starts from.
+  const mb = (await io.git(['-C', remote.dir, 'merge-base', 'main', remote.head])).stdout.trim();
+  const n = nativeGh(github, { body, mergeBases: { main: mb } });
   io.gh = n.gh;
   const out = [];
-  return { t, cfg, github, io, p, remote, reviewer, out, n, print: (l) => out.push(l) };
+  return { t, cfg, github, io, p, remote, reviewer, out, n, mb, print: (l) => out.push(l) };
 }
 
 test('0 Material: prints "0 Material — stamped <sha7>", posts a green bob/review on that head, writes the stamp', async () => {
@@ -82,7 +84,7 @@ test('checks not green, or none: no review; --allow-no-checks reviews a reposito
 test('a head already passed is not reviewed again; a closed pull request is refused', async () => {
   const w = await world(() => assert.fail('no review'), { pr: { checks: [...RUNNING.map((c) => ({ ...c, status: 'COMPLETED', conclusion: 'SUCCESS' })), STAMP('SUCCESS')] } });
   try {
-    w.n.plant(REPO, w.remote.head, 'success');
+    w.n.plant(REPO, w.remote.head, 'success', { description: passedDescription('reviewer', { base: 'main', mergeBase: w.mb }) });
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0);
     assert.match(w.out[0], /^0 Material — stamped [0-9a-f]{7} \(already reviewed\)$/);
     w.github.pr(REPO, 1).state = 'MERGED';
@@ -182,7 +184,7 @@ test('a reviewer\'s pass on a pull request that now carries a Tier 1 label is no
     w.n.plant(REPO, w.remote.head, 'success');
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
     assert.equal(w.reviewer.seen.length, 1);
-    assert.equal((await latestReview(w.io, REPO, w.remote.head)).description, passedDescription('auditor', { base: 'main', mergeBase: MERGE_BASE }));
+    assert.equal((await latestReview(w.io, REPO, w.remote.head)).description, passedDescription('auditor', { base: 'main', mergeBase: w.mb }));
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0);
     assert.equal(w.reviewer.seen.length, 1, 'the audit\'s pass counts');
   } finally { w.t.done(); }
@@ -195,7 +197,7 @@ test('M1: a pass on a stacked pull request\'s diff is not "already reviewed" onc
     w.n.plant(REPO, w.remote.head, 'success', { description: passedDescription('reviewer', { base: 'feat-a', mergeBase: MERGE_BASE }) });
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
     assert.equal(w.reviewer.seen.length, 1);
-    assert.equal((await latestReview(w.io, REPO, w.remote.head)).description, passedDescription('reviewer', { base: 'main', mergeBase: MERGE_BASE }));
+    assert.equal((await latestReview(w.io, REPO, w.remote.head)).description, passedDescription('reviewer', { base: 'main', mergeBase: w.mb }));
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0);
     assert.equal(w.reviewer.seen.length, 1, 'that pass counts');
     // main is rewritten under it: what would merge no longer starts inside the reviewed diff.
@@ -203,6 +205,73 @@ test('M1: a pass on a stacked pull request\'s diff is not "already reviewed" onc
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
     assert.equal(w.reviewer.seen.length, 2);
   } finally { w.t.done(); }
+});
+
+test('M1: after a Material verdict, the next head\'s review is given the earlier findings and must answer each one', async () => {
+  const answers = [];
+  const w = await world((prompt) => { answers.push(prompt); return next.shift()(); });
+  const verdict = (o) => () => verdictAnswer({ head: w.github.pr(REPO, 1).head, ...o });
+  const next = [verdict({ pass: false, notes: [MATERIAL] })];
+  try {
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.deepEqual(materialMarks(w.cfg, REPO)[0].notes, [{ file: 'app.js', line: 1, says: MATERIAL.says }]);
+    // A new head of the same pull request (whitespace only, say): a real commit in the local copy of GitHub.
+    const h2 = await w.remote.addPr(2);
+    await w.io.git(['-C', w.remote.dir, 'update-ref', 'refs/pull/1/head', h2]);
+    w.github.pr(REPO, 1).head = h2;
+    w.n.set.mergeBases.main = (await w.io.git(['-C', w.remote.dir, 'merge-base', 'main', h2])).stdout.trim();
+    // A pass that leaves the earlier finding unanswered could not finish: nothing is posted.
+    next.push(verdict({}));
+    w.out.length = 0;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(answers[1], /E1 \(on [0-9a-f]{7}, app\.js:1\): "total subtracts instead of adding"/);
+    assert.match(w.out.join('\n'), /did not say whether the earlier Material finding\(s\) E1 are resolved/);
+    assert.equal(w.github.statuses.filter((x) => x.sha === h2).length, 0);
+    // Called unresolved, even at a lower level: Material.
+    next.push(verdict({ notes: [{ level: 'cosmetic', says: 'E1 not resolved: still a - b' }] }));
+    w.out.length = 0;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.deepEqual(w.github.statuses.filter((x) => x.sha === h2).map((x) => x.state), ['failure']);
+    assert.match(w.out.join('\n'), /1\. \*\*material\*\*: E1 not resolved/);
+  } finally { w.t.done(); }
+});
+
+test('M1: the earlier findings come from the owner\'s findings comments too (a review on another Mac), and a resolved answer passes', async () => {
+  const answers = [];
+  const comment = '**Bob review: 2 Material finding(s) on `1234567`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.\n\n1. **material** `app.js:1`: total subtracts\n2. **minor**: a nit\n3. **material**: no test for the total\n';
+  const w = await world((prompt) => { answers.push(prompt); return verdictAnswer({ head: w.remote.head, notes: [{ level: 'cosmetic', says: 'E1 resolved: adds now' }, { level: 'cosmetic', says: 'E2 resolved: test added' }] }); },
+    { pr: { comments: [] } });
+  try {
+    w.github.pr(REPO, 1).comments = [{ author: { login: 'someone-else' }, body: comment.replace('1234567', '7654321') }, { author: { login: w.github.login }, body: comment }];
+    assert.deepEqual(earlierFindings({ comments: [{ author: w.github.login, body: comment }], login: w.github.login }).map((f) => [f.on, f.file ?? null, f.says]),
+      [['1234567', 'app.js:1', 'total subtracts'], ['1234567', null, 'no test for the total']]);
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+    assert.match(answers[0], /E1 \(on 1234567, app\.js:1\): "total subtracts"\nE2 \(on 1234567\): "no test for the total"/);
+    assert.ok(!answers[0].includes('7654321'), 'only the owner\'s findings comments count');
+  } finally { w.t.done(); }
+});
+
+test('Minors 1-3: the merge base posted is the reviewed one; a pass that could not be read back is never posted', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }));
+  try {
+    w.n.set.mergeBases.main = w.mb.replace(/^./, (c) => (c === 'f' ? 'e' : 'f')); // GitHub's comparison disagrees
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+    assert.equal(w.github.statuses[0].description, passedDescription('reviewer', { base: 'main', mergeBase: w.mb }));
+  } finally { w.t.done(); }
+  const mb = 'c'.repeat(40);
+  assert.equal(passWordsProblem('reviewer', { base: 'main', mergeBase: mb }), null);
+  assert.match(passWordsProblem('reviewer', { base: 'b'.repeat(86), mergeBase: mb }), /GitHub keeps 140/, 'one character longer than the auditor\'s');
+  assert.equal(passWordsProblem('auditor', { base: 'b'.repeat(86), mergeBase: mb }), null);
+  for (const base of ['feat+x', 'me@work', 'fonctionnalité']) assert.match(passWordsProblem('auditor', { base, mergeBase: mb }), /can't be recorded/);
+  for (const base of ['feat+x', 'b'.repeat(86)]) {
+    const v = await world(() => verdictAnswer({ head: v.remote.head }), { pr: { base } });
+    try {
+      v.n.set.mergeBases[base] = v.mb;
+      assert.equal(await reviewOne({ cfg: v.cfg, io: v.io, repo: REPO, n: 1, print: v.print }), 1);
+      assert.match(v.out[0], /^Not reviewed: acme\/app#1: .*(too long to record|can't be recorded)/);
+      assert.equal(v.reviewer.seen.length, 0);
+    } finally { v.t.done(); }
+  }
 });
 
 test('--allow-no-checks is refused when workflow files (head or base) or check suites mean checks may still appear', async () => {

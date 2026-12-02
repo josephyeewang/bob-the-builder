@@ -14,7 +14,8 @@
 //
 // Advisory only: the same push can change this file or its workflow, so it catches a mistake, not a deliberate pusher.
 // A merge made with a workflow's GITHUB_TOKEN starts no workflow run, so it is not checked at all; nor is a push whose
-// commit message says [skip ci] (or [skip actions], [no ci]): GitHub skips every push workflow for it.
+// commit message says [skip ci] (or [skip actions], [no ci]): GitHub skips every push workflow for it. That
+// includes a squash merge whose message carries [skip ci], say from the pull request's title or its commits.
 //
 // A product repo copies this file to .github/workflows/after-merge-check.mjs, beside after-merge-check.yml (the
 // pattern of ao/main-guard). Plain Node, no dependencies; gh is the runner's own, signed in with the job's token.

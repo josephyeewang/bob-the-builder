@@ -5,7 +5,8 @@
 # after-merge-check.mjs into the product repo's .github/workflows/ (see orchestrate/native/README.md), then set the
 # repository variable BOB_REVIEW_LOGINS (Settings → Secrets and variables → Actions → Variables) to the owner's GitHub
 # login, the one review-pr.mjs runs as. Until it is set, every merge is flagged. To check a branch other than main,
-# change both `branches` below and CHECK_BRANCH. A push whose commit message says [skip ci] skips this check too.
+# change both `branches` below and CHECK_BRANCH. A push whose commit message says [skip ci] skips this check too,
+# and so does a squash merge whose message carries [skip ci] (say, from the pull request's title or commits).
 
 name: after-merge-check
 

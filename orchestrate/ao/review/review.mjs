@@ -114,7 +114,8 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
       notes = [];
       for (const f of ans.notes) notes.push((await quoteFound(f, readFile, readBase, squashed)) ? f : { ...f, quote_found: false });
     } catch { /* unlabelled: the finding stands as written */ }
-    return { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped };
+    // base: the merge base the review package's diff started from (what the reviewer actually read).
+    return { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped, base: pkg.base };
   } catch (e) {
     return { outcome: 'error', reason: e.message };
   } finally {

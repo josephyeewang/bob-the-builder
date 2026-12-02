@@ -19,7 +19,12 @@
 // commit that got a Material verdict here. A review that could not finish posts nothing and may be run again. An earlier
 // success counts only when the owner's own login posted it, in a review's own words, from the auditor on a Tier 1 pull
 // request, and on the diff that would merge now: the pass names the base branch and the merge base it was given on, so
-// a retargeted pull request (a stacked one moved onto main) or a rewritten base is reviewed again.
+// a retargeted pull request (a stacked one moved onto main) or a rewritten base is reviewed again. The merge base
+// posted is the one the reviewer's diff actually started from, and a base name the pass can't record is refused.
+//
+// After a Material verdict, the next review of that pull request is not cold: the earlier Material findings (the
+// owner's findings comments on it, and this Mac's markers for it) go into its brief, it must say for each one whether
+// this head resolves it, and one it leaves out or calls unresolved keeps the verdict Material.
 //
 // --allow-no-checks: a repository with no checks at all may be reviewed (the reviewer is told nothing ran). Without it
 // a head needs at least one check, all green, as the AO gate asks. It is refused when the base branch or the head has
@@ -38,7 +43,8 @@ import { readPr, openPrs, checksGreen, postStatus, isStampStatus } from '../../a
 import { withLock } from '../../ao/gate/lock.mjs';
 import { nativeConfig } from './config.mjs';
 import {
-  takeBase, reviewState, latestReview, passProblem, passedDescription, mergeBaseOf, baseDrift, DESCRIPTION_MAX, headTree, ownerLogin, defaultBranch, ciPresent, checksCut, prBody,
+  takeBase, reviewState, latestReview, passProblem, passedDescription, passWordsProblem, mergeBaseOf, baseDrift, headTree,
+  earlierFindings, withEarlier, earlierAnswer, ownerLogin, defaultBranch, ciPresent, checksCut, prBody,
   describeContext, badRepo, repoAndPr,
 } from './pr.mjs';
 
@@ -112,10 +118,9 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
     print(`Not reviewed again: ${short(head)} has exactly the files of ${short(same.sha)} (#${same.pr}), which got a Material verdict. A new commit must change something: fix the findings and push.`);
     return 1;
   }
-  if (passedDescription('auditor', { base: view.base, mergeBase }).length > DESCRIPTION_MAX) {
-    print(`Not reviewed: the base branch name of ${repo}#${n} is too long to record in the review's status (${DESCRIPTION_MAX} characters at most).`);
-    return 1;
-  }
+  const words = ['reviewer', 'auditor'].map((role) => passWordsProblem(role, { base: view.base, mergeBase })).find(Boolean);
+  if (words) { print(`Not reviewed: ${repo}#${n}: ${words}.`); return 1; }
+  const earlier = earlierFindings({ comments: view.comments, login, marks: marks.filter((m) => m.pr === n) });
   if (prior && !passProblem(prior, { login, tier1: tier1Of(cfg, view.labels), base: view.base })) {
     let drift;
     try { drift = await baseDrift(io, repo, { review: prior, base: view.base, head }); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
@@ -132,16 +137,36 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   mkdirSync(claims, { recursive: true, mode: 0o700 });
   const claimed = await withLock(claims, `${repo.replace('/', '__')}__${head}`, 2 * cfg.reviewer.timeoutMin * 60_000, async () => {
     const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels };
-    const res = await reviewPr({ cfg, io, repo, pr, contextOf: async () => describeContext(body), readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
-    return settle({ cfg, io, repo, n, head, tree, res, print, on: { base: view.base, mergeBase } });
+    const res = held(await reviewPr({ cfg, io, repo, pr, contextOf: async () => withEarlier(describeContext(body), earlier), readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined }), earlier);
+    return settle({ cfg, io, repo, n, head, tree, res, print, base: view.base });
   });
   if (!claimed.ran) { print(`Not reviewed: a review of ${repo}#${n} at ${short(head)} is already running.`); return 1; }
   return claimed.result;
 }
 
-async function settle({ cfg, io, repo, n, head, tree, res, print, on }) {
+/**
+ * The review's result, held to the earlier Material findings: a pass that leaves one unanswered could not finish (it
+ * posts nothing and is tried again), and one that calls any unresolved, at any level, is Material.
+ */
+function held(res, earlier) {
+  if (!earlier.length || (res.outcome !== 'pass' && res.outcome !== 'blocked')) return res;
+  const { missing, unresolved } = earlierAnswer(res.notes, earlier);
+  const notes = res.notes.map((f) => (/^E\d+ not resolved:/.test(String(f.says).trim()) ? { ...f, level: 'material' } : f));
+  if (res.outcome === 'pass' && missing.length) return { outcome: 'error', reason: `the review did not say whether the earlier Material finding(s) ${missing.map((k) => `E${k}`).join(', ')} are resolved` };
+  if (res.outcome === 'pass' && unresolved.length) return { ...res, outcome: 'blocked', material: unresolved.length, notes };
+  return res.outcome === 'blocked' ? { ...res, notes, material: Math.max(res.material, unresolved.length) } : res;
+}
+
+async function settle({ cfg, io, repo, n, head, tree, res, print, base }) {
   const now = io.now();
   if (res.outcome === 'pass') {
+    // The merge base posted is the one the review package's diff started from, so the pass names what was read.
+    const on = { base, mergeBase: res.base };
+    const words = HEX40.test(res.base ?? '') ? passWordsProblem(res.role, on) : 'the review named no merge base';
+    if (words) {
+      print(`0 Material on ${short(head)}, but the pass can't be posted: ${words}.`);
+      return 1;
+    }
     const minor = res.notes.filter((f) => f.level === 'minor');
     const cosmetic = res.notes.filter((f) => f.level === 'cosmetic');
     writeStamp(cfg.stampDir, {
@@ -160,7 +185,8 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, on }) {
   }
   if (res.outcome === 'blocked') {
     // Kept here first, so a red status that fails to post can't let the same commit be reviewed again.
-    writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, tree, material: res.material, time: now.toISOString() });
+    const notes = res.notes.filter((f) => f.level === 'material').map((f) => ({ ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), says: String(f.says).slice(0, 400) }));
+    writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, tree, material: res.material, notes, time: now.toISOString() });
     const text = findingsComment({ head, ...res, scoped: true });
     const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: text });
     const posted = await postStatus(io, repo, head, 'failure', failedDescription(res.material));

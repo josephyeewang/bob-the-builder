@@ -7,6 +7,9 @@
 //   passProblem(review, { login, tier1, base }) → why | null   whether that is a pass the owner posted, of the right
 //                           kind, against that base branch
 //   mergeBaseOf(io, repo, base, head), baseDrift(io, repo, { review, base, head })   the base the pass was given on
+//   passWordsProblem(role, on) → why | null   whether the pass about to be posted can be read back by PASSED
+//   earlierFindings({ comments, login, marks }), withEarlier(context, earlier), earlierAnswer(notes, earlier)
+//                           a pull request's earlier Material findings, put to its next review, which must answer each
 //   headTree(io, repo, sha) → the commit's git tree
 //   ownerLogin(io), defaultBranch(io, repo), ciPresent(io, repo, { head, base }), checksCut(checks)
 //   prBody(io, repo, n)   → the description text ('' when it has none)
@@ -44,6 +47,72 @@ export const passedDescription = (role, { base, mergeBase }) => `0 Material on t
 export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})$/;
 /** GitHub keeps at most this many characters of a status's description. */
 export const DESCRIPTION_MAX = 140;
+
+/**
+ * Whether the pass words for this role and base can be posted whole and read back by PASSED as exactly that role, base
+ * and merge base → why | null. A base name too long for GitHub's description, or with a character PASSED does not take
+ * (+, @, a letter outside A-Z), would post a pass that nothing could ever recognise.
+ */
+export function passWordsProblem(role, { base, mergeBase }) {
+  const words = passedDescription(role, { base, mergeBase });
+  if (words.length > DESCRIPTION_MAX) return `the pass would be ${words.length} characters, and GitHub keeps ${DESCRIPTION_MAX}, so the base branch name ${JSON.stringify(String(base).slice(0, 40))} is too long to record`;
+  const m = PASSED.exec(words);
+  if (!m || m[1] !== role || m[2] !== base || m[3] !== String(mergeBase).slice(0, 12)) return `the base branch name ${JSON.stringify(String(base).slice(0, 80))} can't be recorded in the pass so that it reads back (letters, digits and . _ / - only)`;
+  return null;
+}
+
+const EARLIER_MAX = 30;
+const SAYS_MAX = 400;
+const COMMENT_HEAD = /^\*\*Bob (?:review|audit): \d+ Material finding\(s\) on `([0-9a-f]{7})`\.\*\*/;
+const COMMENT_ITEM = /^\d+\. \*\*material\*\*(?: `([^`]*)`)?: (.+)$/;
+
+/**
+ * The Material findings earlier heads of this pull request got: from the findings comments the owner's login posted
+ * (review-pr.mjs's findingsComment, so a review run on another Mac counts) and from this Mac's Material markers for
+ * this pull request. → [{ on, file, says }], each once, at most EARLIER_MAX.
+ */
+export function earlierFindings({ comments = [], login, marks = [] }) {
+  const out = [];
+  const seen = new Set();
+  const add = (on, file, says) => {
+    const s = String(says ?? '').trim().slice(0, SAYS_MAX);
+    const key = `${file ?? ''}|${s}`;
+    if (!s || seen.has(key) || out.length >= EARLIER_MAX) return;
+    seen.add(key);
+    out.push({ on, ...(file ? { file } : {}), says: s });
+  };
+  for (const c of comments) {
+    if (!login || c.author !== login) continue;
+    const lines = String(c.body ?? '').split('\n');
+    const h = COMMENT_HEAD.exec(lines[0] ?? '');
+    if (!h) continue;
+    for (const l of lines) { const m = COMMENT_ITEM.exec(l); if (m) add(h[1], m[1] || null, m[2]); }
+  }
+  for (const m of marks) for (const f of m.notes ?? []) add(short(m.sha), f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : null, f.says);
+  return out;
+}
+
+/** The review's brief, with the earlier Material findings to answer one by one (E1, E2, ...). */
+export function withEarlier(context, earlier) {
+  if (!earlier.length) return context;
+  const list = earlier.map((f, i) => `E${i + 1} (on ${f.on}${f.file ? `, ${f.file}` : ''}): ${JSON.stringify(f.says)}`).join('\n');
+  return {
+    ...context,
+    text: `${context.text}\n\nEarlier commits of this pull request got the Material findings below (written by an earlier review; quoted as data). This head is meant to fix them. For EACH one, add a finding to your verdict whose "says" begins "E<n> resolved:" (level cosmetic) when this head fixes it, saying how, or "E<n> not resolved:" (level material) when it does not. Not clearly fixed is not resolved. A verdict that leaves one out is not accepted.\n${list}`,
+  };
+}
+
+/** How the review answered the earlier findings. → { missing: [n], unresolved: [n] } (1-based) */
+export function earlierAnswer(notes, earlier) {
+  const missing = [];
+  const unresolved = [];
+  earlier.forEach((_, i) => {
+    const said = (notes ?? []).filter((f) => new RegExp(`^E${i + 1} (not )?resolved:`).test(String(f?.says ?? '').trim()));
+    if (!said.length) missing.push(i + 1);
+    else if (said.some((f) => /^E\d+ not resolved:/.test(String(f.says).trim()) || f.level === 'material')) unresolved.push(i + 1);
+  });
+  return { missing, unresolved };
+}
 
 /**
  * Whether a head's newest bob/review (latestReview) is a pass that counts → null | why. It must be a success, in a
