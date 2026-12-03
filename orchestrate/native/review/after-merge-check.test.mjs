@@ -76,14 +76,18 @@ test('pushProblem and commitVerdict: the push, then each commit', () => {
 
 /** commits: the push's, oldest first; pulls[sha] and files[sha] per commit; statuses: the pull request head's. */
 /** ancestry: "from...to" comparisons that answer 'ahead' (the pass's merge base is in the branch the merge landed on). */
-function fakeRun({ commits = [C(MERGE)], status = 'ahead', total = null, pulls = { [MERGE]: [PR] }, files = {}, statuses = [], open = [], fail = null, lateBy = 0, ancestry = [`${MB.slice(0, 12)}...${BEFORE}`] } = {}) {
+/** runs: the head shas of the workflow's successful runs, newest first (null: the lookup fails); behind: "from...to" pairs answering 'ahead'. */
+function fakeRun({ commits = [C(MERGE)], status = 'ahead', total = null, pulls = { [MERGE]: [PR] }, files = {}, statuses = [], open = [], fail = null, lateBy = 0, ancestry = [`${MB.slice(0, 12)}...${BEFORE}`], runs = null, behind = [] } = {}) {
   const calls = [];
   const lookups = {};
   const run = (cmd, args) => {
     calls.push([cmd, ...args]);
     const a = args.join(' ');
     if (fail && a.includes(fail)) throw Object.assign(new Error('boom'), { stderr: 'HTTP 502' });
-    let m = /^api repos\/acme\/app\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(a);
+    let m = /^api repos\/acme\/app\/actions\/workflows\/after-merge-check\.yml\/runs\?branch=main&event=push&status=success&per_page=1$/.exec(a);
+    if (m) { if (!runs) throw Object.assign(new Error('no runs'), { stderr: 'HTTP 404' }); return JSON.stringify({ workflow_runs: runs.map((head_sha) => ({ head_sha })) }); }
+    m = /^api repos\/acme\/app\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(a);
+    if (m && m[2] === BEFORE && m[1] !== BEFORE) return JSON.stringify({ status: behind.includes(`${m[1]}...${m[2]}`) ? 'ahead' : 'diverged' });
     if (m) return JSON.stringify({ status, total_commits: total ?? commits.length, commits });
     m = /^api repos\/acme\/app\/compare\/([0-9a-f]{12})\.\.\.([0-9a-f]{40})$/.exec(a);
     if (m) return JSON.stringify({ status: ancestry.includes(`${m[1]}...${m[2]}`) ? 'ahead' : 'diverged' });
@@ -200,6 +204,28 @@ test('check: an open issue with the same title is not opened twice; a failure to
   assert.equal(check({ ...ENV, CHECK_REF: 'refs/heads/feature' }, { run: fakeRun({ fail: 'api' }).run }), 0, 'another branch is ignored');
 });
 
+test('Minor 3: a push no run checked (a CI skip marker) is examined by the next run, from the last commit a run checked', () => {
+  const SKIPPED = sha('9');
+  const W = Object.assign({}, ENV, { CHECK_WORKFLOW: 'after-merge-check.yml' });
+  // The last successful run checked SKIPPED; the push after it (ending at BEFORE) started no run; this run compares from SKIPPED.
+  const f = fakeRun({ statuses: [ST('success')], runs: [SKIPPED], behind: [`${SKIPPED}...${BEFORE}`] });
+  const lines = [];
+  assert.equal(check(W, { run: f.run, log: (l) => lines.push(l) }), 0);
+  assert.ok(f.calls.some((c) => c[2] === `repos/acme/app/compare/${SKIPPED}...${MERGE}`), 'compared from the last checked commit');
+  assert.ok(!f.calls.some((c) => c[2] === `repos/acme/app/compare/${BEFORE}...${MERGE}`));
+  assert.match(lines.join('\n'), /examining from 9999999, the last commit a run checked/);
+  // The last checked commit is not behind the push (a rewritten branch), there is none, or it can't be read: this push only.
+  for (const o of [{ runs: [SKIPPED] }, { runs: [] }, { runs: null }]) {
+    const g = fakeRun({ statuses: [ST('success')], ...o });
+    assert.equal(check(W, { run: g.run }), 0);
+    assert.ok(g.calls.some((c) => c[2] === `repos/acme/app/compare/${BEFORE}...${MERGE}`), JSON.stringify(o));
+  }
+  // Without CHECK_WORKFLOW nothing is looked up.
+  const h = fakeRun({ statuses: [ST('success')], runs: [SKIPPED], behind: [`${SKIPPED}...${BEFORE}`] });
+  check(ENV, { run: h.run });
+  assert.ok(!h.calls.some((c) => String(c[2]).includes('/actions/')));
+});
+
 test('the workflow template: env values only, no kept credentials, the push range, the branch, the logins and the tick paths', () => {
   const yml = readFileSync(join(HERE, 'after-merge-check.yml'), 'utf8');
   assert.match(yml, /branches: \[main\]/);
@@ -212,7 +238,8 @@ test('the workflow template: env values only, no kept credentials, the push rang
   assert.match(yml, /REVIEW_LOGINS: \$\{\{ vars\.BOB_REVIEW_LOGINS \}\}/);
   assert.ok(yml.includes(`TICK_PATHS: ${DEFAULT_TICK_PATHS}`));
   assert.match(yml, /TIER1_LABELS: tier-1/);
-  assert.match(yml, /\[skip ci\] skips this check/);
+  assert.match(yml, /CHECK_WORKFLOW: after-merge-check\.yml/);
+  assert.match(yml, /actions: read/);
   assert.match(yml, /timeout-minutes: 15/);
   assert.ok(!/run:.*\$\{\{/.test(yml), 'no value is pasted into the shell line');
 });

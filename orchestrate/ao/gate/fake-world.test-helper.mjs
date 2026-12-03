@@ -131,7 +131,7 @@ export function fakeIo({ github, claude, fetch, clock }) {
   const time = clock ?? { t: Date.parse('2026-11-30T12:00:00Z') };
   return {
     gh: github.gh,
-    git: (args, { env } = {}) => runCmd('git', args, { env: gitEnv(env) }),
+    git: (args, { env, input } = {}) => runCmd('git', args, { input, env: gitEnv(env) }),
     claude: claude ?? (async () => ({ code: 1, stdout: '', stderr: 'no reviewer in this test' })),
     fetch: fetch ?? (async () => { throw new Error('no fetch in this test'); }),
     now: () => new Date(time.t),

@@ -3,14 +3,15 @@
 // may set only the model and effort.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FakeGitHub, REPO, tempRoot, fakeIo, fakeClaude, verdictAnswer, localRemote } from '../../ao/gate/fake-world.test-helper.mjs';
+import { failedDescription } from '../../ao/review/review.mjs';
 import { listStamps } from '../../ao/review/stamp.mjs';
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { nativeConfig, readOverrides, settingsFile, DEFAULTS } from './config.mjs';
 import { main, parseArgs, reviewOne, reviewOpen, attemptsOf, materialMarks } from './review-pr.mjs';
-import { describeContext, reviewState, latestReview, passedDescription, passWordsProblem, earlierFindings, MAX_BODY } from './pr.mjs';
+import { describeContext, reviewState, latestReview, passedDescription, passWordsProblem, earlierFindings, skipMarker, EARLIER_MAX, MAX_BODY } from './pr.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 
 const MATERIAL = { level: 'material', says: 'total subtracts instead of adding', file: 'app.js', line: 1, quote: 'a - b', on: 'correct' };
@@ -232,7 +233,16 @@ test('M1: after a Material verdict, the next head\'s review is given the earlier
     w.out.length = 0;
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
     assert.deepEqual(w.github.statuses.filter((x) => x.sha === h2).map((x) => x.state), ['failure']);
-    assert.match(w.out.join('\n'), /1\. \*\*material\*\*: E1 not resolved/);
+    // Written as the earlier finding it restates, so the next review asks it once (E1), not twice (E1 and E2).
+    assert.match(w.out.join('\n'), /1\. \*\*material\*\* `app\.js:1`: total subtracts instead of adding — still not resolved: still a - b/);
+    const h3 = await w.remote.addPr(3);
+    await w.io.git(['-C', w.remote.dir, 'update-ref', 'refs/pull/1/head', h3]);
+    w.github.pr(REPO, 1).head = h3;
+    w.n.set.mergeBases.main = (await w.io.git(['-C', w.remote.dir, 'merge-base', 'main', h3])).stdout.trim();
+    next.push(verdict({ notes: [{ level: 'cosmetic', says: 'E1 resolved: adds now' }] }));
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+    assert.match(answers[3], /E1 \(on [0-9a-f]{7}, app\.js:1\): "total subtracts instead of adding"/);
+    assert.ok(!/\nE2 \(on /.test(answers[3]), 'the restatement is not asked as a second finding');
   } finally { w.t.done(); }
 });
 
@@ -248,6 +258,119 @@ test('M1: the earlier findings come from the owner\'s findings comments too (a r
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
     assert.match(answers[0], /E1 \(on 1234567, app\.js:1\): "total subtracts"\nE2 \(on 1234567\): "no test for the total"/);
     assert.ok(!answers[0].includes('7654321'), 'only the owner\'s findings comments count');
+  } finally { w.t.done(); }
+});
+
+test('Material 1: a head whose commit message carries a CI skip marker is not reviewed, though its checks look green', async () => {
+  for (const message of ['Fix the total\n\n[skip ci]', 'x [CI Skip]', 'Fix\n\nskip-checks: true']) {
+    const w = await world(() => assert.fail('no review'));
+    try {
+      w.n.set.messages[w.remote.head] = message;
+      assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+      assert.match(w.out[0], /^Not reviewed: the head commit [0-9a-f]{7}'s message carries the CI skip marker .*Push a commit without the marker\.$/);
+      assert.equal(w.github.statuses.length, 0);
+    } finally { w.t.done(); }
+  }
+  assert.equal(skipMarker('skip ci, ci skip, no ci (no brackets)'), null);
+  assert.equal(skipMarker('a\n\nskip-checks: false'), null);
+  assert.equal(skipMarker('[Skip Actions] x'), '[Skip Actions]');
+});
+
+/** A real commit on a new branch from main in the local copy of GitHub, as pull request m's head. → its sha */
+async function commitOnBranch(w, m, branch, files) {
+  const env = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' };
+  const git = async (...a) => { const r = await w.io.git(['-C', w.remote.dir, ...a], { env }); assert.equal(r.code, 0, r.stderr); return r.stdout.trim(); };
+  await git('checkout', '-q', '-b', branch, 'main');
+  for (const [f, text] of Object.entries(files)) writeFileSync(join(w.remote.dir, f), text);
+  await git('add', '.');
+  await git('commit', '-q', '-m', `change ${m}`);
+  const h = await git('rev-parse', 'HEAD');
+  await git('update-ref', `refs/pull/${m}/head`, h);
+  await git('checkout', '-q', 'main');
+  return h;
+}
+
+test('Material 2: a Material verdict is not laundered by closing the pull request and opening a new one from the same branch', async () => {
+  const answers = [];
+  const w = await world((prompt) => { answers.push(prompt); return next.shift()(); });
+  const next = [() => verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] })];
+  try {
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.deepEqual((({ pr, branch }) => ({ pr, branch }))(materialMarks(w.cfg, REPO)[0]), { pr: 1, branch: 'feature' });
+    // #1 is closed; #2 is opened from the same branch with a new head. The review ran on another Mac (no local marker
+    // here), so only the findings comment on #1 carries the verdict.
+    w.github.pr(REPO, 1).state = 'CLOSED';
+    rmSync(join(w.cfg.stateDir, 'material'), { recursive: true, force: true });
+    const h2 = await commitOnBranch(w, 2, 'feature-2', { 'app.js': 'export const total = (a, b) => a - b; // tidy\n' });
+    w.github.addPr(REPO, { number: 2, head: h2, branch: 'feature' });
+    w.n.set.mergeBases.main = (await w.io.git(['-C', w.remote.dir, 'merge-base', 'main', h2])).stdout.trim();
+    next.push(() => verdictAnswer({ pr: 2, head: h2 }));
+    w.out.length = 0;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 2, print: w.print }), 1);
+    assert.match(answers[1], /E1 \(on [0-9a-f]{7}, app\.js:1\): "total subtracts instead of adding"/);
+    assert.match(w.out.join('\n'), /did not say whether the earlier Material finding\(s\) E1 are resolved/);
+    assert.equal(w.github.statuses.filter((x) => x.sha === h2).length, 0, 'a cold pass is not posted');
+    // A pull request from another owner's fork with the same branch name is another change: its findings are not asked.
+    w.github.pr(REPO, 1).headOwner = 'someone-else';
+    next.push(() => verdictAnswer({ pr: 2, head: h2 }));
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 2, print: w.print }), 0, w.out.join('\n'));
+    assert.ok(!answers[2].includes('E1 ('));
+  } finally { w.t.done(); }
+});
+
+test('Material 2: the same diff sent again from a new branch (whitespace aside) inherits the earlier findings by patch id', async () => {
+  const answers = [];
+  const w = await world((prompt) => { answers.push(prompt); return next.shift()(); });
+  const next = [() => verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] })];
+  try {
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    const [mark] = materialMarks(w.cfg, REPO);
+    assert.match(mark.patchId ?? '', /^[0-9a-f]{40}$/, 'the marker keeps the patch id');
+    w.github.pr(REPO, 1).state = 'CLOSED';
+    // #3, from a new branch: the same change with different spacing, so another tree but the same patch id.
+    const h3 = await commitOnBranch(w, 3, 'fresh', { 'app.js': 'export const total = (a, b) =>   a - b;\n', 'only-on-branch.txt': 'branch file\n' });
+    w.github.addPr(REPO, { number: 3, head: h3, branch: 'fresh' });
+    w.n.set.mergeBases.main = (await w.io.git(['-C', w.remote.dir, 'merge-base', 'main', h3])).stdout.trim();
+    next.push(() => verdictAnswer({ pr: 3, head: h3, notes: [{ level: 'cosmetic', says: 'E1 resolved: looks fine' }] }));
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 3, print: w.print }), 0, w.out.join('\n'));
+    assert.match(answers[1], /E1 \(on [0-9a-f]{7}, app\.js:1\): "total subtracts instead of adding"/);
+    assert.equal(materialMarks(w.cfg, REPO).length, 1);
+  } finally { w.t.done(); }
+});
+
+test('Minor 2: a Material verdict kept on this Mac but missing on GitHub is posted again (status and findings) before refusing', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] }));
+  try {
+    const gh = w.io.gh;
+    // The first run could post neither the red status nor the comment.
+    w.io.gh = async (args, o) => ((args[0] === 'api' && args[1] === '-X') || (args[0] === 'pr' && args[1] === 'comment') ? { code: 1, stdout: '', stderr: 'HTTP 502' } : gh(args, o));
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.deepEqual([w.github.statuses.length, w.p.comments.length], [0, 0]);
+    w.io.gh = gh;
+    w.out.length = 0;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out[0], /^Not reviewed again: [0-9a-f]{7} already has a Material verdict/);
+    assert.match(w.out.join('\n'), /posted again from this Mac's kept verdict/);
+    assert.deepEqual(w.github.statuses.map((x) => [x.state, x.description]), [['failure', failedDescription(1)]]);
+    assert.equal(w.p.comments.length, 1);
+    assert.match(w.p.comments[0].body, /1 Material finding\(s\)[\s\S]*1\. \*\*material\*\* `app\.js:1`: total subtracts instead of adding/);
+    assert.equal((await latestReview(w.io, REPO, w.remote.head)).materialSeen, true);
+    // Once GitHub shows it, nothing is posted again.
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.deepEqual([w.github.statuses.length, w.p.comments.length], [1, 1]);
+    assert.equal(w.reviewer.seen.length, 1);
+  } finally { w.t.done(); }
+});
+
+test('Minor 4: more earlier findings than one review is asked to answer is refused, never cut', async () => {
+  const items = Array.from({ length: EARLIER_MAX + 1 }, (_, i) => `${i + 1}. **material**: finding number ${i + 1}`).join('\n');
+  const body = `**Bob review: ${EARLIER_MAX + 1} Material finding(s) on \`1234567\`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.\n\n${items}\n`;
+  const w = await world(() => assert.fail('no review'));
+  try {
+    w.github.pr(REPO, 1).comments = [{ author: { login: w.github.login }, body }];
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out[0], /^Not reviewed: this change has 31 earlier Material findings, more than one review is asked to answer \(30\)/);
+    assert.equal(earlierFindings({ comments: [{ author: 'me', body }], login: 'me' }).length, EARLIER_MAX + 1, 'none is dropped');
   } finally { w.t.done(); }
 });
 

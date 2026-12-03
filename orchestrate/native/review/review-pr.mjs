@@ -22,9 +22,17 @@
 // a retargeted pull request (a stacked one moved onto main) or a rewritten base is reviewed again. The merge base
 // posted is the one the reviewer's diff actually started from, and a base name the pass can't record is refused.
 //
-// After a Material verdict, the next review of that pull request is not cold: the earlier Material findings (the
-// owner's findings comments on it, and this Mac's markers for it) go into its brief, it must say for each one whether
-// this head resolves it, and one it leaves out or calls unresolved keeps the verdict Material.
+// After a Material verdict, the next review of that change is not cold: the earlier Material findings go into its brief
+// (the owner's findings comments on this pull request and on every pull request, open or closed, from the same branch
+// of the same repository owner; this Mac's markers for those; and this Mac's markers whose diff has the same patch id,
+// so the same change sent again from a new branch counts too). It must say for each one whether this head resolves
+// it, and one it leaves out or calls unresolved keeps the verdict Material. An "E<n> not resolved" is written as the
+// earlier finding it restates, so it is asked once next time. More than EARLIER_MAX earlier findings is refused, never
+// cut, since one left out of the brief would never be answered.
+//
+// A head whose commit message carries a CI skip marker is refused: GitHub ran no workflow on it, so another check (a
+// deploy preview, say) can be all that is there and look all green. When this Mac kept a Material verdict for the head
+// but GitHub shows none, the red status (and the findings comment, if missing) is posted again before refusing.
 //
 // --allow-no-checks: a repository with no checks at all may be reviewed (the reviewer is told nothing ran). Without it
 // a head needs at least one check, all green, as the AO gate asks. It is refused when the base branch or the head has
@@ -43,9 +51,9 @@ import { readPr, openPrs, checksGreen, postStatus, isStampStatus } from '../../a
 import { withLock } from '../../ao/gate/lock.mjs';
 import { nativeConfig } from './config.mjs';
 import {
-  takeBase, reviewState, latestReview, passProblem, passedDescription, passWordsProblem, mergeBaseOf, baseDrift, headTree,
-  earlierFindings, withEarlier, earlierAnswer, ownerLogin, defaultBranch, ciPresent, checksCut, prBody,
-  describeContext, badRepo, repoAndPr,
+  takeBase, reviewState, latestReview, passProblem, passedDescription, passWordsProblem, mergeBaseOf, baseDrift, headCommit,
+  skipMarker, skipWhy, samePrsComments, patchIdOf, commentedOn, earlierFindings, withEarlier, earlierAnswer, restated, EARLIER_MAX,
+  ownerLogin, defaultBranch, ciPresent, checksCut, prBody, describeContext, badRepo, repoAndPr,
 } from './pr.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
@@ -74,7 +82,8 @@ function writeJson(file, value) {
   renameSync(`${file}.tmp`, file);
 }
 
-// A Material verdict, kept here before the red status is posted: { pr, tree, material, time } per head.
+// A Material verdict, kept here before the red status is posted, per head: { pr, branch, headOwner, tree, patchId, role,
+// material, notes, time }. The branch and the patch id let a later pull request of the same change inherit its findings.
 const materialDir = (cfg, repo) => join(cfg.stateDir, 'material', ...repo.split('/'));
 export function materialMarks(cfg, repo) {
   let names;
@@ -103,14 +112,23 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   if (cut) { print(`Not reviewed: ${cut}.`); return 1; }
   let login;
   let prior;
-  let tree;
+  let commit;
   let mergeBase;
+  let sameBranch;
   try {
-    [login, prior, tree, mergeBase] = await Promise.all([ownerLogin(io), latestReview(io, repo, head), headTree(io, repo, head), mergeBaseOf(io, repo, view.base, head)]);
+    [login, prior, commit, mergeBase, sameBranch] = await Promise.all([
+      ownerLogin(io), latestReview(io, repo, head), headCommit(io, repo, head), mergeBaseOf(io, repo, view.base, head),
+      samePrsComments(io, repo, { branch: view.branch, owner: view.headOwner }),
+    ]);
   } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
+  const { tree } = commit;
+  const skip = skipMarker(commit.message);
+  if (skip) { print(`Not reviewed: ${skipWhy(head, skip)}.`); return 1; }
   const marks = materialMarks(cfg, repo);
-  if (prior?.materialSeen || marks.some((m) => m.sha === head)) {
+  const mine = marks.find((m) => m.sha === head);
+  if (prior?.materialSeen || mine) {
     print(`Not reviewed again: ${short(head)} already has a Material verdict. A verdict is final for a commit: fix the findings on the pull request and push a new one.`);
+    if (mine && !prior?.materialSeen) await repost({ io, repo, n, head, mark: mine, view, login, print });
     return 1;
   }
   const same = marks.find((m) => m.tree === tree);
@@ -120,7 +138,12 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   }
   const words = ['reviewer', 'auditor'].map((role) => passWordsProblem(role, { base: view.base, mergeBase })).find(Boolean);
   if (words) { print(`Not reviewed: ${repo}#${n}: ${words}.`); return 1; }
-  const earlier = earlierFindings({ comments: view.comments, login, marks: marks.filter((m) => m.pr === n) });
+  // The earlier Material findings of this change: this pull request's, any other pull request's from the same branch
+  // (one closed and opened again does not start cold), and (once the diff is made) those of the same diff, by patch id.
+  const comments = [...view.comments, ...sameBranch.flatMap((p) => p.comments)];
+  const related = (m) => m.pr === n || (!!view.branch && m.branch === view.branch && (m.headOwner ?? '') === view.headOwner);
+  let earlier = earlierFindings({ comments, login, marks: marks.filter(related) });
+  if (earlier.length > EARLIER_MAX) { print(`Not reviewed: ${tooMany(earlier.length)}.`); return 1; }
   if (prior && !passProblem(prior, { login, tier1: tier1Of(cfg, view.labels), base: view.base })) {
     let drift;
     try { drift = await baseDrift(io, repo, { review: prior, base: view.base, head }); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
@@ -135,10 +158,19 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   try { body = await prBody(io, repo, n); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
   const claims = join(cfg.stateDir, 'reviewing');
   mkdirSync(claims, { recursive: true, mode: 0o700 });
+  let patchId = null;
+  const contextOf = async ({ pkg }) => {
+    patchId = await patchIdOf(io, pkg.diffFile);
+    const twins = patchId ? marks.filter((m) => m.patchId === patchId && !related(m)) : [];
+    if (twins.length) earlier = earlierFindings({ comments, login, marks: [...marks.filter(related), ...twins] });
+    if (earlier.length > EARLIER_MAX) throw new Error(tooMany(earlier.length));
+    return withEarlier(describeContext(body), earlier);
+  };
   const claimed = await withLock(claims, `${repo.replace('/', '__')}__${head}`, 2 * cfg.reviewer.timeoutMin * 60_000, async () => {
     const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels };
-    const res = held(await reviewPr({ cfg, io, repo, pr, contextOf: async () => withEarlier(describeContext(body), earlier), readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined }), earlier);
-    return settle({ cfg, io, repo, n, head, tree, res, print, base: view.base });
+    const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
+    const res = held(done, earlier);
+    return settle({ cfg, io, repo, n, head, tree, res, print, base: view.base, branch: view.branch, headOwner: view.headOwner, patchId });
   });
   if (!claimed.ran) { print(`Not reviewed: a review of ${repo}#${n} at ${short(head)} is already running.`); return 1; }
   return claimed.result;
@@ -151,13 +183,14 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
 function held(res, earlier) {
   if (!earlier.length || (res.outcome !== 'pass' && res.outcome !== 'blocked')) return res;
   const { missing, unresolved } = earlierAnswer(res.notes, earlier);
-  const notes = res.notes.map((f) => (/^E\d+ not resolved:/.test(String(f.says).trim()) ? { ...f, level: 'material' } : f));
+  // An "E<n> not resolved" is written as the earlier finding it restates, so the next review asks it once, not twice.
+  const notes = res.notes.map((f) => restated(f, earlier));
   if (res.outcome === 'pass' && missing.length) return { outcome: 'error', reason: `the review did not say whether the earlier Material finding(s) ${missing.map((k) => `E${k}`).join(', ')} are resolved` };
   if (res.outcome === 'pass' && unresolved.length) return { ...res, outcome: 'blocked', material: unresolved.length, notes };
   return res.outcome === 'blocked' ? { ...res, notes, material: Math.max(res.material, unresolved.length) } : res;
 }
 
-async function settle({ cfg, io, repo, n, head, tree, res, print, base }) {
+async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, headOwner, patchId }) {
   const now = io.now();
   if (res.outcome === 'pass') {
     // The merge base posted is the one the review package's diff started from, so the pass names what was read.
@@ -186,7 +219,7 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, base }) {
   if (res.outcome === 'blocked') {
     // Kept here first, so a red status that fails to post can't let the same commit be reviewed again.
     const notes = res.notes.filter((f) => f.level === 'material').map((f) => ({ ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), says: String(f.says).slice(0, 400) }));
-    writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, tree, material: res.material, notes, time: now.toISOString() });
+    writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, branch, headOwner, tree, patchId, role: res.role, material: res.material, notes, time: now.toISOString() });
     const text = findingsComment({ head, ...res, scoped: true });
     const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: text });
     const posted = await postStatus(io, repo, head, 'failure', failedDescription(res.material));
@@ -199,6 +232,25 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, base }) {
   noteError(cfg, repo, head, res.reason, now);
   print(`The review of ${repo}#${n} at ${short(head)} could not finish: ${res.reason}`);
   return 1;
+}
+
+const tooMany = (count) => `this change has ${count} earlier Material findings, more than one review is asked to answer (${EARLIER_MAX}); leaving any out would let it go unanswered, so it is not reviewed. Review it by hand`;
+
+/**
+ * This Mac kept a Material verdict for the head, but GitHub shows none (the red status or the comment failed to post,
+ * or the verdict was given on another run): both are posted again from the kept verdict before refusing, so GitHub and
+ * the pull request say what this Mac knows.
+ */
+async function repost({ io, repo, n, head, mark, view, login, print }) {
+  if (mark.unread) { print(`(This Mac's kept Material verdict for ${short(head)} could not be read, so it is not posted again.)`); return; }
+  const notes = (mark.notes ?? []).map((f) => ({ level: 'material', ...f }));
+  const material = Number.isInteger(mark.material) && mark.material > 0 ? mark.material : Math.max(1, notes.length);
+  if (!view.comments.some((c) => c.author === login && commentedOn(c.body) === short(head))) {
+    const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: findingsComment({ head, role: mark.role ?? 'reviewer', material, notes }) });
+    if (c.code !== 0) print('(The findings could not be posted on the pull request.)');
+  }
+  if (await postStatus(io, repo, head, 'failure', failedDescription(material))) print(`(GitHub showed no Material verdict on ${short(head)}; the red bob/review status is posted again from this Mac's kept verdict.)`);
+  else print('(The red bob/review status could not be posted.)');
 }
 
 /** The timer mode: every open pull request with green checks and no bob/review result at its head. → 0 | 1 */

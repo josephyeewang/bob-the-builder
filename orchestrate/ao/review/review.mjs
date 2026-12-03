@@ -71,7 +71,7 @@ export const MATERIAL_FAILURE = /^\d+ Material finding\(s\); see the comment$/;
 
 /**
  * One review of one pull request at one head. → { outcome: 'pass'|'blocked'|'moved'|'error', ... }
- * `contextOf({ cfg, repo, pr })` → { scoped, text }: what the reviewer is told the change is for. The /idea card by
+ * `contextOf({ cfg, repo, pr, pkg })` → { scoped, text }: what the reviewer is told the change is for. The /idea card by
  * default; the native reviewer (orchestrate/native/review) passes the pull request's own description instead. `readOnlyNote`
  * is prompt.mjs's word on what already ran (READ_ONLY_NOTE unless the caller says otherwise).
  */
@@ -96,8 +96,8 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
     await step(['-C', copy, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '--detach', head], 'checking out the head');
     const pkg = await reviewPackage({ copy, head, dir: pkgDir });
     if (!pkg.ok) return { outcome: 'error', reason: `no review package: ${pkg.reason}` };
-    const scope = await contextOf({ cfg, repo, pr });
-    const prompt = stampReviewPrompt({ role, repo, pr: n, head, title, pkg, askTypes: cfg.askTypes, cardText: scope.text, ...(readOnlyNote ? { readOnlyNote } : {}) });
+    const scope = await contextOf({ cfg, repo, pr, pkg });
+    const prompt = stampReviewPrompt({ role, repo, pr: n, head, title, pkg, askTypes: cfg.askTypes, cardText: scope.text, tier1Labels: cfg.reviewer.tier1Labels, ...(readOnlyNote ? { readOnlyNote } : {}) });
     const out = await io.claude(claudeArgs(cfg, pkgDir), { cwd: copy, input: prompt, timeoutMs: cfg.reviewer.timeoutMin * 60_000 });
     if (out.code !== 0) return { outcome: 'error', reason: `the reviewer stopped (${out.code}): ${String(out.stderr).trim().slice(0, 200)}` };
     let result;

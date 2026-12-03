@@ -8,7 +8,10 @@
 // pass names the base branch and merge base it was given on, so a stacked pull request passed on feat-a..feat-b and
 // then retargeted to main (which would merge all of feat-a) is refused, as is one whose base was rewritten. The merge
 // names that head (`gh pr merge --squash --match-head-commit <sha>`), so a commit pushed after the reading is refused by
-// GitHub too. Otherwise it prints why and merges nothing.
+// GitHub too. A head whose commit message carries a CI skip marker is refused (GitHub ran no workflow on it, so its
+// checks can look green with none of the tests run), and so is a title carrying one. The squash commit's subject and
+// body are named ("<title> (#n)" and "Reviewed at <sha12> (bob/review)."), so no commit message of the branch, with a
+// marker or not, is carried into main. Otherwise it prints why and merges nothing.
 //
 //   node orchestrate/native/review/merge-pr.mjs <owner/repo> <pr-number> [--allow-no-checks] [--base <branch>]
 //   Exit: 0 merged · 1 not merged
@@ -26,7 +29,7 @@ import { realIo } from '../../ao/review/io.mjs';
 import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
 import { nativeConfig, TIER1_LABELS } from './config.mjs';
-import { takeBase, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr } from './pr.mjs';
+import { takeBase, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy } from './pr.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 
@@ -34,13 +37,19 @@ const short = (sha) => String(sha).slice(0, 7);
  * → { merge: true, head } | { merge: false, why } — on one reading of the pull request and of its head's statuses.
  * facts: base (the branch it must target), login (the owner gh runs as), review (pr.mjs latestReview of the head),
  * ci (pr.mjs ciPresent, read only when the head has no checks and --allow-no-checks was given), tier1Labels, drift
- * (pr.mjs baseDrift: why the pass no longer covers the diff that would merge, or null).
+ * (pr.mjs baseDrift: why the pass no longer covers the diff that would merge, or null), message (the head commit's
+ * message: one with a CI skip marker ran no workflow, so its green checks prove nothing).
  */
-export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS, drift = null } = {}) {
+export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS, drift = null, message = null } = {}) {
   if (view.state !== 'OPEN') return { merge: false, why: `it is ${String(view.state).toLowerCase()}, not open` };
   if (view.draft) return { merge: false, why: 'it is a draft' };
   if (!HEX40.test(view.head ?? '')) return { merge: false, why: 'it names no head commit' };
   if (view.base !== base) return { merge: false, why: `it targets ${view.base}, not ${base} (pass --base ${view.base} if that is meant)` };
+  if (typeof message !== 'string') return { merge: false, why: 'its head commit\'s message was not read' };
+  const skip = skipMarker(message);
+  if (skip) return { merge: false, why: skipWhy(view.head, skip) };
+  const inTitle = skipMarker(view.title);
+  if (inTitle) return { merge: false, why: `its title carries the CI skip marker ${JSON.stringify(inTitle)}, which the merge commit's subject would carry into ${base}, so no check would run there. Take the marker out of the title` };
   const cut = checksCut(view.checks);
   if (cut) return { merge: false, why: cut };
   const g = checksGreen(view.checks, { allowNoChecks });
@@ -55,21 +64,25 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
     const next = !review ? 'run review-pr.mjs first' : review.materialSeen ? 'fix the findings on the pull request and push' : 'run review-pr.mjs';
     return { merge: false, why: `${short(view.head)} ${why}: ${next}` };
   }
-  return { merge: true, head: view.head };
+  return { merge: true, head: view.head, subject: `${view.title} (#${view.number})` };
 }
+
+/** The squash commit's body: which head was reviewed. Named, so no commit message of the branch is carried into main. */
+export const mergeBody = (head) => `Reviewed at ${String(head).slice(0, 12)} (bob/review).`;
 
 export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null, print }) {
   let d;
   try {
     const view = await readPr(io, repo, n);
-    const [into, login, review] = await Promise.all([base ?? defaultBranch(io, repo), ownerLogin(io), HEX40.test(view.head ?? '') ? latestReview(io, repo, view.head) : null]);
+    const hex = HEX40.test(view.head ?? '');
+    const [into, login, review, commit] = await Promise.all([base ?? defaultBranch(io, repo), ownerLogin(io), hex ? latestReview(io, repo, view.head) : null, hex ? headCommit(io, repo, view.head) : null]);
     const noChecks = !view.checks.some((c) => !isStampStatus(c));
     const ci = allowNoChecks && noChecks && HEX40.test(view.head ?? '') ? await ciPresent(io, repo, { head: view.head, base: view.base }) : null;
     const drift = view.base === into && review && !passProblem(review, { login, base: view.base }) ? await baseDrift(io, repo, { review, base: view.base, head: view.head }) : null;
-    d = mayMerge(view, { allowNoChecks, base: into, login, review, ci, drift });
+    d = mayMerge(view, { allowNoChecks, base: into, login, review, ci, drift, message: commit?.message ?? null });
   } catch (e) { print(`Not merged: ${e.message}`); return 1; }
   if (!d.merge) { print(`Not merged: ${repo}#${n}: ${d.why}.`); return 1; }
-  const r = await io.gh(['pr', 'merge', String(n), '--repo', repo, '--squash', '--match-head-commit', d.head]);
+  const r = await io.gh(['pr', 'merge', String(n), '--repo', repo, '--squash', '--match-head-commit', d.head, '--subject', d.subject, '--body', mergeBody(d.head)]);
   if (r.code !== 0) { print(`Not merged: GitHub refused ${repo}#${n} at ${short(d.head)}: ${String(r.stderr).trim().slice(0, 300)}`); return 1; }
   print(`Merged ${repo}#${n} at ${short(d.head)} (reviewed, checks green).`);
   return 0;

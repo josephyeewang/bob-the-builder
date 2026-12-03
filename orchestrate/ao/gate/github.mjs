@@ -2,7 +2,7 @@
 // commit and the checks on that commit together, so "green" is always about the head it names.
 //
 //   openPrs(io, repo)          → [{ number, head, branch, base, draft, title, labels, checks }]
-//   readPr(io, repo, n)        → { number, state, head, branch, base, draft, title, labels, checks, mergeable, comments }
+//   readPr(io, repo, n)        → { number, state, head, branch, headOwner, base, draft, title, labels, checks, mergeable, comments }
 //   removedAndPaths(io, repo, n) → { paths: [..], removed: [..] }
 //   checksGreen(checks, { allowNoChecks }) → { green, why }
 //   checkState(check) → 'ok' | 'running' | 'failed'
@@ -23,13 +23,14 @@ export async function openPrs(io, repo) {
 }
 
 export async function readPr(io, repo, n) {
-  const r = await io.gh(['pr', 'view', String(n), '--repo', repo, '--json', 'number,state,headRefOid,headRefName,baseRefName,isDraft,title,labels,statusCheckRollup,mergeable,comments']);
+  const r = await io.gh(['pr', 'view', String(n), '--repo', repo, '--json', 'number,state,headRefOid,headRefName,headRepositoryOwner,baseRefName,isDraft,title,labels,statusCheckRollup,mergeable,comments']);
   const p = json(r, `read ${repo}#${n}`);
   return {
     number: p.number,
     state: p.state,
     head: p.headRefOid,
     branch: p.headRefName ?? '',
+    headOwner: String(p.headRepositoryOwner?.login ?? ''),
     base: p.baseRefName,
     draft: p.isDraft === true,
     title: p.title ?? '',

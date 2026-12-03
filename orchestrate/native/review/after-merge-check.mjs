@@ -14,8 +14,11 @@
 //
 // Advisory only: the same push can change this file or its workflow, so it catches a mistake, not a deliberate pusher.
 // A merge made with a workflow's GITHUB_TOKEN starts no workflow run, so it is not checked at all; nor is a push whose
-// commit message says [skip ci] (or [skip actions], [no ci]): GitHub skips every push workflow for it. That
-// includes a squash merge whose message carries [skip ci], say from the pull request's title or its commits.
+// commit message carries a CI skip marker: GitHub skips every push workflow for it. Such a push is not lost, though:
+// with CHECK_WORKFLOW set, a run compares from the head of this workflow's last successful run on the branch (when that
+// is behind the push), not only from github.event.before, so the next push that does run examines the skipped commits
+// too. A run that failed (GitHub could not be read) is not a successful run, so its commits are examined again as well.
+// merge-pr.mjs names the squash commit's subject and body, so its own merges carry no marker from the branch.
 //
 // A product repo copies this file to .github/workflows/after-merge-check.mjs, beside after-merge-check.yml (the
 // pattern of ao/main-guard). Plain Node, no dependencies; gh is the runner's own, signed in with the job's token.
@@ -28,6 +31,8 @@
 //                  "bob/review: success".
 //   TICK_PATHS     the paths a direct push may change without a pull request; a path ending in / covers its folder.
 //   TIER1_LABELS   the labels that make a pull request Tier 1, needing the auditor's pass (default tier-1).
+//   CHECK_WORKFLOW this workflow's file name (after-merge-check.yml): where the last successful run is looked up, so a
+//                  push no run checked (a CI skip marker) is examined by the next. Unset: from github.event.before only.
 
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
@@ -106,6 +111,25 @@ export function commitVerdict({ commit, prs, inPush, files, tickPaths = DEFAULT_
   return { why: 'reached the branch without a merged pull request' };
 }
 
+/**
+ * Where this run's comparison starts: the head of this workflow's last successful run on the branch, when that commit is
+ * behind the push's own starting point (so commits pushed with no run in between, a skipped push say, are examined
+ * now), else the push's own `before`. A lookup that fails falls back to `before`, saying so. → { from, note }
+ */
+export function startOf(run, { repo, branch, before, workflow }) {
+  if (!workflow) return { from: before, note: null };
+  try {
+    const runs = readJson(run, ['api', `repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?branch=${encodeURIComponent(branch)}&event=push&status=success&per_page=1`]);
+    const last = String(runs?.workflow_runs?.[0]?.head_sha ?? '');
+    if (!SHA.test(last) || last === before) return { from: before, note: null };
+    const st = String(readJson(run, ['api', `repos/${repo}/compare/${last}...${before}`])?.status ?? '');
+    if (st !== 'ahead') return { from: before, note: `the last checked commit ${short(last)} is not behind ${short(before)} (${st || 'no answer'}), so only this push is examined` };
+    return { from: last, note: `examining from ${short(last)}, the last commit a run checked, so pushes no run checked are examined too` };
+  } catch (e) {
+    return { from: before, note: `the last checked commit could not be read (${String(e?.stderr || e?.message || e).slice(0, 120)}), so only this push is examined` };
+  }
+}
+
 /** The issue for a list of offending commits → { title, body } | null. */
 export function issueFor(offenders, { repo, branch = DEFAULT_BRANCH, before, sha, runUrl } = {}) {
   if (!offenders.length) return null;
@@ -129,7 +153,7 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
   const repo = env.GITHUB_REPOSITORY;
   const branch = env.CHECK_BRANCH || DEFAULT_BRANCH;
   const sha = env.CHECK_SHA;
-  const before = env.CHECK_BEFORE;
+  let before = env.CHECK_BEFORE;
   const tickPaths = env.TICK_PATHS || DEFAULT_TICK_PATHS;
   const p = pushProblem({ ref: env.CHECK_REF, branch, before, sha, forced: env.CHECK_FORCED });
   if (p?.ignore) { log(`after-merge check: ignored: ${p.ignore}`); return 0; }
@@ -137,6 +161,9 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
   try {
     if (p?.flag) offenders.push({ sha, whole: true, why: p.flag });
     else {
+      const start = startOf(run, { repo, branch, before, workflow: env.CHECK_WORKFLOW });
+      if (start.note) log(`after-merge check: ${start.note}`);
+      before = start.from;
       const cmp = readJson(run, ['api', `repos/${repo}/compare/${before}...${sha}`]) ?? {};
       const commits = Array.isArray(cmp.commits) ? cmp.commits : [];
       if (cmp.status !== 'ahead') offenders.push({ sha, whole: true, why: `the branch did not simply move ahead (GitHub's comparison says ${JSON.stringify(String(cmp.status ?? 'nothing'))})` });
@@ -202,6 +229,6 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  const { GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS } = process.env;
-  process.exitCode = check({ GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS }, { run, wait, log: (m) => console.log(m) });
+  const { GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, CHECK_WORKFLOW, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS } = process.env;
+  process.exitCode = check({ GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, CHECK_WORKFLOW, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS }, { run, wait, log: (m) => console.log(m) });
 }

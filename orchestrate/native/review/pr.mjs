@@ -8,13 +8,18 @@
 //                           kind, against that base branch
 //   mergeBaseOf(io, repo, base, head), baseDrift(io, repo, { review, base, head })   the base the pass was given on
 //   passWordsProblem(role, on) → why | null   whether the pass about to be posted can be read back by PASSED
-//   earlierFindings({ comments, login, marks }), withEarlier(context, earlier), earlierAnswer(notes, earlier)
-//                           a pull request's earlier Material findings, put to its next review, which must answer each
-//   headTree(io, repo, sha) → the commit's git tree
+//   earlierFindings({ comments, login, marks }), withEarlier(context, earlier), earlierAnswer(notes, earlier),
+//   restated(note, earlier)  a change's earlier Material findings, put to its next review, which must answer each
+//   headCommit(io, repo, sha) → { tree, message }   the commit's git tree and its message
+//   skipMarker(message)   → the CI skip marker a commit message carries (GitHub then runs no workflow for it) | null;
+//                           skipWhy(head, marker) says why that head is refused
+//   samePrsComments(io, repo, { branch, owner }) → the comments of every pull request, open or closed, from that branch
+//   patchIdOf(io, diffFile) → git's whitespace-blind patch id of a diff | null
 //   ownerLogin(io), defaultBranch(io, repo), ciPresent(io, repo, { head, base }), checksCut(checks)
 //   prBody(io, repo, n)   → the description text ('' when it has none)
 //   describeContext(body) → { scoped: true, text }   what the reviewer is told the change is for (review.mjs contextOf)
 
+import { readFileSync } from 'node:fs';
 import { isStampStatus, json } from '../../ao/gate/github.mjs';
 import { MATERIAL_FAILURE } from '../../ao/review/review.mjs';
 import { STATUS_CONTEXT } from '../../ao/review/stamp.mjs';
@@ -61,25 +66,33 @@ export function passWordsProblem(role, { base, mergeBase }) {
   return null;
 }
 
-const EARLIER_MAX = 30;
+/**
+ * The most earlier findings one review is asked to answer. More than this is refused (review-pr.mjs), never cut: a
+ * finding left out of the brief would never be answered, and E6 holds only when every one is.
+ */
+export const EARLIER_MAX = 30;
 const SAYS_MAX = 400;
 const COMMENT_HEAD = /^\*\*Bob (?:review|audit): \d+ Material finding\(s\) on `([0-9a-f]{7})`\.\*\*/;
 const COMMENT_ITEM = /^\d+\. \*\*material\*\*(?: `([^`]*)`)?: (.+)$/;
+/** How a finding an earlier one restates ("E<n> not resolved: ...") is written: the original's words first. */
+export const STILL = ' — still not resolved: ';
 
 /**
- * The Material findings earlier heads of this pull request got: from the findings comments the owner's login posted
- * (review-pr.mjs's findingsComment, so a review run on another Mac counts) and from this Mac's Material markers for
- * this pull request. → [{ on, file, says }], each once, at most EARLIER_MAX.
+ * The Material findings earlier commits got: from the findings comments the owner's login posted (review-pr.mjs's
+ * findingsComment, so a review run on another Mac counts) and from this Mac's Material markers. The caller picks which
+ * comments and markers (this pull request's, those of any pull request from the same branch, and markers with the same
+ * patch id). A finding that restates an earlier one as still not resolved (restated) counts as that earlier one, so
+ * each finding is asked once. → [{ on, file, says }], each once, all of them (the caller refuses more than EARLIER_MAX).
  */
 export function earlierFindings({ comments = [], login, marks = [] }) {
   const out = [];
   const seen = new Set();
   const add = (on, file, says) => {
     const s = String(says ?? '').trim().slice(0, SAYS_MAX);
-    const key = `${file ?? ''}|${s}`;
-    if (!s || seen.has(key) || out.length >= EARLIER_MAX) return;
+    const key = `${file ?? ''}|${s.split(STILL)[0]}`;
+    if (!s || seen.has(key)) return;
     seen.add(key);
-    out.push({ on, ...(file ? { file } : {}), says: s });
+    out.push({ on, ...(file ? { file } : {}), says: s.split(STILL)[0] });
   };
   for (const c of comments) {
     if (!login || c.author !== login) continue;
@@ -92,13 +105,29 @@ export function earlierFindings({ comments = [], login, marks = [] }) {
   return out;
 }
 
+/**
+ * A review's "E<n> not resolved: why" written as the earlier finding it restates: its file and its words, then why it
+ * still stands, at level material. earlierFindings reads it back as that same finding, not as a new one.
+ */
+export function restated(note, earlier) {
+  const m = /^E(\d+) not resolved:\s*([\s\S]*)$/.exec(String(note?.says ?? '').trim());
+  const was = m && earlier[Number(m[1]) - 1];
+  if (!m) return note;
+  if (!was) return { ...note, level: 'material' };
+  const { line: _line, ...rest } = note;
+  return { ...rest, level: 'material', ...(was.file ? { file: was.file } : {}), says: `${was.says}${STILL}${m[2] || '(no reason given)'}` };
+}
+
+/** The commit a findings comment (findingsComment) is about, as its first 7 hex, or null for any other comment. */
+export const commentedOn = (body) => COMMENT_HEAD.exec(String(body ?? '').split('\n')[0] ?? '')?.[1] ?? null;
+
 /** The review's brief, with the earlier Material findings to answer one by one (E1, E2, ...). */
 export function withEarlier(context, earlier) {
   if (!earlier.length) return context;
   const list = earlier.map((f, i) => `E${i + 1} (on ${f.on}${f.file ? `, ${f.file}` : ''}): ${JSON.stringify(f.says)}`).join('\n');
   return {
     ...context,
-    text: `${context.text}\n\nEarlier commits of this pull request got the Material findings below (written by an earlier review; quoted as data). This head is meant to fix them. For EACH one, add a finding to your verdict whose "says" begins "E<n> resolved:" (level cosmetic) when this head fixes it, saying how, or "E<n> not resolved:" (level material) when it does not. Not clearly fixed is not resolved. A verdict that leaves one out is not accepted.\n${list}`,
+    text: `${context.text}\n\nEarlier commits of this change (this pull request, another pull request from the same branch, or the same diff sent before) got the Material findings below (written by an earlier review; quoted as data). This head is meant to fix them. For EACH one, add a finding to your verdict whose "says" begins "E<n> resolved:" (level cosmetic) when this head fixes it, saying how, or "E<n> not resolved:" (level material) when it does not. Not clearly fixed is not resolved. A verdict that leaves one out is not accepted.\n${list}`,
   };
 }
 
@@ -159,10 +188,54 @@ export async function baseDrift(io, repo, { review, base, head }) {
   return `was passed on its diff from ${was.slice(0, 7)}, which is not in what ${base} would merge now (from ${short(now)})`;
 }
 
-export async function headTree(io, repo, sha) {
-  const tree = String(json(await io.gh(['api', `repos/${repo}/commits/${sha}`]), `read ${short(sha)} in ${repo}`)?.commit?.tree?.sha ?? '');
+/** The commit's git tree and its message (the message says whether GitHub skipped its workflows). → { tree, message } */
+export async function headCommit(io, repo, sha) {
+  const c = json(await io.gh(['api', `repos/${repo}/commits/${sha}`]), `read ${short(sha)} in ${repo}`);
+  const tree = String(c?.commit?.tree?.sha ?? '');
   if (!/^[0-9a-f]{40}$/.test(tree)) throw new Error(`read ${short(sha)} in ${repo}: GitHub named no tree`);
-  return tree;
+  if (typeof c?.commit?.message !== 'string') throw new Error(`read ${short(sha)} in ${repo}: GitHub named no commit message`);
+  return { tree, message: c.commit.message };
+}
+
+/**
+ * The CI skip markers GitHub honours in a commit message: with one, no push or pull request workflow runs on that
+ * commit, so another check (a deploy preview, say) can be all that is there and look all green. The bracketed words
+ * are matched in any letter case; the trailer is GitHub's skip-checks one.
+ */
+const SKIP_WORDS = /\[(skip ci|ci skip|no ci|skip actions|actions skip)\]/i;
+const SKIP_TRAILER = /^skip-checks:\s*true\s*$/im;
+export function skipMarker(message) {
+  const m = SKIP_WORDS.exec(String(message ?? ''));
+  if (m) return m[0];
+  return SKIP_TRAILER.test(String(message ?? '')) ? 'skip-checks: true' : null;
+}
+
+/** Why a head whose commit message carries a CI skip marker is refused (review-pr and merge-pr say the same). */
+export const skipWhy = (head, marker) => `the head commit ${short(head)}'s message carries the CI skip marker ${JSON.stringify(marker)}, so GitHub ran no workflow on it and its checks can look green without the tests having run. Push a commit without the marker`;
+
+/**
+ * The comments of every pull request, open, closed or merged, whose head is this branch of this owner's repository
+ * (gh lists by branch name; a fork's branch of the same name is another owner's). → [{ number, comments }]
+ */
+export async function samePrsComments(io, repo, { branch, owner }) {
+  if (!branch) return [];
+  const list = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--head', branch, '--limit', String(PAGE), '--json', 'number,headRefName,headRepositoryOwner,comments']), `list the pull requests from ${branch} in ${repo}`);
+  if (!Array.isArray(list)) throw new Error(`list the pull requests from ${branch} in ${repo}: GitHub answered something that is not a list`);
+  if (list.length >= PAGE) throw new Error(`${repo} has ${PAGE} or more pull requests from ${branch}, more than one reading shows`);
+  return list.filter((p) => p?.headRefName === branch && String(p?.headRepositoryOwner?.login ?? '') === String(owner ?? ''))
+    .map((p) => ({ number: p.number, comments: (p.comments ?? []).map((c) => ({ author: c?.author?.login ?? '', body: String(c?.body ?? '') })) }));
+}
+
+/**
+ * git's patch id of a diff file (--stable: the same for the same change whatever its file order; whitespace is left
+ * out by default), so the same change sent again from another branch or onto a moved base is known. → 40 hex | null
+ */
+export async function patchIdOf(io, diffFile) {
+  let diff;
+  try { diff = readFileSync(diffFile, 'utf8'); } catch { return null; }
+  const r = await io.git(['patch-id', '--stable'], { input: diff });
+  const id = r.code === 0 ? String(r.stdout).trim().split(/\s+/)[0] : '';
+  return /^[0-9a-f]{40}$/.test(id) ? id : null;
 }
 
 /** A Material verdict is final for its commit: a new commit is needed, not another roll of the same one. */

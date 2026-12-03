@@ -1,6 +1,6 @@
 // The real outside world for the stamp reviewer and the merge gate. Tests hand in a fake with the same shape:
 //   gh(args, { input, env })                 → { code, stdout, stderr }   (as the owner, unless env sets GH_TOKEN)
-//   git(args, { env })                       → { code, stdout, stderr }
+//   git(args, { env, input })                → { code, stdout, stderr }
 //   claude(args, { cwd, input, timeoutMs })  → { code, stdout, stderr }
 //   fetch(url, init)                         → a Response (the deploy hook)
 //   launchctl(args)                          → { code, stdout, stderr }   (the reviewer starts the gate's job)
@@ -52,7 +52,7 @@ export function gitEnv(extra = {}) {
 export function realIo(cfg) {
   return {
     gh: (args, { input, env } = {}) => runCmd(cfg.ghPath, args, { input, env: ghEnv(env), timeoutMs: 5 * 60_000 }),
-    git: (args, { env } = {}) => runCmd(cfg.gitPath, args, { env: gitEnv(env), timeoutMs: 10 * 60_000 }),
+    git: (args, { env, input } = {}) => runCmd(cfg.gitPath, args, { input, env: gitEnv(env), timeoutMs: 10 * 60_000 }),
     claude: (args, { cwd, input, timeoutMs }) => runCmd(cfg.claudePath, args, { cwd, input, env: process.env, timeoutMs }),
     fetch: (url, init) => globalThis.fetch(url, init),
     launchctl: (args) => runCmd('/bin/launchctl', args, { env: process.env, timeoutMs: 15_000 }),

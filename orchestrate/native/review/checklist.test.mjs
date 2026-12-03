@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CHECKLIST_LINES, checklistText, reviewerPrompt } from '../../modules/M5-review-audit/reviewer-prompt.mjs';
 import { VERDICT_CHECKLIST } from '../../shared/record.mjs';
-import { stampReviewPrompt } from '../../ao/review/prompt.mjs';
+import { stampReviewPrompt, tier1Line } from '../../ao/review/prompt.mjs';
 import { DEFAULT_ASK_TYPES } from '../../ao/review/config.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -31,4 +31,12 @@ test('both reviewer prompts state the checklist; the auditor counts Material and
   assert.ok(reviewerPrompt({ role: 'reviewer', card: 'C-1', head: HEAD, sessionId: 'S-1', outbox: '/o', pkg: PKG }).includes(text));
   assert.ok(stampReviewPrompt({ role: 'reviewer', repo: 'a/b', pr: 1, head: HEAD, title: 't', pkg: PKG, askTypes: DEFAULT_ASK_TYPES }).includes(text));
   assert.ok(!stampReviewPrompt({ role: 'auditor', repo: 'a/b', pr: 1, head: HEAD, title: 't', pkg: PKG, askTypes: DEFAULT_ASK_TYPES }).includes(text));
+});
+
+test('Minor 1: the reviewer (not the auditor) is told a change to numbers people act on without the tier-1 label is Material', () => {
+  const reviewer = stampReviewPrompt({ role: 'reviewer', repo: 'a/b', pr: 1, head: HEAD, title: 't', pkg: PKG, askTypes: DEFAULT_ASK_TYPES });
+  assert.ok(reviewer.includes(tier1Line('tier-1')));
+  assert.match(tier1Line('tier-1'), /displayed number, a score, money or a data pipeline.*Material finding.*"needs the Tier-1 audit; add the tier-1 label"/);
+  assert.ok(stampReviewPrompt({ role: 'reviewer', repo: 'a/b', pr: 1, head: HEAD, title: 't', pkg: PKG, askTypes: DEFAULT_ASK_TYPES, tier1Labels: ['numbers'] }).includes('add the numbers label'));
+  assert.ok(!stampReviewPrompt({ role: 'auditor', repo: 'a/b', pr: 1, head: HEAD, title: 't', pkg: PKG, askTypes: DEFAULT_ASK_TYPES }).includes('Tier-1 audit; add'));
 });

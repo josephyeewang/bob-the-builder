@@ -26,7 +26,8 @@ test('green checks and the owner\'s bob/review success on the head: squash-merge
   const w = world();
   assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
   const [call] = w.github.mergeCalls();
-  assert.deepEqual(call.args, ['pr', 'merge', '1', '--repo', REPO, '--squash', '--match-head-commit', HEAD]);
+  // Minor 3: the squash commit's subject and body are named, so no commit message of the branch is carried into main.
+  assert.deepEqual(call.args, ['pr', 'merge', '1', '--repo', REPO, '--squash', '--match-head-commit', HEAD, '--subject', 'A change (#1)', '--body', `Reviewed at ${HEAD.slice(0, 12)} (bob/review).`]);
   assert.match(w.out[0], /^Merged acme\/app#1 at aaaaaaa/);
 });
 
@@ -105,6 +106,26 @@ test('--allow-no-checks: merges on the review alone only where no checks can app
     assert.equal(r.github.mergeCalls().length, 0);
   }
   assert.equal(mayMerge({ state: 'OPEN', draft: false, head: sha('b'), base: 'main', checks: [] }, { allowNoChecks: true, base: 'main', ci: { present: false } }).merge, false, 'still needs the review');
+});
+
+test('Material 1: a head whose commit message carries a CI skip marker is refused, though its checks look green', async () => {
+  // A preview deploy's check is green, but GitHub ran no workflow on the head because of the marker.
+  const preview = [{ __typename: 'StatusContext', context: 'Vercel', state: 'SUCCESS' }, STAMP('SUCCESS')];
+  for (const message of ['Fix the total\n\n[Skip CI]', 'x [ci skip]', '[no ci] x', 'x [skip actions]', 'x [ACTIONS SKIP]', 'Fix\n\nskip-checks: true']) {
+    const w = world({ checks: preview }, { messages: { [HEAD]: message } });
+    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1, message);
+    assert.match(w.out[0], /the head commit aaaaaaa's message carries the CI skip marker .*Push a commit without the marker/);
+    assert.equal(w.github.mergeCalls().length, 0);
+  }
+  const ok = world({ checks: preview }, { messages: { [HEAD]: 'skip ci for docs, no brackets; skip-checks: false' } });
+  assert.equal(await mergeOne({ io: ok.io, repo: REPO, n: 1, print: ok.print }), 0, ok.out.join('\n'));
+});
+
+test('Minor 3: a title carrying a CI skip marker is refused, since the squash subject would carry it into main', async () => {
+  const w = world({ title: 'Docs only [skip ci]' });
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+  assert.match(w.out[0], /its title carries the CI skip marker "\[skip ci\]".*Take the marker out of the title/);
+  assert.equal(w.github.mergeCalls().length, 0);
 });
 
 test('GitHub refusing the merge (the head moved) is told, exit 1', async () => {

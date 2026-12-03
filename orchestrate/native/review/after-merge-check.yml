@@ -5,8 +5,9 @@
 # after-merge-check.mjs into the product repo's .github/workflows/ (see orchestrate/native/README.md), then set the
 # repository variable BOB_REVIEW_LOGINS (Settings → Secrets and variables → Actions → Variables) to the owner's GitHub
 # login, the one review-pr.mjs runs as. Until it is set, every merge is flagged. To check a branch other than main,
-# change both `branches` below and CHECK_BRANCH. A push whose commit message says [skip ci] skips this check too,
-# and so does a squash merge whose message carries [skip ci] (say, from the pull request's title or commits).
+# change both `branches` below and CHECK_BRANCH. A push whose commit message carries a CI skip marker starts no run,
+# but it is not lost: each run compares from the last commit a successful run checked (CHECK_WORKFLOW), so the next
+# push that runs examines it too. Keep CHECK_WORKFLOW the same as this file's name.
 
 name: after-merge-check
 
@@ -19,6 +20,7 @@ permissions:
   pull-requests: read   # which pull request made the commit
   statuses: read        # the bob/review statuses on its head, with who posted them
   issues: write         # to open the issue
+  actions: read         # the last successful run of this workflow, where the comparison starts
 
 jobs:
   check:
@@ -38,6 +40,8 @@ jobs:
           CHECK_SHA: ${{ github.sha }}
           CHECK_BEFORE: ${{ github.event.before }}
           CHECK_FORCED: ${{ github.event.forced }}
+          # This file's name: a run compares from the last commit a successful run of it checked.
+          CHECK_WORKFLOW: after-merge-check.yml
           # The branch checked; keep it the same as `on.push.branches`.
           CHECK_BRANCH: main
           CHECK_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
