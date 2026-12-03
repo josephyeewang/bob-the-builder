@@ -16,8 +16,12 @@
 // process lists what it makes in a small ledger file beside the folders (.bob-test-tmp-<pid>), deleted once they are
 // removed. When this module loads, it reads every ledger whose process has ended and removes the folders it lists
 // (only real folders it could have made, directly in the temp folder; never a link or anything outside it).
+//
+// One process may load this module twice (a `?query` import, or a Worker): each copy keeps its own list, both write the
+// one ledger named by the process id, and no copy ever sweeps a ledger named with its own process's id. A ledger that
+// is not a plain file (a link, a folder) is never read, renamed or written.
 
-import { mkdtempSync, rmSync, existsSync, chmodSync, readdirSync, lstatSync, appendFileSync, readFileSync, renameSync, unlinkSync, writeFileSync, linkSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, chmodSync, readdirSync, lstatSync, readFileSync, renameSync, unlinkSync, linkSync, openSync, writeSync, closeSync, constants } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -30,10 +34,10 @@ export const OURS = /^(m\d{1,2}|orch|air|sg|hist|roles|scan)-/;
 export const MADE = /^(m\d{1,2}|orch|air|sg|hist|roles|scan)-([a-z0-9-]*-)?[A-Za-z0-9]{6}$/;
 
 const made = [];
-const ledgers = new Set();   // ledgers this process writes
-const claims = new Set();    // ledgers this process claimed in a sweep and kept, because a folder would not go
+const ledgers = new Set();   // ledgers this copy of the module writes
 // The ledger's name: a process id, and while one process clears it, `.sweep-<its id>-<random token>` after it (the
-// token keeps one sweeper's claim from overwriting another's).
+// token keeps one sweeper's claim from overwriting another's). A claim handed back to a running process whose ledger
+// could not be restored is named `.sweep-<that process's id>-<token>`, so it waits for that process to end.
 export const LEDGER = /^\.bob-test-tmp-(\d+)(?:\.sweep-(\d+)(?:-[0-9a-f]+)?)?$/;
 const ledgerFor = (dir) => join(dirname(dir), `.bob-test-tmp-${process.pid}`);
 // Hooked when this file is first imported, at the top level: an after() first called inside a test body belongs to that
@@ -41,6 +45,13 @@ const ledgerFor = (dir) => join(dirname(dir), `.bob-test-tmp-${process.pid}`);
 // handler catches a run that ends without the hook (a crash, or a process.exit in a test).
 after(removeAll);
 process.on('exit', () => { try { removeAll(); } catch { /* the after hook already failed the run */ } });
+
+// Write a ledger without following a link: O_NOFOLLOW makes the open fail on one, so nothing outside is written.
+function writeLedger(path, text, append = false) {
+  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW | (append ? constants.O_APPEND : constants.O_TRUNC), 0o600);
+  try { writeSync(fd, text); } finally { closeSync(fd); }
+}
+const isPlainFile = (p) => { try { return lstatSync(p).isFile(); } catch { return false; } };
 
 // A test may have taken write permission off a folder; give it back so the folder can be removed.
 function unlock(dir) {
@@ -60,19 +71,22 @@ function remove(dir) {
   try { rmSync(dir, { recursive: true, force: true }); } catch { unlock(dir); rmSync(dir, { recursive: true, force: true }); }
 }
 
-// Remove every folder this process made. One that won't go doesn't stop the rest. A ledger is deleted only once every
-// folder it lists is gone; otherwise it is rewritten with the ones left, so a later run can still find them.
+// Remove every folder this copy made. One that won't go doesn't stop the rest. Each ledger loses the lines for the
+// folders removed; lines another copy of the module in this process wrote are kept. A ledger is deleted once no line
+// is left, so a later run can still find any folder that would not go.
 export function removeAll() {
   const left = [];
+  const gone = new Set();
   for (const dir of made.splice(0)) {
     try { remove(dir); } catch { /* checked just below */ }
-    if (existsSync(dir)) left.push(dir);
+    if (existsSync(dir)) left.push(dir); else gone.add(dir);
   }
   made.push(...left);
   for (const l of ledgers) {
-    const mine = left.filter((d) => ledgerFor(d) === l);
-    if (mine.length === 0) { try { unlinkSync(l); } catch { /* gone already */ } ledgers.delete(l); }
-    else { try { writeFileSync(l, `${mine.join('\n')}\n`); } catch { /* keep the old one */ } }
+    let lines = left.filter((d) => ledgerFor(d) === l);
+    if (isPlainFile(l)) { try { lines = readFileSync(l, 'utf8').split('\n').filter((x) => x && !gone.has(x)); } catch { /* keep ours */ } }
+    if (lines.length === 0) { try { unlinkSync(l); } catch { /* gone already */ } ledgers.delete(l); }
+    else { try { writeLedger(l, `${lines.join('\n')}\n`); } catch { /* keep the old one */ } }
   }
   if (left.length) throw new Error(`test temp folder left behind: ${left.join(', ')}`);
 }
@@ -108,17 +122,27 @@ export function sweepKilled({ dir = tmpdir(), isAlive = alive } = {}) {
     if (!m) continue;
     const owner = Number(m[2] ?? m[1]);
     const here = join(dir, n);
-    // Our own id on a ledger we did not write is left over from an ended process that had the same id.
-    if (owner === process.pid ? (ledgers.has(here) || claims.has(here)) : isAlive(owner)) continue;
+    // Never a ledger named with this process's id: another copy of this module in this process (a `?query` import or
+    // a Worker) may be writing it, or it is a claim this process kept. One left by an ended process that had the same
+    // id waits for the next process to sweep it.
+    if (Number(m[1]) === process.pid || (m[2] && Number(m[2]) === process.pid) || isAlive(owner)) continue;
+    // Only a plain file: a link would be read and written through, to wherever it points.
+    if (!isPlainFile(here)) continue;
     // Claim it first, so two runs starting together don't both clear it.
     const claimed = join(dir, `.bob-test-tmp-${m[1]}.sweep-${process.pid}-${randomBytes(6).toString('hex')}`);
     try { renameSync(here, claimed); } catch { continue; }
+    // Swapped for a link between the check and the claim: put it back and leave it.
+    if (!isPlainFile(claimed)) { try { renameSync(claimed, here); } catch { /* leave it */ } continue; }
     let text = '';
     try { text = readFileSync(claimed, 'utf8'); } catch { /* unreadable: drop it */ }
-    // The id may have been given to a new process between the check and the claim; if so, give the ledger back.
-    if (owner !== process.pid && isAlive(owner)) {
-      try { linkSync(claimed, here); } catch { try { appendFileSync(here, text); } catch { continue; } }
-      try { unlinkSync(claimed); } catch { /* gone already */ }
+    // The id may have been given to a new process between the check and the claim; if so, give the ledger back. If the
+    // new process has already started its own ledger and ours cannot be added to it, rename the claim to that
+    // process's id, so it is swept only once that process has ended, not once this one has.
+    if (isAlive(owner)) {
+      let back = false;
+      try { linkSync(claimed, here); back = true; } catch { try { writeLedger(here, text, true); back = true; } catch { /* below */ } }
+      if (back) { try { unlinkSync(claimed); } catch { /* gone already */ } }
+      else { try { renameSync(claimed, join(dir, `.bob-test-tmp-${m[1]}.sweep-${owner}-${randomBytes(6).toString('hex')}`)); } catch { /* left as it is */ } }
       continue;
     }
     const left = [];
@@ -128,7 +152,7 @@ export function sweepKilled({ dir = tmpdir(), isAlive = alive } = {}) {
       if (existsSync(p)) left.push(p); else removed.push(p);
     }
     if (left.length === 0) { try { unlinkSync(claimed); } catch { /* gone already */ } }
-    else { try { writeFileSync(claimed, `${left.join('\n')}\n`); claims.add(claimed); } catch { /* keep it as it was */ } }
+    else { try { writeLedger(claimed, `${left.join('\n')}\n`); } catch { /* keep it as it was */ } }
   }
   return removed;
 }
@@ -140,6 +164,6 @@ export function tempDir(prefix) {
   made.push(dir);
   const ledger = ledgerFor(dir);
   ledgers.add(ledger);
-  appendFileSync(ledger, `${dir}\n`);
+  writeLedger(ledger, `${dir}\n`, true);
   return dir;
 }
