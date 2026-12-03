@@ -5,7 +5,7 @@
 import { basename, join, sep, isAbsolute, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isMain, runHook, block, pass, toolPaths, bothWords, landingPath, realFolder, inside, fold, joinLines, unreadable, expandBraces, oddPath, oddWord, globRe } from './lib.mjs';
+import { isMain, runHook, block, pass, toolPaths, bothWords, landingPath, realFolder, inside, fold, joinLines, unreadable, expandBraces, oddPath, oddWord, globRe, classNamesAsWritten } from './lib.mjs';
 import { readHookSnapshot } from './snapshot.mjs';
 
 const SECRET_NAME = [
@@ -42,6 +42,9 @@ const SAMPLES = ['.env', '.env.local', '.env.production', 'id_rsa', 'id_ed25519'
   'credentials.json', '.git-credentials', 'gh', 'key.pem', 'x.key', ...SECRET_FOLDERS];
 const globPart = (x) => globRe(x);
 function patternMeetsSecret(w, listed) {
+  // Class names are checked in the word's own letter case first: fold lowers it, and zsh's `[[:WORD:]]` lowered would
+  // read as bash's narrower `word` (lib.mjs classNamesAsWritten).
+  try { classNamesAsWritten(w); } catch { return true; }
   const parts = fold(w).split(sep);
   const names = [...SAMPLES, ...listed.map((l) => basename(fold(l)))];
   return parts.some((x) => {
