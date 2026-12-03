@@ -145,7 +145,6 @@ When you ask for something with several independent parts, Bob splits it across 
 
 - Anything medium or larger is read back as a short plan and waits for your go
 - Helpers open pull requests; only your main tab merges, and only a version a fresh reviewer passed
-- Work slows before your usage limit instead of hitting it
 - The roadmap row is ticked when the work merges
 
 Details: `rules.md` Rule 34 and `orchestrate/README.md`.
