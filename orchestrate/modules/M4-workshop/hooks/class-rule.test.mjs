@@ -392,7 +392,9 @@ test('L41 confirm: brace lists, rsync, tar/unzip folders, lost cd forms, links, 
 // Confirm audit of L41, Material 8-10: letter classes, zsh groups in a word, and a search ending in `**`.
 test('L41 confirm: a letter class fails closed, a zsh group reads whole, a trailing ** search is judged', () => {
   const w = world();
-  assert.throws(() => globRe('.[[:alpha:]]x'), /letter class/);
+  // #709: a named class is now read as its members, wide; equivalence and collating classes still refuse.
+  assert.equal(globRe('.[[:alpha:]]x').test('.ax'), true);
+  assert.throws(() => globRe('.[[:nope:]]x'), /letter class/);
   assert.throws(() => globRe('[[=e=]]'), /letter class/);
   assert.throws(() => globRe('[[.a.]]'), /letter class/);
   assert.equal(globRe('[a:]').test(':'), true, 'a plain : in a set is a letter');

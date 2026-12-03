@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, chmodSync, realpathSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { makeSnapshot } from './snapshot.mjs';
-import { globRe, landingPath } from './lib.mjs';
+import { globRe, wordRe, landingPath } from './lib.mjs';
 import { outboxKindsFor, shadowKindsFor } from '../launcher/role-profiles.mjs';
 import * as prodGuard from './production-write-guard.mjs';
 import * as secret from './secret-file-block.mjs';
@@ -58,6 +58,17 @@ const HARMLESS = {
   'wiki links in a note': `echo 'See [[keep-list-before-removal]] and [[refresh-branches]].' >> notes.md`,
   'a list of labels': `echo "[built-off] [built-on-unchecked] [not-built]" >> status.md`,
   'a spread in a code line': `echo 'total: tally([...held, ...[...holds.values()].filter((h) => h.ok)])' >> scratch.ts`,
+  // #709: a closed named class (`[[:space:]]`) threw in the pattern reader, and the guard refused on the throw even with
+  // no settings file listed. A sed, tr, grep or awk line using one is now read, and names nothing.
+  'sed: trim trailing blanks': `printf x | sed -e 's/[[:space:]]*$//'`,
+  'sed: trim a PR body in a pipeline': `cat body.md | sed 's/[[:space:]]*$//' | gh pr edit 5 --body-file -`,
+  'a log line quoting the sed word': `printf '%s\\n' 'trimmed with s/[[:space:]]*$// before commit' >> notes.md`,
+  'a here-document quoting the sed word': `cat >> notes.md <<'EOF'\nWe strip trailing blanks with sed 's/[[:space:]]*$//' first.\nEOF`,
+  'sed: a blank class': `sed 's/[[:blank:]]*$//' f.txt`,
+  'grep: a letter class with +': `grep -E '[[:alpha:]]+' f.txt`,
+  'tr: delete blanks': `tr -d '[:space:]' < f.txt`,
+  'awk: a class in a pattern': `awk '/[[:space:]]+/ {print $1}' f.txt`,
+  'sed: a not-class': `sed -E 's/^[^[:space:]]+[[:space:]]+//' f.txt`,
 };
 
 test('harmless command text passes the machine-wide guard, with a production settings file listed', () => {
@@ -92,14 +103,25 @@ test('harmless command text is not refused as naming a protected file in a role 
   }
 });
 
-test('the pattern reader: an unclosed letter-class opener is a plain member; a closed class still refuses', () => {
+test('the pattern reader: an unclosed letter-class opener is a plain member; a named class is read; others still refuse', () => {
   for (const g of ['l[:90]', '.[]|[.number,.mergedAt]|@tsv', 's[max0,m.start-400:m.start+400]', 'x[=y]', '.[.a]']) {
     assert.doesNotThrow(() => globRe(g), g);
   }
   assert.equal(globRe('l[:90]').test('l9'), true, 'the set holds its members');
   assert.equal(globRe('l[:90]').test(':'), false);
   assert.equal(globRe('a[[:b]').test('a['), true, 'an unclosed `[:` is a plain `[` in the set, as bash reads it');
-  for (const g of ['.[[:alpha:]]x', '[[=e=]]', '[[.a.]]', 'a[b[:digit:]]', `${DOT_ENV.slice(0, 2)}[[:alpha:]]v`]) {
+  // #709: a named class is read as its members (wide: never fewer names than bash 3.2 or zsh 5.9 match).
+  const E = DOT_ENV.slice(0, 2);
+  assert.equal(globRe(`${E}[[:alpha:]]v`).test(DOT_ENV), true);
+  assert.equal(globRe(`.[[:alpha:]]nv`).test(DOT_ENV), true);
+  assert.equal(globRe(`[[:punct:]]env`).test(DOT_ENV), true, '`.` is punctuation');
+  assert.equal(globRe(`.[![:space:]]nv`).test(DOT_ENV), true, 'a class in a "not" set is left out, so the set excludes less');
+  assert.equal(globRe('a[b[:digit:]]').test('a5'), true);
+  assert.equal(globRe('[[:alpha:]]+').test('é+'), true, 'a class holds every character outside plain ASCII');
+  assert.equal(globRe('[[:space:]]*$').test(DOT_ENV), false, 'the sed word names no settings file');
+  assert.equal(globRe('[[:space:]]*$').test(' x$'), true);
+  assert.equal(globRe('[[:digit:]]').test('a'), false);
+  for (const g of ['[[=e=]]', '[[.a.]]', '[[:nope:]]', '[[:alpha:]-z]', '[a-[:alpha:]]']) {
     assert.throws(() => globRe(g), /letter class/, g);
   }
   // A class whose content is `]` closes past the set's first `]`, where the shells look for it (fresh review of this
@@ -129,7 +151,11 @@ test('the machine-wide guard still blocks every real read or write of a producti
     `cat ${dir}/prod-settings.con[f]`,             // a set
     `cat ${dir}/prod-sett?ngs.conf`,               // a one-letter wildcard
     `cat ${dir}/prod-*.conf`,                      // a star
-    `cat ${dir}/prod-settings.c[[:alpha:]]nf`,     // a closed letter class: not modelled, refused
+    `cat ${dir}/prod-settings.c[[:alpha:]]nf`,     // a closed letter class: read as its members (#709), still names it
+    `cat ${dir}/prod-settings[[:punct:]]conf`,
+    `cat ${dir}/prod-settings[[:WORD:]]conf`,      // zsh's WORD holds `.` ($WORDCHARS), so it names the file (#714 M1)
+    `echo X=2 >> ${dir}/prod-settings[[:WORD:]]conf`,
+    `cat ${dir}/prod-settings.c[[=o=]]nf`,         // an equivalence class: not modelled, refused
     `cat ${dir}/prod-settings.con[[:f]`,           // an unclosed opener: the set still holds f, so it still names the file
     `cat ${dir}/prod-settings.con[[.f]`,
     `cat "${dir}/prod-settings.conf"`,
@@ -166,7 +192,12 @@ test('the secret-file block still blocks every real read or write of a secret fi
     `cat ${DOT_ENV.slice(0, 2)}[n]v`,               // a set
     `cat ${DOT_ENV.slice(0, 2)}?v`,                 // a one-letter wildcard
     `cat ${DOT_ENV}*`,                              // a star
-    `cat ${DOT_ENV.slice(0, 2)}[[:alpha:]]v`,       // a closed letter class: refused
+    `cat ${DOT_ENV.slice(0, 2)}[[:alpha:]]v`,       // a closed letter class: read as its members (#709)
+    `cat .[[:alpha:]]nv`,
+    `cat ${DOT_ENV}[[:punct:]]production`,
+    `cat ${DOT_ENV}[[:WORD:]]production`,          // zsh's upper-case class, not bash's `word` (#714 M1)
+    `cat ${DOT_ENV.slice(0, 2)}*v`,
+    `cat .[e]nv`,
     `cat ${DOT_ENV.slice(0, 2)}[[.n]v`,             // an unclosed opener: the set still holds n
     `cat ${DOT_ENV.slice(0, 2)}[[:n]v`,
     `cat id_r[s]a`,
@@ -179,4 +210,74 @@ test('the secret-file block still blocks every real read or write of a secret fi
   }
   // The allowed example file still passes.
   assert.equal(secret.decide(bash(`cat ${DOT_ENV}.example`), W.role).block, false);
+});
+
+// #709: the machine-wide guard with the usual settings files listed (`.env`, `.env.production`): the sed-class lines
+// pass, and every spelling of a read or write still blocks, from the files' own folder and by full path.
+test('machine-wide, with .env files listed: class lines pass, real reads and writes still block', () => {
+  const dir = join(W.root, 'envapp'); mkdirSync(dir, { recursive: true });
+  const files = [join(dir, DOT_ENV), join(dir, `${DOT_ENV}.production`)];
+  for (const f of files) writeFileSync(f, 'X=1\n');
+  const snapshot = join(W.root, 'env-rules.json');
+  writeFileSync(snapshot, makeSnapshot({ production: { env_files: files, programs: [], hosts: [] }, secrets: null })); chmodSync(snapshot, 0o644);
+  const args = { machineWide: true, snapshot, ownerUid: ME };
+  for (const [what, cmd] of Object.entries(HARMLESS)) {
+    for (const cwd of [dir, W.work]) {
+      const r = prodGuard.decide(bash(cmd, cwd), args);
+      assert.equal(r.block, false, `${what} (in ${cwd}): ${r.reason}`);
+    }
+  }
+  const E = DOT_ENV.slice(0, 2);
+  const blocked = [`cat ${DOT_ENV}`, `cat ${DOT_ENV}.production`, `echo X=2 >> ${DOT_ENV}`, `cp x ${DOT_ENV}.production`,
+    `cat ${E}*v`, `cat ${DOT_ENV}*`, `cat .[e]nv`, `cat .[[:alpha:]]nv`, `cat ${DOT_ENV}[[:punct:]]production`,
+    `cat ${E}[[:alpha:]]v`, `cat .[![:space:]]nv`, `cat ${E}[[=n=]]v`, `cat ${files[0]}`, `sed -i '' 's/[[:space:]]*$//' ${DOT_ENV}`];
+  for (const cmd of blocked) {
+    const r = prodGuard.decide(bash(cmd, dir), args);
+    assert.equal(r.block, true, cmd);
+    assert.match(r.reason, /production settings file/, cmd);
+  }
+});
+
+test('machine-wide: a pattern the reader can\'t build blocks only when a settings file is listed', () => {
+  const snapshot = join(W.root, 'empty-rules-2.json');
+  writeFileSync(snapshot, makeSnapshot({ production: { env_files: [], programs: [], hosts: [] }, secrets: null })); chmodSync(snapshot, 0o644);
+  // zsh's upper-case class names (`WORD` holds `$WORDCHARS`, which the user sets) are not read as the lower-case ones
+  // (#714 M1): unknown, so refused when a file is listed and harmless when none is.
+  const zshUpper = [`echo [[:IFS:]]x`, `echo [[:IDENT:]]x`, `cat prod-settings[[:WORD:]]conf`, `echo x >> prod-settings[[:WORD:]]conf`];
+  for (const cmd of [`echo '[[=e=]]x'`, `grep '[[.a.]]' f.txt`, `echo [[:nope:]]x`, ...zshUpper]) {
+    assert.equal(prodGuard.decide(bash(cmd), { machineWide: true, snapshot, ownerUid: ME }).block, false, `${cmd}, nothing listed`);
+    const r = prodGuard.decide(bash(cmd), W.wide);
+    assert.equal(r.block, true, `${cmd}, a settings file listed`);
+  }
+});
+
+// #714 review M1: class names are read in the word's own letter case. The shells only know the 14 lower-case names;
+// zsh's upper-case ones are other classes (WORD holds `.`, `-`, `/` and whatever $WORDCHARS adds), so they stay unread.
+test('class names: only the exact lower-case names are read; zsh upper-case ones throw', () => {
+  for (const w of ['prod-settings[[:WORD:]]conf', 'x[[:IFS:]]', 'x[[:IFSSPACE:]]', 'x[[:IDENT:]]', 'x[[:INCOMPLETE:]]', 'x[[:INVALID:]]', 'x[[:Alpha:]]', 'x[[:SPACE:]]']) {
+    assert.throws(() => wordRe(w), /letter class/, w);
+  }
+  assert.equal(wordRe('prod[[:word:]]x').test('prod_x'), true, 'the lower-case word class is still read');
+  assert.equal(wordRe('prod[[:word:]]x').test('PROD_X'), true);
+  assert.equal(wordRe('PROD[[:alpha:]]x').test('prodax'), true, 'letters outside the class name still fold');
+});
+
+// #714 review m1: a class, `?` and a set holding a non-ASCII member match a character outside the Basic Multilingual
+// Plane (an emoji, stored as two UTF-16 halves), as the shells do in UTF-8.
+test('a class, ? and a non-ASCII set match an emoji in a name', () => {
+  const name = 'prod-\u{1F511}.conf';
+  for (const g of ['prod-[[:graph:]].conf', 'prod-[[:alpha:]].conf', 'prod-?.conf', 'prod-[\u00e9\u{1F511}].conf', 'prod-[!a].conf', 'prod-[^[:space:]].conf', 'prod-[!]].conf', '*.conf']) {
+    assert.equal(globRe(g).test(name), true, g);
+    assert.equal(wordRe(g).test(name), true, `${g}, as the guards read it`);
+  }
+  // `prod-??.conf` matches too (each `?` may take one half): wider than the shell, which is the safe side.
+  assert.equal(globRe('prod-???.conf').test(name), false, 'an emoji is not three characters');
+  assert.equal(globRe('prod-[[:digit:]].conf').test('prod-5.conf'), true);
+  const dir = join(W.root, 'emoji'); mkdirSync(dir, { recursive: true });
+  const f = join(dir, name); writeFileSync(f, 'X=1\n');
+  const snapshot = join(W.root, 'emoji-rules.json');
+  writeFileSync(snapshot, makeSnapshot({ production: { env_files: [f], programs: [], hosts: [] }, secrets: null })); chmodSync(snapshot, 0o644);
+  for (const cmd of [`cat ${dir}/prod-[[:graph:]].conf`, `cat ${dir}/prod-?.conf`, `echo X=2 >> ${dir}/prod-[\u00e9\u{1F511}].conf`]) {
+    assert.equal(prodGuard.decide(bash(cmd, dir), { machineWide: true, snapshot, ownerUid: ME }).block, true, cmd);
+  }
 });

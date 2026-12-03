@@ -473,15 +473,38 @@ export function expandBraces(word, cap = 64) {
 const setEsc = (c) => c.replace(/[\\\]^[-]/g, '\\$&');
 const isLetter = (n) => (n >= 65 && n <= 90) || (n >= 97 && n <= 122);
 const isDigit = (n) => n >= 48 && n <= 57;
-function setRe(body, not) {
+// The named classes the shells know (`[[:space:]]`), each as its plain-ASCII members read wide: a case pair as every
+// letter (callers lower the case first), `xdigit` as every letter and digit. Each also holds every character outside
+// plain ASCII, since the language setting can add some (a letter with an accent is `alpha` in UTF-8).
+const CLASSES = { alpha: 'A-Za-z', upper: 'A-Za-z', lower: 'A-Za-z', digit: '0-9', alnum: '0-9A-Za-z', xdigit: '0-9A-Za-z',
+  word: '0-9A-Za-z_', space: '\\t-\\r ', blank: '\\t ', punct: '!-\\/:-@\\[-`{-~', print: ' -~', graph: '!-~',
+  cntrl: '\\x00-\\x1f\\x7f', ascii: '\\x00-\\x7f' };
+// A character outside the Basic Multilingual Plane as JavaScript stores it (two UTF-16 halves), and any one character
+// including such a pair. `?` and every set that can hold a non-ASCII character use them, so `prod-?.conf` and
+// `prod-[[:graph:]].conf` match `prod-🔑.conf` as the shell does (a plain `.` or `[\s\S]` takes only one half).
+const PAIR = '[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]';
+const ONE = `(?:${PAIR}|[\\s\\S])`;
+// `items`: the set's members in order, each one character or `{ cls }` for a named class (globRe reads them).
+function setRe(items, not) {
   const parts = [];
-  const chars = [...body];
+  const chars = items;
   let any = false;
+  // Whether the set can hold a character outside plain ASCII: then it also matches one written as two UTF-16 halves
+  // (an emoji such as `🔑`), which a set built without the `u` flag would miss.
+  let wide = not;
   // A `\` in a set: the shell reads the next character plainly; here it is read as itself, as before (wider either way).
   for (let k = 0; k < chars.length; k += 1) {
+    // A named class: in a set, its members; in a "not" set, left out, so the set excludes less.
+    if (typeof chars[k] !== 'string') {
+      // A range with a class at one end is not modelled: callers refuse on the throw.
+      if (chars[k + 1] === '-' && k + 2 < chars.length) throw new Error('a letter class in a pattern');
+      if (!not) { parts.push(CLASSES[chars[k].cls], '\\u0080-\\uffff'); wide = true; }
+      continue;
+    }
     let lo = chars[k].codePointAt(0);
     let hi = lo;
     const ranged = chars[k + 1] === '-' && k + 2 < chars.length;
+    if (ranged && typeof chars[k + 2] !== 'string') throw new Error('a letter class in a pattern');
     if (ranged) { hi = chars[k + 2].codePointAt(0); k += 2; }
     if (lo > 127 || hi > 127) { if (!not) any = true; continue; }
     if (not) {
@@ -495,9 +518,10 @@ function setRe(body, not) {
     const a = setEsc(String.fromCodePoint(lo));
     parts.push(lo === hi ? a : `${a}-${setEsc(String.fromCodePoint(hi))}`);
   }
-  if (any || (not && !parts.length)) return '[\\s\\S]';
+  if (any || (not && !parts.length)) return ONE;
   if (!parts.length) return '[^\\s\\S]';
-  return `[${not ? '^' : ''}${parts.join('')}]`;
+  const set = `[${not ? '^' : ''}${parts.join('')}]`;
+  return wide ? `(?:${PAIR}|${set})` : set;
 }
 
 /**
@@ -510,8 +534,21 @@ function setRe(body, not) {
  * throws, which callers read as "blocked".
  */
 export function wordRe(w) {
+  classNamesAsWritten(w);
   const both = [globRe(fold(w), 'i'), globRe(String(w).toLowerCase(), 'i')];
   return { test: (s) => both.some((re) => re.test(s)) };
+}
+
+/**
+ * Throws when a word holds a class name the shell would not read as one of the 14 in CLASSES, checked in the word's own
+ * letter case, before any caller lowers it. The shells are case-sensitive about class names: zsh's upper-case classes
+ * (`[[:WORD:]]`, `[[:IFS:]]`, `[[:IDENT:]]`, ...) are other classes, and `WORD` holds every character in `$WORDCHARS`
+ * (`.`, `-`, `/` by default, and anything the user sets). Lowered, `[[:WORD:]]` read as bash's `word`, which has no `.`,
+ * so `prod-settings[[:WORD:]]conf` was read as naming fewer files than zsh lists (#714 review, M1). Callers refuse on
+ * the throw when a file is listed.
+ */
+export function classNamesAsWritten(w) {
+  globRe(String(w));
 }
 
 /**
@@ -523,26 +560,44 @@ export function globRe(g, flags = '') {
   let s = '';
   for (let i = 0; i < g.length; i += 1) {
     const ch = g[i];
-    if (ch === '*') { s += '.*'; continue; }
-    if (ch === '?') { s += '.'; continue; }
+    if (ch === '*') { s += '[\\s\\S]*'; continue; }
+    if (ch === '?') { s += ONE; continue; }
     if (ch === '[') {
       const not = g[i + 1] === '!' || g[i + 1] === '^';
       const from = i + 1 + (not ? 1 : 0);
       // `[!]…]` / `[^]…]`: a "not" set whose first member is `]`, in every shell (read below). An unclosed `[!]` / `[^]`
       // is read both ways: zsh's empty "not" set (any one character), or bash's plain text (L1344 r2, r7: refusing every
       // `[!]` blocked regex text such as `[^]]` and commit messages on the whole Mac).
-      if (not && g[from] === ']' && g.indexOf(']', from + 1) < 0) { s += `(?:[\\s\\S]|\\[\\${g[i + 1]}\\])`; i = from; continue; }
-      const end = g.indexOf(']', from + 1);
+      if (not && g[from] === ']' && g.indexOf(']', from + 1) < 0) { s += `(?:${ONE}|\\[\\${g[i + 1]}\\])`; i = from; continue; }
+      // The set's members up to its closing `]` (a `]` first in the set is a member). A named class (`[[:space:]]`) is read
+      // as its members (CLASSES above). Before, every class threw, and callers refuse on a throw, so a sed line such as
+      // `s/[[:space:]]*$//` was read as naming a production settings file on every session on the Mac, even with none
+      // listed. An equivalence class (`[[=e=]]`), a collating one (`[[.a.]]`) and a class name the shells don't know are
+      // not modelled: callers refuse on the throw. Only a class that closes counts: an opening `[:` / `[=` / `[.` with no
+      // matching `:]` / `=]` / `.]` anywhere later in the word is a plain member of the set, as bash and zsh read it. The
+      // closer is looked for past this set's first `]` too, since the shells look there (`[[.].]f]` is the class of `]`,
+      // then `f`). Before #689, any `[:` or `[.` refused, so a slice (`l[:90]`) or a jq path (`.[]|[.number]`) in a
+      // command's text was read as naming a protected file.
+      const items = [];
+      let end = -1;
+      for (let k = from; k < g.length; k += 1) {
+        if (g[k] === ']' && k > from) { end = k; break; }
+        if (g[k] === '[' && /[:=.]/.test(g[k + 1] ?? '')) {
+          const close = g.indexOf(`${g[k + 1]}]`, k + 2);
+          if (close >= 0) {
+            const name = g.slice(k + 2, close);
+            if (g[k + 1] !== ':' || !Object.hasOwn(CLASSES, name)) throw new Error('a letter class in a pattern');
+            items.push({ cls: name });
+            k = close + 1;
+            continue;
+          }
+        }
+        const c = String.fromCodePoint(g.codePointAt(k));
+        items.push(c);
+        k += c.length - 1;
+      }
       if (end > from) {
-        // A letter class (`[[:alpha:]]`, `[[=e=]]`, `[[.a.]]`) is not modelled: callers refuse on the throw. Only one that
-        // closes counts: an opening `[:` / `[=` / `[.` with no matching `:]` / `=]` / `.]` anywhere later in the word is a
-        // plain member of the set, as bash and zsh read it. The closer is looked for past this set's first `]` too, since
-        // the shells look there (`[[.].]f]` is the class of `]`, then `f`). Before, any `[:` or `[.` refused, so a slice
-        // (`l[:90]`) or a jq path (`.[]|[.number]`) in a command's text was read as naming a protected file, on every
-        // session on the Mac.
-        const opener = /\[([:=.])/.exec(g.slice(from, end + 1));
-        if (opener && /\[([:=.])[\s\S]*?\1\]/.test(g.slice(from + opener.index))) throw new Error('a letter class in a pattern');
-        s += setRe(g.slice(from, end), not);
+        s += setRe(items, not);
         i = end;
         continue;
       }
