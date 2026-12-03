@@ -189,6 +189,75 @@ test('a process id handed to a new process between the check and the claim gets 
   assert.equal(readFileSync(join(tmp, name), 'utf8'), `${mine}\n`);
 });
 
+test('a second copy of test-tmp.mjs in the same process never sweeps the first copy\'s live folders or ledger lines', () => {
+  const tmp = tempDir('orch-guardcopy-');
+  const url = pathToFileURL(HELPER).href;
+  // Static imports run in order: the first copy loads and makes a folder (first.mjs), then the second copy loads.
+  const first = join(tempDir('orch-copyfirst-'), 'first.mjs');
+  writeFileSync(first, `import { tempDir } from ${JSON.stringify(url)};\nexport const a = tempDir('orch-copya-');\n`);
+  const code = `import { a } from ${JSON.stringify(pathToFileURL(first).href)};
+import * as b from ${JSON.stringify(`${url}?second-copy`)};   // a second copy: its own lists, the same process id
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+const ledger = join(${JSON.stringify(tmp)}, '.bob-test-tmp-' + process.pid);
+console.log('A_KEPT=' + existsSync(a));
+const d = b.tempDir('orch-copyb-');
+b.removeAll();
+console.log('B_GONE=' + !existsSync(d));
+console.log('LEDGER=' + JSON.stringify(readFileSync(ledger, 'utf8')));
+console.log('A=' + a);`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: cleanEnv({ TMPDIR: tmp }) });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const a = /A=(\S+)/.exec(run.stdout)?.[1];
+  assert.match(run.stdout, /A_KEPT=true/, 'loading the second copy did not sweep the first copy\'s folder');
+  assert.match(run.stdout, /B_GONE=true/);
+  assert.equal(JSON.parse(/LEDGER=(.+)/.exec(run.stdout)[1]), `${a}\n`, 'the second copy\'s removeAll kept the first copy\'s line');
+  assert.deepEqual(readdirSync(tmp), [], 'the first copy removed its folder and the ledger at exit');
+});
+
+test('a ledger handed back to a running process, when that cannot be done in place, is keyed on that process, not the sweeper', () => {
+  const tmp = tempDir('orch-guardback-');
+  const mine = join(tmp, 'orch-live-Ty5Ui6'); mkdirSync(mine);
+  const pid = deadPid();
+  const name = `.bob-test-tmp-${pid}`;
+  writeFileSync(join(tmp, name), `${mine}\n`);
+  let calls = 0;
+  // Ended at the first check; at the check after the claim, a new process with the same id is running and its ledger
+  // name is taken by something that can be neither linked over nor appended to (a folder).
+  const isAlive = () => { if (calls++ === 0) return false; mkdirSync(join(tmp, name)); return true; };
+  assert.deepEqual(sweepKilled({ dir: tmp, isAlive }), []);
+  assert.ok(existsSync(mine), 'the running process\'s folder is kept');
+  const claims = readdirSync(tmp).filter((n) => n.startsWith(`${name}.sweep-`));
+  assert.equal(claims.length, 1, readdirSync(tmp).join(', '));
+  assert.equal(LEDGER.exec(claims[0])[2], String(pid), 'keyed on the running process\'s id, not the sweeper\'s');
+  assert.equal(readFileSync(join(tmp, claims[0]), 'utf8'), `${mine}\n`);
+  // While that process runs, no sweep touches it; once it ends, the next sweep clears it.
+  assert.deepEqual(sweepKilled({ dir: tmp, isAlive: (p) => p === pid }), []);
+  assert.ok(existsSync(mine));
+  assert.deepEqual(sweepKilled({ dir: tmp, isAlive: () => false }), [mine]);
+  assert.deepEqual(readdirSync(tmp), [name], 'only the folder that took the ledger\'s name is left');
+});
+
+test('a ledger that is a link is never read, renamed or written through', { skip: process.platform !== 'darwin' && 'needs chflags (macOS)' }, () => {
+  const tmp = tempDir('orch-guardlink-');
+  const stuck = join(tmp, 'orch-stuck-Op7As8'); mkdirSync(stuck); writeFileSync(join(stuck, 'x'), 'x');
+  spawnSync('chflags', ['uchg', join(stuck, 'x')]);   // will not go, so a sweep would rewrite the ledger
+  const real = join(tmp, 'orch-real-Df9Gh0'); mkdirSync(real);
+  const target = join(tempDir('orch-linktarget-'), 'notes.md');
+  const text = `${stuck}\n${real}\nkeep this line\n`;
+  writeFileSync(target, text);
+  const name = `.bob-test-tmp-${deadPid()}`;
+  symlinkSync(target, join(tmp, name));
+  try {
+    assert.deepEqual(sweepKilled({ dir: tmp }), []);
+    assert.ok(lstatSync(join(tmp, name)).isSymbolicLink(), 'the link keeps its name');
+    assert.equal(readFileSync(target, 'utf8'), text, 'the file it points to is not written');
+    assert.ok(existsSync(real), 'a folder listed only through the link is kept');
+  } finally {
+    spawnSync('chflags', ['nouchg', join(stuck, 'x')]);
+  }
+});
+
 test('a folder that will not go does not stop the rest, and stays in the ledger', { skip: process.platform !== 'darwin' && 'needs chflags (macOS)' }, () => {
   const tmp = tempDir('orch-guardstuck-');
   const code = `import { tempDir, removeAll } from ${JSON.stringify(pathToFileURL(HELPER).href)};
