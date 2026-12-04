@@ -1,0 +1,59 @@
+// The gh reads the native review and merge make beyond the AO fake (ao/gate/fake-world.test-helper.mjs): a pull
+// request's description, a commit's statuses with who posted them (newest first), a commit's git tree, the
+// repository's default branch, its workflow files (at a commit, or on a branch) and a commit's check suites. Statuses
+// live in the fake's own `statuses` list, so the ones postStatus posts (as the fake's login) and the ones a test plants
+// (`plant`, any login; a success says a reviewer's pass on main from MERGE_BASE unless told otherwise) share one
+// timeline. Comparisons: a branch with a commit answers the merge base (`mergeBases`, by branch; MERGE_BASE by default);
+// two commits answer 'ahead' when `ahead` lists "from...to", else 'diverged'. A commit's message is `messages[sha]`
+// ('change' by default). `pr list --head <branch>` lists every pull request of the fake, in any state, from that branch
+// (its `headOwner`, '' by default, is the head repository's owner).
+import { passedDescription } from './pr.mjs';
+
+export const MERGE_BASE = `${'c'.repeat(12)}${'0'.repeat(28)}`;
+
+/**
+ * → { gh, plant(repo, sha, state, { by, description }), set } ; `set` holds body, defaultBranch, workflows (file names
+ * at any commit), baseWorkflows (on any branch), suites, trees ({ sha: tree }; by default each commit its own tree),
+ * mergeBases ({ branch: sha }), ahead (["from...to"]) and messages ({ sha: commit message }).
+ */
+export function nativeGh(github, settings = {}) {
+  const set = { body: '', defaultBranch: 'main', workflows: [], baseWorkflows: [], suites: 0, trees: {}, mergeBases: {}, ahead: [], messages: {}, ...settings };
+  const ok = (v) => ({ code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '' });
+  const plant = (repo, sha, state, { by = github.login, description = state === 'success' ? passedDescription('reviewer', { base: 'main', mergeBase: MERGE_BASE }) : '' } = {}) => {
+    github.statuses.push({ repo, sha, state, context: 'bob/review', description, by });
+  };
+  const gh = async (args, o) => {
+    const [a, b] = args;
+    if (a === 'pr' && b === 'view' && args.at(-1) === 'body') return ok({ body: set.body });
+    if (a === 'pr' && b === 'list' && args.includes('--head')) {
+      const [repo, branch] = [args[args.indexOf('--repo') + 1], args[args.indexOf('--head') + 1]];
+      return ok([...github.prs.values()].filter((p) => p.repo === repo && p.branch === branch)
+        .map((p) => ({ number: p.number, headRefName: p.branch, headRepositoryOwner: { login: p.headOwner ?? '' }, comments: p.comments })));
+    }
+    if (a === 'api' && args.length === 2) {
+      let m = /^repos\/([^/]+\/[^/]+)\/commits\/([0-9a-f]{40})\/statuses\?per_page=100$/.exec(b);
+      if (m) {
+        const mine = github.statuses.filter((s) => s.repo === m[1] && s.sha === m[2]);
+        return ok(mine.reverse().map((s) => ({ context: s.context, state: s.state, description: s.description ?? '', creator: { login: s.by ?? github.login } })));
+      }
+      if (/^repos\/[^/]+\/[^/]+$/.test(b)) return ok({ default_branch: set.defaultBranch });
+      m = /\/contents\/\.github\/workflows\?ref=(.+)$/.exec(b);
+      if (m) {
+        const names = /^[0-9a-f]{40}$/.test(m[1]) ? set.workflows : set.baseWorkflows;
+        return names.length ? ok(names.map((name) => ({ name, type: 'file' }))) : { code: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' };
+      }
+      m = /^repos\/[^/]+\/[^/]+\/commits\/([0-9a-f]{40})$/.exec(b);
+      if (m) return ok({ sha: m[1], commit: { tree: { sha: set.trees[m[1]] ?? [...m[1]].reverse().join('') }, message: set.messages[m[1]] ?? 'change' } });
+      m = /^repos\/[^/]+\/[^/]+\/compare\/(.+)\.\.\.([^.]+)$/.exec(b);
+      if (m) {
+        const [from, to] = [decodeURIComponent(m[1]), decodeURIComponent(m[2])];
+        if (/^[0-9a-f]{12,40}$/.test(from)) return ok({ status: set.ahead.includes(`${from}...${to}`) ? 'ahead' : 'diverged' });
+        return ok({ status: 'ahead', merge_base_commit: { sha: set.mergeBases[from] ?? MERGE_BASE } });
+      }
+      m = /\/commits\/[0-9a-f]{40}\/check-suites$/.exec(b);
+      if (m) return ok({ total_count: set.suites, check_suites: [] });
+    }
+    return github.gh(args, o);
+  };
+  return { gh, plant, set };
+}

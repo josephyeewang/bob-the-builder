@@ -27,7 +27,7 @@ export const REVIEW_TOOLS = 'Read,Grep,Glob';
 const short = (sha) => sha.slice(0, 7);
 
 export function claudeArgs(cfg, pkgDir) {
-  return ['-p', '--model', cfg.reviewer.model, '--output-format', 'json', '--restricted',
+  return ['-p', '--model', cfg.reviewer.model, ...(cfg.reviewer.effort ? ['--effort', cfg.reviewer.effort] : []), '--output-format', 'json', '--restricted',
     '--tools', REVIEW_TOOLS, '--allowedTools', REVIEW_TOOLS, '--strict-mcp-config',
     '--permission-mode', 'dontAsk', '--no-session-persistence', '--add-dir', pkgDir];
 }
@@ -62,8 +62,20 @@ export async function cardContext({ cfg, repo, pr, fs = nodeFs }) {
 const roleOf = (cfg, labels) => (labels.some((l) => cfg.reviewer.tier1Labels.includes(l)) ? 'auditor' : 'reviewer');
 const shq = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 
-/** One review of one pull request at one head. → { outcome: 'pass'|'blocked'|'moved'|'error', ... } */
-export async function reviewPr({ cfg, io, repo, pr }) {
+/**
+ * The bob/review failure status's words, and the pattern that tells a Material verdict from any other failure.
+ * settleReview spells the same words out, so its alert pins stay as ruled; review-pr.test's M1 test checks they match.
+ */
+export const failedDescription = (material) => `${material} Material finding(s); see the comment`;
+export const MATERIAL_FAILURE = /^\d+ Material finding\(s\); see the comment$/;
+
+/**
+ * One review of one pull request at one head. → { outcome: 'pass'|'blocked'|'moved'|'error', ... }
+ * `contextOf({ cfg, repo, pr, pkg })` → { scoped, text }: what the reviewer is told the change is for. The /idea card by
+ * default; the native reviewer (orchestrate/native/review) passes the pull request's own description instead. `readOnlyNote`
+ * is prompt.mjs's word on what already ran (READ_ONLY_NOTE unless the caller says otherwise).
+ */
+export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, readOnlyNote }) {
   const { number: n, head, base, title, labels } = pr;
   if (!HEX40.test(head ?? '')) return { outcome: 'error', reason: 'the head is not a 40-hex commit' };
   const role = roleOf(cfg, labels);
@@ -84,8 +96,8 @@ export async function reviewPr({ cfg, io, repo, pr }) {
     await step(['-C', copy, '-c', 'core.hooksPath=/dev/null', 'checkout', '-q', '--detach', head], 'checking out the head');
     const pkg = await reviewPackage({ copy, head, dir: pkgDir });
     if (!pkg.ok) return { outcome: 'error', reason: `no review package: ${pkg.reason}` };
-    const scope = await cardContext({ cfg, repo, pr });
-    const prompt = stampReviewPrompt({ role, repo, pr: n, head, title, pkg, askTypes: cfg.askTypes, cardText: scope.text });
+    const scope = await contextOf({ cfg, repo, pr, pkg });
+    const prompt = stampReviewPrompt({ role, repo, pr: n, head, title, pkg, askTypes: cfg.askTypes, cardText: scope.text, tier1Labels: cfg.reviewer.tier1Labels, ...(readOnlyNote ? { readOnlyNote } : {}) });
     const out = await io.claude(claudeArgs(cfg, pkgDir), { cwd: copy, input: prompt, timeoutMs: cfg.reviewer.timeoutMin * 60_000 });
     if (out.code !== 0) return { outcome: 'error', reason: `the reviewer stopped (${out.code}): ${String(out.stderr).trim().slice(0, 200)}` };
     let result;
@@ -102,7 +114,8 @@ export async function reviewPr({ cfg, io, repo, pr }) {
       notes = [];
       for (const f of ans.notes) notes.push((await quoteFound(f, readFile, readBase, squashed)) ? f : { ...f, quote_found: false });
     } catch { /* unlabelled: the finding stands as written */ }
-    return { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped };
+    // base: the merge base the review package's diff started from (what the reviewer actually read).
+    return { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped, base: pkg.base };
   } catch (e) {
     return { outcome: 'error', reason: e.message };
   } finally {

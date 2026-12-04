@@ -1,0 +1,54 @@
+// The native reviewer's settings (design §0.1, 1 Dec 2026: ORCHESTRATE is Bob in the owner's normal tabs, with no AO,
+// no /idea, no robot login). Nothing needs a config file: every value has a default, and the optional
+// ~/.bob/review.json may set only the reviewer's model and effort:
+//   { "model": "opus", "effort": "high" }
+// The shape is the one ao/review/review.mjs reviewPr and ao/review/io.mjs realIo read, so the reviewer is reused as is.
+//
+//   nativeConfig({ home, readFile }) → the config; throws with a plain reason when ~/.bob/review.json is off.
+
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { DEFAULT_ASK_TYPES, REPO } from '../../ao/review/config.mjs';
+
+export { REPO };
+export const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
+// The owner's model table (global instructions, "Model per job"): a review is correctness work, so the main model at
+// deliberate effort.
+export const DEFAULTS = Object.freeze({ model: 'opus', effort: 'high' });
+export const settingsFile = (home) => join(home, '.bob', 'review.json');
+
+const no = (file, why) => { throw new Error(`${file}: ${why}`); };
+
+/** The optional overrides file, read and checked. → { model?, effort? } */
+export function readOverrides(file, readFile) {
+  let text;
+  try { text = readFile(file); } catch (e) { if (e?.code === 'ENOENT') return {}; no(file, `can't be read (${e?.code ?? e?.message})`); }
+  let o;
+  try { o = JSON.parse(text); } catch { no(file, 'is not JSON'); }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) no(file, 'must hold one JSON object');
+  const extra = Object.keys(o).filter((k) => !['model', 'effort'].includes(k));
+  if (extra.length) no(file, `may set only "model" and "effort", not ${extra.map((k) => JSON.stringify(k)).join(', ')}`);
+  if (o.model !== undefined && !(typeof o.model === 'string' && /^[A-Za-z0-9._\-[\]]{1,80}$/.test(o.model))) no(file, '"model" must be a model name, like opus');
+  if (o.effort !== undefined && !EFFORTS.includes(o.effort)) no(file, `"effort" must be one of ${EFFORTS.join(', ')}`);
+  return { ...(o.model ? { model: o.model } : {}), ...(o.effort ? { effort: o.effort } : {}) };
+}
+
+/** The labels that make a pull request Tier 1, so its review is an audit (review.mjs roleOf). */
+export const TIER1_LABELS = Object.freeze(['tier-1']);
+
+export function nativeConfig({ home = homedir(), readFile = (f) => readFileSync(f, 'utf8') } = {}) {
+  const o = { ...DEFAULTS, ...readOverrides(settingsFile(home), readFile) };
+  const base = join(home, '.bob', 'review');
+  return {
+    // Where the stamps (ao/review/stamp.mjs, one file per reviewed commit) and the reviewer's own notes are kept.
+    stampDir: join(base, 'stamps'),
+    stateDir: join(base, 'state'),
+    reviewer: { model: o.model, effort: o.effort, timeoutMin: 30, maxAttempts: 3, tier1Labels: [...TIER1_LABELS] },
+    askTypes: DEFAULT_ASK_TYPES,
+    ghPath: 'gh',
+    gitPath: 'git',
+    claudePath: 'claude',
+    gitUrl: 'https://github.com/{repo}.git',
+  };
+}

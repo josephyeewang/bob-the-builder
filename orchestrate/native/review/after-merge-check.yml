@@ -1,0 +1,54 @@
+# after-merge check: on a push to main, judges every commit the push added and opens one issue naming each one that
+# neither came from a pull request whose head carries a bob/review success posted by an expected login, nor is a
+# roadmap tick. It undoes nothing, and it is advisory: the same push could change this workflow. A merge made with a
+# workflow's GITHUB_TOKEN starts no run, so it is not checked. Template only: to use it, copy this file and
+# after-merge-check.mjs into the product repo's .github/workflows/ (see orchestrate/native/README.md), then set the
+# repository variable BOB_REVIEW_LOGINS (Settings → Secrets and variables → Actions → Variables) to the owner's GitHub
+# login, the one review-pr.mjs runs as. Until it is set, every merge is flagged. To check a branch other than main,
+# change both `branches` below and CHECK_BRANCH. A push whose commit message carries a CI skip marker starts no run,
+# but it is not lost: each run compares from the last commit a successful run checked (CHECK_WORKFLOW), so the next
+# push that runs examines it too. Keep CHECK_WORKFLOW the same as this file's name.
+
+name: after-merge-check
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read        # to check out the script, compare the push, and read a direct commit's changed files
+  pull-requests: read   # which pull request made the commit
+  statuses: read        # the bob/review statuses on its head, with who posted them
+  issues: write         # to open the issue
+  actions: read         # the last successful run of this workflow, where the comparison starts
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # A long direct push reads two things per commit; the waits for GitHub to link merges to pull requests are shared.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Flag a merge that skipped the review
+        # Every value reaches the script as an environment variable, never pasted into the shell line.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CHECK_REF: ${{ github.ref }}
+          CHECK_SHA: ${{ github.sha }}
+          CHECK_BEFORE: ${{ github.event.before }}
+          CHECK_FORCED: ${{ github.event.forced }}
+          # This file's name: a run compares from the last commit a successful run of it checked.
+          CHECK_WORKFLOW: after-merge-check.yml
+          # The branch checked; keep it the same as `on.push.branches`.
+          CHECK_BRANCH: main
+          CHECK_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # Whose bob/review success counts: the owner's login, from the repository variable.
+          REVIEW_LOGINS: ${{ vars.BOB_REVIEW_LOGINS }}
+          # The files tick-row-native.mjs writes after a merge; a direct push changing only these is not flagged.
+          TICK_PATHS: docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md
+          # The labels that make a pull request Tier 1, needing the auditor's pass (review-pr.mjs's tier1Labels).
+          TIER1_LABELS: tier-1
+        run: node .github/workflows/after-merge-check.mjs
