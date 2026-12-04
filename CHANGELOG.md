@@ -12,7 +12,7 @@ v2.80 — 2026-12-03 — ORCHESTRATE on the native tools: Bob is always on, and 
 - Review before every merge, with no runner layer (`orchestrate/native/review/`): `review-pr` reviews a pull request's exact head and posts a `bob/review` status; `merge-pr` squash-merges only when every check is green, the owner's own login posted a pass on the diff that would merge, and no Material verdict stands on that change, even one carried to a new commit, a new pull request or a respaced diff. A head whose commit message would skip CI is refused, and when a workflow surely runs for the pull request, a run of that workflow file for that event must exist. The decision is repeated on a fresh read just before merging. Also a roadmap tick that needs no card store, and an after-merge check template that flags a merge that skipped review (#712, #716).
 - Guards: a POSIX class such as `[[:space:]]` in a command no longer reads as naming a protected file, and an odd spelling of a class can't hide one (#714).
 - Tests: temp folders left by a killed test run are removed by the next run, without touching a live run's folders (#713, #715).
-- Parked by the owner, code kept: the usage slow-down (#711, 3 Dec: usage limits do not pace work) and the Codex card runner (#710, closed unmerged, 2 Dec).
+- Parked by the owner: the usage slow-down (#711, 3 Dec: usage limits do not pace work; its code stays in `orchestrate/native/usage/`) and the Codex card runner (#710, closed unmerged, branch kept, 2 Dec).
 
 v2.79 — 2026-12-01 — ORCHESTRATE runs on AO: a thin layer, live on the Mini, fast and safe at 20 cards
 
