@@ -43,7 +43,7 @@ export function render({ bundle, result, groupError = null, day }) {
     const where = [g.layer ? `${LAYER_WORDS[g.layer]} layer` : 'layer not named', g.rung ? `rung ${g.rung}` : 'rung not named'].join(', ');
     const has = g.existing ? ` — already has a check: ${g.existing.path}${g.existing.confirmed ? '' : ' (not in the list of known checks; confirm it exists)'}` : '';
     const r31 = g.rule31 ? ' — this class came back after two fixes, so Rule 31 needs rung 3 or 4' : '';
-    out.push(`${i + 1}. [ ] ${g.problem} — seen on ${g.occasions} occasion${g.occasions === 1 ? '' : 's'} (${pointersOf(g, byId)}) — proposed check: ${g.proposal} (${where})${has}${r31} \`${g.class}\``);
+    out.push(`${i + 1}. [ ] ${g.problem} — seen on ${g.occasions} occasions (${pointersOf(g, byId)}) — proposed check: ${g.proposal} (${where})${has}${r31} \`${g.class}\``);
   });
   if (result?.groups?.length) out.push('');
   out.push('## Sources', '');

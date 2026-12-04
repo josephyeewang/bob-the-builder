@@ -23,14 +23,16 @@
 //            the parser scripts/recurrence-check.mjs runs on (fix-commits.mjs), plus each class's fix count over the
 //            folder's whole history (fixHistory). Pointer: folder@commit.
 //   extra    each file or glob named: one item per top-level list entry or paragraph, from files changed in the
-//            window. An entry dated on its first line or heading (YYYY-MM-DD) is kept only when that date is in the
-//            window, and one day's dated entries are one occasion; a file's undated entries are together one occasion
+//            window. An entry is dated by a YYYY-MM-DD at the very start of its line (after a list marker) or, failing
+//            that, by a heading above it that is just a date; a date mentioned in passing does not date it. A dated
+//            entry is kept only when that date is in the window (the older ones skipped are counted in the source's
+//            line), and one day's dated entries are one occasion; a file's undated entries are together one occasion
 //            (the whole file is re-read when it changes, so they can't be told apart). Pointer: file#line.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
 import { json } from '../../ao/gate/github.mjs';
-import { allComments, commentedOn, earlierFindings, isMaterialVerdict, latestReview, ownerLogin, PAGE } from '../review/pr.mjs';
+import { allComments, commentedOn, earlierFindings, latestReview, ownerLogin, PAGE } from '../review/pr.mjs';
 import { fixCommits, logArgs } from './fix-commits.mjs';
 import { localDay } from './config.mjs';
 
@@ -138,9 +140,11 @@ async function readGithub(repo, { since }, io, login, add) {
     const commented = new Set(comments.filter((c) => c.author === login).map((c) => commentedOn(c.body)).filter(Boolean));
     try {
       const st = await latestReview(io, repo, pr.headRefOid);
-      // Only a verdict the owner's login posted counts: anyone with write access can post a status under the same name.
-      if (st?.materialSeen && st.by === login && !commented.has(short(pr.headRefOid))) {
-        add({ source: 'github', date, project: repo, text: clip(`A red bob/review verdict on ${short(pr.headRefOid)} with no findings comment${isMaterialVerdict(st) ? `: ${st.description}` : ''}`), pointer, occasion: pointer });
+      // Only a red verdict the owner's login posted counts, whoever posted the newest status: anyone with write access
+      // can post a status under the same name.
+      const red = (st?.materialVerdicts ?? []).find((v) => v.by === login);
+      if (red && !commented.has(short(pr.headRefOid))) {
+        add({ source: 'github', date, project: repo, text: clip(`A red bob/review verdict on ${short(pr.headRefOid)} with no findings comment: ${red.description}`), pointer, occasion: pointer });
       }
     } catch (e) { problems.push(`#${pr.number} statuses: ${why(e)}`); }
   }
@@ -176,16 +180,24 @@ async function readCommits(dir, { since }, io, fs, add, history) {
   return { status: 'read' };
 }
 
-const DATED = /\b(\d{4}-\d{2}-\d{2})\b/;
 const ENTRY = /^(?:[-*+]|\d+[.)])\s+\S/;
 const HEADING = /^#{1,6}\s+(.*)$/;
+/** A date that dates an entry: at the very start of its first line (after a list marker), or a heading that is only a date. */
+const LINE_DATE = /^(?:(?:[-*+]|\d+[.)])\s+)?(\d{4}-\d{2}-\d{2})(?![\w-])/;
+const HEADING_DATE = /^(\d{4}-\d{2}-\d{2})$/;
 
-/** A notes file's entries: each top-level list item (with its indented lines) or paragraph, with its first line number. */
+/** An entry's own date (see LINE_DATE and HEADING_DATE) → 'YYYY-MM-DD' | null. */
+export const entryDate = (e) => LINE_DATE.exec(e.first ?? '')?.[1] ?? HEADING_DATE.exec(e.heading ?? '')?.[1] ?? null;
+
+/**
+ * A notes file's entries: each top-level list item (with its indented lines) or paragraph, with its first line number,
+ * the heading above it and its own first line (entryDate reads the date from those two).
+ */
 export function entries(text) {
   const out = [];
   let cur = null;
   let heading = '';
-  const done = () => { if (cur && cur.lines.join('').trim()) out.push({ line: cur.line, text: `${cur.heading ? `${cur.heading}: ` : ''}${cur.lines.join('\n').trim()}` }); cur = null; };
+  const done = () => { if (cur && cur.lines.join('').trim()) out.push({ line: cur.line, heading: cur.heading, first: cur.lines.find((x) => x.trim())?.trim() ?? '', text: `${cur.heading ? `${cur.heading}: ` : ''}${cur.lines.join('\n').trim()}` }); cur = null; };
   let inFence = false;
   String(text).split(/\r?\n/).forEach((l, i) => {
     // A fence's opening line is read as outside it and its closing line as inside, so the fence stays in one entry.
@@ -209,6 +221,7 @@ function readExtra(pattern, { since }, fs, add) {
   if (g.missing) return { status: 'missing', detail: `nothing at ${pattern}` };
   const problems = [...g.errors];
   let read = 0;
+  let older = 0;
   for (const f of g.files) {
     try {
       const st = fs.stat(f);
@@ -216,16 +229,16 @@ function readExtra(pattern, { since }, fs, add) {
       if (!inWindow(st, since)) continue;
       for (const e of entries(fs.readFile(f))) {
         const pointer = `${f}#${e.line}`;
-        // An entry's date is the first YYYY-MM-DD on its first line (its heading comes first there, so a dated heading
-        // dates the entries under it). A dated entry outside the window is an old one the re-read brought back.
-        const dated = DATED.exec(e.text.split('\n')[0])?.[1] ?? null;
-        if (dated && dated < since) continue;
+        // A dated entry before the window is an old one the re-read brought back: skipped, and counted.
+        const dated = entryDate(e);
+        if (dated && dated < since) { older += 1; continue; }
         add({ source: 'extra', date: dated ?? day(st.mtimeMs), project: basename(dirname(f)), text: clip(e.text), pointer, occasion: dated ? `${f}@${dated}` : f });
       }
     } catch (e) { problems.push(`${f}: ${why(e)}`); }
   }
   if (!g.files.length && !problems.length) return { status: 'missing', detail: `no file matches ${pattern}` };
-  return problems.length ? { status: read ? 'partial' : 'failed', detail: problems.join('; ') } : { status: 'read' };
+  const notes = [...(older ? [`${older} older entr${older === 1 ? 'y' : 'ies'} skipped`] : []), ...problems].join('; ');
+  return problems.length ? { status: read ? 'partial' : 'failed', detail: notes } : { status: 'read', ...(notes ? { detail: notes } : {}) };
 }
 
 export async function gather({ settings: s, io, fs = nodeFs, now = new Date() }) {

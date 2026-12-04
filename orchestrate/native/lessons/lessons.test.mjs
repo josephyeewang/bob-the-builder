@@ -16,7 +16,7 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-import { outsideRepo, run } from './lessons.mjs';
+import { outsideRepo, render, run } from './lessons.mjs';
 import { LABEL, plist } from './launchd.mjs';
 
 const LOGIN = 'owner-login';
@@ -249,15 +249,24 @@ test('notes files: dated entries count by their day and old ones are left out; u
   const w = world();
   try {
     const old = parseSince('30d', NOW);
+    const recent = parseSince('2d', NOW);
     const today = localDay(NOW);
     const f = join(w.home, 'log', 'findings.md');
-    write(f, `# Findings\n\n## ${old}\n- an old finding the re-read brings back\n\n## ${today}\n- first finding today\n- second finding today, same session\n\n- ${today} a finding dated on its own line\n`);
+    write(f, [`# Findings`, '', `## ${old}`, '- an old finding the re-read brings back', '', `## ${today}`, '- first finding today', '- second finding today, same session', '',
+      `## Notes since ${old}`, '- an undated finding under a heading that only mentions a date', `- the ${old} migration broke the export again`,
+      `- ${old} an old entry dated on its own line, under no dated heading`, `- ${recent} a recent entry dated on its own line, under no dated heading`, ''].join('\n'));
     const b = await gather({ settings: { ...w.s, extra: [f], skip: ['memory', 'github', 'commits'] }, io: w.io, now: NOW });
     const x = ids(b, 'extra');
-    assert.ok(!x.some((i) => /old finding/.test(i.text)), 'a dated entry before the window is left out');
-    assert.equal(x.length, 3);
-    assert.ok(x.every((i) => i.date === today && i.occasion === `${f}@${today}`), 'one day\'s entries in one file are one occasion');
-    const reply = { groups: [{ class: 'twice-in-one-session', problem: 'p', count: 2, evidence: [x[0].id, x[1].id], existing_check: null, proposal: 'q', layer: 'bob', rung: 3 }] };
+    const by = (re) => x.find((i) => re.test(i.text));
+    assert.ok(!x.some((i) => /old finding|old entry dated/.test(i.text)), 'dated entries before the window are left out, by heading or by their own line');
+    assert.equal(x.length, 5);
+    for (const re of [/first finding today/, /second finding today/]) assert.deepEqual([by(re).date, by(re).occasion], [today, `${f}@${today}`], 'one day\'s entries in one file are one occasion');
+    assert.deepEqual([by(/recent entry/).date, by(/recent entry/).occasion], [recent, `${f}@${recent}`], 'a date at the start of the entry line dates it, with no dated heading');
+    for (const re of [/undated finding under a heading/, /migration broke the export/]) assert.equal(by(re).occasion, f, 'a date in passing, or in a heading that is not just a date, does not date an entry');
+    const src = b.sources.find((s) => s.kind === 'extra');
+    assert.deepEqual([src.status, src.detail], ['read', '2 older entries skipped']);
+    assert.match(render({ bundle: b, result: { groups: [], dropped: [] }, day: today }), /^- notes .*findings\.md: read, 5 items \(2 older entries skipped\)$/m, 'the Sources footer says so');
+    const reply = { groups: [{ class: 'twice-in-one-session', problem: 'p', count: 2, evidence: [by(/first finding/).id, by(/second finding/).id], existing_check: null, proposal: 'q', layer: 'bob', rung: 3 }] };
     assert.match(validate(reply, b).dropped[0].why, /one occasion/, 'two entries from one session are not a repeat');
   } finally { w.done(); }
 });
@@ -265,10 +274,38 @@ test('notes files: dated entries count by their day and old ones are left out; u
 test('a red bob/review verdict counts only when the owner\'s login posted it', async () => {
   const w = world();
   try {
-    w.io.statuses[HEAD6] = [{ context: 'bob/review', state: 'failure', description: '1 Material finding(s); see the comment', creator: { login: 'someone-else' } }];
-    const b = await gather({ settings: { ...w.s, repos: ['acme/app'], skip: ['memory', 'commits', 'extra'] }, io: w.io, now: NOW });
-    assert.ok(!ids(b, 'github').some((i) => /red bob\/review verdict/.test(i.text)));
-    assert.equal(ids(b, 'github').length, 2, 'the owner\'s two findings stay');
+    const red = (login) => ({ context: 'bob/review', state: 'failure', description: '1 Material finding(s); see the comment', creator: { login } });
+    const pass = (login) => ({ context: 'bob/review', state: 'success', description: 'a later status', creator: { login } });
+    const reds = async () => {
+      const b = await gather({ settings: { ...w.s, repos: ['acme/app'], skip: ['memory', 'commits', 'extra'] }, io: w.io, now: NOW });
+      assert.equal(ids(b, 'github').filter((i) => !/red bob\/review verdict/.test(i.text)).length, 2, 'the owner\'s two findings stay');
+      return ids(b, 'github').filter((i) => /red bob\/review verdict/.test(i.text));
+    };
+    w.io.statuses[HEAD6] = [red('someone-else')];
+    assert.equal((await reds()).length, 0, 'a red posted by another login');
+    w.io.statuses[HEAD6] = [pass(LOGIN), red('someone-else')]; // newest first: the owner's status is the newest
+    assert.equal((await reds()).length, 0, 'another login\'s red, then a later status from the owner: still not the owner\'s red');
+    w.io.statuses[HEAD6] = [pass('someone-else'), red(LOGIN)];
+    const r = await reds();
+    assert.equal(r.length, 1, 'the owner\'s red counts even when another login posted a later status');
+    assert.match(r[0].text, /: 1 Material finding/);
+  } finally { w.done(); }
+});
+
+test('groups rank by separate occasions, not by item count', async () => {
+  const w = world();
+  try {
+    const b = await gather({ settings: w.s, io: w.io, now: NOW });
+    // aaa: 4 items on 2 occasions (pull request #5 twice, one notes file twice); zzz: 3 items on 3 occasions.
+    const reply = { groups: [
+      { class: 'aaa-many-items', problem: 'Many items.', count: 4, evidence: ['G1', 'G2', 'X1', 'X2'], existing_check: null, proposal: 'q', layer: 'bob', rung: 3 },
+      { class: 'zzz-many-occasions', problem: 'Many occasions.', count: 3, evidence: ['M1', 'M2', 'C1'], existing_check: null, proposal: 'q', layer: 'bob', rung: 3 },
+    ] };
+    const { groups } = validate(reply, b);
+    assert.deepEqual(groups.map((g) => [g.class, g.occasions, g.count]), [['zzz-many-occasions', 3, 3], ['aaa-many-items', 2, 4]], 'by item count (or by name) aaa would come first');
+    const md = render({ bundle: b, result: { groups, dropped: [] }, day: localDay(NOW) });
+    assert.match(md, /^1\. \[ \] Many occasions\. — seen on 3 occasions/m);
+    assert.match(md, /^2\. \[ \] Many items\. — seen on 2 occasions/m);
   } finally { w.done(); }
 });
 
