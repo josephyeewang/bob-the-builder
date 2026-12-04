@@ -1,0 +1,244 @@
+// Gathers the week's lessons into one bundle: the owner's corrections (feedback memory notes), the review findings the
+// native reviewer posted, the fix commits' Class: lines, and any extra notes files the owner names. It reads only; it
+// writes nothing (lessons.mjs saves the bundle next to the list, in the owner's own folder).
+//
+//   gather({ settings, io, fs }) → { version, since, generated, items, sources }
+//     items:   [{ id, source, date, project, text, pointer, occasion, classes?, rung? }]
+//              `occasion` is what counts as one separate time a problem came up: a memory note, a pull request, a fix
+//              commit, or one entry of an extra notes file (group.mjs needs two of them for a group).
+//     sources: [{ name, kind, status: 'read' | 'partial' | 'missing' | 'failed', items, detail? }]
+//              A source that failed to read says so: it is never shown as having found nothing.
+//
+// Sources (each on by default; --skip turns one off):
+//   memory   ~/.claude/projects/*/memory/*.md whose frontmatter says type: feedback, or named feedback_*.md, changed in
+//            the window. Pointer: the file.
+//   github   for each repository named: pull requests updated in the window; the findings comments the owner's login
+//            posted (review-pr.mjs, read with pr.mjs earlierFindings) and a red bob/review verdict on a head that has
+//            no findings comment. Pointer: the pull request's address.
+//   commits  for each repository folder named: commits in the window with a Class: line, read with
+//            the parser scripts/recurrence-check.mjs runs on (fix-commits.mjs). Pointer: folder@commit.
+//   extra    each file or glob named: one item per top-level list entry or paragraph, from files changed in the
+//            window. Pointer: file#line.
+
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, dirname, join, sep } from 'node:path';
+import { json } from '../../ao/gate/github.mjs';
+import { allComments, commentedOn, earlierFindings, isMaterialVerdict, latestReview, ownerLogin, PAGE } from '../review/pr.mjs';
+import { fixCommits, logArgs } from './fix-commits.mjs';
+import { localDay } from './config.mjs';
+
+export const TEXT_MAX = 1500;
+const short = (sha) => String(sha).slice(0, 7);
+const day = (ms) => localDay(new Date(ms));
+const clip = (s) => { const t = String(s ?? '').trim(); return t.length > TEXT_MAX ? `${t.slice(0, TEXT_MAX)} …` : t; };
+const why = (e) => String(e?.message ?? e?.code ?? e).slice(0, 300);
+
+export const nodeFs = {
+  readdir: (d) => readdirSync(d, { withFileTypes: true }),
+  stat: (p) => statSync(p),
+  readFile: (p) => readFileSync(p, 'utf8'),
+};
+
+const GLOBBY = /[*?[]/;
+const segRegex = (seg) => new RegExp(`^${seg.replace(/[.+^${}()|\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]')}$`);
+
+/**
+ * The files an absolute pattern names: `*` and `?` within one folder name, `**` for any depth. A name starting with a
+ * dot is matched only by a pattern part that starts with one. → { files, errors, missing } where `missing` means the
+ * folder the pattern starts from does not exist, and `errors` lists folders or files that exist but could not be read.
+ */
+export function expandGlob(pattern, fs = nodeFs) {
+  const segs = String(pattern).split(sep).filter((s, i) => s || i === 0);
+  const files = [];
+  const errors = [];
+  const fixed = [];
+  for (const s of segs) { if (GLOBBY.test(s) || s === '**') break; fixed.push(s); }
+  const start = fixed.join(sep) || sep;
+  const kind = (p) => { try { const st = fs.stat(p); return st.isDirectory() ? 'dir' : st.isFile() ? 'file' : 'other'; } catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e?.code)) errors.push(`${p}: ${e?.code ?? why(e)}`); return null; } };
+  const list = (d) => { try { return fs.readdir(d); } catch (e) { if (!['ENOENT', 'ENOTDIR'].includes(e?.code)) errors.push(`${d}: ${e?.code ?? why(e)}`); return []; } };
+  const walk = (dir, rest) => {
+    if (!rest.length) { if (kind(dir) === 'file') files.push(dir); return; }
+    const [seg, ...more] = rest;
+    if (seg === '**') {
+      walk(dir, more);
+      for (const e of list(dir)) if (!e.name.startsWith('.') && kind(join(dir, e.name)) === 'dir') walk(join(dir, e.name), rest);
+      return;
+    }
+    if (!GLOBBY.test(seg)) { walk(join(dir, seg), more); return; }
+    const re = segRegex(seg);
+    for (const e of list(dir)) if (re.test(e.name) && (seg.startsWith('.') || !e.name.startsWith('.'))) walk(join(dir, e.name), more);
+  };
+  if (!GLOBBY.test(pattern)) {
+    const k = kind(pattern);
+    return { files: k === 'file' ? [pattern] : [], errors, missing: k === null && !errors.length };
+  }
+  if (kind(start) !== 'dir') return { files, errors, missing: !errors.length };
+  walk(start, segs.slice(fixed.length));
+  return { files: [...new Set(files)].sort(), errors, missing: false };
+}
+
+/** A markdown file's frontmatter (the block between the first two `---` lines) as { meta, body }. */
+export function frontmatter(text) {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(String(text));
+  if (!m) return { meta: {}, body: String(text) };
+  const meta = {};
+  for (const l of m[1].split(/\r?\n/)) {
+    const kv = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(l);
+    if (kv) meta[kv[1]] = kv[2].trim().replace(/^(["'])(.*)\1$/, '$2');
+  }
+  return { meta, body: String(text).slice(m[0].length) };
+}
+
+export const isFeedbackNote = (file, meta) => meta.type === 'feedback' || /^feedback_.*\.md$/.test(basename(file));
+
+/** Changed on or after the window's first day (the file's modification time). */
+const inWindow = (st, since) => day(st.mtimeMs) >= since;
+
+function readMemory({ home, since }, fs, add) {
+  const root = join(home, '.claude', 'projects');
+  const g = expandGlob(join(root, '*', 'memory', '*.md'), fs);
+  if (g.missing) return { status: 'missing', detail: `${root} does not exist` };
+  const problems = [...g.errors];
+  let n = 0;
+  for (const f of g.files) {
+    if (basename(f) === 'MEMORY.md') continue;
+    try {
+      const st = fs.stat(f);
+      if (!inWindow(st, since)) continue;
+      const { meta, body } = frontmatter(fs.readFile(f));
+      if (!isFeedbackNote(f, meta)) continue;
+      const head = [meta.name, meta.description].filter(Boolean).join(': ');
+      add({ source: 'memory', date: day(st.mtimeMs), project: basename(dirname(dirname(f))), text: clip(`${head ? `${head}\n` : ''}${body}`), pointer: f, occasion: f });
+      n += 1;
+    } catch (e) { problems.push(`${f}: ${why(e)}`); }
+  }
+  return problems.length ? { status: n ? 'partial' : 'failed', detail: problems.join('; ') } : { status: 'read' };
+}
+
+async function readGithub(repo, { since }, io, login, add) {
+  const list = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--search', `updated:>=${since}`, '--limit', String(PAGE), '--json', 'number,url,updatedAt,headRefOid']), `list the pull requests updated since ${since} in ${repo}`);
+  if (!Array.isArray(list)) throw new Error(`list the pull requests of ${repo}: the answer was not a list of pull requests`);
+  const problems = list.length >= PAGE ? [`${PAGE} or more pull requests were updated in the window; only the newest ${PAGE} were read (use a shorter --since)`] : [];
+  for (const pr of list) {
+    const pointer = String(pr.url ?? `https://github.com/${repo}/pull/${pr.number}`);
+    const date = String(pr.updatedAt ?? '').slice(0, 10) || since;
+    let comments;
+    try { comments = await allComments(io, repo, pr.number); } catch (e) { problems.push(`#${pr.number}: ${why(e)}`); continue; }
+    for (const f of earlierFindings({ comments, login })) {
+      add({ source: 'github', date, project: repo, text: clip(`Material review finding on ${f.on}${f.file ? ` at ${f.file}` : ''}: ${f.says}`), pointer, occasion: pointer });
+    }
+    if (!pr.headRefOid) continue;
+    const commented = new Set(comments.filter((c) => c.author === login).map((c) => commentedOn(c.body)).filter(Boolean));
+    try {
+      const st = await latestReview(io, repo, pr.headRefOid);
+      if (st?.materialSeen && !commented.has(short(pr.headRefOid))) {
+        add({ source: 'github', date, project: repo, text: clip(`A red bob/review verdict on ${short(pr.headRefOid)} with no findings comment${isMaterialVerdict(st) ? `: ${st.description}` : ''}`), pointer, occasion: pointer });
+      }
+    } catch (e) { problems.push(`#${pr.number} statuses: ${why(e)}`); }
+  }
+  return problems;
+}
+
+async function readCommits(dir, { since }, io, fs, add) {
+  try { if (!fs.stat(dir).isDirectory()) return { status: 'missing', detail: `${dir} is not a folder` }; } catch (e) {
+    if (['ENOENT', 'ENOTDIR'].includes(e?.code)) return { status: 'missing', detail: `${dir} does not exist` };
+    return { status: 'failed', detail: `${dir}: ${why(e)}` };
+  }
+  const r = await io.git(logArgs(dir, since));
+  if (r.code !== 0) return { status: 'failed', detail: `git log in ${dir} failed (${r.code}): ${String(r.stderr).trim().slice(0, 300)}` };
+  const project = basename(dir);
+  for (const c of fixCommits(r.stdout)) {
+    const rung = c.rung === null ? 'no rung recorded (a mention, not counted as a fix)' : `closed at rung ${c.rung}`;
+    add({ source: 'commits', date: c.date, project, text: clip(`Fix commit "${c.subject}" names class ${c.classes.join(', ')}; ${rung}`), pointer: `${project}@${c.sha.slice(0, 9)}`, occasion: `${dir}@${c.sha}`, classes: c.classes, rung: c.rung });
+  }
+  return { status: 'read' };
+}
+
+const ENTRY = /^(?:[-*+]|\d+[.)])\s+\S/;
+const HEADING = /^#{1,6}\s+(.*)$/;
+
+/** A notes file's entries: each top-level list item (with its indented lines) or paragraph, with its first line number. */
+export function entries(text) {
+  const out = [];
+  let cur = null;
+  let heading = '';
+  const done = () => { if (cur && cur.lines.join('').trim()) out.push({ line: cur.line, text: `${cur.heading ? `${cur.heading}: ` : ''}${cur.lines.join('\n').trim()}` }); cur = null; };
+  let inFence = false;
+  String(text).split(/\r?\n/).forEach((l, i) => {
+    // A fence's opening line is read as outside it and its closing line as inside, so the fence stays in one entry.
+    const wasIn = inFence;
+    if (/^\s*```/.test(l)) inFence = !inFence;
+    if (wasIn) { if (!cur) cur = { line: i + 1, heading, list: false, lines: [] }; cur.lines.push(l); return; }
+    const h = HEADING.exec(l);
+    if (h) { done(); heading = h[1].trim(); return; }
+    if (!l.trim()) { if (cur && !cur.list) done(); return; }
+    if (ENTRY.test(l)) { done(); cur = { line: i + 1, heading, list: true, lines: [l] }; return; }
+    if (cur && cur.list && !/^\s/.test(l)) done();
+    if (!cur) cur = { line: i + 1, heading, list: false, lines: [] };
+    cur.lines.push(l);
+  });
+  done();
+  return out;
+}
+
+function readExtra(pattern, { since }, fs, add) {
+  const g = expandGlob(pattern, fs);
+  if (g.missing) return { status: 'missing', detail: `nothing at ${pattern}` };
+  const problems = [...g.errors];
+  let read = 0;
+  for (const f of g.files) {
+    try {
+      const st = fs.stat(f);
+      read += 1;
+      if (!inWindow(st, since)) continue;
+      for (const e of entries(fs.readFile(f))) {
+        const pointer = `${f}#${e.line}`;
+        add({ source: 'extra', date: day(st.mtimeMs), project: basename(dirname(f)), text: clip(e.text), pointer, occasion: pointer });
+      }
+    } catch (e) { problems.push(`${f}: ${why(e)}`); }
+  }
+  if (!g.files.length && !problems.length) return { status: 'missing', detail: `no file matches ${pattern}` };
+  return problems.length ? { status: read ? 'partial' : 'failed', detail: problems.join('; ') } : { status: 'read' };
+}
+
+export async function gather({ settings: s, io, fs = nodeFs, now = new Date() }) {
+  const items = [];
+  const sources = [];
+  const skip = new Set(s.skip ?? []);
+  const prefix = { memory: 'M', github: 'G', commits: 'C', extra: 'X' };
+  const count = { M: 0, G: 0, C: 0, X: 0 };
+  const run = async (name, kind, fn) => {
+    const before = items.length;
+    let res;
+    try { res = await fn((it) => { const p = prefix[it.source]; count[p] += 1; items.push({ id: `${p}${count[p]}`, ...it }); }); } catch (e) { res = { status: 'failed', detail: why(e) }; }
+    sources.push({ name, kind, status: res.status, items: items.length - before, ...(res.detail ? { detail: res.detail } : {}) });
+  };
+
+  if (!skip.has('memory')) await run('feedback memory notes', 'memory', (add) => readMemory(s, fs, add));
+
+  if (!skip.has('github')) {
+    if (!s.repos.length) sources.push({ name: 'review findings on GitHub', kind: 'github', status: 'missing', items: 0, detail: 'no repository named (--repo, or "repos" in ~/.bob/lessons.json)' });
+    else {
+      let login = null;
+      let loginWhy = null;
+      try { login = await ownerLogin(io); } catch (e) { loginWhy = why(e); }
+      for (const repo of s.repos) {
+        await run(`review findings in ${repo}`, 'github', async (add) => {
+          if (!login) return { status: 'failed', detail: loginWhy };
+          const before = items.length;
+          const problems = await readGithub(repo, s, io, login, add);
+          return problems.length ? { status: items.length > before || problems.every((p) => p.includes('only the newest')) ? 'partial' : 'failed', detail: problems.join('; ') } : { status: 'read' };
+        });
+      }
+    }
+  }
+
+  if (!skip.has('commits')) {
+    if (!s.repoDirs.length) sources.push({ name: 'fix commits', kind: 'commits', status: 'missing', items: 0, detail: 'no repository folder named (--dir, or "repoDirs" in ~/.bob/lessons.json)' });
+    for (const dir of s.repoDirs) await run(`fix commits in ${dir}`, 'commits', (add) => readCommits(dir, s, io, fs, add));
+  }
+
+  if (!skip.has('extra')) for (const p of s.extra) await run(`notes ${p}`, 'extra', (add) => readExtra(p, s, fs, add));
+
+  return { version: 1, since: s.since, generated: now.toISOString(), items, sources };
+}

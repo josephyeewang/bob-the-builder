@@ -31,6 +31,13 @@ export function claudeDir({ searchPath = process.env.PATH ?? '', home = homedir(
   return found ?? join(home, '.local', 'bin');
 }
 
+/** The PATH a launchd job runs with: your claude's folder first, then the system folders, Homebrew and ~/.local/bin.
+ *  One definition for every Bob launchd job (the review timer, the weekly lessons list). */
+export function jobPath({ home = homedir(), claude = claudeDir({ home }) } = {}) {
+  const dirs = [claude, '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin', '/usr/local/bin', join(home, '.local', 'bin')];
+  return dirs.filter((d, i) => dirs.indexOf(d) === i).join(':');
+}
+
 export function plist({ repos, every = DEFAULT_EVERY, allowNoChecks = false, base = null, home = homedir(), node = stableNode(process.execPath), claude = claudeDir({ home }) }) {
   if (!repos?.length || repos.some((r) => !REPO.test(r))) throw new Error('name at least one repository, written owner/repo');
   if (!Number.isInteger(every) || every < 60) throw new Error('--every is a whole number of seconds, at least 60');
@@ -39,8 +46,7 @@ export function plist({ repos, every = DEFAULT_EVERY, allowNoChecks = false, bas
   // launchd's own PATH has neither claude nor Homebrew's gh. Your claude's folder comes first, so an older copy found
   // elsewhere on the list never runs instead. Every other tool in that folder comes first too: fine for ~/.local/bin,
   // and the printed note below names the folder so you can check it before reloading.
-  const dirs = [claude, '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin', '/usr/local/bin', join(home, '.local', 'bin')];
-  const path = dirs.filter((d, i) => dirs.indexOf(d) === i).join(':');
+  const path = jobPath({ home, claude });
   const when = `  <key>StartInterval</key><integer>${every}</integer>\n  <key>RunAtLoad</key><true/>`;
   return plistXml({ label: LABEL, args, when, env: [['PATH', path], ['HOME', home]], log: join(home, '.bob', 'review', 'review.log') });
 }
