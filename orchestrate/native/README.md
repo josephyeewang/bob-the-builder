@@ -26,6 +26,34 @@ Helpers open pull requests; the main tab merges. Before a merge, a fresh reviewe
 - **What `merge-pr.mjs` trusts:** a `bob/review` success only when your own login (`gh api user`) posted it, in a review's own words. A status's name proves nothing: anyone with write access, or a workflow in the pull request using its `GITHUB_TOKEN`, can post one under the same name. Only your login counts, not everyone with write access. The login check keeps out other people and other workflows, not your own machine: any process signed in as your `gh` login can post the status too (an accepted limit). The after-merge flag applies the same rule, using `BOB_REVIEW_LOGINS`. It catches a merge that went around `merge-pr.mjs`, but it does not stop one; only branch protection on GitHub could do that.
 
 
+## lessons/ — lessons become checks
+
+**What and why.** A correction the owner gives twice, or a review finding that keeps coming back, should become a check that catches it automatically, not one more written rule (Rule 31: a rule that is written down again is the thing that already failed). Once a week `lessons.mjs` gathers the week's corrections, review findings and repeat fixes, groups the ones that came up on two or more separate occasions, and writes ONE short list. Each line is the repeated problem and a proposed check that would catch it, with where it would live (the global, Bob or project layer) and which rung of Rule 31's ladder it reaches (2 a mechanical check, 3 a fresh review at the moment the mistake can happen, 4 the mistake made impossible). The owner ticks the lines worth acting on; each tick becomes its own reviewed change later.
+
+| File | Does |
+|---|---|
+| `lessons.mjs` | The one entry point: gather, group, write `~/.bob/lessons/<YYYY-MM-DD>.md` and print its path. Each line reads: problem — seen N times (where) — proposed check (layer, rung) — "already has a check: …" when one exists. A "Sources" footer says, for each source, read, read in part, missing or FAILED, with its item count. Exit 0 written; 1 written, but a source or the grouping failed; 2 nothing written. |
+| `gather.mjs` | Reads the sources into one bundle (saved next to the list as `<date>.bundle.json`). A source that could not be read is shown as failed, never as having found nothing. |
+| `group.mjs`, `group-prompt.md` | Asks a fresh model with no tools (`claude -p --tools ""`) to group the bundle, then checks the reply in code: an evidence id the bundle does not hold is dropped, a group left with fewer than 2 items or from one occasion is dropped, the class is made kebab-case as `scripts/recurrence-check.mjs` makes it, the count is recounted, a named existing check not in Bob's list of checks (its `scripts/` and hooks, found through `~/.claude/skills/bob`; the list says when that link is missing) is marked unconfirmed, and a class with two fix commits proposed below rung 3 is flagged. What was dropped is listed under the proposals. |
+| `launchd.mjs` | Prints a launchd job that runs `lessons.mjs` every Monday at 8:00. It installs nothing. Print it from the main checkout, not a worktree. |
+| `config.mjs`, `fix-commits.mjs` | Settings and the time window; the parser of fix commits' `Class:` and `Rung:` lines. |
+
+**Sources** (each on by default; `--skip memory|github|commits|extra` turns one off; `--since` takes a date or `30d`, default the last 7 days):
+- **Corrections:** memory notes under `~/.claude/projects/*/memory/` whose frontmatter says `type: feedback` (or named `feedback_*.md`), changed in the window.
+- **Review findings:** for each repository named, pull requests updated in the window: the Material findings in the findings comments your `gh` login posted (read with `review/pr.mjs`'s own reader) and a red `bob/review` verdict on a head with no findings comment.
+- **Repeat fixes:** for each repository folder named, commits in the window with a `Class:` line, read with `fix-commits.mjs`, the one parser `scripts/recurrence-check.mjs` also runs on (it lives here because the updater installs `orchestrate/` alone).
+- **Extra notes:** any files or globs named (session notes that log review findings, say): one item per top-level list entry or paragraph, from files changed in the window.
+
+**Settings:** none needed. `~/.bob/lessons.json` may hold `{"repos": ["owner/repo"], "repoDirs": ["~/code/app"], "extra": ["~/notes/*.md"], "model": "opus", "effort": "high"}` (the model and effort shown are the defaults). `--repo`, `--dir`, `--extra`, `--model` and `--effort` override it.
+
+**The weekly job (by hand; nothing here installs itself).** `node orchestrate/native/lessons/launchd.mjs > ~/Library/LaunchAgents/local.bob.lessons.plist`, run `lessons.mjs` once by hand (it makes `~/.bob/lessons/`, where the job's log goes), then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.bob.lessons.plist`.
+
+**What it never does.** It never changes any instructions, rules, memory or settings: it only writes the proposal list and its bundle. It never writes into a repository (it refuses a folder inside the Bob checkout), never posts to GitHub or anywhere else, and the list stays on this Mac (it holds personal notes). The model sees each item's text, not its file path.
+
+**Known limits.** Memory notes and notes files are dated by when the file last changed, so an old note edited this week counts as this week's. GitHub's window is the pull request's last update; at most the 100 newest such pull requests per repository are read (shown as read in part). Two findings on the same pull request count as one occasion, and each entry of a notes file as its own. `orchestrate/modules/M14-learning/` is the lead's placeholder folder for this lane; this native piece is what runs.
+
+Tests: `node --test orchestrate/native/lessons/*.test.mjs`.
+
 ## usage/ — slow down before the usage limit
 
 **What and why.** Work slows down before the subscription limit, so it never hits the wall (design v4 §5.4). Claude Code hands out usage in one place only: the status line's input (`rate_limits.five_hour` and `rate_limits.seven_day`, each with a percent used and a reset time). Hooks are not given it. So the status line saves it to a file, and a hook reads the file.

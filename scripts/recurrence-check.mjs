@@ -25,6 +25,9 @@
 
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
+// The parser of Class: and Rung: lines lives in orchestrate/native/lessons/fix-commits.mjs, shared with the weekly
+// lessons list, so both name a class the same way.
+import { fixCommits, logArgs } from '../orchestrate/native/lessons/fix-commits.mjs';
 
 const args = process.argv.slice(2);
 const si = args.findIndex((a) => a === '--since' || a.startsWith('--since='));
@@ -46,33 +49,17 @@ try {
 }
 let log = '';
 try {
-  const cmd = ['-C', DIR, 'log', '--no-merges', '--format=%H%x1f%cs%x1f%s%x1f%b%x1e'];
-  if (since) cmd.push(`--since=${since}`);
-  log = execFileSync('git', cmd, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  log = execFileSync('git', logArgs(DIR, since), { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
 } catch {
   cannot(`${DIR} has no commits yet`);
 }
 
 const byClass = new Map();
 const mentionsOnly = [];
-for (const rec of log.split('\x1e')) {
-  const [sha, date, subject, rawBody] = rec.replace(/^\n/, '').split('\x1f');
-  if (!sha || rawBody === undefined) continue;
-  if (/\(cherry picked from commit [0-9a-f]+\)/.test(rawBody)) continue; // a backport of a fix already counted
-  // Lines that start with "Class:" / "Rung:", anywhere in the message (above a Co-Authored-By line is fine) but not
-  // inside a ``` code block and not indented, so a docs commit that quotes an example does not count.
-  const body = rawBody.replace(/```[\s\S]*?```/g, '');
-  const field = (key) => [...body.matchAll(new RegExp(`^${key}:[ \\t]*(.+?)[ \\t]*$`, 'gim'))].map((m) => m[1]);
-  const classes = field('Class').flatMap((v) => v.split(',')).map((c) => c.trim().toLowerCase().replace(/\s*\([^)]*\)\s*$/, '').replace(/[.;!?]+$/, '').replace(/\s+/g, '-')).filter(Boolean);
-  if (!classes.length) continue;
-  // The Rung: line wins; otherwise "closed at rung N" in the message.
-  const trailer = field('Rung').map((r) => r.match(/(\d)/)?.[1]).filter(Boolean).map(Number); // "3", "R3 (fresh read)"
-  const prose = [...body.matchAll(/closed at rung\s*(\d)\b/gi)].map((m) => Number(m[1]));
-  const rungs = trailer.length ? trailer : prose;
-  const rung = rungs.length ? Math.max(...rungs) : null;
+for (const { sha, date, subject, classes, rung } of fixCommits(log)) {
   // A fix carries both lines. A Class: line with no rung (a docs commit, a follow-up) is a mention, not a fix.
   if (rung === null) { mentionsOnly.push(`${sha.slice(0, 9)} ${subject.slice(0, 60)}`); continue; }
-  for (const c of new Set(classes)) {
+  for (const c of classes) {
     if (!byClass.has(c)) byClass.set(c, []);
     byClass.get(c).push({ sha: sha.slice(0, 9), date, subject, rung });
   }
