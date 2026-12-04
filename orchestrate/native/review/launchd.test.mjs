@@ -1,7 +1,21 @@
 // The timer job is printed, never installed: it runs review-pr.mjs --open for the named repositories.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LABEL, parseArgs, plist } from './launchd.mjs';
+import { LABEL, claudeDir, parseArgs, plist } from './launchd.mjs';
+
+test('the timer runs the same claude as your shell: its folder comes first on the PATH', () => {
+  const exe = (p) => p === '/opt/homebrew/bin/claude' || p === '/Users/someone/.local/bin/claude';
+  // your shell finds ~/.local/bin's claude first, so that folder leads, ahead of an older Homebrew copy
+  assert.equal(claudeDir({ searchPath: '/Users/someone/.local/bin:/opt/homebrew/bin:/usr/bin', home: '/Users/someone', exe }), '/Users/someone/.local/bin');
+  assert.equal(claudeDir({ searchPath: '/opt/homebrew/bin:/Users/someone/.local/bin', home: '/Users/someone', exe }), '/opt/homebrew/bin');
+  assert.equal(claudeDir({ searchPath: 'relative/bin:/usr/bin', home: '/h', exe: () => true }), '/usr/bin');
+  assert.equal(claudeDir({ searchPath: '/usr/bin', home: '/h', exe: () => false }), '/h/.local/bin');
+  const p = plist({ repos: ['a/b'], home: '/Users/someone', node: 'n', claude: '/Users/someone/.local/bin' });
+  const dirs = /<key>PATH<\/key><string>([^<]+)<\/string>/.exec(p)[1].split(':');
+  assert.equal(dirs[0], '/Users/someone/.local/bin');
+  assert.ok(dirs.indexOf('/opt/homebrew/bin') > 0);
+  assert.equal(dirs.filter((d) => d === '/Users/someone/.local/bin').length, 1);
+});
 
 test('the plist runs the timer mode for the named repositories, every 10 minutes by default', () => {
   const p = plist({ repos: ['acme/app', 'acme/site'], home: '/Users/someone', node: '/opt/homebrew/opt/node/bin/node' });
