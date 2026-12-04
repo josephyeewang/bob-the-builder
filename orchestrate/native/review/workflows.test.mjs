@@ -51,7 +51,7 @@ test('#716 3rd review Material: runs are matched by file path and event, never b
   const github = new FakeGitHub();
   github.addPr(REPO, {});
   const text = 'name: labeler\non:\n  pull_request:\n  push:\n';
-  const ask = { head: sha('a'), base: 'main', branch: 'feature', sameRepo: true };
+  const ask = { head: sha('a'), base: 'main', branch: 'feature', sameRepo: true, headRepo: REPO };
   const expect = async (runs) => actionsExpected({ gh: nativeGh(github, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': text }, runs }).gh }, REPO, ask);
   const e = await expect([{ path: '.github/workflows/labeler.yml', event: 'pull_request' }]);
   assert.deepEqual([e.expected, e.ran, e.files], [true, false, [{ path: '.github/workflows/ci.yml', events: ['pull_request', 'push'] }]]);
@@ -85,8 +85,44 @@ test('#716 2nd review Cosmetic 2: a commit\'s workflow files are read once per r
   const n = nativeGh(github, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': 'name: ci\non: pull_request\n' } });
   const reads = [];
   const io = { gh: async (args, o) => { if (/\/contents\//.test(args[1] ?? '')) reads.push(args[1]); return n.gh(args, o); } };
-  const ask = { head: sha('a'), base: 'main', branch: 'feature', sameRepo: true };
+  const ask = { head: sha('a'), base: 'main', branch: 'feature', sameRepo: true, headRepo: REPO };
   for (let i = 0; i < 2; i += 1) assert.equal((await actionsExpected(io, REPO, ask)).expected, true);
   assert.equal(reads.filter((r) => r.includes(sha('a'))).length, 2, 'the head\'s list and its one file, once');
   assert.equal(reads.filter((r) => r.endsWith('ref=main')).length, 4, 'the base branch\'s, twice');
+});
+
+test('#716 review Minor 1: only a run from this pull request\'s own head branch and head repository counts', async () => {
+  const github = new FakeGitHub();
+  github.addPr(REPO, {});
+  const settings = { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': 'name: ci\non: pull_request\n' } };
+  const ask = { head: sha('a'), base: 'main', branch: 'feature', sameRepo: true, headRepo: REPO };
+  const ran = async (runs, o = ask) => (await actionsExpected({ gh: nativeGh(github, { ...settings, runs }).gh }, REPO, o)).ran;
+  const run = { path: '.github/workflows/ci.yml', event: 'pull_request' };
+  assert.equal(await ran([run]), true, 'this pull request\'s own run');
+  // The same commit is the head of another pull request (another branch, or a fork's branch of the same name): its run
+  // says nothing about this one.
+  assert.equal(await ran([{ ...run, head_branch: 'other-branch' }]), false, 'a run from another branch');
+  assert.equal(await ran([{ ...run, head_repo: 'someone-else/app' }]), false, 'a run from a fork');
+  assert.equal(await ran([{ ...run, head_repo: REPO.toUpperCase() }]), true, 'a repository\'s name in any letter case');
+  assert.equal(await ran([run], { ...ask, headRepo: '' }), false, 'an unknown head repository matches no run');
+  const fork = { ...ask, sameRepo: false, headRepo: 'someone-else/app-fork' };
+  assert.equal(await ran([{ ...run, head_repo: 'someone-else/app-fork' }], fork), true, 'a fork\'s own run, by its full name');
+});
+
+test('#716 review Minor 3: a 404 for the workflow files at a commit GitHub can\'t find is unread, not "no workflow"', async () => {
+  const github = new FakeGitHub();
+  github.addPr(REPO, {});
+  const settings = { baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': 'name: ci\non: pull_request\n' } };
+  const ask = { head: sha('a'), base: 'main', branch: 'feature', sameRepo: true, headRepo: REPO };
+  await assert.rejects(actionsExpected({ gh: nativeGh(github, { ...settings, missingCommits: [sha('a')] }).gh }, REPO, ask), /could not read the commit itself/);
+  // A commit that reads but has no workflows folder requires nothing, as before.
+  assert.equal((await actionsExpected({ gh: nativeGh(github, settings).gh }, REPO, ask)).expected, false);
+});
+
+test('#716 review Cosmetic: a YAML alias such as *b is unread, never taken as a glob', () => {
+  assert.equal(triggersOf('on:\n  pull_request:\n    branches: [*b]\n'), null);
+  assert.equal(triggersOf('on:\n  pull_request:\n    branches:\n      - *b\n'), null);
+  assert.equal(triggersOf('on:\n  pull_request:\n    branches:\n    - &b main\n'), null, 'an anchor too');
+  assert.equal(triggersOf('on:\n  pull_request:\n    branches: *b\n'), null);
+  assert.deepEqual(triggersOf('on:\n  pull_request:\n    branches: ["*b", \'**\']\n'), { pull_request: { branches: ['*b', '**'] } }, 'a quoted glob is a glob');
 });

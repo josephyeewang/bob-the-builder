@@ -154,9 +154,9 @@ test('#712 Minor 2: when a workflow at the head surely runs for the pull request
   const preview = [{ __typename: 'StatusContext', context: 'Vercel', state: 'SUCCESS' }, STAMP('SUCCESS')];
   const w = world({ checks: preview }, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS } });
   assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1);
-  assert.match(w.out[0], /GitHub lists no finished, successful run of an expected workflow file on aaaaaaa for the event that runs it, though the workflow ci\.yml at aaaaaaa is expected \(it runs on every pull request into main\)/);
+  assert.match(w.out[0], /GitHub lists no finished, successful run of an expected workflow file on aaaaaaa for the event that runs it, from this pull request's own head branch and repository, though the workflow ci\.yml at aaaaaaa is expected \(it runs on every pull request into main\)/);
   assert.equal(w.github.mergeCalls().length, 0);
-  const ran = world({ checks: [ACTIONS_RUN, ...preview] }, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS }, runs: [CI_RUN] });
+  const ran = world({ checks: [ACTIONS_RUN, ...preview], headOwner: 'acme' }, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS }, runs: [CI_RUN] });
   assert.equal(await mergeOne({ io: ran.io, repo: REPO, n: 1, print: ran.print }), 0, ran.out.join('\n'));
   // A workflow that may rightly not run never blocks: push to main only (the after-merge template), or a paths filter.
   for (const text of ['on:\n  push:\n    branches: [main]\n', 'on:\n  pull_request:\n    paths:\n      - "skills/**"\n']) {
@@ -193,13 +193,14 @@ test('#716 Minor 2, 3rd review Material: only a run of the expected file, for th
     [{ path: '.github/workflows/ci.yml', event: 'push' }],
   ];
   for (const runs of notThese) {
-    const w = world({ checks: [borrowed, STAMP('SUCCESS')] }, { ...settings, runs });
+    // the head is known (headOwner), so each run is refused for its own path, event or status, not for want of a head
+    const w = world({ checks: [borrowed, STAMP('SUCCESS')], headOwner: 'acme' }, { ...settings, runs });
     assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1, JSON.stringify(runs));
     assert.match(w.out[0], /GitHub lists no finished, successful run of an expected workflow file on aaaaaaa/);
     assert.equal(w.github.mergeCalls().length, 0);
   }
   // The run of ci.yml itself, for pull_request (its path may carry an @ref), does.
-  const ok = world({ checks: [borrowed, STAMP('SUCCESS')] }, { ...settings, runs: [{ path: '.github/workflows/ci.yml@refs/pull/1/merge', event: 'pull_request' }] });
+  const ok = world({ checks: [borrowed, STAMP('SUCCESS')], headOwner: 'acme' }, { ...settings, runs: [{ path: '.github/workflows/ci.yml@refs/pull/1/merge', event: 'pull_request' }] });
   assert.equal(await mergeOne({ io: ok.io, repo: REPO, n: 1, print: ok.print }), 0, ok.out.join('\n'));
   // Runs that can't be read refuse: the guard does not pass on a guess.
   const unread = world({ checks: [borrowed, STAMP('SUCCESS')] }, { ...settings, runsUnread: true });
@@ -327,4 +328,33 @@ test('#716 2nd review Minor 3: a fork\'s pull request into a private repository 
   const allowed = world({ checks: PREVIEW, headOwner: 'someone-else' }, { ...fork, forkRuns: true });
   assert.equal(await mergeOne({ io: allowed.io, repo: REPO, n: 1, print: allowed.print }), 1);
   assert.match(allowed.out[0], /GitHub lists no finished, successful run of an expected workflow file/);
+});
+
+test('#716 review Minor 1: a run on the same head from another pull request (another branch) does not count for this one', async () => {
+  const settings = { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS } };
+  const other = world({ checks: PREVIEW, headOwner: 'acme' }, { ...settings, runs: [{ ...CI_RUN, head_branch: 'feature-into-release' }] });
+  assert.equal(await mergeOne({ io: other.io, repo: REPO, n: 1, print: other.print }), 1);
+  assert.match(other.out[0], /GitHub lists no finished, successful run of an expected workflow file on aaaaaaa/);
+  assert.equal(other.github.mergeCalls().length, 0);
+  const own = world({ checks: PREVIEW, headOwner: 'acme' }, { ...settings, runs: [CI_RUN] });
+  assert.equal(await mergeOne({ io: own.io, repo: REPO, n: 1, print: own.print }), 0, own.out.join('\n'));
+});
+
+test('#716 review Minor 2: the owner\'s findings comment on the head in a sibling pull request from the same branch stops the merge', async () => {
+  // The head was reviewed in #2 (closed since), from the same branch; review-pr reads #2's comments, and so must merge.
+  const w = world();
+  w.github.addPr(REPO, { number: 2, state: 'CLOSED', head: HEAD, comments: [{ author: { login: w.github.login }, body: '**Bob review: 1 Material finding(s) on `aaaaaaa`.** Fix what is below and push.\n\n1. **material**: x\n' }] });
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+  assert.match(w.out[0], /aaaaaaa has a findings comment from owner-login with 1 Material finding\(s\)/);
+  assert.equal(w.github.mergeCalls().length, 0);
+  // Another owner's fork with a branch of the same name is another change: its comments do not count.
+  const fork = world();
+  fork.github.addPr(REPO, { number: 2, state: 'CLOSED', head: HEAD, headOwner: 'someone-else', comments: [{ author: { login: fork.github.login }, body: '**Bob review: 1 Material finding(s) on `aaaaaaa`.** Fix.\n\n1. **material**: x\n' }] });
+  assert.equal(await mergeOne({ io: fork.io, repo: REPO, n: 1, print: fork.print }), 0, fork.out.join('\n'));
+});
+
+test('#716 review Cosmetic: mayMerge reads the comments it is given (the same-branch set), else the view\'s own', () => {
+  const view = { state: 'OPEN', draft: false, head: HEAD, base: 'main', title: 't', number: 1, checks: [STAMP('SUCCESS')], comments: [] };
+  const sibling = [{ author: 'me', body: '**Bob review: 1 Material finding(s) on `aaaaaaa`.** Fix.\n\n1. **material**: x\n' }];
+  assert.match(mayMerge(view, { base: 'main', login: 'me', message: 'x', allowNoChecks: true, ci: { present: false }, comments: sibling }).why, /has a findings comment from me/);
 });

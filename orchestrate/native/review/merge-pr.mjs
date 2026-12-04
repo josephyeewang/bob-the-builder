@@ -13,7 +13,8 @@
 // workflow starts (a push made with a workflow's GITHUB_TOKEN, or a fork's pull request awaiting approval, starts none
 // either), so when a workflow surely runs for the pull request (workflows.mjs), GitHub must list a successful run of
 // that workflow file on the head, for the event that runs it. A findings comment the owner's login posted on the head is a Material verdict,
-// even if its red status never posted. Right before the merge the pull request is read again and the whole decision
+// even if its red status never posted, whether on this pull request or on another from the same branch (pr.mjs
+// changeComments, the set review-pr reads). Right before the merge the pull request is read again and the whole decision
 // made again on that reading: a base branch, labels or head changed since the first reading stop it, as does anything
 // that no longer passes (a Material verdict posted meanwhile, a check gone red, a base rewritten under the pass). The
 // very last call before the merge reads it once more, and any change since that decision stops it. The squash
@@ -36,7 +37,7 @@ import { realIo } from '../../ao/review/io.mjs';
 import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
 import { nativeConfig, TIER1_LABELS } from './config.mjs';
-import { takeBase, materialCommentOn, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy } from './pr.mjs';
+import { takeBase, materialCommentOn, changeComments, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy } from './pr.mjs';
 import { actionsExpected, noActionsWhy } from './workflows.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
@@ -51,9 +52,11 @@ const sameLabels = (a, b) => JSON.stringify([...(a ?? [])].sort()) === JSON.stri
  * ci (pr.mjs ciPresent, read only when the head has no checks and --allow-no-checks was given), tier1Labels, drift
  * (pr.mjs baseDrift: why the pass no longer covers the diff that would merge, or null), message (the head commit's
  * message: one with a CI skip marker ran no workflow, so its green checks prove nothing), actions (workflows.mjs
- * actionsExpected, read only when no check is a GitHub Actions run).
+ * actionsExpected, read whenever the head has a check other than bob/review: none of them proves a workflow ran),
+ * comments (pr.mjs changeComments: this pull request's and its same-branch siblings', as review-pr reads them; the
+ * view's own when not given).
  */
-export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS, drift = null, message = null, actions = null } = {}) {
+export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS, drift = null, message = null, actions = null, comments = null } = {}) {
   if (view.state !== 'OPEN') return { merge: false, why: `it is ${String(view.state).toLowerCase()}, not open` };
   if (view.draft) return { merge: false, why: 'it is a draft' };
   if (!HEX40.test(view.head ?? '')) return { merge: false, why: 'it names no head commit' };
@@ -76,8 +79,9 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
     if (ci.present) return { merge: false, why: `--allow-no-checks is only for a repository with no checks at all, and ${ci.why}` };
   }
   const tier1 = (view.labels ?? []).some((l) => tier1Labels.includes(l));
-  // The owner's findings comment on this very head is a Material verdict, even if its red status never posted.
-  const commented = materialCommentOn(view.comments, { login, head: view.head });
+  // The owner's findings comment on this very head is a Material verdict, even if its red status never posted, on this
+  // pull request or on another from the same branch (the same head reviewed there).
+  const commented = materialCommentOn(comments ?? view.comments, { login, head: view.head });
   if (commented) return { merge: false, why: `${short(view.head)} has a findings comment from ${login} with ${commented.material} Material finding(s): fix the findings on the pull request and push` };
   const why = passProblem(review, { login, tier1, base: view.base }) ?? drift;
   if (why) {
@@ -121,8 +125,9 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
     const ci = allowNoChecks && noChecks && hex ? await ciPresent(io, repo, { head: v.head, base: v.base }) : null;
     const drift = v.base === into && review && !passProblem(review, { login, base: v.base }) ? await baseDrift(io, repo, { review, base: v.base, head: v.head }) : null;
     const sameRepo = String(v.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
-    const actions = hex && v.base === into && actionsToRead(v) ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo }) : null;
-    return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions });
+    const actions = hex && v.base === into && actionsToRead(v) ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo, headRepo: v.headRepo }) : null;
+    const comments = await changeComments(io, repo, v);
+    return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments });
   };
   try {
     view = await readPr(io, repo, n);

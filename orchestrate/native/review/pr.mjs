@@ -14,7 +14,8 @@
 //   skipMarker(message)   → the CI skip marker a commit message carries (GitHub then runs no workflow for it) | null;
 //                           skipWhy(head, marker) says why that head is refused
 //   samePrsComments(io, repo, { branch, owner, except }) → the comments of every pull request, open or closed, from that
-//                           branch (allComments reads one's every page); materialCommentOn(comments, { login, head })
+//                           branch (allComments reads one's every page); changeComments(io, repo, view) → this pull
+//                           request's comments plus samePrsComments' (what review-pr and merge-pr both read); materialCommentOn(comments, { login, head })
 //   patchIdOf(io, diffFile) → git's whitespace-blind patch id of a diff | null
 //   ownerLogin(io), defaultBranch(io, repo), ciPresent(io, repo, { head, base }), checksCut(checks)
 //   prBody(io, repo, n)   → the description text ('' when it has none)
@@ -102,14 +103,23 @@ export function earlierFindings({ comments = [], login, marks = [] }) {
     const lines = String(c.body ?? '').split('\n');
     const h = COMMENT_HEAD.exec(lines[0] ?? '');
     if (!h) continue;
-    // A finding's words may run over several lines: every line up to the next finding, the quote under it, or a blank
-    // line is kept.
+    // A finding's words may run over several lines, and over paragraphs (findingsComment writes them as the reviewer
+    // gave them, blank lines and all): every line up to the next finding or the quote under it is kept. Lines after a
+    // blank line are held until it is known whether a quote or another finding follows; after the last finding they
+    // are other text (a note edited in later), so only the last finding's words past a blank line are not read back.
     let item = null;
     const done = () => { if (item?.material) add(h[2], item.file, item.says.join('\n')); item = null; };
     for (const l of lines.slice(1)) {
       const m = COMMENT_ITEM.exec(l);
-      // A blank line ends a finding's words: findingsComment never writes one inside them, so what follows is other text.
-      if (m) { done(); item = { material: m[1] === 'material', file: m[2] || null, says: [m[3]], open: true }; } else if (item && (COMMENT_UNDER.test(l) || !l.trim())) item.open = false;
+      if (m) {
+        if (item?.open) item.says.push(...item.held);
+        done();
+        item = { material: m[1] === 'material', file: m[2] || null, says: [m[3]], open: true, held: [] };
+      } else if (item && COMMENT_UNDER.test(l)) {
+        if (item.open) item.says.push(...item.held);
+        item.open = false;
+        item.held = [];
+      } else if (item?.open && (!l.trim() || item.held.length)) item.held.push(l);
       else if (item?.open) item.says.push(l);
     }
     done();
@@ -254,6 +264,16 @@ export async function samePrsComments(io, repo, { branch, owner, except = null }
   if (list.length >= PAGE) throw new Error(`${repo} has ${PAGE} or more pull requests from ${branch}, more than one reading shows`);
   const mine = list.filter((p) => p?.headRefName === branch && String(p?.headRepositoryOwner?.login ?? '') === String(owner ?? '') && p.number !== except);
   return Promise.all(mine.map(async (p) => ({ number: p.number, comments: await allComments(io, repo, p.number) })));
+}
+
+/**
+ * The comments a verdict on this change is read from (readPr's view): this pull request's own, and those of every
+ * other pull request, open or closed, from the same branch of the same head owner (samePrsComments). review-pr and
+ * merge-pr both read this set, so a findings comment one honours the other does too. → [{ author, body }]; throws.
+ */
+export async function changeComments(io, repo, view) {
+  const others = await samePrsComments(io, repo, { branch: view.branch, owner: view.headOwner, except: view.number });
+  return [...(view.comments ?? []), ...others.flatMap((p) => p.comments)];
 }
 
 /** Every comment on a pull request's conversation, all pages. → [{ author, body }]; throws when unread. */
