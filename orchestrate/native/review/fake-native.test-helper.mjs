@@ -13,7 +13,8 @@
 // repository unless `actionsEnabled` is false; GitHub lists each workflow file as active unless `workflowStates[name]`
 // says otherwise; `actionsUnread` makes both reads fail. On a branch, a workflow file's text is `baseWorkflowText[name]`
 // if given. The repository is public unless `private`; a private one's fork pull request setting is `forkRuns` (unread
-// when not given).
+// when not given). The workflow runs GitHub lists on a commit are `runs` ([{ path, event, status, conclusion }], none by
+// default; one with a head_sha is listed on that commit only); `runsUnread` makes that read fail.
 import { passedDescription } from './pr.mjs';
 
 export const MERGE_BASE = `${'c'.repeat(12)}${'0'.repeat(28)}`;
@@ -24,7 +25,7 @@ export const MERGE_BASE = `${'c'.repeat(12)}${'0'.repeat(28)}`;
  * mergeBases ({ branch: sha }), ahead (["from...to"]) and messages ({ sha: commit message }).
  */
 export function nativeGh(github, settings = {}) {
-  const set = { body: '', defaultBranch: 'main', workflows: [], baseWorkflows: [], suites: 0, workflowText: {}, actionsEnabled: true, workflowStates: {}, actionsUnread: false, baseWorkflowText: {}, private: false, forkRuns: undefined, trees: {}, mergeBases: {}, ahead: [], messages: {}, ...settings };
+  const set = { body: '', defaultBranch: 'main', workflows: [], baseWorkflows: [], suites: 0, workflowText: {}, actionsEnabled: true, workflowStates: {}, actionsUnread: false, baseWorkflowText: {}, private: false, forkRuns: undefined, runs: [], runsUnread: false, trees: {}, mergeBases: {}, ahead: [], messages: {}, ...settings };
   const ok = (v) => ({ code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '' });
   const plant = (repo, sha, state, { by = github.login, description = state === 'success' ? passedDescription('reviewer', { base: 'main', mergeBase: MERGE_BASE }) : '' } = {}) => {
     github.statuses.push({ repo, sha, state, context: 'bob/review', description, by });
@@ -41,7 +42,14 @@ export function nativeGh(github, settings = {}) {
       if (set.actionsUnread) return { code: 1, stdout: '', stderr: 'gh: Resource not accessible (HTTP 403)' };
       if (/\/actions\/permissions$/.test(b)) return ok({ enabled: set.actionsEnabled });
       const names = [...new Set([...set.workflows, ...set.baseWorkflows])];
-      return ok(names.map((n) => `${JSON.stringify({ path: `.github/workflows/${n}`, state: set.workflowStates[n] ?? 'active', name: n.replace(/\.ya?ml$/, '') })}\n`).join(''));
+      // GitHub's name for a workflow: its top-level name:, else its path.
+      const nameOf = (n) => /^name:\s*(.+)$/m.exec(set.workflowText[n] ?? '')?.[1].trim() ?? `.github/workflows/${n}`;
+      return ok(names.map((n) => `${JSON.stringify({ path: `.github/workflows/${n}`, state: set.workflowStates[n] ?? 'active', name: nameOf(n) })}\n`).join(''));
+    }
+    if (a === 'api' && b === '--paginate' && /\/actions\/runs\?head_sha=/.test(args[2] ?? '')) {
+      if (set.runsUnread) return { code: 1, stdout: '', stderr: 'gh: Server Error (HTTP 502)' };
+      const head = /head_sha=([0-9a-f]{40})/.exec(args[2])[1];
+      return ok(set.runs.filter((r) => !r.head_sha || r.head_sha === head).map((r) => `${JSON.stringify({ path: r.path, event: r.event, status: r.status ?? 'completed', conclusion: r.conclusion ?? 'success' })}\n`).join(''));
     }
     if (a === 'api' && b === '--paginate') {
       const m = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/comments\?per_page=100$/.exec(args[2]);

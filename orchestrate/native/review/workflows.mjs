@@ -2,18 +2,19 @@
 // workflow for a commit message carrying a CI skip marker (pr.mjs skipMarker), for a push made with a workflow's
 // GITHUB_TOKEN, or for a fork's pull request still waiting for a maintainer's approval; a check that is not Actions (a
 // deploy preview, say) can then be all that shows, and look all green. So when a workflow surely runs for this pull
-// request, a GitHub Actions check of that workflow must be among its checks. Which files say so depends on the event:
+// request, GitHub must list a finished, successful run on the head of that workflow file, for that event (pull_request
+// or push). Runs are matched by the file's path and the event, never by a name: a fork's author controls the head's
+// `name:`, and a pull_request_target workflow on the base runs without approval, so a name could be borrowed. Which
+// files say a workflow surely runs depends on the event:
 // for a push GitHub runs the pushed commit's workflow files, so the head's copy alone decides; for a pull request it
 // runs the files of the merge of head and base, which is not read here, so the pull_request trigger counts only when
 // the head's copy and the base branch's copy of the same file both say it surely runs. A pull request that deletes or
 // narrows a workflow, or a base branch that did so after the pull request branched, then requires nothing.
 //
 //   triggersOf(text)  → { pull_request?, push? } with each event's filters | null when the `on:` can't be read
-//   workflowName(text, file) → the name GitHub shows for the workflow's runs (its `name:`, else its path) | null when
-//                         the name is written in a way this reading does not follow (a block scalar, say)
 //   surelyRuns(on, { base, branch, sameRepo }, events) → why | null   a sentence naming the event that surely runs it
-//   actionsExpected(io, repo, { head, base, branch, sameRepo }) → { expected, why, names }; throws when unread
-//   actionsMissing(checks, expected) → whether none of the expected workflows ran on the head
+//   actionsExpected(io, repo, { head, base, branch, sameRepo }) → { expected, ran, why, files }; throws when unread,
+//                         the head's runs included: an unread run list refuses rather than passes
 //
 // "Surely" is deliberately narrow, so a workflow that may rightly not run never blocks a merge: one triggered only by a
 // push to the default branch (the after-merge template), one filtered by paths (it may not apply to this change), by a
@@ -40,7 +41,16 @@ function flowList(text) {
   if (t.startsWith('{')) return null;
   if (t.startsWith('[')) {
     if (!t.endsWith(']')) return null;
-    return t.slice(1, -1).split(',').map((x) => unquote(x.trim())).filter(Boolean);
+    // Split at commas outside quotes, so ["a, b", c] is two items.
+    const items = [];
+    let cur = '';
+    let q = null;
+    for (const ch of t.slice(1, -1)) {
+      if (q) { if (ch === q) q = null; cur += ch; } else if (ch === '"' || ch === "'") { q = ch; cur += ch; } else if (ch === ',') { items.push(cur); cur = ''; } else cur += ch;
+    }
+    if (q) return null;
+    items.push(cur);
+    return items.map((x) => unquote(x.trim())).filter(Boolean);
   }
   return [unquote(t)];
 }
@@ -158,29 +168,6 @@ function patternTest(p) {
 const listed = (patterns, name) => !patterns.some((p) => patternTest(p) === null) && patterns.some((p) => patternTest(p).test(name));
 
 /**
- * The name GitHub shows for a workflow's runs: its top-level `name:`, or else its file's path; null when the name is
- * written in a way this reading does not follow (a block scalar, or an unclosed quote), since a wrong name would wait
- * for a run that never comes.
- */
-export function workflowName(text, file) {
-  const m = /^name\s*:(.*)$/m.exec(String(text ?? '').replace(/\r/g, ''));
-  if (!m) return `.github/workflows/${file}`;
-  const raw = m[1].trim();
-  if (!raw || raw.startsWith('#')) return `.github/workflows/${file}`;
-  if (/^[>|]/.test(raw) || /^[&*!{[]/.test(raw)) return null;
-  if (raw.startsWith('"')) {
-    const q = /^"((?:[^"\\]|\\.)*)"\s*(#.*)?$/.exec(raw);
-    if (!q) return null;
-    try { return JSON.parse(`"${q[1]}"`) || null; } catch { return null; }
-  }
-  if (raw.startsWith("'")) {
-    const q = /^'((?:[^']|'')*)'\s*(#.*)?$/.exec(raw);
-    return q ? q[1].replace(/''/g, "'") || null : null;
-  }
-  return raw.replace(/\s+#.*$/, '').trim() || `.github/workflows/${file}`;
-}
-
-/**
  * Whether a workflow with these triggers (triggersOf) surely runs for a pull request from `branch` into `base` → why |
  * null. A push trigger counts only for a head in the same repository (a fork's push runs in the fork).
  */
@@ -197,13 +184,6 @@ export function surelyRuns(on, { base, branch, sameRepo }, events = ['pull_reque
 }
 
 /**
- * Whether none of the expected workflows (actionsExpected's names) ran on the head: gh names the workflow of a GitHub
- * Actions check (statusCheckRollup's workflowName). Any other Actions run, a pull_request_target one say, does not count.
- */
-export const actionsMissing = (checks, expected) => !!expected?.expected
-  && !(checks ?? []).some((c) => c?.__typename === 'CheckRun' && expected.names.includes(String(c.workflowName ?? '')));
-
-/**
  * The repository's own word on its workflows → { off: why } when Actions is off for it, or { states: { path: state } };
  * null when either can't be read (then nothing is required: a guess here could block every merge).
  */
@@ -213,14 +193,13 @@ async function actionsState(io, repo) {
   let perm;
   try { perm = JSON.parse(p.stdout); } catch { return null; }
   if (perm?.enabled === false) return { off: `GitHub Actions is off for ${repo}` };
-  const w = await io.gh(['api', '--paginate', `repos/${repo}/actions/workflows?per_page=100`, '--jq', '.workflows[] | {path, state, name}']);
+  const w = await io.gh(['api', '--paginate', `repos/${repo}/actions/workflows?per_page=100`, '--jq', '.workflows[] | {path, state}']);
   if (w.code !== 0) return null;
   const states = {};
-  const names = {};
   try {
-    for (const l of String(w.stdout).split('\n').filter((x) => x.trim())) { const x = JSON.parse(l); states[x.path] = x.state; names[x.path] = x.name; }
+    for (const l of String(w.stdout).split('\n').filter((x) => x.trim())) { const x = JSON.parse(l); states[x.path] = x.state; }
   } catch { return null; }
-  return { states, names };
+  return { states };
 }
 
 /**
@@ -254,38 +233,60 @@ async function readWorkflowFiles(io, repo, ref) {
 }
 
 /**
- * Whether a GitHub Actions run is expected on this pull request's head: an active workflow surely runs for it
- * (surelyRuns: its push trigger by the head's copy, its pull_request trigger by both the head's and the base branch's
- * copy). → { expected, why, names: the names its runs show, any one of which will do }; throws when the files are unread.
+ * Whether a GitHub Actions run is expected on this pull request's head, and whether one came: an active workflow surely
+ * runs for it (surelyRuns: its push trigger by the head's copy, its pull_request trigger by both the head's and the
+ * base branch's copy), and GitHub lists a run on the head of one such file, for one of the events that surely run it,
+ * finished well. → { expected, ran, why, files: [{ path, events }] }; throws when the files or the runs are unread.
  */
 export async function actionsExpected(io, repo, { head, base, branch, sameRepo }) {
   const ctx = { base, branch, sameRepo };
+  const none = (why) => ({ expected: false, ran: false, why, files: [] });
   const [atHead, onBase] = await Promise.all([workflowFiles(io, repo, head), workflowFiles(io, repo, base)]);
   const baseText = new Map(onBase.map((f) => [f.name, f.text]));
   // push: the head's copy alone. pull_request: the head's and the base's copy must both say so (the merge is not read).
-  const sure = atHead.map((f) => ({
-    ...f,
-    why: surelyRuns(triggersOf(f.text), ctx, ['push'])
-      ?? (baseText.has(f.name) && surelyRuns(triggersOf(baseText.get(f.name)), ctx, ['pull_request']) ? surelyRuns(triggersOf(f.text), ctx, ['pull_request']) : null),
-  })).filter((f) => f.why);
-  if (!sure.length) return { expected: false, why: 'no workflow surely runs for it', names: [] };
-  if (!sameRepo && !sure.some((f) => /every push/.test(f.why))) {
+  const sure = atHead.map((f) => {
+    const push = surelyRuns(triggersOf(f.text), ctx, ['push']);
+    const pr = baseText.has(f.name) && surelyRuns(triggersOf(baseText.get(f.name)), ctx, ['pull_request']) ? surelyRuns(triggersOf(f.text), ctx, ['pull_request']) : null;
+    return { ...f, path: `.github/workflows/${f.name}`, why: pr ?? push, events: [...(pr ? ['pull_request'] : []), ...(push ? ['push'] : [])] };
+  }).filter((f) => f.why);
+  if (!sure.length) return none('no workflow surely runs for it');
+  if (!sameRepo && !sure.some((f) => f.events.includes('push'))) {
     const forks = await forkRunsAllowed(io, repo);
-    if (!forks.allowed) return { expected: false, why: forks.why, names: [] };
+    if (!forks.allowed) return none(forks.why);
   }
   const st = await actionsState(io, repo);
-  if (!st) return { expected: false, why: `whether GitHub Actions is on for ${repo} could not be read`, names: [] };
-  if (st.off) return { expected: false, why: st.off, names: [] };
+  if (!st) return none(`whether GitHub Actions is on for ${repo} could not be read`);
+  if (st.off) return none(st.off);
   // A workflow GitHub lists as anything but active (disabled by hand, or for inactivity) starts no run. One it does not
   // list yet (new in this pull request) runs.
-  const active = sure.filter((f) => (st.states[`.github/workflows/${f.name}`] ?? 'active') === 'active');
-  if (!active.length) return { expected: false, why: `${sure.map((f) => f.name).join(', ')} is not active on GitHub`, names: [] };
-  // A workflow with no name this reading can tell is not required: waiting for a run under a guessed name could last forever.
-  const named = active.map((f) => ({ ...f, names: [workflowName(f.text, f.name), st.names[`.github/workflows/${f.name}`]].filter(Boolean) })).filter((f) => f.names.length);
-  if (!named.length) return { expected: false, why: `the name of ${active.map((f) => f.name).join(', ')} could not be read`, names: [] };
-  const names = [...new Set(named.flatMap((f) => f.names))];
-  const f = named[0];
-  return { expected: true, why: `the workflow ${f.name} at ${short(head)} is expected (${f.why})${named.length > 1 ? ` (or ${named.slice(1).map((x) => x.name).join(', ')})` : ''}`, names };
+  const active = sure.filter((f) => (st.states[f.path] ?? 'active') === 'active');
+  if (!active.length) return none(`${sure.map((f) => f.name).join(', ')} is not active on GitHub`);
+  const runs = await headRuns(io, repo, head);
+  const ran = active.some((f) => runs.some((r) => r.path === f.path && f.events.includes(r.event) && r.status === 'completed' && RUN_OK.has(r.conclusion)));
+  const f = active[0];
+  return {
+    expected: true,
+    ran,
+    why: `the workflow ${f.name} at ${short(head)} is expected (${f.why})${active.length > 1 ? ` (or ${active.slice(1).map((x) => x.name).join(', ')})` : ''}`,
+    files: active.map((x) => ({ path: x.path, events: x.events })),
+  };
+}
+
+// A run that finished well: as checksGreen takes a check (ao/gate/github.mjs), in the lower case the REST API writes.
+const RUN_OK = new Set(['success', 'neutral', 'skipped']);
+
+/**
+ * Every workflow run GitHub lists on a commit → [{ path, event, status, conclusion }], its path without the @ref GitHub
+ * may add. Throws when unread: whether a run came is then not known, and the guard must not pass on a guess (reading
+ * the runs needs no more than reading the repository, so a refusal here is one to try again, not a deadlock).
+ */
+async function headRuns(io, repo, head) {
+  const r = await io.gh(['api', '--paginate', `repos/${repo}/actions/runs?head_sha=${head}&per_page=100`, '--jq', '.workflow_runs[] | {path, event, status, conclusion}']);
+  if (r.code !== 0) throw new Error(`read the workflow runs on ${short(head)} in ${repo}: gh failed (${r.code}): ${String(r.stderr).trim().slice(0, 300)}`);
+  return String(r.stdout).split('\n').filter((l) => l.trim()).map((l) => {
+    const x = json({ code: 0, stdout: l, stderr: '' }, `read the workflow runs on ${short(head)} in ${repo}`);
+    return { path: String(x?.path ?? '').replace(/@.*$/, ''), event: String(x?.event ?? ''), status: String(x?.status ?? ''), conclusion: String(x?.conclusion ?? '') };
+  });
 }
 
 /**
@@ -305,5 +306,5 @@ async function forkRunsAllowed(io, repo) {
   return { allowed: false, why: set ? `${repo} is private and does not run workflows for pull requests from forks` : `whether ${repo} runs workflows for pull requests from forks could not be read` };
 }
 
-/** Why green checks with no GitHub Actions run among them are refused (review-pr and merge-pr say the same). */
-export const noActionsWhy = (head, expected) => `no GitHub Actions check of an expected workflow ran on ${short(head)}, though ${expected.why}. A push made with a workflow's GITHUB_TOKEN, or a fork's pull request awaiting approval, starts no workflow, so its other checks can look green with no tests run. Push a new commit yourself, approve the workflow run, or bring the base branch in (merge or rebase onto it) if it changed the workflow`;
+/** Why green checks with no run of an expected workflow are refused (review-pr and merge-pr say the same). */
+export const noActionsWhy = (head, expected) => `GitHub lists no finished, successful run of an expected workflow file on ${short(head)} for the event that runs it, though ${expected.why}. A push made with a workflow's GITHUB_TOKEN, or a fork's pull request awaiting approval, starts no workflow, so its other checks can look green with no tests run. Push a new commit yourself, approve the workflow run, or bring the base branch in (merge or rebase onto it) if it changed the workflow`;

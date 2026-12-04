@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { triggersOf, surelyRuns, actionsMissing, workflowName, actionsExpected } from './workflows.mjs';
+import { triggersOf, surelyRuns, actionsExpected } from './workflows.mjs';
 import { FakeGitHub, REPO, sha } from '../../ao/gate/fake-world.test-helper.mjs';
 import { nativeGh } from './fake-native.test-helper.mjs';
 
@@ -47,14 +47,23 @@ test('surely runs: every pull request into the base, or every push to a same-rep
   assert.equal(runs(readFileSync(join(HERE, 'after-merge-check.yml'), 'utf8')), null, 'the after-merge template never deadlocks a merge');
 });
 
-test('#716 Minor 2: only a run of an expected workflow counts; a workflow\'s name is its name:, else its path', () => {
-  const expected = { expected: true, names: ['ci'] };
-  assert.equal(actionsMissing([{ __typename: 'CheckRun', name: 't', workflowName: 'ci' }], expected), false);
-  assert.equal(actionsMissing([{ __typename: 'CheckRun', name: 'triage', workflowName: 'pr-target-triage' }], expected), true);
-  assert.equal(actionsMissing([{ __typename: 'CheckRun', name: 'Vercel', workflowName: '' }, { __typename: 'StatusContext', context: 'ci' }], expected), true);
-  assert.equal(actionsMissing([], { expected: false, names: [] }), false);
-  assert.equal(workflowName('name: "scripts ci" # x\non: push\n', 'ci.yml'), 'scripts ci');
-  assert.equal(workflowName('on: push\njobs:\n  t:\n    name: job\n', 'ci.yml'), '.github/workflows/ci.yml');
+test('#716 3rd review Material: runs are matched by file path and event, never by a name the head can choose', async () => {
+  const github = new FakeGitHub();
+  github.addPr(REPO, {});
+  const text = 'name: labeler\non:\n  pull_request:\n  push:\n';
+  const ask = { head: sha('a'), base: 'main', branch: 'feature', sameRepo: true };
+  const expect = async (runs) => actionsExpected({ gh: nativeGh(github, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': text }, runs }).gh }, REPO, ask);
+  const e = await expect([{ path: '.github/workflows/labeler.yml', event: 'pull_request' }]);
+  assert.deepEqual([e.expected, e.ran, e.files], [true, false, [{ path: '.github/workflows/ci.yml', events: ['pull_request', 'push'] }]]);
+  assert.equal((await expect([{ path: '.github/workflows/ci.yml', event: 'push' }])).ran, true, 'a push run counts where push surely runs it');
+  assert.equal((await expect([{ path: '.github/workflows/ci.yml', event: 'workflow_dispatch' }])).ran, false);
+  assert.equal((await expect([{ path: '.github/workflows/ci.yml', event: 'pull_request', conclusion: 'skipped' }])).ran, true, 'as a skipped check is green');
+  assert.equal((await expect([{ path: '.github/workflows/ci.yml', event: 'pull_request', conclusion: 'failure' }])).ran, false);
+});
+
+test('#716 3rd review Cosmetic: a quoted comma in a flow list is part of its item', () => {
+  assert.deepEqual(triggersOf('on:\n  pull_request:\n    branches: ["a, b", \'c\']\n'), { pull_request: { branches: ['a, b', 'c'] } });
+  assert.equal(triggersOf('on:\n  pull_request:\n    branches: ["a, b]\n'), null, 'an unclosed quote is unread');
 });
 
 test('#716 Material 1: a branch filter with a ! exclusion is never plainly matched (GitHub\'s last match wins)', () => {
@@ -68,13 +77,6 @@ test('#716 Cosmetic 2: a block list at its key\'s own indent, and `true:` for `o
   assert.deepEqual(triggersOf('on:\n- push\n- pull_request\njobs: {}\n'), { push: {}, pull_request: {} });
   assert.deepEqual(triggersOf('true:\n  pull_request:\n'), { pull_request: {} });
   assert.equal(triggersOf('on:\n  pull_request:\n    - main\n'), null, 'a list with no key is unread');
-});
-
-test('#716 2nd review Cosmetic 1: a quoted name is unquoted before a comment is cut; a block scalar name is unknown', () => {
-  assert.equal(workflowName('name: "CI #1"\non: push\n', 'ci.yml'), 'CI #1');
-  assert.equal(workflowName("name: 'It''s CI' # note\non: push\n", 'ci.yml'), "It's CI");
-  assert.equal(workflowName('name: plain words # a comment\n', 'ci.yml'), 'plain words');
-  for (const text of ['name: >-\n  folded\n', 'name: |\n  literal\n', 'name: "unclosed\n']) assert.equal(workflowName(text, 'ci.yml'), null, text);
 });
 
 test('#716 2nd review Cosmetic 2: a commit\'s workflow files are read once per run; a branch\'s each time', async () => {

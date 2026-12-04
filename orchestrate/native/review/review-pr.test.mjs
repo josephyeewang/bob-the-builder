@@ -494,9 +494,9 @@ test('#712 Minor 2: when a workflow surely runs for the pull request, green chec
   try {
     Object.assign(w.n.set, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': ci } });
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
-    assert.match(w.out[0], /^Not reviewed: no GitHub Actions check of an expected workflow ran on [0-9a-f]{7}, though the workflow ci\.yml at [0-9a-f]{7} is expected/);
+    assert.match(w.out[0], /^Not reviewed: GitHub lists no finished, successful run of an expected workflow file on [0-9a-f]{7} for the event that runs it, though the workflow ci\.yml at [0-9a-f]{7} is expected/);
     assert.equal(w.reviewer.seen.length, 0);
-    w.github.pr(REPO, 1).checks = [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'ci' }];
+    w.n.set.runs = [{ path: '.github/workflows/ci.yml', event: 'pull_request' }];
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
   } finally { w.t.done(); }
 });
