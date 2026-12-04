@@ -40,3 +40,9 @@ test('Minor 1: the reviewer (not the auditor) is told a change to numbers people
   assert.ok(stampReviewPrompt({ role: 'reviewer', repo: 'a/b', pr: 1, head: HEAD, title: 't', pkg: PKG, askTypes: DEFAULT_ASK_TYPES, tier1Labels: ['numbers'] }).includes('add the numbers label'));
   assert.ok(!stampReviewPrompt({ role: 'auditor', repo: 'a/b', pr: 1, head: HEAD, title: 't', pkg: PKG, askTypes: DEFAULT_ASK_TYPES }).includes('Tier-1 audit; add'));
 });
+
+test('#712 Minor 2: the reviewer is not told the checks prove the tests ran, only that the checks shown passed', () => {
+  const p = stampReviewPrompt({ role: 'reviewer', repo: 'a/b', pr: 1, head: HEAD, title: 't', pkg: PKG, askTypes: DEFAULT_ASK_TYPES });
+  assert.ok(!/checks already passed/.test(p));
+  assert.match(p, /Every check GitHub shows on this exact commit passed, and that is all you know of them: a workflow can be filtered out, skipped or never started, and a check need not run the tests/);
+});

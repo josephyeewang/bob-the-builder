@@ -64,7 +64,7 @@ export class FakeGitHub {
     if (a === 'pr' && b === 'view') {
       const p = this.pr(opt('--repo'), Number(args[2]));
       if (!p) return bad('no such pull request');
-      return ok({ number: p.number, state: p.state, mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null, headRefOid: p.head, headRefName: p.branch, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })), statusCheckRollup: p.checks, mergeable: p.mergeable, comments: p.comments });
+      return ok({ number: p.number, state: p.state, mergeCommit: p.mergeCommit ? { oid: p.mergeCommit } : null, headRefOid: p.head, headRefName: p.branch, headRepositoryOwner: { login: p.headOwner ?? '' }, baseRefName: p.base, isDraft: p.draft, title: p.title, labels: p.labels.map((name) => ({ name })), statusCheckRollup: p.checks, mergeable: p.mergeable, comments: p.comments });
     }
     if (a === 'api' && args.includes('--paginate')) {
       const m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d+)\/files/.exec(args[2]);

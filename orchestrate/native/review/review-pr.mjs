@@ -14,11 +14,12 @@
 //   Exit: 0 reviewed with 0 Material (or nothing to do) · 1 anything else.
 //
 // A Material verdict is final for its commit, as in the AO reviewer: a head with a Material bob/review failure, or with
-// a local Material marker (written before the status is posted, so a failed post can't re-roll it), is not reviewed
-// again; nor is a new commit, of any pull request in the repository, whose files (its git tree) are exactly those of a
-// commit that got a Material verdict here. A review that could not finish posts nothing and may be run again. An earlier
-// success counts only when the owner's own login posted it, in a review's own words, from the auditor on a Tier 1 pull
-// request, and on the diff that would merge now: the pass names the base branch and the merge base it was given on, so
+// a local Material marker (written before the status is posted, so a failed post can't re-roll it), or with a findings
+// comment the owner's login posted on it (a review on another Mac whose red status failed to post: the red status is
+// posted again), is not reviewed again; nor is a new commit, of any pull request in the repository, whose files (its
+// git tree) are exactly those of a commit that got a Material verdict on this Mac. A review that could not finish
+// posts nothing and may be run again. An earlier success counts only when the owner's own login posted it, in a
+// review's own words, from the auditor on a Tier 1 pull request, and on the diff that would merge now: the pass names the base branch and the merge base it was given on, so
 // a retargeted pull request (a stacked one moved onto main) or a rewritten base is reviewed again. The merge base
 // posted is the one the reviewer's diff actually started from, and a base name the pass can't record is refused.
 //
@@ -31,14 +32,18 @@
 // cut, since one left out of the brief would never be answered.
 //
 // A head whose commit message carries a CI skip marker is refused: GitHub ran no workflow on it, so another check (a
-// deploy preview, say) can be all that is there and look all green. When this Mac kept a Material verdict for the head
-// but GitHub shows none, the red status (and the findings comment, if missing) is posted again before refusing.
+// deploy preview, say) can be all that is there and look all green. A push made with a workflow's GITHUB_TOKEN, or a
+// fork's pull request awaiting approval, starts no workflow either, so when a workflow file surely runs for the pull
+// request (workflows.mjs), a head on which GitHub lists no successful run of such a workflow file, for the event that
+// runs it, is refused too. When this Mac kept a Material verdict for the head but GitHub shows none, the red status (and the findings
+// comment, if missing) is posted again before refusing.
 //
 // --allow-no-checks: a repository with no checks at all may be reviewed (the reviewer is told nothing ran). Without it
 // a head needs at least one check, all green, as the AO gate asks. It is refused when the base branch or the head has
 // workflow files, or the head has any check suite, since checks may still appear.
 //
-// The timer prints a refusal or error for a head once, not on every run, until what it says changes.
+// The timer prints a refusal or error for a head once, not on every run, until what it says changes. A head the owner
+// passed is final for the timer, unless the base was rewritten under the pass (pr.mjs baseDrift): that is reviewed again.
 
 import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -53,11 +58,14 @@ import { nativeConfig } from './config.mjs';
 import {
   takeBase, reviewState, latestReview, passProblem, passedDescription, passWordsProblem, mergeBaseOf, baseDrift, headCommit,
   skipMarker, skipWhy, samePrsComments, patchIdOf, commentedOn, earlierFindings, withEarlier, earlierAnswer, restated, EARLIER_MAX,
-  ownerLogin, defaultBranch, ciPresent, checksCut, prBody, describeContext, badRepo, repoAndPr,
+  ownerLogin, defaultBranch, ciPresent, checksCut, prBody, describeContext, badRepo, repoAndPr, materialCommentOn,
 } from './pr.mjs';
+import { actionsExpected, noActionsWhy } from './workflows.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 const hasRealChecks = (checks) => checks.some((c) => !isStampStatus(c));
+/** Whether the head is in the repository itself, not a fork (a push workflow runs in the head's own repository). */
+const sameOwner = (repo, headOwner) => String(headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
 
 // A review that could not finish is noted per head, so the timer tries a head at most maxAttempts times.
 const errorFile = (cfg, repo, sha) => join(cfg.stateDir, 'errors', ...repo.split('/'), `${sha}.json`);
@@ -118,7 +126,7 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   try {
     [login, prior, commit, mergeBase, sameBranch] = await Promise.all([
       ownerLogin(io), latestReview(io, repo, head), headCommit(io, repo, head), mergeBaseOf(io, repo, view.base, head),
-      samePrsComments(io, repo, { branch: view.branch, owner: view.headOwner }),
+      samePrsComments(io, repo, { branch: view.branch, owner: view.headOwner, except: n }),
     ]);
   } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
   const { tree } = commit;
@@ -126,10 +134,23 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   if (skip) { print(`Not reviewed: ${skipWhy(head, skip)}.`); return 1; }
   const marks = materialMarks(cfg, repo);
   const mine = marks.find((m) => m.sha === head);
-  if (prior?.materialSeen || mine) {
+  const comments = [...view.comments, ...sameBranch.flatMap((p) => p.comments)];
+  // A findings comment the owner's login posted on this head is a Material verdict too: the review may have run on
+  // another Mac whose red status failed to post after its comment did.
+  const commented = materialCommentOn(comments, { login, head });
+  if (prior?.materialSeen || mine || commented) {
     print(`Not reviewed again: ${short(head)} already has a Material verdict. A verdict is final for a commit: fix the findings on the pull request and push a new one.`);
     if (mine && !prior?.materialSeen) await repost({ io, repo, n, head, mark: mine, view, login, print });
+    else if (commented && !prior?.materialSeen) {
+      if (await postStatus(io, repo, head, 'failure', failedDescription(commented.material))) print(`(GitHub showed no Material verdict on ${short(head)}; the red bob/review status is posted again from the findings comment on it.)`);
+      else print('(The red bob/review status could not be posted.)');
+    }
     return 1;
+  }
+  if (!noChecks) {
+    let expected;
+    try { expected = await actionsExpected(io, repo, { head, base: view.base, branch: view.branch, sameRepo: sameOwner(repo, view.headOwner) }); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
+    if (expected.expected && !expected.ran) { print(`Not reviewed: ${noActionsWhy(head, expected)}.`); return 1; }
   }
   const same = marks.find((m) => m.tree === tree);
   if (same) {
@@ -140,7 +161,6 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   if (words) { print(`Not reviewed: ${repo}#${n}: ${words}.`); return 1; }
   // The earlier Material findings of this change: this pull request's, any other pull request's from the same branch
   // (one closed and opened again does not start cold), and (once the diff is made) those of the same diff, by patch id.
-  const comments = [...view.comments, ...sameBranch.flatMap((p) => p.comments)];
   const related = (m) => m.pr === n || (!!view.branch && m.branch === view.branch && (m.headOwner ?? '') === view.headOwner);
   let earlier = earlierFindings({ comments, login, marks: marks.filter(related) });
   if (earlier.length > EARLIER_MAX) { print(`Not reviewed: ${tooMany(earlier.length)}.`); return 1; }
@@ -274,7 +294,10 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
         try {
           login = login ?? await ownerLogin(io);
           const prior = await latestReview(io, repo, p.head);
-          if (!prior || !passProblem(prior, { login, tier1: tier1Of(cfg, p.labels), base: p.base }) || prior.materialSeen) continue;
+          if (!prior || prior.materialSeen) continue;
+          // A pass that counts is final, unless the base was rewritten under it: then the diff that would merge was
+          // never reviewed, and reviewOne reviews it again.
+          if (!passProblem(prior, { login, tier1: tier1Of(cfg, p.labels), base: p.base }) && !(await baseDrift(io, repo, { review: prior, base: p.base, head: p.head }))) continue;
         } catch (e) {
           if (!saidBefore(cfg, repo, p.head, e.message)) print(e.message);
           worst = 1;

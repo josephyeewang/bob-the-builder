@@ -13,7 +13,8 @@
 //   headCommit(io, repo, sha) → { tree, message }   the commit's git tree and its message
 //   skipMarker(message)   → the CI skip marker a commit message carries (GitHub then runs no workflow for it) | null;
 //                           skipWhy(head, marker) says why that head is refused
-//   samePrsComments(io, repo, { branch, owner }) → the comments of every pull request, open or closed, from that branch
+//   samePrsComments(io, repo, { branch, owner, except }) → the comments of every pull request, open or closed, from that
+//                           branch (allComments reads one's every page); materialCommentOn(comments, { login, head })
 //   patchIdOf(io, diffFile) → git's whitespace-blind patch id of a diff | null
 //   ownerLogin(io), defaultBranch(io, repo), ciPresent(io, repo, { head, base }), checksCut(checks)
 //   prBody(io, repo, n)   → the description text ('' when it has none)
@@ -23,7 +24,7 @@ import { readFileSync } from 'node:fs';
 import { isStampStatus, json } from '../../ao/gate/github.mjs';
 import { MATERIAL_FAILURE } from '../../ao/review/review.mjs';
 import { STATUS_CONTEXT } from '../../ao/review/stamp.mjs';
-import { REPO } from './config.mjs';
+import { REPO, BRANCH } from './config.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 export const PAGE = 100;
@@ -72,8 +73,10 @@ export function passWordsProblem(role, { base, mergeBase }) {
  */
 export const EARLIER_MAX = 30;
 const SAYS_MAX = 400;
-const COMMENT_HEAD = /^\*\*Bob (?:review|audit): \d+ Material finding\(s\) on `([0-9a-f]{7})`\.\*\*/;
-const COMMENT_ITEM = /^\d+\. \*\*material\*\*(?: `([^`]*)`)?: (.+)$/;
+const COMMENT_HEAD = /^\*\*Bob (?:review|audit): (\d+) Material finding\(s\) on `([0-9a-f]{7})`\.\*\*/;
+const COMMENT_ITEM = /^\d+\. \*\*(\w+)\*\*(?: `([^`]*)`)?: (.*)$/;
+// What findingsComment writes under a finding that is not its words: a quote of the code, or a note on that quote.
+const COMMENT_UNDER = /^ {3}(?:> |_\()/;
 /** How a finding an earlier one restates ("E<n> not resolved: ...") is written: the original's words first. */
 export const STILL = ' — still not resolved: ';
 
@@ -99,7 +102,17 @@ export function earlierFindings({ comments = [], login, marks = [] }) {
     const lines = String(c.body ?? '').split('\n');
     const h = COMMENT_HEAD.exec(lines[0] ?? '');
     if (!h) continue;
-    for (const l of lines) { const m = COMMENT_ITEM.exec(l); if (m) add(h[1], m[1] || null, m[2]); }
+    // A finding's words may run over several lines: every line up to the next finding, the quote under it, or a blank
+    // line is kept.
+    let item = null;
+    const done = () => { if (item?.material) add(h[2], item.file, item.says.join('\n')); item = null; };
+    for (const l of lines.slice(1)) {
+      const m = COMMENT_ITEM.exec(l);
+      // A blank line ends a finding's words: findingsComment never writes one inside them, so what follows is other text.
+      if (m) { done(); item = { material: m[1] === 'material', file: m[2] || null, says: [m[3]], open: true }; } else if (item && (COMMENT_UNDER.test(l) || !l.trim())) item.open = false;
+      else if (item?.open) item.says.push(l);
+    }
+    done();
   }
   for (const m of marks) for (const f of m.notes ?? []) add(short(m.sha), f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : null, f.says);
   return out;
@@ -119,7 +132,21 @@ export function restated(note, earlier) {
 }
 
 /** The commit a findings comment (findingsComment) is about, as its first 7 hex, or null for any other comment. */
-export const commentedOn = (body) => COMMENT_HEAD.exec(String(body ?? '').split('\n')[0] ?? '')?.[1] ?? null;
+export const commentedOn = (body) => COMMENT_HEAD.exec(String(body ?? '').split('\n')[0] ?? '')?.[2] ?? null;
+
+/**
+ * A findings comment the owner's login posted on this very head, with one or more Material findings → { material } |
+ * null. It is a Material verdict even when the red status it went with failed to post.
+ */
+export function materialCommentOn(comments, { login, head }) {
+  if (!login) return null;
+  for (const c of comments ?? []) {
+    if (c?.author !== login) continue;
+    const h = COMMENT_HEAD.exec(String(c.body ?? '').split('\n')[0] ?? '');
+    if (h && h[2] === short(head) && Number(h[1]) > 0) return { material: Number(h[1]) };
+  }
+  return null;
+}
 
 /** The review's brief, with the earlier Material findings to answer one by one (E1, E2, ...). */
 export function withEarlier(context, earlier) {
@@ -199,8 +226,9 @@ export async function headCommit(io, repo, sha) {
 
 /**
  * The CI skip markers GitHub honours in a commit message: with one, no push or pull request workflow runs on that
- * commit, so another check (a deploy preview, say) can be all that is there and look all green. The bracketed words
- * are matched in any letter case; the trailer is GitHub's skip-checks one.
+ * commit, so another check (a deploy preview, say) can be all that is there and look all green. It is one of the ways
+ * no workflow starts; a push made with a workflow's GITHUB_TOKEN and a fork's pull request awaiting approval are others,
+ * which workflows.mjs covers. The bracketed words are matched in any letter case; the trailer is GitHub's skip-checks one.
  */
 const SKIP_WORDS = /\[(skip ci|ci skip|no ci|skip actions|actions skip)\]/i;
 const SKIP_TRAILER = /^skip-checks:\s*true\s*$/im;
@@ -215,20 +243,33 @@ export const skipWhy = (head, marker) => `the head commit ${short(head)}'s messa
 
 /**
  * The comments of every pull request, open, closed or merged, whose head is this branch of this owner's repository
- * (gh lists by branch name; a fork's branch of the same name is another owner's). → [{ number, comments }]
+ * (gh lists by branch name; a fork's branch of the same name is another owner's), but `except` (the one already read
+ * whole). Each one's comments are read page by page: `gh pr list --json comments` gives only the first 100 of each.
+ * → [{ number, comments }]
  */
-export async function samePrsComments(io, repo, { branch, owner }) {
+export async function samePrsComments(io, repo, { branch, owner, except = null }) {
   if (!branch) return [];
-  const list = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--head', branch, '--limit', String(PAGE), '--json', 'number,headRefName,headRepositoryOwner,comments']), `list the pull requests from ${branch} in ${repo}`);
+  const list = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--head', branch, '--limit', String(PAGE), '--json', 'number,headRefName,headRepositoryOwner']), `list the pull requests from ${branch} in ${repo}`);
   if (!Array.isArray(list)) throw new Error(`list the pull requests from ${branch} in ${repo}: GitHub answered something that is not a list`);
   if (list.length >= PAGE) throw new Error(`${repo} has ${PAGE} or more pull requests from ${branch}, more than one reading shows`);
-  return list.filter((p) => p?.headRefName === branch && String(p?.headRepositoryOwner?.login ?? '') === String(owner ?? ''))
-    .map((p) => ({ number: p.number, comments: (p.comments ?? []).map((c) => ({ author: c?.author?.login ?? '', body: String(c?.body ?? '') })) }));
+  const mine = list.filter((p) => p?.headRefName === branch && String(p?.headRepositoryOwner?.login ?? '') === String(owner ?? '') && p.number !== except);
+  return Promise.all(mine.map(async (p) => ({ number: p.number, comments: await allComments(io, repo, p.number) })));
+}
+
+/** Every comment on a pull request's conversation, all pages. → [{ author, body }]; throws when unread. */
+export async function allComments(io, repo, n) {
+  const r = await io.gh(['api', '--paginate', `repos/${repo}/issues/${n}/comments?per_page=${PAGE}`, '--jq', '.[] | {author: .user.login, body: .body}']);
+  if (r.code !== 0) throw new Error(`read the comments of ${repo}#${n}: gh failed (${r.code}): ${String(r.stderr).trim().slice(0, 300)}`);
+  return String(r.stdout).split('\n').filter((l) => l.trim()).map((l) => {
+    const c = json({ code: 0, stdout: l, stderr: '' }, `read the comments of ${repo}#${n}`);
+    return { author: String(c?.author ?? ''), body: String(c?.body ?? '') };
+  });
 }
 
 /**
  * git's patch id of a diff file (--stable: the same for the same change whatever its file order; whitespace is left
- * out by default), so the same change sent again from another branch or onto a moved base is known. → 40 hex | null
+ * out by default), so the same change sent again from another branch is known. The diff's context lines count, so the
+ * same change made where nearby lines differ (a base that moved around it, say) has another patch id. → 40 hex | null
  */
 export async function patchIdOf(io, diffFile) {
   let diff;
@@ -315,6 +356,6 @@ export function takeBase(argv, usage) {
   const i = argv.indexOf('--base');
   if (i < 0) return { rest: argv, base: null };
   const base = argv[i + 1];
-  if (!base || !/^[A-Za-z0-9._/-]{1,200}$/.test(base) || base.startsWith('-')) return { error: `--base needs a branch name\n${usage}` };
+  if (!base || !BRANCH.test(base) || base.startsWith('-')) return { error: `--base needs a branch name\n${usage}` };
   return { rest: [...argv.slice(0, i), ...argv.slice(i + 2)], base };
 }

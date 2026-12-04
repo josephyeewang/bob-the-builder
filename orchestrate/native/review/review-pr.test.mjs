@@ -467,3 +467,75 @@ test('the description is data, clipped; the review status is read from the head\
   assert.equal(reviewState([STAMP('SUCCESS')]), 'SUCCESS');
   assert.equal(reviewState([{ __typename: 'StatusContext', context: 'other', state: 'SUCCESS' }]), null);
 });
+
+test('#712 Minor 1: a findings comment on the head whose red status failed to post is a Material verdict on any Mac', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] }));
+  try {
+    const gh = w.io.gh;
+    w.io.gh = async (args, o) => (args[0] === 'api' && args[1] === '-X' ? { code: 1, stdout: '', stderr: 'HTTP 502' } : gh(args, o));
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.deepEqual([w.github.statuses.length, w.p.comments.length], [0, 1], 'the comment posted, the red status did not');
+    // A second Mac: no kept verdict there, and GitHub shows no status.
+    rmSync(join(w.cfg.stateDir, 'material'), { recursive: true, force: true });
+    w.io.gh = gh;
+    w.out.length = 0;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out[0], /^Not reviewed again: [0-9a-f]{7} already has a Material verdict/);
+    assert.match(w.out.join('\n'), /posted again from the findings comment on it/);
+    assert.deepEqual(w.github.statuses.map((x) => [x.state, x.description]), [['failure', failedDescription(1)]]);
+    assert.equal(w.reviewer.seen.length, 1, 'the head is never reviewed twice');
+    assert.equal(w.p.comments.length, 1);
+  } finally { w.t.done(); }
+});
+
+test('#712 Minor 2: when a workflow surely runs for the pull request, green checks with no GitHub Actions run are not reviewed', async () => {
+  const ci = 'name: ci\non:\n  pull_request:\n  push:\n    branches: [main]\n';
+  const w = await world(() => verdictAnswer({ head: w.remote.head }));
+  try {
+    Object.assign(w.n.set, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': ci } });
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out[0], /^Not reviewed: GitHub lists no finished, successful run of an expected workflow file on [0-9a-f]{7} for the event that runs it, though the workflow ci\.yml at [0-9a-f]{7} is expected/);
+    assert.equal(w.reviewer.seen.length, 0);
+    w.n.set.runs = [{ path: '.github/workflows/ci.yml', event: 'pull_request' }];
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+  } finally { w.t.done(); }
+});
+
+test('#712 Minor 3: an earlier findings comment past the first 100 of a sibling pull request is still read', async () => {
+  const answers = [];
+  const w = await world((prompt) => { answers.push(prompt); return verdictAnswer({ pr: 2, head: h2 }); });
+  let h2;
+  try {
+    const finding = { author: { login: w.github.login }, body: '**Bob review: 1 Material finding(s) on `1234567`.** Fix what is below and push.\n\n1. **material** `app.js:1`: the 110th comment\n' };
+    const chatter = Array.from({ length: 120 }, (_, i) => ({ author: { login: 'someone' }, body: `comment ${i + 1}` }));
+    chatter.splice(109, 0, finding);
+    w.github.pr(REPO, 1).state = 'CLOSED';
+    w.github.pr(REPO, 1).comments = chatter;
+    h2 = await w.remote.addPr(2);
+    w.github.addPr(REPO, { number: 2, head: h2, branch: 'feature' });
+    w.n.set.mergeBases.main = (await w.io.git(['-C', w.remote.dir, 'merge-base', 'main', h2])).stdout.trim();
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 2, print: w.print }), 1);
+    assert.match(answers[0], /E1 \(on 1234567, app\.js:1\): "the 110th comment"/);
+    assert.equal(w.n.set.commentReads, 1, 'only the sibling\'s comments are read page by page; this pull request\'s come whole with it');
+  } finally { w.t.done(); }
+});
+
+test('#712 Cosmetic a: the timer reviews again a passed head whose base was rewritten under it', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }), { pr: { checks: [...RUNNING.map((c) => ({ ...c, status: 'COMPLETED', conclusion: 'SUCCESS' })), STAMP('SUCCESS')] } });
+  try {
+    w.n.plant(REPO, w.remote.head, 'success', { description: passedDescription('reviewer', { base: 'main', mergeBase: w.mb }) });
+    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0);
+    assert.equal(w.reviewer.seen.length, 0, 'a pass that still covers the diff is final');
+    w.n.set.mergeBases.main = 'd'.repeat(40);
+    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0, w.out.join('\n'));
+    assert.equal(w.reviewer.seen.length, 1);
+  } finally { w.t.done(); }
+});
+
+test('#712 Cosmetic b: a finding written over several lines is read back whole, not its first line only', () => {
+  const body = '**Bob review: 2 Material finding(s) on `1234567`.** Fix what is below and push.\n\n'
+    + '1. **material** `app.js:1`: the total subtracts\nwhen both are negative\n   > a - b\n   > more\n'
+    + '2. **minor**: a nit\nover two lines\n3. **material**: no test\nfor the total\n\n_Edited later: a note after the findings._\n';
+  assert.deepEqual(earlierFindings({ comments: [{ author: 'me', body }], login: 'me' }).map((f) => [f.file ?? null, f.says]),
+    [['app.js:1', 'the total subtracts\nwhen both are negative'], [null, 'no test\nfor the total']]);
+});

@@ -13,7 +13,7 @@ const JOB = {
   auditor: 'You audit one pull request that touches numbers people act on (Tier 1): count every Material finding, one that would change a displayed number, a decision or data completeness.',
 };
 
-export const READ_ONLY_NOTE = 'Here you have read-only tools (Read, Grep, Glob) and cannot run anything. The pull request\'s checks already passed on this exact commit. So for rule 3, read what those checks and tests actually cover, and do not credit them with more than that.';
+export const READ_ONLY_NOTE = 'Here you have read-only tools (Read, Grep, Glob) and cannot run anything. Every check GitHub shows on this exact commit passed, and that is all you know of them: a workflow can be filtered out, skipped or never started, and a check need not run the tests. So for rule 3, read what those checks and tests actually cover, and do not credit them with more than that.';
 
 // For a repository with no checks at all (the native reviewer's --allow-no-checks): nothing has run on this commit.
 export const NO_CHECKS_NOTE = 'Here you have read-only tools (Read, Grep, Glob) and cannot run anything. This repository has no checks, so nothing has run on this commit: judge from reading alone, and say in your notes what only running it would show.';
