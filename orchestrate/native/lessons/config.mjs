@@ -12,8 +12,7 @@ import { join } from 'node:path';
 import { DEFAULTS, EFFORTS, REPO } from '../review/config.mjs';
 
 // The model and effort default to the native reviewer's (the main model at deliberate effort, per the owner's model
-// table): grouping lessons into proposed checks is judgement work whose output steers the rules.
-export { DEFAULTS };
+// table): grouping lessons into proposed checks is judgement work whose output steers the rules (see settings below).
 export const SOURCES = Object.freeze(['memory', 'github', 'commits', 'extra']);
 export const DEFAULT_DAYS = 7;
 export const configFile = (home) => join(home, '.bob', 'lessons.json');

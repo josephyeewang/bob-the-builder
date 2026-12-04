@@ -6,7 +6,10 @@
 //   - count is the number of evidence ids, whatever the model wrote;
 //   - the layer is global, bob or project, and the rung 2, 3 or 4 (a check: Rule 31); otherwise shown as not named;
 //   - an existing check that is not in the list the model was given is marked as not confirmed;
-//   - a class with two or more fix commits whose proposal is below rung 3 is flagged (Rule 31).
+//   - a class with two or more fix commits in one repository folder's whole history (the bundle's fixHistory, counted
+//     as scripts/recurrence-check.mjs counts them, not only the window's) whose proposal is below rung 3 is flagged
+//     (Rule 31);
+//   - groups are ordered by their number of separate occasions, then items.
 //
 //   group({ bundle, settings, io, knownChecks }) → { groups, dropped }; throws a plain reason when the model's reply
 //   can't be had or read. io.claude(args, { cwd, input, timeoutMs }) → { code, stdout, stderr } (tests pass a fake).
@@ -106,8 +109,17 @@ export function validate(reply, bundle, known = []) {
   if (!reply || typeof reply !== 'object' || !Array.isArray(reply.groups)) throw new Error('the model\'s answer has no "groups" list');
   const byId = new Map(bundle.items.map((i) => [i.id, i]));
   const knownPaths = new Set(known.map((k) => k.path));
+  // A class's fix commits, per repository folder, over its whole history (Rule 31 counts per repository, as
+  // recurrence-check does). A bundle without fixHistory (an older one) falls back to the window's fix commits.
   const fixes = new Map();
-  for (const i of bundle.items) if (i.source === 'commits' && i.rung !== null && i.rung !== undefined) for (const c of i.classes ?? []) fixes.set(c, (fixes.get(c) ?? 0) + 1);
+  const note = (c, n) => fixes.set(c, Math.max(fixes.get(c) ?? 0, n));
+  if (bundle.fixHistory && typeof bundle.fixHistory === 'object') {
+    for (const counts of Object.values(bundle.fixHistory)) for (const [c, n] of Object.entries(counts ?? {})) note(c, n);
+  } else {
+    const window = new Map();
+    for (const i of bundle.items) if (i.source === 'commits' && i.rung !== null && i.rung !== undefined) for (const c of i.classes ?? []) window.set(c, (window.get(c) ?? 0) + 1);
+    for (const [c, n] of window) note(c, n);
+  }
   const dropped = [];
   const merged = new Map();
   reply.groups.forEach((g, n) => {
@@ -136,9 +148,9 @@ export function validate(reply, bundle, known = []) {
   for (const g of merged.values()) {
     const { invented, modelCount, ...rest } = g;
     const occasions = new Set(g.evidence.map((id) => byId.get(id).occasion));
-    const note = invented.length ? ` (after removing ids the bundle does not hold: ${invented.slice(0, 5).join(', ')})` : '';
-    if (g.evidence.length < 2) { dropped.push({ class: g.class, why: `fewer than 2 items${note}` }); continue; }
-    if (occasions.size < 2) { dropped.push({ class: g.class, why: `its items all come from one occasion${note}` }); continue; }
+    const left = invented.length ? ` (after removing ids the bundle does not hold: ${invented.slice(0, 5).join(', ')})` : '';
+    if (g.evidence.length < 2) { dropped.push({ class: g.class, why: `fewer than 2 items${left}` }); continue; }
+    if (occasions.size < 2) { dropped.push({ class: g.class, why: `its items all come from one occasion${left}` }); continue; }
     const recurred = (fixes.get(g.class) ?? 0) >= 2;
     groups.push({
       ...rest,
@@ -149,7 +161,7 @@ export function validate(reply, bundle, known = []) {
       ...(recurred && g.rung !== null && g.rung < 3 ? { rule31: true } : {}),
     });
   }
-  groups.sort((a, b) => b.count - a.count || a.class.localeCompare(b.class));
+  groups.sort((a, b) => b.occasions - a.occasions || b.count - a.count || a.class.localeCompare(b.class));
   return { groups, dropped };
 }
 

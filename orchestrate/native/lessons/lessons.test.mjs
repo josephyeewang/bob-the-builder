@@ -30,14 +30,18 @@ function write(file, text, { daysOld = 0 } = {}) {
   if (daysOld) { const t = new Date(NOW.getTime() - daysOld * 86_400_000); utimesSync(file, t, t); }
 }
 
-function gitRepo(dir) {
+function gitRepo(dir, { old = [] } = {}) {
   mkdirSync(dir, { recursive: true });
-  const g = (...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...a], { stdio: 'pipe' });
-  g('init', '-q');
-  const commit = (msg) => g('commit', '-q', '--allow-empty', '-m', msg);
+  const g = (env, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...a], { stdio: 'pipe', env: { ...process.env, ...env } });
+  g({}, 'init', '-q');
+  // Old commits first (40 days back, author and committer), outside any week's window.
+  const back = new Date(NOW.getTime() - 40 * 86_400_000).toISOString();
+  for (const msg of old) g({ GIT_AUTHOR_DATE: back, GIT_COMMITTER_DATE: back }, 'commit', '-q', '--allow-empty', '-m', msg);
+  const commit = (msg) => g({}, 'commit', '-q', '--allow-empty', '-m', msg);
   commit('docs: a change with no class');
   commit('fix: the slow read on the list page\n\nClass: slow-read\nRung: 2');
   commit('fix: the slow read again, on the detail page\n\nClass: Slow read (detail)\nRung: 2');
+  return commit;
 }
 
 /** A home folder with every kind of source, and the fake world's GitHub. */
@@ -65,6 +69,7 @@ function world() {
   const ok = (v) => ({ code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '' });
   const io = {
     calls,
+    statuses,
     reply: { groups: [] },
     claudeFails: false,
     gh: async (args) => {
@@ -119,6 +124,8 @@ test('gather reads every source, says which were missing or failed, and never co
 
     const x = ids(b, 'extra');
     assert.deepEqual(x.map((i) => i.pointer.split('#')[1]), ['4', '6', '8']);
+    assert.equal(new Set(x.map((i) => i.occasion)).size, 1, 'a notes file\'s undated entries are one occasion');
+    assert.deepEqual(b.fixHistory, { [join(w.home, 'code', 'app')]: { 'slow-read': 2 } });
     assert.match(x[0].text, /^Logged review findings: - a read error shown as empty on the export\n {2}\(second line/);
 
     const st = Object.fromEntries(b.sources.map((s) => [s.name, s]));
@@ -196,7 +203,7 @@ test('lessons.mjs writes one local list with the proposals and the sources, and 
     assert.deepEqual(printed, [file]);
     assert.equal(statSync(file).mode & 0o777, 0o600);
     const md = readFileSync(file, 'utf8');
-    assert.match(md, /^1\. \[ \] A failed read is shown as an empty list\. — seen 3 times \(.*feedback_read_errors\.md; https:\/\/github\.com\/acme\/app\/pull\/5; .*resume\.md#4\) — proposed check: A reviewer question .* \(Bob layer, rung 3\) `read-error-shown-as-empty`$/m);
+    assert.match(md, /^1\. \[ \] A failed read is shown as an empty list\. — seen on 3 occasions \(.*feedback_read_errors\.md; https:\/\/github\.com\/acme\/app\/pull\/5; .*resume\.md#4\) — proposed check: A reviewer question .* \(Bob layer, rung 3\) `read-error-shown-as-empty`$/m);
     assert.ok(!/^2\. /m.test(md), 'the one-item group is not listed');
     assert.match(md, /`lonely`: fewer than 2 items/);
     assert.match(md, /^- review findings in acme\/broken: FAILED, 0 items \(.*Could not resolve/m);
@@ -212,6 +219,73 @@ test('lessons.mjs writes one local list with the proposals and the sources, and 
     assert.match(call.input, /"id": "M1"/);
     assert.ok(!call.input.includes(w.home), 'the model sees ids and texts, not the file paths');
     assert.ok(!w.io.calls.gh.some((a) => ['comment', 'create', 'edit', 'merge'].includes(a[1]) || a.includes('POST')), 'nothing is posted to GitHub');
+  } finally { w.done(); }
+});
+
+test('Rule 31: a class fixed last month and again this week is flagged, from the whole history; only the window is listed', async () => {
+  const w = world();
+  try {
+    const dir = join(w.home, 'code', 'svc');
+    const commit = gitRepo(dir, { old: ['fix: stale cache served\n\nClass: stale-cache\nRung: 2'] });
+    commit('fix: stale cache again\n\nClass: stale-cache\nRung: 2');
+    const b = await gather({ settings: { ...w.s, repoDirs: [dir], skip: ['github', 'extra'] }, io: w.io, now: NOW });
+    assert.deepEqual(ids(b, 'commits').map((i) => i.classes[0]).sort(), ['slow-read', 'slow-read', 'stale-cache'], 'the month-old fix is not listed');
+    assert.deepEqual(b.fixHistory[dir], { 'slow-read': 2, 'stale-cache': 2 });
+    const c = ids(b, 'commits').find((i) => i.classes[0] === 'stale-cache').id;
+    const reply = { groups: [{ class: 'stale-cache', problem: 'A stale cache is served.', count: 2, evidence: [c, 'M1'], existing_check: null, proposal: 'A grep.', layer: 'project', rung: 2 }] };
+    assert.equal(validate(reply, b).groups[0].rule31, true, 'two fixes over the whole history, one of them outside the window');
+    assert.equal(validate(reply, { ...b, fixHistory: { [dir]: { 'stale-cache': 1 } } }).groups[0].rule31, undefined);
+    const { fixHistory: _unused, ...older } = b;
+    assert.equal(validate(reply, older).groups[0].rule31, undefined, 'an older bundle falls back to the window, which holds one fix');
+    const io = { ...w.io, git: async (args) => (args.some((a) => a.startsWith('--since')) ? w.io.git(args) : { code: 128, stdout: '', stderr: 'boom' }) };
+    const b2 = await gather({ settings: { ...w.s, repoDirs: [dir], skip: ['memory', 'github', 'extra'] }, io, now: NOW });
+    assert.equal(b2.sources[0].status, 'partial');
+    assert.match(b2.sources[0].detail, /whole history .* failed \(128\).*window only: boom/);
+    assert.deepEqual(b2.fixHistory[dir], { 'slow-read': 2, 'stale-cache': 1 });
+  } finally { w.done(); }
+});
+
+test('notes files: dated entries count by their day and old ones are left out; undated entries are one occasion', async () => {
+  const w = world();
+  try {
+    const old = parseSince('30d', NOW);
+    const today = localDay(NOW);
+    const f = join(w.home, 'log', 'findings.md');
+    write(f, `# Findings\n\n## ${old}\n- an old finding the re-read brings back\n\n## ${today}\n- first finding today\n- second finding today, same session\n\n- ${today} a finding dated on its own line\n`);
+    const b = await gather({ settings: { ...w.s, extra: [f], skip: ['memory', 'github', 'commits'] }, io: w.io, now: NOW });
+    const x = ids(b, 'extra');
+    assert.ok(!x.some((i) => /old finding/.test(i.text)), 'a dated entry before the window is left out');
+    assert.equal(x.length, 3);
+    assert.ok(x.every((i) => i.date === today && i.occasion === `${f}@${today}`), 'one day\'s entries in one file are one occasion');
+    const reply = { groups: [{ class: 'twice-in-one-session', problem: 'p', count: 2, evidence: [x[0].id, x[1].id], existing_check: null, proposal: 'q', layer: 'bob', rung: 3 }] };
+    assert.match(validate(reply, b).dropped[0].why, /one occasion/, 'two entries from one session are not a repeat');
+  } finally { w.done(); }
+});
+
+test('a red bob/review verdict counts only when the owner\'s login posted it', async () => {
+  const w = world();
+  try {
+    w.io.statuses[HEAD6] = [{ context: 'bob/review', state: 'failure', description: '1 Material finding(s); see the comment', creator: { login: 'someone-else' } }];
+    const b = await gather({ settings: { ...w.s, repos: ['acme/app'], skip: ['memory', 'commits', 'extra'] }, io: w.io, now: NOW });
+    assert.ok(!ids(b, 'github').some((i) => /red bob\/review verdict/.test(i.text)));
+    assert.equal(ids(b, 'github').length, 2, 'the owner\'s two findings stay');
+  } finally { w.done(); }
+});
+
+test('the footer tells a missing skill link from a Bob folder with no checks', async () => {
+  const w = world();
+  try {
+    const once = () => run({ argv: ['--skip', 'github', '--skip', 'commits', '--skip', 'extra'], home: w.home, io: w.io, now: NOW, print: () => {}, warn: () => {} });
+    const md = () => readFileSync(join(w.home, '.bob', 'lessons', `${localDay(NOW)}.md`), 'utf8');
+    await once();
+    assert.match(md(), /the skill link ~\/\.claude\/skills\/bob is missing/);
+    const empty = tempDir('orch-lessons-empty-bob-');
+    mkdirSync(join(empty, 'skill'));
+    mkdirSync(join(w.home, '.claude', 'skills'), { recursive: true });
+    symlinkSync(join(empty, 'skill'), join(w.home, '.claude', 'skills', 'bob'));
+    await once();
+    assert.match(md(), /No checks were found in the Bob folder/);
+    assert.ok(!/skill link .* is missing/.test(md()));
   } finally { w.done(); }
 });
 

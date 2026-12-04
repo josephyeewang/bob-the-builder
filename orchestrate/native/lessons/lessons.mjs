@@ -43,12 +43,13 @@ export function render({ bundle, result, groupError = null, day }) {
     const where = [g.layer ? `${LAYER_WORDS[g.layer]} layer` : 'layer not named', g.rung ? `rung ${g.rung}` : 'rung not named'].join(', ');
     const has = g.existing ? ` — already has a check: ${g.existing.path}${g.existing.confirmed ? '' : ' (not in the list of known checks; confirm it exists)'}` : '';
     const r31 = g.rule31 ? ' — this class came back after two fixes, so Rule 31 needs rung 3 or 4' : '';
-    out.push(`${i + 1}. [ ] ${g.problem} — seen ${g.count} times (${pointersOf(g, byId)}) — proposed check: ${g.proposal} (${where})${has}${r31} \`${g.class}\``);
+    out.push(`${i + 1}. [ ] ${g.problem} — seen on ${g.occasions} occasion${g.occasions === 1 ? '' : 's'} (${pointersOf(g, byId)}) — proposed check: ${g.proposal} (${where})${has}${r31} \`${g.class}\``);
   });
   if (result?.groups?.length) out.push('');
   out.push('## Sources', '');
   for (const s of bundle.sources) out.push(`- ${s.name}: ${STATUS_WORDS[s.status] ?? s.status}, ${s.items} item${s.items === 1 ? '' : 's'}${s.detail ? ` (${s.detail})` : ''}`);
-  if (result?.noKnownChecks) out.push('', 'Bob\'s own checks could not be listed (no Bob folder at ~/.claude/skills/bob/..), so "already has a check" was not judged.');
+  if (result?.noKnownChecks === 'no-link') out.push('', 'Bob\'s own checks could not be listed: the skill link ~/.claude/skills/bob is missing, so "already has a check" was not judged.');
+  else if (result?.noKnownChecks) out.push('', 'No checks were found in the Bob folder (~/.claude/skills/bob/..), so "already has a check" was not judged.');
   if (result?.dropped?.length) {
     out.push('', '## Left out by the code check', '');
     for (const d of result.dropped) out.push(`- \`${d.class}\`: ${d.why}`);
@@ -77,9 +78,10 @@ export async function run({ argv = [], home = homedir(), io = null, now = new Da
   const bundle = await gather({ settings: s, io: theIo, fs, now });
   let result = { groups: [], dropped: [] };
   let groupError = null;
-  const known = knownChecks ?? listChecks(bobFolder(home));
+  const root = bobFolder(home);
+  const known = knownChecks ?? listChecks(root);
   try { result = await group({ bundle, settings: s, io: theIo, knownChecks: known }); } catch (e) { groupError = String(e?.message ?? e).slice(0, 300); }
-  if (!known.length) result = { ...result, noKnownChecks: true };
+  if (!known.length) result = { ...result, noKnownChecks: root ? 'none-found' : 'no-link' };
   const day = localDay(now);
   const dir = outDir(home);
   const file = join(dir, `${day}.md`);
