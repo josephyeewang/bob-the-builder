@@ -10,7 +10,7 @@
 // To switch it on later, by hand: save the output as ~/Library/LaunchAgents/local.bob.native-review.plist, then
 // `launchctl bootstrap gui/$(id -u) <that file>`.
 
-import { realpathSync } from 'node:fs';
+import { accessSync, constants, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,13 +21,26 @@ export const LABEL = 'local.bob.native-review';
 export const DEFAULT_EVERY = 600;
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'review-pr.mjs');
 
-export function plist({ repos, every = DEFAULT_EVERY, allowNoChecks = false, base = null, home = homedir(), node = stableNode(process.execPath) }) {
+const isExe = (p) => { try { accessSync(p, constants.X_OK); return true; } catch { return false; } };
+
+// The folder of the claude your own shell runs (the first one on its PATH), so the timer reviews with the same Claude
+// Code as your tabs. With launchd's fixed list, an old Homebrew copy was found first and refused the reviewer's
+// --restricted option. Falls back to ~/.local/bin, where Claude Code's own installer puts it.
+export function claudeDir({ searchPath = process.env.PATH ?? '', home = homedir(), exe = isExe } = {}) {
+  const found = searchPath.split(':').find((d) => d.startsWith('/') && exe(join(d, 'claude')));
+  return found ?? join(home, '.local', 'bin');
+}
+
+export function plist({ repos, every = DEFAULT_EVERY, allowNoChecks = false, base = null, home = homedir(), node = stableNode(process.execPath), claude = claudeDir({ home }) }) {
   if (!repos?.length || repos.some((r) => !REPO.test(r))) throw new Error('name at least one repository, written owner/repo');
   if (!Number.isInteger(every) || every < 60) throw new Error('--every is a whole number of seconds, at least 60');
   if (base !== null && (typeof base !== 'string' || !BRANCH.test(base) || base.startsWith('-'))) throw new Error('--base needs a branch name');
   const args = [node, SCRIPT, '--open', ...repos, ...(allowNoChecks ? ['--allow-no-checks'] : []), ...(base !== null ? ['--base', base] : [])];
-  // claude is often in ~/.local/bin; launchd's own PATH has neither it nor Homebrew's gh.
-  const path = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin', '/usr/local/bin', join(home, '.local', 'bin')].join(':');
+  // launchd's own PATH has neither claude nor Homebrew's gh. Your claude's folder comes first, so an older copy found
+  // elsewhere on the list never runs instead. Every other tool in that folder comes first too: fine for ~/.local/bin,
+  // and the printed note below names the folder so you can check it before reloading.
+  const dirs = [claude, '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin', '/usr/local/bin', join(home, '.local', 'bin')];
+  const path = dirs.filter((d, i) => dirs.indexOf(d) === i).join(':');
   const when = `  <key>StartInterval</key><integer>${every}</integer>\n  <key>RunAtLoad</key><true/>`;
   return plistXml({ label: LABEL, args, when, env: [['PATH', path], ['HOME', home]], log: join(home, '.bob', 'review', 'review.log') });
 }
@@ -44,5 +57,9 @@ export function parseArgs(argv) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  try { process.stdout.write(plist(parseArgs(process.argv.slice(2)))); } catch (e) { console.error(`launchd: ${e.message}`); process.exitCode = 1; }
+  try {
+    const dir = claudeDir();
+    process.stdout.write(plist({ ...parseArgs(process.argv.slice(2)), claude: dir }));
+    console.error(`launchd: the timer will run ${join(dir, 'claude')} (the first claude on your PATH, else ~/.local/bin)`);
+  } catch (e) { console.error(`launchd: ${e.message}`); process.exitCode = 1; }
 }
