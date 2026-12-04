@@ -55,6 +55,17 @@
 
 When stopping: clearly state the gap, propose the exact spec patch needed (which file, which section, what to add), provide 2-3 resolution options if applicable, and wait for approval.
 
+<!-- Rule 34 -->
+
+34. `PROSE` — **Coordinate on the native tools: Bob is on by default, and splits, reviews and merges work without a command (D-041).** Bob applies to every build, fix or change request in a project, whether or not the owner names Bob or a mode. It adds coordination on top of what Claude Code and Codex already do; it never rebuilds it.
+    - **Size it, then act.** Sort the ask with EVOLVE's E1 sizing. *Small:* just do it. *Medium or larger:* read the plan back in plain words, as cards (goal, files it may touch, "done when"), add the rows to the project's roadmap if it has one, and wait for the owner's go. The go is a feature, not friction.
+    - **Split only what is independent.** When cards don't share files, give each to a native helper (the Agent tool, its own worktree, in the background). Helpers follow `orchestrate/ao/rules/worker-rules.md`: build the card, open one pull request, stop. Cards that share files run one after another; a dependent card starts from its dependency's merge.
+    - **Only the main tab merges, and only a reviewed version.** Before each merge: all checks green, and a fresh reviewer (`orchestrate/native/review/`, read-only, on a clean copy of that exact version) found 0 Material against the fixed checklist. Merge oldest first, naming the reviewed version, so nothing slips in after the review. Tier 1 work still needs Rule 30's audit. The owner's ask-first list (production data or settings, deletes, messages to people, first customer launches) is unchanged.
+    - **Several tabs on one project** agree who owns which files before editing shared ones (the project's ownership table, or a message to the other tab), and pull before touching a shared file.
+    - **After each merge,** tick the roadmap row and record anything learned where Rule 31 says.
+    - **Use what exists first:** helpers, worktrees, background runs, alerts, tab-to-tab messages and Remote Control are native. Engineering Principle 12's containment is for products that run workers their owner does not trust; helpers in the owner's own tabs run as the owner, held by these rules and the owner's guards.
+    *(Origin: a month of building a separate engine, accounts and per-product setup for coordination that the owner's own tabs already did daily; the owner: "the goal is to refine / build on top of it and add in additional capability while leveraging the native capability.")*
+
 ## 2. Shaping the product
 
 *Read before NEW Steps 0–5.5 and before any EVOLVE spec change.*

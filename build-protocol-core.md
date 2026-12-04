@@ -65,7 +65,7 @@ Before starting, assess project complexity:
 
 ## RULES FOR CLAUDE CODE
 
-**The rules live in one file: `~/.claude/skills/bob/../rules.md` (D-028).** This index has one line per rule: its number (a permanent label), its own title, how it is enforced (tags defined at the top of `rules.md`), and the group of `rules.md` that holds its full text. **Read group 1 at the start of every session. At the start of each later stage, read that stage's group in full before working:** group 2 before NEW Steps 0–5.5 or an EVOLVE spec change · group 3 before Step 6.5 · group 4 at the start of every build phase · group 5 before reporting anything as done · group 6 before an audit or any lens run (including the 6.5a and phase-boundary panels) · group 7 when a problem recurs or the field reports one · group 8 before changing Bob. Rows 1–13 give the rule in short; rows 14–33 give its title only, which is not the rule.
+**The rules live in one file: `~/.claude/skills/bob/../rules.md` (D-028).** This index has one line per rule: its number (a permanent label), its own title, how it is enforced (tags defined at the top of `rules.md`), and the group of `rules.md` that holds its full text. **Read group 1 at the start of every session. At the start of each later stage, read that stage's group in full before working:** group 2 before NEW Steps 0–5.5 or an EVOLVE spec change · group 3 before Step 6.5 · group 4 at the start of every build phase · group 5 before reporting anything as done · group 6 before an audit or any lens run (including the 6.5a and phase-boundary panels) · group 7 when a problem recurs or the field reports one · group 8 before changing Bob. Rows 1–13 give the rule in short; rows 14–34 give its title only, which is not the rule.
 
 | # | Rule | Enforced by | `rules.md` group |
 |---|---|---|---|
@@ -102,6 +102,7 @@ Before starting, assess project complexity:
 | 31 | The intervention ladder — when a class RECURS, climb a rung; never just re-state the rule (v2.40). | `SCRIPT` (in part) | 7 |
 | 32 | Incident intake — Bob learns from the field, not only from itself (v2.40). | `SCRIPT` (in part) | 7 |
 | 33 | Bob dogfoods Bob — an unenforced rule is a wish (v2.40). | `PROSE` (two clauses `SCRIPT`) | 8 |
+| 34 | Coordinate on the native tools: Bob is on by default, and splits, reviews and merges work without a command. | `PROSE` | 1 |
 
 **Failure stop conditions (STOP immediately if):**
 - Required behavior NOT in Behavioral Core (AI products)
