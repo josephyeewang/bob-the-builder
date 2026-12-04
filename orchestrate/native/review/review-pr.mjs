@@ -57,7 +57,7 @@ import { withLock } from '../../ao/gate/lock.mjs';
 import { nativeConfig } from './config.mjs';
 import {
   takeBase, reviewState, latestReview, passProblem, passedDescription, passWordsProblem, mergeBaseOf, baseDrift, headCommit,
-  skipMarker, skipWhy, samePrsComments, patchIdOf, commentedOn, earlierFindings, withEarlier, earlierAnswer, restated, EARLIER_MAX,
+  skipMarker, skipWhy, changeComments, patchIdOf, commentedOn, earlierFindings, withEarlier, earlierAnswer, restated, EARLIER_MAX,
   ownerLogin, defaultBranch, ciPresent, checksCut, prBody, describeContext, badRepo, repoAndPr, materialCommentOn,
 } from './pr.mjs';
 import { actionsExpected, noActionsWhy } from './workflows.mjs';
@@ -122,11 +122,11 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   let prior;
   let commit;
   let mergeBase;
-  let sameBranch;
+  let comments;
   try {
-    [login, prior, commit, mergeBase, sameBranch] = await Promise.all([
+    [login, prior, commit, mergeBase, comments] = await Promise.all([
       ownerLogin(io), latestReview(io, repo, head), headCommit(io, repo, head), mergeBaseOf(io, repo, view.base, head),
-      samePrsComments(io, repo, { branch: view.branch, owner: view.headOwner, except: n }),
+      changeComments(io, repo, view),
     ]);
   } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
   const { tree } = commit;
@@ -134,7 +134,6 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   if (skip) { print(`Not reviewed: ${skipWhy(head, skip)}.`); return 1; }
   const marks = materialMarks(cfg, repo);
   const mine = marks.find((m) => m.sha === head);
-  const comments = [...view.comments, ...sameBranch.flatMap((p) => p.comments)];
   // A findings comment the owner's login posted on this head is a Material verdict too: the review may have run on
   // another Mac whose red status failed to post after its comment did.
   const commented = materialCommentOn(comments, { login, head });
@@ -149,7 +148,7 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   }
   if (!noChecks) {
     let expected;
-    try { expected = await actionsExpected(io, repo, { head, base: view.base, branch: view.branch, sameRepo: sameOwner(repo, view.headOwner) }); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
+    try { expected = await actionsExpected(io, repo, { head, base: view.base, branch: view.branch, sameRepo: sameOwner(repo, view.headOwner), headRepo: view.headRepo }); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
     if (expected.expected && !expected.ran) { print(`Not reviewed: ${noActionsWhy(head, expected)}.`); return 1; }
   }
   const same = marks.find((m) => m.tree === tree);

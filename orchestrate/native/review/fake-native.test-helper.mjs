@@ -13,8 +13,10 @@
 // repository unless `actionsEnabled` is false; GitHub lists each workflow file as active unless `workflowStates[name]`
 // says otherwise; `actionsUnread` makes both reads fail. On a branch, a workflow file's text is `baseWorkflowText[name]`
 // if given. The repository is public unless `private`; a private one's fork pull request setting is `forkRuns` (unread
-// when not given). The workflow runs GitHub lists on a commit are `runs` ([{ path, event, status, conclusion }], none by
-// default; one with a head_sha is listed on that commit only); `runsUnread` makes that read fail.
+// when not given). The workflow runs GitHub lists on a commit are `runs` ([{ path, event, status, conclusion, head_branch,
+// head_repo }], none by default; head_branch is 'feature' and head_repo the repository asked about unless given; one
+// with a head_sha is listed on that commit only); `runsUnread` makes that read fail. A commit in `missingCommits` is one
+// GitHub can't find: reading it, or its workflow files, answers 404.
 import { passedDescription } from './pr.mjs';
 
 export const MERGE_BASE = `${'c'.repeat(12)}${'0'.repeat(28)}`;
@@ -25,7 +27,7 @@ export const MERGE_BASE = `${'c'.repeat(12)}${'0'.repeat(28)}`;
  * mergeBases ({ branch: sha }), ahead (["from...to"]) and messages ({ sha: commit message }).
  */
 export function nativeGh(github, settings = {}) {
-  const set = { body: '', defaultBranch: 'main', workflows: [], baseWorkflows: [], suites: 0, workflowText: {}, actionsEnabled: true, workflowStates: {}, actionsUnread: false, baseWorkflowText: {}, private: false, forkRuns: undefined, runs: [], runsUnread: false, trees: {}, mergeBases: {}, ahead: [], messages: {}, ...settings };
+  const set = { body: '', defaultBranch: 'main', workflows: [], baseWorkflows: [], suites: 0, workflowText: {}, actionsEnabled: true, workflowStates: {}, actionsUnread: false, baseWorkflowText: {}, private: false, forkRuns: undefined, runs: [], runsUnread: false, missingCommits: [], trees: {}, mergeBases: {}, ahead: [], messages: {}, ...settings };
   const ok = (v) => ({ code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '' });
   const plant = (repo, sha, state, { by = github.login, description = state === 'success' ? passedDescription('reviewer', { base: 'main', mergeBase: MERGE_BASE }) : '' } = {}) => {
     github.statuses.push({ repo, sha, state, context: 'bob/review', description, by });
@@ -48,8 +50,8 @@ export function nativeGh(github, settings = {}) {
     }
     if (a === 'api' && b === '--paginate' && /\/actions\/runs\?head_sha=/.test(args[2] ?? '')) {
       if (set.runsUnread) return { code: 1, stdout: '', stderr: 'gh: Server Error (HTTP 502)' };
-      const head = /head_sha=([0-9a-f]{40})/.exec(args[2])[1];
-      return ok(set.runs.filter((r) => !r.head_sha || r.head_sha === head).map((r) => `${JSON.stringify({ path: r.path, event: r.event, status: r.status ?? 'completed', conclusion: r.conclusion ?? 'success' })}\n`).join(''));
+      const [, repo, head] = /^repos\/([^/]+\/[^/]+)\/actions\/runs\?head_sha=([0-9a-f]{40})/.exec(args[2]);
+      return ok(set.runs.filter((r) => !r.head_sha || r.head_sha === head).map((r) => `${JSON.stringify({ path: r.path, event: r.event, status: r.status ?? 'completed', conclusion: r.conclusion ?? 'success', head_branch: r.head_branch ?? 'feature', head_repo: r.head_repo ?? repo })}\n`).join(''));
     }
     if (a === 'api' && b === '--paginate') {
       const m = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/comments\?per_page=100$/.exec(args[2]);
@@ -69,6 +71,8 @@ export function nativeGh(github, settings = {}) {
       if (/\/actions\/permissions\/fork-pr-workflows-private-repos$/.test(b)) {
         return set.forkRuns === undefined ? { code: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' } : ok({ run_workflows_from_fork_pull_requests: set.forkRuns });
       }
+      // A commit GitHub can't find: every read at it is a 404, as the real API answers.
+      if (set.missingCommits.some((c) => b.includes(c))) return { code: 1, stdout: '', stderr: `gh: No commit found for the ref (HTTP 404)` };
       m = /\/contents\/\.github\/workflows\/([^/?]+)\?ref=(.+)$/.exec(b);
       if (m) {
         const name = decodeURIComponent(m[1]);
