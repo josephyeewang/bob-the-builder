@@ -3,7 +3,9 @@
 //
 //   reviewState(checks)   → 'SUCCESS' | 'FAILURE' | 'ERROR' | 'PENDING' | ... | null   the bob/review status in the rollup
 //                           (a cheap first look only: it does not say who posted it)
-//   latestReview(io, repo, sha) → { state, description, by } | null   the newest bob/review status and who posted it
+//   latestReview(io, repo, sha) → { state, description, by, materialSeen, materialVerdicts } | null   the newest
+//                           bob/review status and who posted it; whether any is a Material verdict, and those verdicts
+//                           with who posted each
 //   passProblem(review, { login, tier1, base }) → why | null   whether that is a pass the owner posted, of the right
 //                           kind, against that base branch
 //   mergeBaseOf(io, repo, base, head), baseDrift(io, repo, { review, base, head })   the base the pass was given on
@@ -34,7 +36,9 @@ export const PAGE = 100;
  * The newest bob/review status on one commit and the login that posted it (GitHub lists a commit's statuses newest
  * first). A status's poster is what makes it trustworthy: anyone with write access, or a workflow's GITHUB_TOKEN, can
  * post a status under the same name. `materialSeen`: some bob/review on the commit, not only the newest, is a Material
- * verdict, so a later status can't hide it. → { state, description, by, materialSeen } | null; throws when unread.
+ * verdict, so a later status can't hide it; `materialVerdicts` lists those Material statuses ({ state, description, by },
+ * newest first), so a caller can ask who posted the red one. → { state, description, by, materialSeen, materialVerdicts }
+ * | null; throws when unread.
  */
 export async function latestReview(io, repo, sha) {
   const list = json(await io.gh(['api', `repos/${repo}/commits/${sha}/statuses?per_page=${PAGE}`]), `read the statuses on ${short(sha)} in ${repo}`);
@@ -42,7 +46,8 @@ export async function latestReview(io, repo, sha) {
   if (list.length >= PAGE) throw new Error(`${short(sha)} in ${repo} has ${PAGE} or more statuses, more than one reading shows, so its bob/review history can't be told`);
   const ours = list.filter((x) => x?.context === STATUS_CONTEXT)
     .map((x) => ({ state: String(x.state ?? '').toUpperCase(), description: String(x.description ?? ''), by: String(x.creator?.login ?? '') }));
-  return ours.length ? { ...ours[0], materialSeen: ours.some(isMaterialVerdict) } : null;
+  const materialVerdicts = ours.filter(isMaterialVerdict);
+  return ours.length ? { ...ours[0], materialSeen: materialVerdicts.length > 0, materialVerdicts } : null;
 }
 
 /**

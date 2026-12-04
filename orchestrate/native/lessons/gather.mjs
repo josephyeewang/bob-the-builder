@@ -2,28 +2,38 @@
 // native reviewer posted, the fix commits' Class: lines, and any extra notes files the owner names. It reads only; it
 // writes nothing (lessons.mjs saves the bundle next to the list, in the owner's own folder).
 //
-//   gather({ settings, io, fs }) → { version, since, generated, items, sources }
+//   gather({ settings, io, fs }) → { version, since, generated, items, sources, fixHistory }
 //     items:   [{ id, source, date, project, text, pointer, occasion, classes?, rung? }]
 //              `occasion` is what counts as one separate time a problem came up: a memory note, a pull request, a fix
-//              commit, or one entry of an extra notes file (group.mjs needs two of them for a group).
+//              commit, one day's dated entries of an extra notes file, or a notes file's undated entries together
+//              (group.mjs needs two of them for a group).
 //     sources: [{ name, kind, status: 'read' | 'partial' | 'missing' | 'failed', items, detail? }]
 //              A source that failed to read says so: it is never shown as having found nothing.
+//     fixHistory: { [repository folder]: { [class]: fix commits in the folder's whole history } }, counted as
+//              scripts/recurrence-check.mjs counts them (a fix carries a rung), so group.mjs's Rule 31 flag sees a class
+//              fixed last month and again this week, not only the fixes inside the window.
 //
 // Sources (each on by default; --skip turns one off):
 //   memory   ~/.claude/projects/*/memory/*.md whose frontmatter says type: feedback, or named feedback_*.md, changed in
 //            the window. Pointer: the file.
 //   github   for each repository named: pull requests updated in the window; the findings comments the owner's login
-//            posted (review-pr.mjs, read with pr.mjs earlierFindings) and a red bob/review verdict on a head that has
-//            no findings comment. Pointer: the pull request's address.
+//            posted (review-pr.mjs, read with pr.mjs earlierFindings) and a red bob/review verdict the owner's login
+//            posted on a head that has no findings comment. Pointer: the pull request's address.
 //   commits  for each repository folder named: commits in the window with a Class: line, read with
-//            the parser scripts/recurrence-check.mjs runs on (fix-commits.mjs). Pointer: folder@commit.
+//            the parser scripts/recurrence-check.mjs runs on (fix-commits.mjs), plus each class's fix count over the
+//            folder's whole history (fixHistory). Pointer: folder@commit.
 //   extra    each file or glob named: one item per top-level list entry or paragraph, from files changed in the
-//            window. Pointer: file#line.
+//            window. An entry is dated by a YYYY-MM-DD at the very start of its line (after a list marker) or, failing
+//            that, by a heading above it that is just a date (at any higher level: a sub-heading under it keeps the
+//            date, a heading at the same or a higher level ends it); a date mentioned in passing does not date it. A dated
+//            entry is kept only when that date is in the window (the older ones skipped are counted in the source's
+//            line), and one day's dated entries are one occasion; a file's undated entries are together one occasion
+//            (the whole file is re-read when it changes, so they can't be told apart). Pointer: file#line.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
 import { json } from '../../ao/gate/github.mjs';
-import { allComments, commentedOn, earlierFindings, isMaterialVerdict, latestReview, ownerLogin, PAGE } from '../review/pr.mjs';
+import { allComments, commentedOn, earlierFindings, latestReview, ownerLogin, PAGE } from '../review/pr.mjs';
 import { fixCommits, logArgs } from './fix-commits.mjs';
 import { localDay } from './config.mjs';
 
@@ -131,15 +141,25 @@ async function readGithub(repo, { since }, io, login, add) {
     const commented = new Set(comments.filter((c) => c.author === login).map((c) => commentedOn(c.body)).filter(Boolean));
     try {
       const st = await latestReview(io, repo, pr.headRefOid);
-      if (st?.materialSeen && !commented.has(short(pr.headRefOid))) {
-        add({ source: 'github', date, project: repo, text: clip(`A red bob/review verdict on ${short(pr.headRefOid)} with no findings comment${isMaterialVerdict(st) ? `: ${st.description}` : ''}`), pointer, occasion: pointer });
+      // Only a red verdict the owner's login posted counts, whoever posted the newest status: anyone with write access
+      // can post a status under the same name.
+      const red = (st?.materialVerdicts ?? []).find((v) => v.by === login);
+      if (red && !commented.has(short(pr.headRefOid))) {
+        add({ source: 'github', date, project: repo, text: clip(`A red bob/review verdict on ${short(pr.headRefOid)} with no findings comment: ${red.description}`), pointer, occasion: pointer });
       }
     } catch (e) { problems.push(`#${pr.number} statuses: ${why(e)}`); }
   }
   return problems;
 }
 
-async function readCommits(dir, { since }, io, fs, add) {
+/** Each class's fix commits (a Class: line with a rung) in one git log, as recurrence-check counts them. */
+function fixCounts(log) {
+  const n = {};
+  for (const c of fixCommits(log)) if (c.rung !== null) for (const k of c.classes) n[k] = (n[k] ?? 0) + 1;
+  return n;
+}
+
+async function readCommits(dir, { since }, io, fs, add, history) {
   try { if (!fs.stat(dir).isDirectory()) return { status: 'missing', detail: `${dir} is not a folder` }; } catch (e) {
     if (['ENOENT', 'ENOTDIR'].includes(e?.code)) return { status: 'missing', detail: `${dir} does not exist` };
     return { status: 'failed', detail: `${dir}: ${why(e)}` };
@@ -151,30 +171,61 @@ async function readCommits(dir, { since }, io, fs, add) {
     const rung = c.rung === null ? 'no rung recorded (a mention, not counted as a fix)' : `closed at rung ${c.rung}`;
     add({ source: 'commits', date: c.date, project, text: clip(`Fix commit "${c.subject}" names class ${c.classes.join(', ')}; ${rung}`), pointer: `${project}@${c.sha.slice(0, 9)}`, occasion: `${dir}@${c.sha}`, classes: c.classes, rung: c.rung });
   }
+  // The whole history, for Rule 31's count only: what is listed stays the window's.
+  const all = await io.git(logArgs(dir));
+  if (all.code !== 0) {
+    history[dir] = fixCounts(r.stdout);
+    return { status: 'partial', detail: `git log of the whole history in ${dir} failed (${all.code}), so repeat fixes were counted in the window only: ${String(all.stderr).trim().slice(0, 300)}` };
+  }
+  history[dir] = fixCounts(all.stdout);
   return { status: 'read' };
 }
 
 const ENTRY = /^(?:[-*+]|\d+[.)])\s+\S/;
-const HEADING = /^#{1,6}\s+(.*)$/;
+const HEADING = /^(#{1,6})\s+(.*)$/;
+/**
+ * A date that dates an entry: at the very start of its first line (after a list marker), or a heading above it that is
+ * only a date, at any higher level, until a heading at the same or a higher level ends it (## 2026-11-01 / ### PR 700 /
+ * - finding is dated 2026-11-01).
+ */
+const LINE_DATE = /^(?:(?:[-*+]|\d+[.)])\s+)?(\d{4}-\d{2}-\d{2})(?![\w-])/;
+const HEADING_DATE = /^(\d{4}-\d{2}-\d{2})$/;
 
-/** A notes file's entries: each top-level list item (with its indented lines) or paragraph, with its first line number. */
+/** An entry's own date (see LINE_DATE and HEADING_DATE) → 'YYYY-MM-DD' | null. */
+export const entryDate = (e) => LINE_DATE.exec(e.first ?? '')?.[1] ?? e.headingDate ?? null;
+
+/**
+ * A notes file's entries: each top-level list item (with its indented lines) or paragraph, with its first line number,
+ * the nearest heading above it, the date of the date heading it sits under (headingDate, or null) and its own first line
+ * (entryDate reads the date from the first line, then headingDate).
+ */
 export function entries(text) {
   const out = [];
   let cur = null;
   let heading = '';
-  const done = () => { if (cur && cur.lines.join('').trim()) out.push({ line: cur.line, text: `${cur.heading ? `${cur.heading}: ` : ''}${cur.lines.join('\n').trim()}` }); cur = null; };
+  let dateHeading = null; // { level, date }: the date heading whose section this is
+  const done = () => { if (cur && cur.lines.join('').trim()) out.push({ line: cur.line, heading: cur.heading, headingDate: cur.headingDate, first: cur.lines.find((x) => x.trim())?.trim() ?? '', text: `${cur.heading ? `${cur.heading}: ` : ''}${cur.lines.join('\n').trim()}` }); cur = null; };
   let inFence = false;
   String(text).split(/\r?\n/).forEach((l, i) => {
     // A fence's opening line is read as outside it and its closing line as inside, so the fence stays in one entry.
     const wasIn = inFence;
     if (/^\s*```/.test(l)) inFence = !inFence;
-    if (wasIn) { if (!cur) cur = { line: i + 1, heading, list: false, lines: [] }; cur.lines.push(l); return; }
+    const start = (list, lines) => ({ line: i + 1, heading, headingDate: dateHeading?.date ?? null, list, lines });
+    if (wasIn) { if (!cur) cur = start(false, []); cur.lines.push(l); return; }
     const h = HEADING.exec(l);
-    if (h) { done(); heading = h[1].trim(); return; }
+    if (h) {
+      done();
+      const level = h[1].length;
+      heading = h[2].trim();
+      if (dateHeading && level <= dateHeading.level) dateHeading = null;
+      const d = HEADING_DATE.exec(heading)?.[1];
+      if (d) dateHeading = { level, date: d };
+      return;
+    }
     if (!l.trim()) { if (cur && !cur.list) done(); return; }
-    if (ENTRY.test(l)) { done(); cur = { line: i + 1, heading, list: true, lines: [l] }; return; }
+    if (ENTRY.test(l)) { done(); cur = start(true, [l]); return; }
     if (cur && cur.list && !/^\s/.test(l)) done();
-    if (!cur) cur = { line: i + 1, heading, list: false, lines: [] };
+    if (!cur) cur = start(false, []);
     cur.lines.push(l);
   });
   done();
@@ -186,6 +237,7 @@ function readExtra(pattern, { since }, fs, add) {
   if (g.missing) return { status: 'missing', detail: `nothing at ${pattern}` };
   const problems = [...g.errors];
   let read = 0;
+  let older = 0;
   for (const f of g.files) {
     try {
       const st = fs.stat(f);
@@ -193,17 +245,22 @@ function readExtra(pattern, { since }, fs, add) {
       if (!inWindow(st, since)) continue;
       for (const e of entries(fs.readFile(f))) {
         const pointer = `${f}#${e.line}`;
-        add({ source: 'extra', date: day(st.mtimeMs), project: basename(dirname(f)), text: clip(e.text), pointer, occasion: pointer });
+        // A dated entry before the window is an old one the re-read brought back: skipped, and counted.
+        const dated = entryDate(e);
+        if (dated && dated < since) { older += 1; continue; }
+        add({ source: 'extra', date: dated ?? day(st.mtimeMs), project: basename(dirname(f)), text: clip(e.text), pointer, occasion: dated ? `${f}@${dated}` : f });
       }
     } catch (e) { problems.push(`${f}: ${why(e)}`); }
   }
   if (!g.files.length && !problems.length) return { status: 'missing', detail: `no file matches ${pattern}` };
-  return problems.length ? { status: read ? 'partial' : 'failed', detail: problems.join('; ') } : { status: 'read' };
+  const notes = [...(older ? [`${older} older entr${older === 1 ? 'y' : 'ies'} skipped`] : []), ...problems].join('; ');
+  return problems.length ? { status: read ? 'partial' : 'failed', detail: notes } : { status: 'read', ...(notes ? { detail: notes } : {}) };
 }
 
 export async function gather({ settings: s, io, fs = nodeFs, now = new Date() }) {
   const items = [];
   const sources = [];
+  const fixHistory = {};
   const skip = new Set(s.skip ?? []);
   const prefix = { memory: 'M', github: 'G', commits: 'C', extra: 'X' };
   const count = { M: 0, G: 0, C: 0, X: 0 };
@@ -235,10 +292,10 @@ export async function gather({ settings: s, io, fs = nodeFs, now = new Date() })
 
   if (!skip.has('commits')) {
     if (!s.repoDirs.length) sources.push({ name: 'fix commits', kind: 'commits', status: 'missing', items: 0, detail: 'no repository folder named (--dir, or "repoDirs" in ~/.bob/lessons.json)' });
-    for (const dir of s.repoDirs) await run(`fix commits in ${dir}`, 'commits', (add) => readCommits(dir, s, io, fs, add));
+    for (const dir of s.repoDirs) await run(`fix commits in ${dir}`, 'commits', (add) => readCommits(dir, s, io, fs, add, fixHistory));
   }
 
   if (!skip.has('extra')) for (const p of s.extra) await run(`notes ${p}`, 'extra', (add) => readExtra(p, s, fs, add));
 
-  return { version: 1, since: s.since, generated: now.toISOString(), items, sources };
+  return { version: 1, since: s.since, generated: now.toISOString(), items, sources, fixHistory };
 }
