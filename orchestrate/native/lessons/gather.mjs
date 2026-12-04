@@ -5,8 +5,8 @@
 //   gather({ settings, io, fs }) → { version, since, generated, items, sources, fixHistory }
 //     items:   [{ id, source, date, project, text, pointer, occasion, classes?, rung? }]
 //              `occasion` is what counts as one separate time a problem came up: a memory note, a pull request, a fix
-//              commit, one day's dated entries of an extra notes file, or a notes file's undated entries together
-//              (group.mjs needs two of them for a group).
+//              commit, or one day's entries of an extra notes file (an undated entry counts as written on the day the
+//              file last changed) (group.mjs needs two of them for a group).
 //     sources: [{ name, kind, status: 'read' | 'partial' | 'missing' | 'failed', items, detail? }]
 //              A source that failed to read says so: it is never shown as having found nothing.
 //     fixHistory: { [repository folder]: { [class]: fix commits in the folder's whole history } }, counted as
@@ -24,11 +24,12 @@
 //            folder's whole history (fixHistory). Pointer: folder@commit.
 //   extra    each file or glob named: one item per top-level list entry or paragraph, from files changed in the
 //            window. An entry is dated by a YYYY-MM-DD at the very start of its line (after a list marker) or, failing
-//            that, by a heading above it that is just a date (at any higher level: a sub-heading under it keeps the
-//            date, a heading at the same or a higher level ends it); a date mentioned in passing does not date it. A dated
-//            entry is kept only when that date is in the window (the older ones skipped are counted in the source's
-//            line), and one day's dated entries are one occasion; a file's undated entries are together one occasion
-//            (the whole file is re-read when it changes, so they can't be told apart). Pointer: file#line.
+//            that, by the innermost heading above it that is just a date (date headings nest: a heading ends only the
+//            date headings at its own level or deeper); a date mentioned in passing does not date it. A dated entry is
+//            kept only when that date is in the window (the older ones skipped are counted in the source's line). An
+//            undated entry counts as written on the day the file last changed (the whole file is re-read when it
+//            changes, so its time can't be told better). One file's entries of one day, dated or not, are one
+//            occasion. Pointer: file#line.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
@@ -184,9 +185,10 @@ async function readCommits(dir, { since }, io, fs, add, history) {
 const ENTRY = /^(?:[-*+]|\d+[.)])\s+\S/;
 const HEADING = /^(#{1,6})\s+(.*)$/;
 /**
- * A date that dates an entry: at the very start of its first line (after a list marker), or a heading above it that is
- * only a date, at any higher level, until a heading at the same or a higher level ends it (## 2026-11-01 / ### PR 700 /
- * - finding is dated 2026-11-01).
+ * A date that dates an entry: at the very start of its first line (after a list marker), or the innermost heading above
+ * it that is only a date. Date headings stack: a heading ends only those at its own level or deeper, so
+ * ## 2026-11-01 / ### PR 700 / - finding, and ## 2026-11-01 / ### 2026-10-30 / ### Other / - finding, are both dated
+ * 2026-11-01.
  */
 const LINE_DATE = /^(?:(?:[-*+]|\d+[.)])\s+)?(\d{4}-\d{2}-\d{2})(?![\w-])/;
 const HEADING_DATE = /^(\d{4}-\d{2}-\d{2})$/;
@@ -203,23 +205,23 @@ export function entries(text) {
   const out = [];
   let cur = null;
   let heading = '';
-  let dateHeading = null; // { level, date }: the date heading whose section this is
+  const dates = []; // the date headings whose sections this is in, outermost first: [{ level, date }]
   const done = () => { if (cur && cur.lines.join('').trim()) out.push({ line: cur.line, heading: cur.heading, headingDate: cur.headingDate, first: cur.lines.find((x) => x.trim())?.trim() ?? '', text: `${cur.heading ? `${cur.heading}: ` : ''}${cur.lines.join('\n').trim()}` }); cur = null; };
   let inFence = false;
   String(text).split(/\r?\n/).forEach((l, i) => {
     // A fence's opening line is read as outside it and its closing line as inside, so the fence stays in one entry.
     const wasIn = inFence;
     if (/^\s*```/.test(l)) inFence = !inFence;
-    const start = (list, lines) => ({ line: i + 1, heading, headingDate: dateHeading?.date ?? null, list, lines });
+    const start = (list, lines) => ({ line: i + 1, heading, headingDate: dates.at(-1)?.date ?? null, list, lines });
     if (wasIn) { if (!cur) cur = start(false, []); cur.lines.push(l); return; }
     const h = HEADING.exec(l);
     if (h) {
       done();
       const level = h[1].length;
       heading = h[2].trim();
-      if (dateHeading && level <= dateHeading.level) dateHeading = null;
+      while (dates.length && dates.at(-1).level >= level) dates.pop();
       const d = HEADING_DATE.exec(heading)?.[1];
-      if (d) dateHeading = { level, date: d };
+      if (d) dates.push({ level, date: d });
       return;
     }
     if (!l.trim()) { if (cur && !cur.list) done(); return; }
@@ -248,7 +250,10 @@ function readExtra(pattern, { since }, fs, add) {
         // A dated entry before the window is an old one the re-read brought back: skipped, and counted.
         const dated = entryDate(e);
         if (dated && dated < since) { older += 1; continue; }
-        add({ source: 'extra', date: dated ?? day(st.mtimeMs), project: basename(dirname(f)), text: clip(e.text), pointer, occasion: dated ? `${f}@${dated}` : f });
+        // An undated entry is taken as written the day the file last changed, so it shares that day's occasion with
+        // the entries dated that day: one session that dates some lines and not others is still one occasion.
+        const date = dated ?? day(st.mtimeMs);
+        add({ source: 'extra', date, project: basename(dirname(f)), text: clip(e.text), pointer, occasion: `${f}@${date}` });
       }
     } catch (e) { problems.push(`${f}: ${why(e)}`); }
   }

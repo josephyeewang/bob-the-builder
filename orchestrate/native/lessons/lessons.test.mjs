@@ -245,7 +245,7 @@ test('Rule 31: a class fixed last month and again this week is flagged, from the
   } finally { w.done(); }
 });
 
-test('notes files: dated entries count by their day and old ones are left out; undated entries are one occasion', async () => {
+test('notes files: dated entries count by their day and old ones are left out; undated entries count on the file\'s day', async () => {
   const w = world();
   try {
     const old = parseSince('30d', NOW);
@@ -262,7 +262,7 @@ test('notes files: dated entries count by their day and old ones are left out; u
     assert.equal(x.length, 5);
     for (const re of [/first finding today/, /second finding today/]) assert.deepEqual([by(re).date, by(re).occasion], [today, `${f}@${today}`], 'one day\'s entries in one file are one occasion');
     assert.deepEqual([by(/recent entry/).date, by(/recent entry/).occasion], [recent, `${f}@${recent}`], 'a date at the start of the entry line dates it, with no dated heading');
-    for (const re of [/undated finding under a heading/, /migration broke the export/]) assert.equal(by(re).occasion, f, 'a date in passing, or in a heading that is not just a date, does not date an entry');
+    for (const re of [/undated finding under a heading/, /migration broke the export/]) assert.deepEqual([by(re).date, by(re).occasion], [today, `${f}@${today}`], 'a date in passing, or in a heading that is not just a date, does not date an entry');
     const src = b.sources.find((s) => s.kind === 'extra');
     assert.deepEqual([src.status, src.detail], ['read', '2 older entries skipped']);
     assert.match(render({ bundle: b, result: { groups: [], dropped: [] }, day: today }), /^- notes .*findings\.md: read, 5 items \(2 older entries skipped\)$/m, 'the Sources footer says so');
@@ -289,9 +289,33 @@ test('notes files: a date heading dates the sub-headings under it until a headin
     assert.equal(date(/higher heading/), null, 'a higher heading ends it');
     const b = await gather({ settings: { ...w.s, extra: [f], skip: ['memory', 'github', 'commits'] }, io: w.io, now: NOW });
     const x = ids(b, 'extra');
-    assert.deepEqual(x.map((i) => [/undated/.test(i.text) ? 'undated' : 'today', i.occasion]), [['undated', f], ['undated', f], ['today', `${f}@${today}`], ['undated', f]]);
+    assert.deepEqual(x.map((i) => [/undated/.test(i.text) ? 'undated' : 'today', i.occasion]), [['undated', `${f}@${today}`], ['undated', `${f}@${today}`], ['today', `${f}@${today}`], ['undated', `${f}@${today}`]], 'undated entries share the file\'s day with the entries dated that day');
     const src = b.sources.find((s) => s.kind === 'extra');
     assert.equal(src.detail, '3 older entries skipped', 'the two nested old entries and the one under the level-3 date heading');
+  } finally { w.done(); }
+});
+
+test('notes files: date headings stack, so an inner sibling heading ends only the inner date', () => {
+  const md = ['## 2026-11-01', '### 2026-10-30', '- inner dated', '### Other', '- outer dated', '#### 2026-10-29', '- innermost',
+    '##### Deeper', '- still innermost', '#### Plain', '- back to outer', '## Next', '- undated', ''].join('\n');
+  const got = Object.fromEntries(entries(md).map((e) => [e.text.split(': ').at(-1).replace(/^- /, ''), entryDate(e)]));
+  assert.deepEqual(got, { 'inner dated': '2026-10-30', 'outer dated': '2026-11-01', innermost: '2026-10-29', 'still innermost': '2026-10-29', 'back to outer': '2026-11-01', undated: null });
+});
+
+test('notes files: undated entries share the file\'s day with the entries dated that day, so one session is one occasion', async () => {
+  const w = world();
+  try {
+    const today = localDay(NOW);
+    const recent = parseSince('2d', NOW);
+    const f = join(w.home, 'log', 'session.md');
+    write(f, [`- ${today} a finding dated today`, '- an undated finding from the same session', `- ${recent} a finding from two days ago`, ''].join('\n'));
+    const b = await gather({ settings: { ...w.s, extra: [f], skip: ['memory', 'github', 'commits'] }, io: w.io, now: NOW });
+    const [dated, undated, earlier] = ids(b, 'extra');
+    assert.deepEqual([undated.date, undated.occasion], [today, dated.occasion], 'the undated entry counts on the file\'s day');
+    assert.notEqual(earlier.occasion, dated.occasion);
+    const pair = (ids2) => validate({ groups: [{ class: 'one-session', problem: 'p', count: 2, evidence: ids2, existing_check: null, proposal: 'q', layer: 'bob', rung: 3 }] }, b);
+    assert.match(pair([dated.id, undated.id]).dropped[0].why, /one occasion/, 'a dated and an undated line of one session are not a repeat');
+    assert.equal(pair([undated.id, earlier.id]).groups[0].occasions, 2, 'another day is another occasion');
   } finally { w.done(); }
 });
 
