@@ -102,12 +102,14 @@ export function earlierFindings({ comments = [], login, marks = [] }) {
     const lines = String(c.body ?? '').split('\n');
     const h = COMMENT_HEAD.exec(lines[0] ?? '');
     if (!h) continue;
-    // A finding's words may run over several lines: every line up to the next finding, or the quote under it, is kept.
+    // A finding's words may run over several lines: every line up to the next finding, the quote under it, or a blank
+    // line is kept.
     let item = null;
     const done = () => { if (item?.material) add(h[2], item.file, item.says.join('\n')); item = null; };
     for (const l of lines.slice(1)) {
       const m = COMMENT_ITEM.exec(l);
-      if (m) { done(); item = { material: m[1] === 'material', file: m[2] || null, says: [m[3]], open: true }; } else if (item && COMMENT_UNDER.test(l)) item.open = false;
+      // A blank line ends a finding's words: findingsComment never writes one inside them, so what follows is other text.
+      if (m) { done(); item = { material: m[1] === 'material', file: m[2] || null, says: [m[3]], open: true }; } else if (item && (COMMENT_UNDER.test(l) || !l.trim())) item.open = false;
       else if (item?.open) item.says.push(l);
     }
     done();

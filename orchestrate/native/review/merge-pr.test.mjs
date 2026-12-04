@@ -147,23 +147,56 @@ test('arguments: owner/repo, a pull request number, --allow-no-checks and --base
 const CI_ON_PRS = 'name: ci\non:\n  pull_request:\n  push:\n    branches: [main]\njobs: {}\n';
 const ACTIONS_RUN = { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'ci' };
 
-test('#712 Minor 2: when a workflow surely runs for the pull request, green checks with no GitHub Actions run are refused', async () => {
+test('#712 Minor 2: when a workflow at the head surely runs for the pull request, green checks with no run of it are refused', async () => {
   // A deploy preview's status is green, but no workflow started (a GITHUB_TOKEN push, or a fork awaiting approval).
   const preview = [{ __typename: 'StatusContext', context: 'Vercel', state: 'SUCCESS' }, STAMP('SUCCESS')];
-  for (const where of ['workflows', 'baseWorkflows']) {
-    const w = world({ checks: preview }, { [where]: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS } });
-    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1, where);
-    assert.match(w.out[0], /no GitHub Actions check ran on aaaaaaa, though the workflow ci\.yml (at aaaaaaa|on main) is expected \(it runs on every pull request into main\)/);
-    assert.equal(w.github.mergeCalls().length, 0);
-  }
+  const w = world({ checks: preview }, { workflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS } });
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+  assert.match(w.out[0], /no GitHub Actions check of an expected workflow ran on aaaaaaa, though the workflow ci\.yml at aaaaaaa is expected \(it runs on every pull request into main\)/);
+  assert.equal(w.github.mergeCalls().length, 0);
   const ran = world({ checks: [ACTIONS_RUN, ...preview] }, { workflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS } });
   assert.equal(await mergeOne({ io: ran.io, repo: REPO, n: 1, print: ran.print }), 0, ran.out.join('\n'));
   // A workflow that may rightly not run never blocks: push to main only (the after-merge template), or a paths filter.
   for (const text of ['on:\n  push:\n    branches: [main]\n', 'on:\n  pull_request:\n    paths:\n      - "skills/**"\n']) {
-    const w = world({ checks: preview }, { workflows: ['x.yml'], workflowText: { 'x.yml': text } });
-    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 0, `${text}\n${w.out.join('\n')}`);
+    const x = world({ checks: preview }, { workflows: ['x.yml'], workflowText: { 'x.yml': text } });
+    assert.equal(await mergeOne({ io: x.io, repo: REPO, n: 1, print: x.print }), 0, `${text}\n${x.out.join('\n')}`);
   }
   assert.match(mayMerge({ state: 'OPEN', draft: false, head: HEAD, base: 'main', title: 't', checks: preview }, { base: 'main', message: 'x' }).why, /whether a GitHub Actions run is expected on its head was not read/);
+});
+
+test('#716 Material 2: only the head\'s workflow files count, so a pull request that removes a workflow is not deadlocked', async () => {
+  const preview = [{ __typename: 'StatusContext', context: 'Vercel', state: 'SUCCESS' }, STAMP('SUCCESS')];
+  const w = world({ checks: preview }, { baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS } });
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+});
+
+test('#716 Minor 1: a disabled workflow, Actions off for the repository, or either unread, requires no run', async () => {
+  const preview = [{ __typename: 'StatusContext', context: 'Vercel', state: 'SUCCESS' }, STAMP('SUCCESS')];
+  for (const settings of [{ workflowStates: { 'ci.yml': 'disabled_manually' } }, { actionsEnabled: false }, { actionsUnread: true }]) {
+    const w = world({ checks: preview }, { workflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS }, ...settings });
+    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 0, `${JSON.stringify(settings)}\n${w.out.join('\n')}`);
+  }
+});
+
+test('#716 Minor 2: a run of another workflow (a pull_request_target one, say) does not stand in for the expected one', async () => {
+  const other = { __typename: 'CheckRun', name: 'triage', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'label-triage' };
+  const w = world({ checks: [other, STAMP('SUCCESS')] }, { workflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS } });
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+  assert.match(w.out[0], /no GitHub Actions check of an expected workflow ran/);
+  assert.equal(w.github.mergeCalls().length, 0);
+});
+
+test('#716 Minor 3: a Material verdict posted while the pull request was checked stops the merge', async () => {
+  const w = world();
+  let views = 0;
+  const gh = w.io.gh;
+  w.io.gh = async (args, o) => {
+    if (args[0] === 'pr' && args[1] === 'view' && args.at(-1).includes('baseRefName') && (views += 1) === 2) w.n.plant(REPO, HEAD, 'failure', { description: failedDescription(1) });
+    return gh(args, o);
+  };
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+  assert.match(w.out[0], /aaaaaaa has a Material verdict\. Run this again\./);
+  assert.equal(w.github.mergeCalls().length, 0);
 });
 
 test('#712 Minor 5: a retarget or a label change while the pull request was checked stops the merge', async () => {

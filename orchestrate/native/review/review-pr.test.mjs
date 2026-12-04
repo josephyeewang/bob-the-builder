@@ -489,12 +489,12 @@ test('#712 Minor 1: a findings comment on the head whose red status failed to po
 });
 
 test('#712 Minor 2: when a workflow surely runs for the pull request, green checks with no GitHub Actions run are not reviewed', async () => {
-  const ci = 'on:\n  pull_request:\n  push:\n    branches: [main]\n';
+  const ci = 'name: ci\non:\n  pull_request:\n  push:\n    branches: [main]\n';
   const w = await world(() => verdictAnswer({ head: w.remote.head }));
   try {
     Object.assign(w.n.set, { workflows: ['ci.yml'], workflowText: { 'ci.yml': ci } });
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
-    assert.match(w.out[0], /^Not reviewed: no GitHub Actions check ran on [0-9a-f]{7}, though the workflow ci\.yml at [0-9a-f]{7} is expected/);
+    assert.match(w.out[0], /^Not reviewed: no GitHub Actions check of an expected workflow ran on [0-9a-f]{7}, though the workflow ci\.yml at [0-9a-f]{7} is expected/);
     assert.equal(w.reviewer.seen.length, 0);
     w.github.pr(REPO, 1).checks = [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'ci' }];
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
@@ -535,7 +535,7 @@ test('#712 Cosmetic a: the timer reviews again a passed head whose base was rewr
 test('#712 Cosmetic b: a finding written over several lines is read back whole, not its first line only', () => {
   const body = '**Bob review: 2 Material finding(s) on `1234567`.** Fix what is below and push.\n\n'
     + '1. **material** `app.js:1`: the total subtracts\nwhen both are negative\n   > a - b\n   > more\n'
-    + '2. **minor**: a nit\nover two lines\n3. **material**: no test\nfor the total\n';
+    + '2. **minor**: a nit\nover two lines\n3. **material**: no test\nfor the total\n\n_Edited later: a note after the findings._\n';
   assert.deepEqual(earlierFindings({ comments: [{ author: 'me', body }], login: 'me' }).map((f) => [f.file ?? null, f.says]),
     [['app.js:1', 'the total subtracts\nwhen both are negative'], [null, 'no test\nfor the total']]);
 });

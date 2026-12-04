@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { triggersOf, surelyRuns, actionsRan } from './workflows.mjs';
+import { triggersOf, surelyRuns, actionsMissing, workflowName } from './workflows.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PR = { base: 'main', branch: 'feature', sameRepo: true };
@@ -45,7 +45,25 @@ test('surely runs: every pull request into the base, or every push to a same-rep
   assert.equal(runs(readFileSync(join(HERE, 'after-merge-check.yml'), 'utf8')), null, 'the after-merge template never deadlocks a merge');
 });
 
-test('a GitHub Actions run is a check run gh names a workflow for', () => {
-  assert.equal(actionsRan([{ __typename: 'CheckRun', name: 't', workflowName: 'ci' }]), true);
-  assert.equal(actionsRan([{ __typename: 'CheckRun', name: 'Vercel', workflowName: '' }, { __typename: 'StatusContext', context: 'ci' }]), false);
+test('#716 Minor 2: only a run of an expected workflow counts; a workflow\'s name is its name:, else its path', () => {
+  const expected = { expected: true, names: ['ci'] };
+  assert.equal(actionsMissing([{ __typename: 'CheckRun', name: 't', workflowName: 'ci' }], expected), false);
+  assert.equal(actionsMissing([{ __typename: 'CheckRun', name: 'triage', workflowName: 'pr-target-triage' }], expected), true);
+  assert.equal(actionsMissing([{ __typename: 'CheckRun', name: 'Vercel', workflowName: '' }, { __typename: 'StatusContext', context: 'ci' }], expected), true);
+  assert.equal(actionsMissing([], { expected: false, names: [] }), false);
+  assert.equal(workflowName('name: "scripts ci" # x\non: push\n', 'ci.yml'), 'scripts ci');
+  assert.equal(workflowName('on: push\njobs:\n  t:\n    name: job\n', 'ci.yml'), '.github/workflows/ci.yml');
+});
+
+test('#716 Material 1: a branch filter with a ! exclusion is never plainly matched (GitHub\'s last match wins)', () => {
+  assert.equal(runs('on:\n  push:\n    branches: ["**", "!dependabot/**"]\n', { ...PR, branch: 'dependabot/npm/x' }), null);
+  assert.equal(runs('on:\n  pull_request:\n    branches: ["**", "!main"]\n'), null);
+  assert.equal(runs('on:\n  pull_request:\n    branches:\n      - "**"\n      - "!release/**"\n', { ...PR, base: 'feature-x' }), null, 'not required even where it would run');
+});
+
+test('#716 Cosmetic 2: a block list at its key\'s own indent, and `true:` for `on:`, are read', () => {
+  assert.deepEqual(triggersOf('on:\n  pull_request:\n    branches:\n    - main\n    - release\n    types:\n    - opened\n'), { pull_request: { branches: ['main', 'release'], types: ['opened'] } });
+  assert.deepEqual(triggersOf('on:\n- push\n- pull_request\njobs: {}\n'), { push: {}, pull_request: {} });
+  assert.deepEqual(triggersOf('true:\n  pull_request:\n'), { pull_request: {} });
+  assert.equal(triggersOf('on:\n  pull_request:\n    - main\n'), null, 'a list with no key is unread');
 });

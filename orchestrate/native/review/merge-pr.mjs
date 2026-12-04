@@ -11,9 +11,10 @@
 // GitHub too. A head whose commit message carries a CI skip marker is refused (GitHub ran no workflow on it, so its
 // checks can look green with none of the tests run), and so is a title carrying one. A marker is not the only way no
 // workflow starts (a push made with a workflow's GITHUB_TOKEN, or a fork's pull request awaiting approval, starts none
-// either), so when a workflow file surely runs for the pull request (workflows.mjs), at least one GitHub Actions check
-// must be among the green ones. Right before the merge the pull request is read again, and a base branch or labels
-// changed since the first reading stop it. The squash commit's subject and
+// either), so when a workflow file at the head surely runs for the pull request (workflows.mjs), a GitHub Actions check
+// of such a workflow must be among the green ones. Right before the merge the pull request and its head's newest
+// bob/review are read again: a base branch or labels changed since the first reading, or a pass that no longer counts
+// (a Material verdict posted meanwhile, say), stop it. The squash commit's subject and
 // body are named ("<title> (#n)" and "Reviewed at <sha12> (bob/review)."), so no commit message of the branch, with a
 // marker or not, is carried into main. Otherwise it prints why and merges nothing.
 //
@@ -33,13 +34,13 @@ import { realIo } from '../../ao/review/io.mjs';
 import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
 import { nativeConfig, TIER1_LABELS } from './config.mjs';
-import { takeBase, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy } from './pr.mjs';
-import { actionsRan, actionsExpected, noActionsWhy } from './workflows.mjs';
+import { takeBase, reviewState, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy } from './pr.mjs';
+import { actionsMissing, actionsExpected, noActionsWhy } from './workflows.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 const realChecks = (checks) => (checks ?? []).some((c) => !isStampStatus(c));
-/** Green checks with no GitHub Actions run among them: whether one is expected must be read (workflows.mjs). */
-const actionsToRead = (view) => realChecks(view.checks) && !actionsRan(view.checks);
+/** Green checks: whether a GitHub Actions run of some workflow is expected among them must be read (workflows.mjs). */
+const actionsToRead = (view) => realChecks(view.checks);
 const sameLabels = (a, b) => JSON.stringify([...(a ?? [])].sort()) === JSON.stringify([...(b ?? [])].sort());
 
 /**
@@ -66,7 +67,7 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
   if (!g.green) return { merge: false, why: `its checks are not green on ${short(view.head)}: ${g.why}` };
   if (actionsToRead(view)) {
     if (!actions) return { merge: false, why: 'whether a GitHub Actions run is expected on its head was not read' };
-    if (actions.expected) return { merge: false, why: noActionsWhy(view.head, actions) };
+    if (actionsMissing(view.checks, actions)) return { merge: false, why: noActionsWhy(view.head, actions) };
   }
   if (allowNoChecks && !view.checks.some((c) => !isStampStatus(c))) {
     if (!ci) return { merge: false, why: 'whether checks may still appear was not read' };
@@ -78,7 +79,7 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
     const next = !review ? 'run review-pr.mjs first' : review.materialSeen ? 'fix the findings on the pull request and push' : 'run review-pr.mjs';
     return { merge: false, why: `${short(view.head)} ${why}: ${next}` };
   }
-  return { merge: true, head: view.head, subject: `${view.title} (#${view.number})` };
+  return { merge: true, head: view.head, subject: `${view.title} (#${view.number})`, login, tier1 };
 }
 
 /** The squash commit's body: which head was reviewed. Named, so no commit message of the branch is carried into main. */
@@ -105,6 +106,9 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
   try { again = await readPr(io, repo, n); } catch (e) { print(`Not merged: ${e.message}`); return 1; }
   if (again.base !== view.base) { print(`Not merged: ${repo}#${n} was retargeted from ${view.base} to ${again.base} while it was checked. Run this again.`); return 1; }
   if (!sameLabels(again.labels, view.labels)) { print(`Not merged: ${repo}#${n}'s labels changed while it was checked. Run this again.`); return 1; }
+  let still;
+  try { still = again.head === d.head && reviewState(again.checks) === 'SUCCESS' ? passProblem(await latestReview(io, repo, d.head), { login: d.login, tier1: d.tier1, base: view.base }) : 'its head or its bob/review status changed while it was checked'; } catch (e) { print(`Not merged: ${e.message}`); return 1; }
+  if (still) { print(`Not merged: ${repo}#${n}: ${short(d.head)} ${still}. Run this again.`); return 1; }
   const r = await io.gh(['pr', 'merge', String(n), '--repo', repo, '--squash', '--match-head-commit', d.head, '--subject', d.subject, '--body', mergeBody(d.head)]);
   if (r.code !== 0) { print(`Not merged: GitHub refused ${repo}#${n} at ${short(d.head)}: ${String(r.stderr).trim().slice(0, 300)}`); return 1; }
   print(`Merged ${repo}#${n} at ${short(d.head)} (reviewed, checks green).`);

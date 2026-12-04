@@ -34,7 +34,7 @@
 // A head whose commit message carries a CI skip marker is refused: GitHub ran no workflow on it, so another check (a
 // deploy preview, say) can be all that is there and look all green. A push made with a workflow's GITHUB_TOKEN, or a
 // fork's pull request awaiting approval, starts no workflow either, so when a workflow file surely runs for the pull
-// request (workflows.mjs), a head whose green checks include no GitHub Actions run is refused too. When this Mac kept
+// request (workflows.mjs), a head whose green checks include no GitHub Actions run of such a workflow is refused too. When this Mac kept
 // a Material verdict for the head but GitHub shows none, the red status (and the findings comment, if missing) is
 // posted again before refusing.
 //
@@ -60,7 +60,7 @@ import {
   skipMarker, skipWhy, samePrsComments, patchIdOf, commentedOn, earlierFindings, withEarlier, earlierAnswer, restated, EARLIER_MAX,
   ownerLogin, defaultBranch, ciPresent, checksCut, prBody, describeContext, badRepo, repoAndPr, materialCommentOn,
 } from './pr.mjs';
-import { actionsRan, actionsExpected, noActionsWhy } from './workflows.mjs';
+import { actionsMissing, actionsExpected, noActionsWhy } from './workflows.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 const hasRealChecks = (checks) => checks.some((c) => !isStampStatus(c));
@@ -147,10 +147,10 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
     }
     return 1;
   }
-  if (!noChecks && !actionsRan(view.checks)) {
+  if (!noChecks) {
     let expected;
     try { expected = await actionsExpected(io, repo, { head, base: view.base, branch: view.branch, sameRepo: sameOwner(repo, view.headOwner) }); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
-    if (expected.expected) { print(`Not reviewed: ${noActionsWhy(head, expected)}.`); return 1; }
+    if (actionsMissing(view.checks, expected)) { print(`Not reviewed: ${noActionsWhy(head, expected)}.`); return 1; }
   }
   const same = marks.find((m) => m.tree === tree);
   if (same) {

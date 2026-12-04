@@ -9,7 +9,9 @@
 // (its `headOwner`, '' by default, is the head repository's owner), and, as the real gh does (checked on gh 2.103 with a
 // 161-comment pull request: `pr list --json comments` gave 100, `pr view` and the paginated issue comments 161), at most
 // the first 100 comments of each; `api --paginate repos/<repo>/issues/<n>/comments` gives them all, one JSON line each as
-// its --jq writes them. A workflow file's text is `workflowText[name]` ('' by default), at any ref.
+// its --jq writes them. A workflow file's text is `workflowText[name]` ('' by default), at any ref. Actions is on for the
+// repository unless `actionsEnabled` is false; GitHub lists each workflow file as active unless `workflowStates[name]`
+// says otherwise; `actionsUnread` makes both reads fail.
 import { passedDescription } from './pr.mjs';
 
 export const MERGE_BASE = `${'c'.repeat(12)}${'0'.repeat(28)}`;
@@ -20,7 +22,7 @@ export const MERGE_BASE = `${'c'.repeat(12)}${'0'.repeat(28)}`;
  * mergeBases ({ branch: sha }), ahead (["from...to"]) and messages ({ sha: commit message }).
  */
 export function nativeGh(github, settings = {}) {
-  const set = { body: '', defaultBranch: 'main', workflows: [], baseWorkflows: [], suites: 0, workflowText: {}, trees: {}, mergeBases: {}, ahead: [], messages: {}, ...settings };
+  const set = { body: '', defaultBranch: 'main', workflows: [], baseWorkflows: [], suites: 0, workflowText: {}, actionsEnabled: true, workflowStates: {}, actionsUnread: false, trees: {}, mergeBases: {}, ahead: [], messages: {}, ...settings };
   const ok = (v) => ({ code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '' });
   const plant = (repo, sha, state, { by = github.login, description = state === 'success' ? passedDescription('reviewer', { base: 'main', mergeBase: MERGE_BASE }) : '' } = {}) => {
     github.statuses.push({ repo, sha, state, context: 'bob/review', description, by });
@@ -32,6 +34,12 @@ export function nativeGh(github, settings = {}) {
       const [repo, branch] = [args[args.indexOf('--repo') + 1], args[args.indexOf('--head') + 1]];
       return ok([...github.prs.values()].filter((p) => p.repo === repo && p.branch === branch)
         .map((p) => ({ number: p.number, headRefName: p.branch, headRepositoryOwner: { login: p.headOwner ?? '' }, comments: p.comments.slice(0, 100) })));
+    }
+    if (a === 'api' && (/\/actions\/permissions$/.test(b) || /\/actions\/workflows\?per_page=100$/.test(args[2] ?? ''))) {
+      if (set.actionsUnread) return { code: 1, stdout: '', stderr: 'gh: Resource not accessible (HTTP 403)' };
+      if (/\/actions\/permissions$/.test(b)) return ok({ enabled: set.actionsEnabled });
+      const names = [...new Set([...set.workflows, ...set.baseWorkflows])];
+      return ok(names.map((n) => `${JSON.stringify({ path: `.github/workflows/${n}`, state: set.workflowStates[n] ?? 'active', name: n.replace(/\.ya?ml$/, '') })}\n`).join(''));
     }
     if (a === 'api' && b === '--paginate') {
       const m = /^repos\/([^/]+\/[^/]+)\/issues\/(\d+)\/comments\?per_page=100$/.exec(args[2]);
