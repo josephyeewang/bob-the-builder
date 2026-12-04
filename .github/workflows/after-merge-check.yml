@@ -4,6 +4,10 @@
 # orchestrate/native/review/after-merge-check.yml with one change: it runs the script where it lives in this repo
 # (orchestrate/native/review/after-merge-check.mjs) instead of a copy, so there is one script. How it judges, what it
 # flags and its limits: orchestrate/native/README.md. Keep CHECK_WORKFLOW the same as this file's name.
+# Accepted trade-off: the template keeps its script under .github/workflows/, which a token without the workflows
+# permission can't change; this copy runs it from orchestrate/, so such a token could push a change that quiets the
+# alarm for its own push. The alarm is advisory either way. Roadmap ticks are excepted only under docs/blueprint/,
+# which Bob does not have, so every direct push to Bob's main is flagged.
 
 name: after-merge-check
 

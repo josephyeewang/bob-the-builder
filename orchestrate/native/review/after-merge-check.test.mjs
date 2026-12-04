@@ -245,7 +245,7 @@ test('the workflow template: env values only, no kept credentials, the push rang
 });
 
 test("Bob's own after-merge workflow is the template, apart from its header and running the script in place", () => {
-  const body = (text) => text.slice(text.indexOf('\nname: after-merge-check'));
+  const body = (text) => { const at = text.indexOf('\nname: after-merge-check'); assert.ok(at > 0); return text.slice(at); };
   const template = readFileSync(join(HERE, 'after-merge-check.yml'), 'utf8');
   const live = readFileSync(join(HERE, '../../../.github/workflows/after-merge-check.yml'), 'utf8');
   assert.equal(
