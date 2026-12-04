@@ -162,12 +162,18 @@ test('junk input and a junk file never throw', () => {
 });
 
 test('the command prints nothing and exits 0, on good input and on junk', () => {
+  // The command reads the real clock (it has no `now` to pass), so its windows are set from the real time;
+  // the fixed T0 windows above ended on 2026-12-04 and would be dropped as already reset.
+  const live = Date.now();
+  const h5 = { used_percentage: 42.5, resets_at: S(live + 3_600_000) };
+  const week = { used_percentage: 61, resets_at: S(live + 3 * 86_400_000) };
   const p = place();
   try {
-    for (const input of [line({ five_hour: H5, seven_day: WEEK }), 'junk', '']) {
+    for (const input of [line({ five_hour: h5, seven_day: week }), 'junk', '']) {
       const r = spawnSync(process.execPath, [join(HERE, 'save-usage.mjs')], { input, env: { ...process.env, BOB_USAGE_FILE: p.file }, encoding: 'utf8' });
       assert.deepEqual([r.status, r.stdout, r.stderr], [0, '', ''], input);
     }
-    assert.equal(JSON.parse(readFileSync(p.file, 'utf8')).seven_day.used_percentage, 61);
+    const doc = JSON.parse(readFileSync(p.file, 'utf8'));
+    assert.deepEqual([doc.five_hour, doc.seven_day], [h5, week]);
   } finally { p.done(); }
 });
