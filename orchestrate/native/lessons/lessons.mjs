@@ -12,7 +12,7 @@
 // Exit: 0 = written, every source read · 1 = written, but a source or the grouping failed (the list says which) ·
 //       2 = nothing written (a bad option or settings file, or the list could not be saved).
 
-import { chmodSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -48,7 +48,8 @@ export function render({ bundle, result, groupError = null, day }) {
   if (result?.groups?.length) out.push('');
   out.push('## Sources', '');
   for (const s of bundle.sources) out.push(`- ${s.name}: ${STATUS_WORDS[s.status] ?? s.status}, ${s.items} item${s.items === 1 ? '' : 's'}${s.detail ? ` (${s.detail})` : ''}`);
-  if (result?.noKnownChecks === 'no-link') out.push('', 'Bob\'s own checks could not be listed: the skill link ~/.claude/skills/bob is missing, so "already has a check" was not judged.');
+  if (result?.noKnownChecks === 'broken-link') out.push('', 'Bob\'s own checks could not be listed: the skill link ~/.claude/skills/bob exists but points to nothing, so "already has a check" was not judged.');
+  else if (result?.noKnownChecks === 'no-link') out.push('', 'Bob\'s own checks could not be listed: the skill link ~/.claude/skills/bob is missing, so "already has a check" was not judged.');
   else if (result?.noKnownChecks) out.push('', 'No checks were found in the Bob folder (~/.claude/skills/bob/..), so "already has a check" was not judged.');
   if (result?.dropped?.length) {
     out.push('', '## Left out by the code check', '');
@@ -81,7 +82,11 @@ export async function run({ argv = [], home = homedir(), io = null, now = new Da
   const root = bobFolder(home);
   const known = knownChecks ?? listChecks(root);
   try { result = await group({ bundle, settings: s, io: theIo, knownChecks: known }); } catch (e) { groupError = String(e?.message ?? e).slice(0, 300); }
-  if (!known.length) result = { ...result, noKnownChecks: root ? 'none-found' : 'no-link' };
+  if (!known.length) {
+    let link = false;
+    try { lstatSync(join(home, '.claude', 'skills', 'bob')); link = true; } catch { /* no link at all */ }
+    result = { ...result, noKnownChecks: root ? 'none-found' : link ? 'broken-link' : 'no-link' };
+  }
   const day = localDay(now);
   const dir = outDir(home);
   const file = join(dir, `${day}.md`);

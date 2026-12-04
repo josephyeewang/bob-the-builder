@@ -3,7 +3,9 @@
 //
 //   reviewState(checks)   → 'SUCCESS' | 'FAILURE' | 'ERROR' | 'PENDING' | ... | null   the bob/review status in the rollup
 //                           (a cheap first look only: it does not say who posted it)
-//   latestReview(io, repo, sha) → { state, description, by } | null   the newest bob/review status and who posted it
+//   latestReview(io, repo, sha) → { state, description, by, materialSeen, materialVerdicts } | null   the newest
+//                           bob/review status and who posted it; whether any is a Material verdict, and those verdicts
+//                           with who posted each
 //   passProblem(review, { login, tier1, base }) → why | null   whether that is a pass the owner posted, of the right
 //                           kind, against that base branch
 //   mergeBaseOf(io, repo, base, head), baseDrift(io, repo, { review, base, head })   the base the pass was given on

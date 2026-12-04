@@ -24,7 +24,8 @@
 //            folder's whole history (fixHistory). Pointer: folder@commit.
 //   extra    each file or glob named: one item per top-level list entry or paragraph, from files changed in the
 //            window. An entry is dated by a YYYY-MM-DD at the very start of its line (after a list marker) or, failing
-//            that, by a heading above it that is just a date; a date mentioned in passing does not date it. A dated
+//            that, by a heading above it that is just a date (at any higher level: a sub-heading under it keeps the
+//            date, a heading at the same or a higher level ends it); a date mentioned in passing does not date it. A dated
 //            entry is kept only when that date is in the window (the older ones skipped are counted in the source's
 //            line), and one day's dated entries are one occasion; a file's undated entries are together one occasion
 //            (the whole file is re-read when it changes, so they can't be told apart). Pointer: file#line.
@@ -181,35 +182,50 @@ async function readCommits(dir, { since }, io, fs, add, history) {
 }
 
 const ENTRY = /^(?:[-*+]|\d+[.)])\s+\S/;
-const HEADING = /^#{1,6}\s+(.*)$/;
-/** A date that dates an entry: at the very start of its first line (after a list marker), or a heading that is only a date. */
+const HEADING = /^(#{1,6})\s+(.*)$/;
+/**
+ * A date that dates an entry: at the very start of its first line (after a list marker), or a heading above it that is
+ * only a date, at any higher level, until a heading at the same or a higher level ends it (## 2026-11-01 / ### PR 700 /
+ * - finding is dated 2026-11-01).
+ */
 const LINE_DATE = /^(?:(?:[-*+]|\d+[.)])\s+)?(\d{4}-\d{2}-\d{2})(?![\w-])/;
 const HEADING_DATE = /^(\d{4}-\d{2}-\d{2})$/;
 
 /** An entry's own date (see LINE_DATE and HEADING_DATE) → 'YYYY-MM-DD' | null. */
-export const entryDate = (e) => LINE_DATE.exec(e.first ?? '')?.[1] ?? HEADING_DATE.exec(e.heading ?? '')?.[1] ?? null;
+export const entryDate = (e) => LINE_DATE.exec(e.first ?? '')?.[1] ?? e.headingDate ?? null;
 
 /**
  * A notes file's entries: each top-level list item (with its indented lines) or paragraph, with its first line number,
- * the heading above it and its own first line (entryDate reads the date from those two).
+ * the nearest heading above it, the date of the date heading it sits under (headingDate, or null) and its own first line
+ * (entryDate reads the date from the first line, then headingDate).
  */
 export function entries(text) {
   const out = [];
   let cur = null;
   let heading = '';
-  const done = () => { if (cur && cur.lines.join('').trim()) out.push({ line: cur.line, heading: cur.heading, first: cur.lines.find((x) => x.trim())?.trim() ?? '', text: `${cur.heading ? `${cur.heading}: ` : ''}${cur.lines.join('\n').trim()}` }); cur = null; };
+  let dateHeading = null; // { level, date }: the date heading whose section this is
+  const done = () => { if (cur && cur.lines.join('').trim()) out.push({ line: cur.line, heading: cur.heading, headingDate: cur.headingDate, first: cur.lines.find((x) => x.trim())?.trim() ?? '', text: `${cur.heading ? `${cur.heading}: ` : ''}${cur.lines.join('\n').trim()}` }); cur = null; };
   let inFence = false;
   String(text).split(/\r?\n/).forEach((l, i) => {
     // A fence's opening line is read as outside it and its closing line as inside, so the fence stays in one entry.
     const wasIn = inFence;
     if (/^\s*```/.test(l)) inFence = !inFence;
-    if (wasIn) { if (!cur) cur = { line: i + 1, heading, list: false, lines: [] }; cur.lines.push(l); return; }
+    const start = (list, lines) => ({ line: i + 1, heading, headingDate: dateHeading?.date ?? null, list, lines });
+    if (wasIn) { if (!cur) cur = start(false, []); cur.lines.push(l); return; }
     const h = HEADING.exec(l);
-    if (h) { done(); heading = h[1].trim(); return; }
+    if (h) {
+      done();
+      const level = h[1].length;
+      heading = h[2].trim();
+      if (dateHeading && level <= dateHeading.level) dateHeading = null;
+      const d = HEADING_DATE.exec(heading)?.[1];
+      if (d) dateHeading = { level, date: d };
+      return;
+    }
     if (!l.trim()) { if (cur && !cur.list) done(); return; }
-    if (ENTRY.test(l)) { done(); cur = { line: i + 1, heading, list: true, lines: [l] }; return; }
+    if (ENTRY.test(l)) { done(); cur = start(true, [l]); return; }
     if (cur && cur.list && !/^\s/.test(l)) done();
-    if (!cur) cur = { line: i + 1, heading, list: false, lines: [] };
+    if (!cur) cur = start(false, []);
     cur.lines.push(l);
   });
   done();

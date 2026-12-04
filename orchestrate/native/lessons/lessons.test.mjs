@@ -10,7 +10,7 @@ import { findingsComment } from '../../ao/review/review.mjs';
 import { runCmd } from '../../ao/review/io.mjs';
 import { fixCommits, logArgs } from './fix-commits.mjs';
 import { localDay, parseSince, settings } from './config.mjs';
-import { entries, expandGlob, frontmatter, gather } from './gather.mjs';
+import { entries, entryDate, expandGlob, frontmatter, gather } from './gather.mjs';
 import { bobFolder, claudeArgs, knownChecks, promptFor, readReply, validate } from './group.mjs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -271,6 +271,30 @@ test('notes files: dated entries count by their day and old ones are left out; u
   } finally { w.done(); }
 });
 
+test('notes files: a date heading dates the sub-headings under it until a heading at its level or higher ends it', async () => {
+  const w = world();
+  try {
+    const old = parseSince('30d', NOW);
+    const today = localDay(NOW);
+    const f = join(w.home, 'log', 'nested.md');
+    write(f, ['# Findings', `## ${old}`, '### PR 700', '- nested old finding', '#### detail', '- deeper old finding',
+      '## Other notes', '- undated after a sibling heading ended the date', `### ${old}`, '- old under a level-3 date heading', '### Sibling', '- undated, the sibling level-3 heading ended the date',
+      `## ${today}`, '### PR 701', '- nested finding today', '# Top', '- undated, a higher heading ended the date', ''].join('\n'));
+    const date = (re) => { const e = entries(readFileSync(f, 'utf8')).find((x) => re.test(x.text)); return entryDate(e); };
+    assert.equal(date(/nested old/), old, 'a sub-heading keeps the date heading above it');
+    assert.equal(date(/deeper old/), old, 'at any depth');
+    assert.equal(date(/undated after a sibling/), null, 'a heading at the same level ends it');
+    assert.equal(date(/sibling level-3/), null);
+    assert.equal(date(/nested finding today/), today);
+    assert.equal(date(/higher heading/), null, 'a higher heading ends it');
+    const b = await gather({ settings: { ...w.s, extra: [f], skip: ['memory', 'github', 'commits'] }, io: w.io, now: NOW });
+    const x = ids(b, 'extra');
+    assert.deepEqual(x.map((i) => [/undated/.test(i.text) ? 'undated' : 'today', i.occasion]), [['undated', f], ['undated', f], ['today', `${f}@${today}`], ['undated', f]]);
+    const src = b.sources.find((s) => s.kind === 'extra');
+    assert.equal(src.detail, '3 older entries skipped', 'the two nested old entries and the one under the level-3 date heading');
+  } finally { w.done(); }
+});
+
 test('a red bob/review verdict counts only when the owner\'s login posted it', async () => {
   const w = world();
   try {
@@ -309,17 +333,23 @@ test('groups rank by separate occasions, not by item count', async () => {
   } finally { w.done(); }
 });
 
-test('the footer tells a missing skill link from a Bob folder with no checks', async () => {
+test('the footer tells a missing skill link, a link to nothing and a Bob folder with no checks apart', async () => {
   const w = world();
   try {
     const once = () => run({ argv: ['--skip', 'github', '--skip', 'commits', '--skip', 'extra'], home: w.home, io: w.io, now: NOW, print: () => {}, warn: () => {} });
     const md = () => readFileSync(join(w.home, '.bob', 'lessons', `${localDay(NOW)}.md`), 'utf8');
     await once();
     assert.match(md(), /the skill link ~\/\.claude\/skills\/bob is missing/);
+    const link = join(w.home, '.claude', 'skills', 'bob');
+    mkdirSync(join(w.home, '.claude', 'skills'), { recursive: true });
+    symlinkSync(join(w.home, 'gone', 'skill'), link);
+    await once();
+    assert.match(md(), /the skill link ~\/\.claude\/skills\/bob exists but points to nothing/);
+    assert.ok(!/is missing/.test(md()));
+    rmSync(link);
     const empty = tempDir('orch-lessons-empty-bob-');
     mkdirSync(join(empty, 'skill'));
-    mkdirSync(join(w.home, '.claude', 'skills'), { recursive: true });
-    symlinkSync(join(empty, 'skill'), join(w.home, '.claude', 'skills', 'bob'));
+    symlinkSync(join(empty, 'skill'), link);
     await once();
     assert.match(md(), /No checks were found in the Bob folder/);
     assert.ok(!/skill link .* is missing/.test(md()));
