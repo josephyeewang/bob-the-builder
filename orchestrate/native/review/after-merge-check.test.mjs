@@ -243,3 +243,13 @@ test('the workflow template: env values only, no kept credentials, the push rang
   assert.match(yml, /timeout-minutes: 15/);
   assert.ok(!/run:.*\$\{\{/.test(yml), 'no value is pasted into the shell line');
 });
+
+test("Bob's own after-merge workflow is the template, apart from its header and running the script in place", () => {
+  const body = (text) => { const at = text.indexOf('\nname: after-merge-check'); assert.ok(at > 0); return text.slice(at); };
+  const template = readFileSync(join(HERE, 'after-merge-check.yml'), 'utf8');
+  const live = readFileSync(join(HERE, '../../../.github/workflows/after-merge-check.yml'), 'utf8');
+  assert.equal(
+    body(live),
+    body(template).replace('run: node .github/workflows/after-merge-check.mjs', 'run: node orchestrate/native/review/after-merge-check.mjs'),
+  );
+});
