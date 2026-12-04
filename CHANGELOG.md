@@ -6,6 +6,14 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.80 — 2026-12-03 — ORCHESTRATE on the native tools: Bob is on by default, and the merge script refuses a version without a fresh review (D-041)
+
+- Rule 34: Bob applies to every build, fix or change ask without being named. It sizes the ask, reads back a plan for medium and larger work, splits independent pieces across native helpers (`agents/bob-helper.md`), and only the main tab merges (#709).
+- Review before every merge, with no runner layer (`orchestrate/native/review/`): `review-pr` reviews a pull request's exact head and posts a `bob/review` status; `merge-pr` squash-merges only when every check is green, the owner's own login posted a pass on the diff that would merge, and no Material verdict stands on that change, even one carried to a new commit, a new pull request or a respaced diff. A head whose commit message would skip CI is refused, and when a workflow surely runs for the pull request, a run of that workflow file for that event must exist. The decision is repeated on a fresh read just before merging. Also a roadmap tick that needs no card store, and an after-merge check template that flags a merge that skipped review (#712, #716).
+- Guards: a POSIX class such as `[[:space:]]` in a command no longer reads as naming a protected file, and an odd spelling of a class can't hide one (#714).
+- Tests: temp folders left by a killed test run are removed by the next run, without touching a live run's folders (#713, #715).
+- Parked by the owner: the usage slow-down (#711, 3 Dec: usage limits do not pace work; its code stays in `orchestrate/native/usage/`) and the Codex card runner (#710, closed unmerged, branch kept, 2 Dec).
+
 v2.79 — 2026-12-01 — ORCHESTRATE runs on AO: a thin layer, live on the Mini, fast and safe at 20 cards
 
 - ORCHESTRATE now runs on Orchestrator.inc (AO) with a thin Bob layer (`orchestrate/ao/`): the `/idea` front door plans an idea as cards and starts them on Go; a stamp reviewer checks each PR; a merge gate merges only reviewed PRs, ticks roadmap rows and starts the next wave; a main-guard Action, setup and a daily safety check (#685–#697).
