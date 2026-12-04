@@ -300,11 +300,12 @@ test('one parser of Class: lines, shared with recurrence-check, so the class nam
 });
 
 test('the weekly job is printed, never installed: Monday 8:00, options passed on and checked', () => {
-  const p = plist({ argv: ['--since', '7d'], home: '/Users/someone', node: '/opt/homebrew/opt/node/bin/node' });
+  const p = plist({ argv: ['--since', '7d'], home: '/Users/someone', node: '/opt/homebrew/opt/node/bin/node', claude: '/Users/someone/.local/bin' });
   assert.match(p, new RegExp(`<string>${LABEL}</string>`));
   assert.match(p, /lessons\.mjs<\/string>\n {4}<string>--since<\/string>\n {4}<string>7d<\/string>/);
   assert.match(p, /<key>Weekday<\/key><integer>1<\/integer><key>Hour<\/key><integer>8<\/integer><key>Minute<\/key><integer>0<\/integer>/);
   assert.match(p, /\/Users\/someone\/\.bob\/lessons\/lessons\.log/);
-  assert.match(p, /\/Users\/someone\/\.local\/bin/);
-  assert.throws(() => plist({ argv: ['--bogus'], home: '/h', node: 'n' }), /unknown argument/);
+  // the same PATH as the review timer: your own claude's folder first (an older Homebrew copy never answers)
+  assert.match(p, /<key>PATH<\/key><string>\/Users\/someone\/\.local\/bin:\/usr\/bin:/);
+  assert.throws(() => plist({ argv: ['--bogus'], home: '/h', node: 'n', claude: '/c' }), /unknown argument/);
 });

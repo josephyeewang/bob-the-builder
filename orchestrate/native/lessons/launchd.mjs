@@ -16,16 +16,16 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { plistXml, stableNode } from '../../ao/gate/launchd.mjs';
 import { outDir, parseArgs } from './config.mjs';
+import { claudeDir, jobPath } from '../review/launchd.mjs';
 
 export const LABEL = 'local.bob.lessons';
 export const WHEN = Object.freeze({ weekday: 1, hour: 8, minute: 0 }); // Monday 8:00
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'lessons.mjs');
 
-export function plist({ argv = [], home = homedir(), node = stableNode(process.execPath) } = {}) {
+export function plist({ argv = [], home = homedir(), node = stableNode(process.execPath), claude = claudeDir({ home }) } = {}) {
   parseArgs(argv); // a bad option is refused now, not on Monday morning
-  // claude is often in ~/.local/bin; launchd's own PATH has neither it nor Homebrew's gh. (The same list as
-  // review/launchd.mjs, which keeps its own inline.)
-  const path = ['/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin', '/usr/local/bin', join(home, '.local', 'bin')].join(':');
+  // The same PATH as the review timer: your own claude's folder first, so an older copy never answers.
+  const path = jobPath({ home, claude });
   const when = `  <key>StartCalendarInterval</key>\n  <dict><key>Weekday</key><integer>${WHEN.weekday}</integer><key>Hour</key><integer>${WHEN.hour}</integer><key>Minute</key><integer>${WHEN.minute}</integer></dict>`;
   return plistXml({ label: LABEL, args: [node, SCRIPT, ...argv], when, env: [['PATH', path], ['HOME', home]], log: join(outDir(home), 'lessons.log') });
 }
