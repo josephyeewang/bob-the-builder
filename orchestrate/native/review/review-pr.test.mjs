@@ -496,6 +496,7 @@ test('#712 Minor 2: when a workflow surely runs for the pull request, green chec
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
     assert.match(w.out[0], /^Not reviewed: GitHub lists no finished, successful run of an expected workflow file on [0-9a-f]{7} for the event that runs it, though the workflow ci\.yml at [0-9a-f]{7} is expected/);
     assert.equal(w.reviewer.seen.length, 0);
+    w.github.pr(REPO, 1).headOwner = 'acme';
     w.n.set.runs = [{ path: '.github/workflows/ci.yml', event: 'pull_request' }];
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
   } finally { w.t.done(); }
@@ -538,4 +539,12 @@ test('#712 Cosmetic b: a finding written over several lines is read back whole, 
     + '2. **minor**: a nit\nover two lines\n3. **material**: no test\nfor the total\n\n_Edited later: a note after the findings._\n';
   assert.deepEqual(earlierFindings({ comments: [{ author: 'me', body }], login: 'me' }).map((f) => [f.file ?? null, f.says]),
     [['app.js:1', 'the total subtracts\nwhen both are negative'], [null, 'no test\nfor the total']]);
+});
+
+test('#716 review Cosmetic: a finding written over paragraphs (a blank line inside) is read back whole, not cut at the blank line', () => {
+  const body = '**Bob review: 2 Material finding(s) on `1234567`.** Fix what is below and push.\n\n'
+    + '1. **material** `app.js:1`: the total subtracts\n\nIt should add both.\n   > a - b\n'
+    + '2. **material**: no test\n\nfor the negative case\n3. **material**: the last\n\n_Edited later: a note after the findings._\n';
+  assert.deepEqual(earlierFindings({ comments: [{ author: 'me', body }], login: 'me' }).map((f) => [f.file ?? null, f.says]),
+    [['app.js:1', 'the total subtracts\n\nIt should add both.'], [null, 'no test\n\nfor the negative case'], [null, 'the last']]);
 });
