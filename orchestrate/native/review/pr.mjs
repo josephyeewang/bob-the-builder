@@ -15,7 +15,7 @@
 //                           skipWhy(head, marker) says why that head is refused
 //   samePrsComments(io, repo, { branch, owner, except }) → the comments of every pull request, open or closed, from that
 //                           branch (allComments reads one's every page); changeComments(io, repo, view) → this pull
-//                           request's comments and those (what review-pr and merge-pr both read); materialCommentOn(comments, { login, head })
+//                           request's comments plus samePrsComments' (what review-pr and merge-pr both read); materialCommentOn(comments, { login, head })
 //   patchIdOf(io, diffFile) → git's whitespace-blind patch id of a diff | null
 //   ownerLogin(io), defaultBranch(io, repo), ciPresent(io, repo, { head, base }), checksCut(checks)
 //   prBody(io, repo, n)   → the description text ('' when it has none)

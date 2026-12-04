@@ -154,7 +154,7 @@ test('#712 Minor 2: when a workflow at the head surely runs for the pull request
   const preview = [{ __typename: 'StatusContext', context: 'Vercel', state: 'SUCCESS' }, STAMP('SUCCESS')];
   const w = world({ checks: preview }, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS } });
   assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1);
-  assert.match(w.out[0], /GitHub lists no finished, successful run of an expected workflow file on aaaaaaa for the event that runs it, though the workflow ci\.yml at aaaaaaa is expected \(it runs on every pull request into main\)/);
+  assert.match(w.out[0], /GitHub lists no finished, successful run of an expected workflow file on aaaaaaa for the event that runs it, from this pull request's own head branch and repository, though the workflow ci\.yml at aaaaaaa is expected \(it runs on every pull request into main\)/);
   assert.equal(w.github.mergeCalls().length, 0);
   const ran = world({ checks: [ACTIONS_RUN, ...preview], headOwner: 'acme' }, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS }, runs: [CI_RUN] });
   assert.equal(await mergeOne({ io: ran.io, repo: REPO, n: 1, print: ran.print }), 0, ran.out.join('\n'));
@@ -193,7 +193,8 @@ test('#716 Minor 2, 3rd review Material: only a run of the expected file, for th
     [{ path: '.github/workflows/ci.yml', event: 'push' }],
   ];
   for (const runs of notThese) {
-    const w = world({ checks: [borrowed, STAMP('SUCCESS')] }, { ...settings, runs });
+    // the head is known (headOwner), so each run is refused for its own path, event or status, not for want of a head
+    const w = world({ checks: [borrowed, STAMP('SUCCESS')], headOwner: 'acme' }, { ...settings, runs });
     assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1, JSON.stringify(runs));
     assert.match(w.out[0], /GitHub lists no finished, successful run of an expected workflow file on aaaaaaa/);
     assert.equal(w.github.mergeCalls().length, 0);
