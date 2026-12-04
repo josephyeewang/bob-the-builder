@@ -11,7 +11,9 @@
 // the first 100 comments of each; `api --paginate repos/<repo>/issues/<n>/comments` gives them all, one JSON line each as
 // its --jq writes them. A workflow file's text is `workflowText[name]` ('' by default), at any ref. Actions is on for the
 // repository unless `actionsEnabled` is false; GitHub lists each workflow file as active unless `workflowStates[name]`
-// says otherwise; `actionsUnread` makes both reads fail.
+// says otherwise; `actionsUnread` makes both reads fail. On a branch, a workflow file's text is `baseWorkflowText[name]`
+// if given. The repository is public unless `private`; a private one's fork pull request setting is `forkRuns` (unread
+// when not given).
 import { passedDescription } from './pr.mjs';
 
 export const MERGE_BASE = `${'c'.repeat(12)}${'0'.repeat(28)}`;
@@ -22,7 +24,7 @@ export const MERGE_BASE = `${'c'.repeat(12)}${'0'.repeat(28)}`;
  * mergeBases ({ branch: sha }), ahead (["from...to"]) and messages ({ sha: commit message }).
  */
 export function nativeGh(github, settings = {}) {
-  const set = { body: '', defaultBranch: 'main', workflows: [], baseWorkflows: [], suites: 0, workflowText: {}, actionsEnabled: true, workflowStates: {}, actionsUnread: false, trees: {}, mergeBases: {}, ahead: [], messages: {}, ...settings };
+  const set = { body: '', defaultBranch: 'main', workflows: [], baseWorkflows: [], suites: 0, workflowText: {}, actionsEnabled: true, workflowStates: {}, actionsUnread: false, baseWorkflowText: {}, private: false, forkRuns: undefined, trees: {}, mergeBases: {}, ahead: [], messages: {}, ...settings };
   const ok = (v) => ({ code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '' });
   const plant = (repo, sha, state, { by = github.login, description = state === 'success' ? passedDescription('reviewer', { base: 'main', mergeBase: MERGE_BASE }) : '' } = {}) => {
     github.statuses.push({ repo, sha, state, context: 'bob/review', description, by });
@@ -55,9 +57,16 @@ export function nativeGh(github, settings = {}) {
         const mine = github.statuses.filter((s) => s.repo === m[1] && s.sha === m[2]);
         return ok(mine.reverse().map((s) => ({ context: s.context, state: s.state, description: s.description ?? '', creator: { login: s.by ?? github.login } })));
       }
-      if (/^repos\/[^/]+\/[^/]+$/.test(b)) return ok({ default_branch: set.defaultBranch });
+      if (/^repos\/[^/]+\/[^/]+$/.test(b)) return ok({ default_branch: set.defaultBranch, private: set.private });
+      if (/\/actions\/permissions\/fork-pr-workflows-private-repos$/.test(b)) {
+        return set.forkRuns === undefined ? { code: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' } : ok({ run_workflows_from_fork_pull_requests: set.forkRuns });
+      }
       m = /\/contents\/\.github\/workflows\/([^/?]+)\?ref=(.+)$/.exec(b);
-      if (m) return ok({ name: decodeURIComponent(m[1]), encoding: 'base64', content: Buffer.from(set.workflowText[decodeURIComponent(m[1])] ?? '').toString('base64') });
+      if (m) {
+        const name = decodeURIComponent(m[1]);
+        const text = /^[0-9a-f]{40}$/.test(m[2]) ? set.workflowText[name] : (set.baseWorkflowText[name] ?? set.workflowText[name]);
+        return ok({ name, encoding: 'base64', content: Buffer.from(text ?? '').toString('base64') });
+      }
       m = /\/contents\/\.github\/workflows\?ref=(.+)$/.exec(b);
       if (m) {
         const names = /^[0-9a-f]{40}$/.test(m[1]) ? set.workflows : set.baseWorkflows;

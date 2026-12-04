@@ -34,9 +34,9 @@
 // A head whose commit message carries a CI skip marker is refused: GitHub ran no workflow on it, so another check (a
 // deploy preview, say) can be all that is there and look all green. A push made with a workflow's GITHUB_TOKEN, or a
 // fork's pull request awaiting approval, starts no workflow either, so when a workflow file surely runs for the pull
-// request (workflows.mjs), a head whose green checks include no GitHub Actions run of such a workflow is refused too. When this Mac kept
-// a Material verdict for the head but GitHub shows none, the red status (and the findings comment, if missing) is
-// posted again before refusing.
+// request (workflows.mjs), a head whose green checks include no GitHub Actions run of such a workflow is refused
+// too. When this Mac kept a Material verdict for the head but GitHub shows none, the red status (and the findings
+// comment, if missing) is posted again before refusing.
 //
 // --allow-no-checks: a repository with no checks at all may be reviewed (the reviewer is told nothing ran). Without it
 // a head needs at least one check, all green, as the AO gate asks. It is refused when the base branch or the head has

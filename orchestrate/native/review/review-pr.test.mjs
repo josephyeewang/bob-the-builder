@@ -492,7 +492,7 @@ test('#712 Minor 2: when a workflow surely runs for the pull request, green chec
   const ci = 'name: ci\non:\n  pull_request:\n  push:\n    branches: [main]\n';
   const w = await world(() => verdictAnswer({ head: w.remote.head }));
   try {
-    Object.assign(w.n.set, { workflows: ['ci.yml'], workflowText: { 'ci.yml': ci } });
+    Object.assign(w.n.set, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': ci } });
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
     assert.match(w.out[0], /^Not reviewed: no GitHub Actions check of an expected workflow ran on [0-9a-f]{7}, though the workflow ci\.yml at [0-9a-f]{7} is expected/);
     assert.equal(w.reviewer.seen.length, 0);

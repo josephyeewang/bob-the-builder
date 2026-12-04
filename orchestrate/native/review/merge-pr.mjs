@@ -11,11 +11,12 @@
 // GitHub too. A head whose commit message carries a CI skip marker is refused (GitHub ran no workflow on it, so its
 // checks can look green with none of the tests run), and so is a title carrying one. A marker is not the only way no
 // workflow starts (a push made with a workflow's GITHUB_TOKEN, or a fork's pull request awaiting approval, starts none
-// either), so when a workflow file at the head surely runs for the pull request (workflows.mjs), a GitHub Actions check
-// of such a workflow must be among the green ones. Right before the merge the pull request and its head's newest
-// bob/review are read again: a base branch or labels changed since the first reading, or a pass that no longer counts
-// (a Material verdict posted meanwhile, say), stop it. The squash commit's subject and
-// body are named ("<title> (#n)" and "Reviewed at <sha12> (bob/review)."), so no commit message of the branch, with a
+// either), so when a workflow surely runs for the pull request (workflows.mjs), a GitHub Actions check of such a
+// workflow must be among the green ones. A findings comment the owner's login posted on the head is a Material verdict,
+// even if its red status never posted. Right before the merge the pull request is read again and the whole decision
+// made again on that reading: a base branch, labels or head changed since the first reading stop it, as does anything
+// that no longer passes (a Material verdict posted meanwhile, a check gone red, a base rewritten under the pass). The
+// squash commit's subject and body are named ("<title> (#n)" and "Reviewed at <sha12> (bob/review)."), so no commit message of the branch, with a
 // marker or not, is carried into main. Otherwise it prints why and merges nothing.
 //
 //   node orchestrate/native/review/merge-pr.mjs <owner/repo> <pr-number> [--allow-no-checks] [--base <branch>]
@@ -34,7 +35,7 @@ import { realIo } from '../../ao/review/io.mjs';
 import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
 import { nativeConfig, TIER1_LABELS } from './config.mjs';
-import { takeBase, reviewState, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy } from './pr.mjs';
+import { takeBase, materialCommentOn, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy } from './pr.mjs';
 import { actionsMissing, actionsExpected, noActionsWhy } from './workflows.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
@@ -74,12 +75,15 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
     if (ci.present) return { merge: false, why: `--allow-no-checks is only for a repository with no checks at all, and ${ci.why}` };
   }
   const tier1 = (view.labels ?? []).some((l) => tier1Labels.includes(l));
+  // The owner's findings comment on this very head is a Material verdict, even if its red status never posted.
+  const commented = materialCommentOn(view.comments, { login, head: view.head });
+  if (commented) return { merge: false, why: `${short(view.head)} has a findings comment from ${login} with ${commented.material} Material finding(s): fix the findings on the pull request and push` };
   const why = passProblem(review, { login, tier1, base: view.base }) ?? drift;
   if (why) {
     const next = !review ? 'run review-pr.mjs first' : review.materialSeen ? 'fix the findings on the pull request and push' : 'run review-pr.mjs';
     return { merge: false, why: `${short(view.head)} ${why}: ${next}` };
   }
-  return { merge: true, head: view.head, subject: `${view.title} (#${view.number})`, login, tier1 };
+  return { merge: true, head: view.head, subject: `${view.title} (#${view.number})` };
 }
 
 /** The squash commit's body: which head was reviewed. Named, so no commit message of the branch is carried into main. */
@@ -88,27 +92,42 @@ export const mergeBody = (head) => `Reviewed at ${String(head).slice(0, 12)} (bo
 export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null, print }) {
   let d;
   let view;
+  let into;
+  let login;
+  let message;
+  // One decision on one reading of the pull request: its head's review, drift, checks and expected Actions run.
+  const decide = async (v) => {
+    const hex = HEX40.test(v.head ?? '');
+    const review = hex ? await latestReview(io, repo, v.head) : null;
+    const noChecks = !v.checks.some((c) => !isStampStatus(c));
+    const ci = allowNoChecks && noChecks && hex ? await ciPresent(io, repo, { head: v.head, base: v.base }) : null;
+    const drift = v.base === into && review && !passProblem(review, { login, base: v.base }) ? await baseDrift(io, repo, { review, base: v.base, head: v.head }) : null;
+    const sameRepo = String(v.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
+    const actions = hex && v.base === into && actionsToRead(v) ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo }) : null;
+    return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions });
+  };
   try {
     view = await readPr(io, repo, n);
     const hex = HEX40.test(view.head ?? '');
-    const [into, login, review, commit] = await Promise.all([base ?? defaultBranch(io, repo), ownerLogin(io), hex ? latestReview(io, repo, view.head) : null, hex ? headCommit(io, repo, view.head) : null]);
-    const noChecks = !view.checks.some((c) => !isStampStatus(c));
-    const ci = allowNoChecks && noChecks && HEX40.test(view.head ?? '') ? await ciPresent(io, repo, { head: view.head, base: view.base }) : null;
-    const drift = view.base === into && review && !passProblem(review, { login, base: view.base }) ? await baseDrift(io, repo, { review, base: view.base, head: view.head }) : null;
-    const sameRepo = String(view.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
-    const actions = hex && view.base === into && actionsToRead(view) ? await actionsExpected(io, repo, { head: view.head, base: view.base, branch: view.branch, sameRepo }) : null;
-    d = mayMerge(view, { allowNoChecks, base: into, login, review, ci, drift, message: commit?.message ?? null, actions });
+    let commit;
+    [into, login, commit] = await Promise.all([base ?? defaultBranch(io, repo), ownerLogin(io), hex ? headCommit(io, repo, view.head) : null]);
+    message = commit?.message ?? null;
+    d = await decide(view);
   } catch (e) { print(`Not merged: ${e.message}`); return 1; }
   if (!d.merge) { print(`Not merged: ${repo}#${n}: ${d.why}.`); return 1; }
-  // The decision was made on one reading; a retarget or a label change during the reads above would make it about
-  // another merge (--match-head-commit covers only the head). So the pull request is read again, last thing.
+  // The decision was made on one reading; a retarget, a label change, a new verdict or a check that went red during the
+  // reads above would make it about another merge (--match-head-commit covers only the head). So the pull request is
+  // read again, last thing, and the whole decision made again on that reading.
   let again;
-  try { again = await readPr(io, repo, n); } catch (e) { print(`Not merged: ${e.message}`); return 1; }
-  if (again.base !== view.base) { print(`Not merged: ${repo}#${n} was retargeted from ${view.base} to ${again.base} while it was checked. Run this again.`); return 1; }
-  if (!sameLabels(again.labels, view.labels)) { print(`Not merged: ${repo}#${n}'s labels changed while it was checked. Run this again.`); return 1; }
-  let still;
-  try { still = again.head === d.head && reviewState(again.checks) === 'SUCCESS' ? passProblem(await latestReview(io, repo, d.head), { login: d.login, tier1: d.tier1, base: view.base }) : 'its head or its bob/review status changed while it was checked'; } catch (e) { print(`Not merged: ${e.message}`); return 1; }
-  if (still) { print(`Not merged: ${repo}#${n}: ${short(d.head)} ${still}. Run this again.`); return 1; }
+  let d2;
+  try {
+    again = await readPr(io, repo, n);
+    if (again.base !== view.base) { print(`Not merged: ${repo}#${n} was retargeted from ${view.base} to ${again.base} while it was checked. Run this again.`); return 1; }
+    if (!sameLabels(again.labels, view.labels)) { print(`Not merged: ${repo}#${n}'s labels changed while it was checked. Run this again.`); return 1; }
+    if (again.head !== d.head) { print(`Not merged: ${repo}#${n} moved past ${short(d.head)} while it was checked. Run this again.`); return 1; }
+    d2 = await decide(again);
+  } catch (e) { print(`Not merged: ${e.message}`); return 1; }
+  if (!d2.merge) { print(`Not merged: ${repo}#${n}: ${d2.why} (on a second reading, right before the merge). Run this again.`); return 1; }
   const r = await io.gh(['pr', 'merge', String(n), '--repo', repo, '--squash', '--match-head-commit', d.head, '--subject', d.subject, '--body', mergeBody(d.head)]);
   if (r.code !== 0) { print(`Not merged: GitHub refused ${repo}#${n} at ${short(d.head)}: ${String(r.stderr).trim().slice(0, 300)}`); return 1; }
   print(`Merged ${repo}#${n} at ${short(d.head)} (reviewed, checks green).`);

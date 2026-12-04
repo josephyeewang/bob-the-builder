@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { triggersOf, surelyRuns, actionsMissing, workflowName } from './workflows.mjs';
+import { triggersOf, surelyRuns, actionsMissing, workflowName, actionsExpected } from './workflows.mjs';
+import { FakeGitHub, REPO, sha } from '../../ao/gate/fake-world.test-helper.mjs';
+import { nativeGh } from './fake-native.test-helper.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PR = { base: 'main', branch: 'feature', sameRepo: true };
@@ -66,4 +68,23 @@ test('#716 Cosmetic 2: a block list at its key\'s own indent, and `true:` for `o
   assert.deepEqual(triggersOf('on:\n- push\n- pull_request\njobs: {}\n'), { push: {}, pull_request: {} });
   assert.deepEqual(triggersOf('true:\n  pull_request:\n'), { pull_request: {} });
   assert.equal(triggersOf('on:\n  pull_request:\n    - main\n'), null, 'a list with no key is unread');
+});
+
+test('#716 2nd review Cosmetic 1: a quoted name is unquoted before a comment is cut; a block scalar name is unknown', () => {
+  assert.equal(workflowName('name: "CI #1"\non: push\n', 'ci.yml'), 'CI #1');
+  assert.equal(workflowName("name: 'It''s CI' # note\non: push\n", 'ci.yml'), "It's CI");
+  assert.equal(workflowName('name: plain words # a comment\n', 'ci.yml'), 'plain words');
+  for (const text of ['name: >-\n  folded\n', 'name: |\n  literal\n', 'name: "unclosed\n']) assert.equal(workflowName(text, 'ci.yml'), null, text);
+});
+
+test('#716 2nd review Cosmetic 2: a commit\'s workflow files are read once per run; a branch\'s each time', async () => {
+  const github = new FakeGitHub();
+  github.addPr(REPO, {});
+  const n = nativeGh(github, { workflows: ['ci.yml'], baseWorkflows: ['ci.yml'], workflowText: { 'ci.yml': 'name: ci\non: pull_request\n' } });
+  const reads = [];
+  const io = { gh: async (args, o) => { if (/\/contents\//.test(args[1] ?? '')) reads.push(args[1]); return n.gh(args, o); } };
+  const ask = { head: sha('a'), base: 'main', branch: 'feature', sameRepo: true };
+  for (let i = 0; i < 2; i += 1) assert.equal((await actionsExpected(io, REPO, ask)).expected, true);
+  assert.equal(reads.filter((r) => r.includes(sha('a'))).length, 2, 'the head\'s list and its one file, once');
+  assert.equal(reads.filter((r) => r.endsWith('ref=main')).length, 4, 'the base branch\'s, twice');
 });
