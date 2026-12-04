@@ -12,6 +12,8 @@ import { join } from 'node:path';
 import { DEFAULT_ASK_TYPES, REPO } from '../../ao/review/config.mjs';
 
 export { REPO };
+/** A branch name as review-pr, merge-pr and launchd take it after --base. */
+export const BRANCH = /^[A-Za-z0-9._/-]{1,200}$/;
 export const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
 // The owner's model table (global instructions, "Model per job"): a review is correctness work, so the main model at
 // deliberate effort.

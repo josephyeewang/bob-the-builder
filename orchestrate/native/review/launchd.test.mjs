@@ -20,3 +20,10 @@ test('refused: no repository, a bad name, too short an interval', () => {
   assert.throws(() => plist({ repos: ['a/b'], every: 5, home: '/h', node: 'n' }), /at least 60/);
   assert.deepEqual(parseArgs(['a/b', '--every', '120', '--allow-no-checks']), { repos: ['a/b'], every: 120, allowNoChecks: true });
 });
+
+test('#712 Cosmetic c: --base is passed on to the timer mode', () => {
+  assert.deepEqual(parseArgs(['a/b', '--base', 'release']), { repos: ['a/b'], every: 600, allowNoChecks: false, base: 'release' });
+  assert.match(plist({ repos: ['a/b'], base: 'release', home: '/h', node: 'n' }), /<string>a\/b<\/string>\n {4}<string>--base<\/string>\n {4}<string>release<\/string>/);
+  assert.ok(!plist({ repos: ['a/b'], home: '/h', node: 'n' }).includes('--base'));
+  for (const base of ['', '-x', 'a b']) assert.throws(() => plist({ repos: ['a/b'], base, home: '/h', node: 'n' }), /--base needs a branch name/);
+});

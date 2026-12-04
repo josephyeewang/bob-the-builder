@@ -143,3 +143,41 @@ test('arguments: owner/repo, a pull request number, --allow-no-checks and --base
   assert.equal(await main(['x'], { io: w.io, print: w.print }), 1);
   assert.match(w.out[0], /usage: merge-pr\.mjs/);
 });
+
+const CI_ON_PRS = 'name: ci\non:\n  pull_request:\n  push:\n    branches: [main]\njobs: {}\n';
+const ACTIONS_RUN = { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'ci' };
+
+test('#712 Minor 2: when a workflow surely runs for the pull request, green checks with no GitHub Actions run are refused', async () => {
+  // A deploy preview's status is green, but no workflow started (a GITHUB_TOKEN push, or a fork awaiting approval).
+  const preview = [{ __typename: 'StatusContext', context: 'Vercel', state: 'SUCCESS' }, STAMP('SUCCESS')];
+  for (const where of ['workflows', 'baseWorkflows']) {
+    const w = world({ checks: preview }, { [where]: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS } });
+    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1, where);
+    assert.match(w.out[0], /no GitHub Actions check ran on aaaaaaa, though the workflow ci\.yml (at aaaaaaa|on main) is expected \(it runs on every pull request into main\)/);
+    assert.equal(w.github.mergeCalls().length, 0);
+  }
+  const ran = world({ checks: [ACTIONS_RUN, ...preview] }, { workflows: ['ci.yml'], workflowText: { 'ci.yml': CI_ON_PRS } });
+  assert.equal(await mergeOne({ io: ran.io, repo: REPO, n: 1, print: ran.print }), 0, ran.out.join('\n'));
+  // A workflow that may rightly not run never blocks: push to main only (the after-merge template), or a paths filter.
+  for (const text of ['on:\n  push:\n    branches: [main]\n', 'on:\n  pull_request:\n    paths:\n      - "skills/**"\n']) {
+    const w = world({ checks: preview }, { workflows: ['x.yml'], workflowText: { 'x.yml': text } });
+    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 0, `${text}\n${w.out.join('\n')}`);
+  }
+  assert.match(mayMerge({ state: 'OPEN', draft: false, head: HEAD, base: 'main', title: 't', checks: preview }, { base: 'main', message: 'x' }).why, /whether a GitHub Actions run is expected on its head was not read/);
+});
+
+test('#712 Minor 5: a retarget or a label change while the pull request was checked stops the merge', async () => {
+  for (const [change, why] of [[(p) => { p.base = 'release'; }, /was retargeted from main to release while it was checked/], [(p) => { p.labels = ['tier-1']; }, /labels changed while it was checked/]]) {
+    const w = world();
+    let views = 0;
+    const gh = w.io.gh;
+    w.io.gh = async (args, o) => {
+      const r = await gh(args, o);
+      if (args[0] === 'pr' && args[1] === 'view' && args.at(-1).includes('baseRefName') && (views += 1) === 1) change(w.github.pr(REPO, 1));
+      return r;
+    };
+    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out[0], why);
+    assert.equal(w.github.mergeCalls().length, 0);
+  }
+});
