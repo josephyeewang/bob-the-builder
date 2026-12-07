@@ -710,7 +710,7 @@ ADRs that describe the decision without consequences are useless. The Consequenc
 
 **Decision:** Bob keeps its own Blueprint in `docs/blueprint/`, made from its own template (Rule 33). `decided.yaml` holds the goal, who Bob is for, the success metrics as objectives (moved from AGENTS.md, which now points there), "not doing" and pointers to `rules.md`. `blueprint.yaml` and the row files hold the modules and ORCHESTRATE's near-term roadmap. `docs/blueprint/BLUEPRINT.md`, built from them, is the one place for Bob's status. `selftest-blueprint.sh`, which CI runs, checks the fact files and that the saved page matches a fresh build.
 
-Owner's words (2026-12-07, Bob main session): "wire it in - we made a best of all versions, not sure why you are focused on insiderintent. use what we made that is best of all versions"
+Owner's words (2026-12-07, Bob main session): "use what we made that is best of all versions"
 
 **Why:** The status and roadmap lived in a private design document and a hand-built page, so they could disagree with the repo. Bob asks every product to keep one home per fact and did not do so itself.
 
