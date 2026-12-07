@@ -2,10 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tempDir } from '../../shared/test-tmp.mjs';
 import { LABEL, claudeNote, findClaude, parseArgs, plist } from './launchd.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -64,8 +63,8 @@ test('#720 review: one lookup says whether claude was found on the PATH, and the
 });
 
 test('#720 review: run directly, it prints the job and says no claude was found when none is on the PATH', () => {
-  const empty = mkdtempSync(join(tmpdir(), 'bob-launchd-'));
-  try {
+  const empty = tempDir('orch-launchd-'); // tempDir's own hook removes it
+  {
     const run = (args) => spawnSync(process.execPath, [join(HERE, 'launchd.mjs'), ...args], { encoding: 'utf8', env: { PATH: empty, HOME: '/Users/someone' } });
     const ok = run(['acme/app']);
     assert.equal(ok.status, 0, ok.stderr);
@@ -76,5 +75,5 @@ test('#720 review: run directly, it prints the job and says no claude was found 
     assert.equal(bad.status, 1);
     assert.equal(bad.stdout, '');
     assert.match(bad.stderr, /owner\/repo/);
-  } finally { rmSync(empty, { recursive: true, force: true }); }
+  }
 });
