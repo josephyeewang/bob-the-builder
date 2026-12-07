@@ -6,6 +6,8 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.83 — 2026-12-07 — Every Bob project gets the Blueprint & Roadmap from Bob's template: `bob-init` and `/bob UPGRADE` copy it into `docs/blueprint/` with its two checks (an existing one is never touched; the as-of date waits for the first fill, so existing dated documents still pass), the NEW steps write their short facts there, it is the one home of the capability list and the roadmap, and session start reads `BLUEPRINT.md` (D-043; builds on D-042)
+
 v2.82 — 2026-12-07 — Bob has its own Blueprint (`docs/blueprint/`, Rule 33): its goal, success metrics and ORCHESTRATE's near-term roadmap as fact files, `BLUEPRINT.md` built from them as the one status page and checked in CI through `selftest-blueprint.sh`; the fact-twice check no longer reads a word such as "Decision" as a date.
 
 v2.81 — 2026-12-07 — Cleanup of the logged review findings from #718–#724: an undated notes entry keeps its own occasion so it can't hide a real repeat in the lessons list; one lookup of the claude a printed timer job runs, with a plain note when none is found; the after-merge template's header and the usage test's windows corrected; #722 and #723's Tier-1 audits recorded in `audit-ledger.json`.
