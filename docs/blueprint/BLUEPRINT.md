@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-07, built from `bc1981c44704`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-07, built from `9de99565df7c`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [History & evidence](history/)
 
@@ -16,7 +16,7 @@
 - **Overall health (counts per light):** ● Green 3 · ◐ Amber 6 · ○ Red 0 · ◌ Not scored 2
 - **Target dates for "done":** no milestones yet
 - **Recently shipped:** Lessons become checks: a weekly list of repeated problems `R-OR-06` · Review before every merge `R-OR-03` · First real use: a personal site's downloads, links and descriptions `R-OR-07`
-- **Waiting on you:** as of 2026-12-07; live list: the project's digest or status page
+- **Waiting on you:** as of 2026-12-07; live list: the open questions in the ORCHESTRATE design's open-questions list
 - **As of 2026-12-07;** newer changes are written down in the row files and the changelog
 - **Biggest risk:** Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user.
 - **The one-line read:** ORCHESTRATE now runs as Bob always on, with a review before every merge; the open step is wiring the Blueprint into every project.
@@ -28,8 +28,8 @@
 
 | ID | Short name | One-line promise | Target, as a number | How it's measured |
 |---|---|---|---|---|
-| `O1` | Self-use | Bob is run on Bob itself, so the method stays coherent and re-runnable. | every change cycle | Bob-on-Bob cycles in CHANGELOG.md and audit-log.md; a sanity check, not proof of effect on others |
-| `O2` | Fewer fixes | A smaller share of a Bob project's commits are fixes. | under 30% | fix commits over all commits in a project's git log; unmeasured outside Bob today |
+| `O1` | Self-use | Bob is run on Bob itself, so the method stays coherent and re-runnable. | every change cycle | Bob-on-Bob cycles in CHANGELOG.md and audit-log.md (15+ so far); a sanity check, not proof of effect on others |
+| `O2` | Fewer fixes | A smaller share of a Bob project's commits are fixes. | under 30% | fix commits over all commits in a project's git log (earlier projects ran 70%); unmeasured outside Bob today |
 | `O3` | Steadier phases | Deviations from the plan fall from one build phase to the next. | falling each phase | the Build Manifest's deviation column per phase; unmeasured at adoption scale |
 | `O4` | Clean hardening | Few critical findings are left when a product reaches hardening. | under 10 critical | critical findings in the audit at the hardening step; unmeasured outside Bob today |
 | `O5` | Solo builds | A non-engineer finishes a build end to end without an engineer's help. | yes (qualitative) | users' own reports through the PR-back channel; the author is the only verified case so far |
@@ -39,7 +39,7 @@
 
 | What we are not doing | Why | What would make us revisit it |
 |---|---|---|
-| Telemetry from projects that use Bob | Bob collects nothing by design; effect is reported by users themselves | the owner wants measured rather than self-reported effect |
+| Telemetry from projects that use Bob | Bob collects nothing by design; users report effect themselves through the PR-back template, so expect a slow trickle of reports, not statistics | the owner wants measured rather than self-reported effect |
 | Letting usage limits pace or hold work | the owner chose not to factor usage limits in; the slow-down code is kept, switched off | the owner asks for usage to pace work again |
 | A second AI's card runner (Codex helpers) | fresh reviews kept finding ways a run could reach the owner's files or leave programs running | Codex can stop a run's leftover programs itself |
 | The heavy runner setup (the earlier engine and the AO layer) | it needed a separate user, a second code-host login and setup per product; the native tools already do the work | a job comes up that the native tools cannot do |
@@ -534,7 +534,7 @@ No dated milestones yet.
 <a id="s-5d"></a>
 ## 5d · Waiting on you
 
-As of 2026-12-07; live list: the project's digest or status page. (This view can't read the live task list.)
+As of 2026-12-07; live list: the open questions in the ORCHESTRATE design's open-questions list. (This view can't read the live task list.)
 
 <a id="s-5e"></a>
 ## 5e · Per module
@@ -548,4 +548,4 @@ No research entries yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-07, built from `bc1981c44704`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-07, built from `9de99565df7c`. Never deleted: the research library and history keep every entry._
