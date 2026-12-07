@@ -343,6 +343,7 @@ const REVIEWED = {
   "ao/blueprint/rows.mjs unread run(…, args): now is given no value here that is read @dcbaebf9": "refreshBlueprint's now is an ISO time (tick-row checks its shape; go passes the clock)",
   "ao/blueprint/rows.mjs unread run(…, [root]): root is given no value here that is read @b40e672c": "refreshBlueprint's root is the product folder, a path",
   "ao/blueprint/rows.mjs unread run(…, [root]): root is given no value here that is read @b40e672c #2": "markRowDone's root is the product folder, a path (tick-row's --root or tick-row-native's repo path)",
+  "native/review/add-row-native.mjs unread run(…, [root]): root is given no value here that is read @b40e672c": "addRowNative's root is the product folder (add-row-native's repo path, or land-roadmap's fresh copy of the base branch), a path; run is rows.mjs runScript, which runs one of Bob's Blueprint scripts",
   "native/review/after-merge-check.mjs unread issueFor's offenders reaches run(…, ['issue', 'create', '--repo', repo, '--title', issue.title, ), and issueFor is called from other modules @5eb3696a": NATIVE_AFTER_MERGE,
   "native/review/after-merge-check.mjs unread run(…, ['issue', 'create', '--repo', repo, '--title', issue.title, ): offenders.map((o) => `- ${o.sha === sha && o.whole ? 'The pu is given a function whose answer is not read @5eecfe85": NATIVE_AFTER_MERGE,
   "native/review/after-merge-check.mjs unread run(…, ['issue', 'create', '--repo', repo, '--title', issue.title, ): runUrl is given no value here that is read @44237ec3": NATIVE_AFTER_MERGE,

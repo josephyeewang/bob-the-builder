@@ -24,6 +24,15 @@
 //   node orchestrate/native/review/merge-pr.mjs <owner/repo> <pr-number> [--allow-no-checks] [--base <branch>]
 //   Exit: 0 merged · 1 not merged
 //
+// After the merge it ticks the pull request's roadmap row (Rule 34): the description names it on a line of its own,
+// `Row: R-…` (add-row-native.mjs made the row on "go"). The row is marked done on a fresh copy of the branch the merge
+// landed on, with a receipt naming the pull request and the merge commit, the Blueprint page rebuilt and its checks
+// run (rows.mjs markRowDone, as tick-row-native.mjs does by hand), and pushed there as you in one follow-up commit
+// that changes only docs/blueprint/ (ao/blueprint/land-roadmap.mjs; after-merge-check.yml lets such a commit through as
+// TICK_PATHS). A pull request that names no row, or more than one, still merges, and a one-line note says no row was
+// ticked; so does a product with no Blueprint. A tick that fails leaves the merge as it is (exit 0) and prints the
+// hand command that does it.
+//
 // Why the poster is checked: a status's name is not proof. Anyone with write access, or a workflow in the pull request
 // itself using its GITHUB_TOKEN, can post "bob/review: success"; only the owner's login (the one review-pr.mjs runs
 // as) counts. That is a line against other people and other workflows, not against your own machine: any process
@@ -32,13 +41,18 @@
 // because the review may have run on another Mac.
 
 import { realpathSync } from 'node:fs';
+import { relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { realIo } from '../../ao/review/io.mjs';
 import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
 import { nativeConfig, TIER1_LABELS } from './config.mjs';
-import { takeBase, materialCommentOn, changeComments, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy } from './pr.mjs';
+import { takeBase, materialCommentOn, changeComments, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy, prBody } from './pr.mjs';
 import { actionsExpected, noActionsWhy } from './workflows.mjs';
+import { landRoadmap } from '../../ao/blueprint/land-roadmap.mjs';
+import { nodeFs } from '../../ao/front-door/config.mjs';
+import { markProblem, markRowDone, receiptFor, runScript } from '../../ao/blueprint/rows.mjs';
+import { NO_BLUEPRINT } from './add-row-native.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
 const realChecks = (checks) => (checks ?? []).some((c) => !isStampStatus(c));
@@ -111,7 +125,57 @@ function changedSince(was, now, head, login, { checks = false } = {}) {
 /** The squash commit's body: which head was reviewed. Named, so no commit message of the branch is carried into main. */
 export const mergeBody = (head) => `Reviewed at ${String(head).slice(0, 12)} (bob/review).`;
 
-export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null, print }) {
+/** The roadmap rows a pull request's description names: each `Row: R-…` line, once. */
+export function rowsNamed(body) {
+  const ids = [];
+  for (const m of String(body ?? '').matchAll(/^[ \t]*Row:[ \t]*(R-[A-Za-z0-9._-]{1,120})[ \t]*$/gim)) if (!ids.includes(m[1])) ids.push(m[1]);
+  return ids;
+}
+
+const byHand = (repo, n, id, sha) => `node orchestrate/native/review/tick-row-native.mjs <product checkout, main pulled> ${id} --pr ${repo}#${n} --sha ${sha ?? '<merge commit>'}`;
+
+/**
+ * After a merge: tick the row the description names, on `into`, as one follow-up commit. Prints one line; never throws.
+ * tick: { land, gitUrl, now, run, fs } for tests. → { ticked: bool, id?, why? }
+ */
+export async function tickAfterMerge({ io, repo, n, into, print, tick = {} }) {
+  const { land = landRoadmap, gitUrl, now = () => new Date().toISOString(), run = runScript, fs = nodeFs } = tick;
+  let body;
+  try { body = await prBody(io, repo, n); } catch (e) {
+    print(`No roadmap row ticked: ${e.message}. If it names a row, tick it by hand: ${byHand(repo, n, '<row id>')}`);
+    return { ticked: false, why: 'unread' };
+  }
+  const ids = rowsNamed(body);
+  if (!ids.length) { print(`No roadmap row ticked: ${repo}#${n} names none (a "Row: R-…" line in its description).`); return { ticked: false, why: 'none' }; }
+  if (ids.length > 1) { print(`No roadmap row ticked: ${repo}#${n} names more than one row (${ids.join(', ')}); tick each by hand: ${byHand(repo, n, '<row id>')}`); return { ticked: false, why: 'many' }; }
+  const [id] = ids;
+  let sha = null;
+  try {
+    const r = await io.gh(['pr', 'view', String(n), '--repo', repo, '--json', 'mergeCommit']);
+    if (r.code === 0) sha = JSON.parse(r.stdout)?.mergeCommit?.oid ?? null;
+  } catch { sha = null; }
+  if (!HEX40.test(String(sha ?? ''))) { print(`Row ${id} not ticked: GitHub did not name ${repo}#${n}'s merge commit. Tick it by hand: ${byHand(repo, n, id)}`); return { ticked: false, id, why: 'no-sha' }; }
+  let state = null;
+  const at = now();
+  const files = async (dir) => {
+    const m = markRowDone({ repo, number: n, sha, root: dir, rowId: id, now: at, fs, run });
+    state = m.state;
+    if (m.state === 'no-blueprint') return { ok: false, reason: 'no-blueprint' };
+    if (m.state === 'missing' || m.state === 'unreadable') return { ok: false, reason: m.reason };
+    if (m.state === 'already') return { ok: true, paths: [] };
+    if (m.state === 'bad' || m.state === 'broke') return { ok: false, reason: markProblem(m, id) };
+    return { ok: true, paths: m.changed.map((f) => relative(dir, f)), notes: m.notes };
+  };
+  let l;
+  try { l = await land({ repo, base: into, files, message: `Roadmap: ${id} done (${repo}#${n})`, io, ...(gitUrl ? { gitUrl } : {}) }); } catch (e) { l = { ok: false, reason: e.message }; }
+  if (state === 'no-blueprint') { print(`No roadmap row ticked: ${repo} ${NO_BLUEPRINT}.`); return { ticked: false, id, why: 'no-blueprint' }; }
+  if (!l.ok) { print(`Row ${id} not ticked: ${l.reason}. The merge stands; tick it by hand: ${byHand(repo, n, id, sha)}`); return { ticked: false, id, why: 'failed' }; }
+  if (l.already || state === 'already') { print(`Row ${id} was already done for ${repo}#${n}; nothing changed.`); return { ticked: true, id, already: true }; }
+  print([`Row ${id} ticked done on ${into}: ${receiptFor(repo, n, sha)} (commit ${short(l.commit)}). Pull ${into} to see it.`, ...(l.notes ?? [])].join('\n'));
+  return { ticked: true, id };
+}
+
+export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null, print, tick = {} }) {
   let d;
   let view;
   let into;
@@ -157,6 +221,7 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
   const r = await io.gh(['pr', 'merge', String(n), '--repo', repo, '--squash', '--match-head-commit', d.head, '--subject', d.subject, '--body', mergeBody(d.head)]);
   if (r.code !== 0) { print(`Not merged: GitHub refused ${repo}#${n} at ${short(d.head)}: ${String(r.stderr).trim().slice(0, 300)}`); return 1; }
   print(`Merged ${repo}#${n} at ${short(d.head)} (reviewed, checks green).`);
+  await tickAfterMerge({ io, repo, n, into, print, tick });
   return 0;
 }
 

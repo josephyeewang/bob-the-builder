@@ -6,6 +6,10 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.81 — 2026-12-07 — The roadmap loop runs natively: a row on the owner's go, ticked on merge
+
+- `orchestrate/native/review/add-row-native.mjs` adds a planned roadmap row per card on go (with `--land`, straight onto main); `merge-pr.mjs` ticks the row a pull request's `Row: R-…` line names after the merge, as one roadmap-only follow-up commit, and a pull request with no row still merges with a note. Rule 34 and `agents/bob-helper.md` carry the row id from brief to pull request.
+
 v2.80 — 2026-12-03 — ORCHESTRATE on the native tools: Bob is on by default, and the merge script refuses a version without a fresh review (D-041)
 
 - Rule 34: Bob applies to every build, fix or change ask without being named. It sizes the ask, reads back a plan for medium and larger work, splits independent pieces across native helpers (`agents/bob-helper.md`), and only the main tab merges (#709).

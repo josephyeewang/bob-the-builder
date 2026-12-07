@@ -1,0 +1,102 @@
+// The native add-row: on "go", a planned row in the template's shape, a schema-valid Blueprint, and a page rebuilt.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { tempDir } from '../../shared/test-tmp.mjs';
+import { nodeFs } from '../../ao/front-door/config.mjs';
+import { ROW_FIELDS, readRow } from '../../ao/blueprint/rows.mjs';
+import { landRoadmap } from '../../ao/blueprint/land-roadmap.mjs';
+import { FakeGitHub, fakeIo } from '../../ao/gate/fake-world.test-helper.mjs';
+import { sh } from '../../ao/blueprint/land-scenarios.test-helper.mjs';
+import { addRowLanded, addRowNative, nextRowId, parseArgs } from './add-row-native.mjs';
+
+const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const NOW = '2026-12-07T10:00:00.000Z';
+const ROW = { title: 'Export the weekly list', plan: 'add a download button that writes the list as a file', pass: 'the file opens with every item of the week', module: 'M1', owner: 'the owner' };
+
+function product() {
+  const root = tempDir('orch-native-addrow-');
+  cpSync(join(BOB, 'templates', 'blueprint-roadmap'), join(root, 'docs', 'blueprint'), { recursive: true });
+  return root;
+}
+const schemaCheck = (root) => spawnSync(process.execPath, [join(BOB, 'scripts', 'blueprint', 'schema-check.mjs'), root], { encoding: 'utf8' });
+
+test('a row is added in the template\'s shape with the next id, the page rebuilt, and the schema check passes', () => {
+  const root = product();
+  assert.equal(schemaCheck(root).status, 0, 'the template itself passes');
+  const r = addRowNative({ ...ROW, root, now: NOW });
+  assert.equal(r.ok, true, r.text);
+  assert.equal(r.id, 'R-M1-2', 'the template already has R-M1-1');
+  assert.match(r.text, /^Row R-M1-2 added \(planned\): Export the weekly list: add a download button/);
+  const { row, text } = readRow(root, 'R-M1-2', nodeFs);
+  assert.deepEqual(Object.keys(row), ROW_FIELDS, 'every template field, in its order');
+  assert.deepEqual([row.status, row.module, row.owner, row.done_when, row.trigger, row.date, row.receipts], ['planned', 'M1', 'the owner', ROW.pass, 'the owner said go on 2026-12-07', null, []]);
+  assert.match(text, /^id: "R-M1-2"$/m);
+  const check = schemaCheck(root);
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+  assert.match(check.stdout, /2 row file\(s\)/);
+  assert.ok(readFileSync(join(root, 'docs', 'blueprint', 'BLUEPRINT.md'), 'utf8').includes('R-M1-2'), 'the page names the new row');
+  assert.equal(addRowNative({ ...ROW, root, now: NOW }).id, 'R-M1-3', 'the next one counts on');
+  assert.equal(schemaCheck(root).status, 0);
+});
+
+test('next id: one past the highest numbered row of that module; other modules and named rows do not count', () => {
+  const root = product();
+  const rows = join(root, 'docs', 'blueprint', 'rows');
+  for (const f of ['R-M1-9.yaml', 'R-M1-x-C-1.yaml', 'R-M2-40.yaml', 'R-M10-3.yaml']) writeFileSync(join(rows, f), '');
+  assert.equal(nextRowId(root, 'M1'), 'R-M1-10');
+  assert.equal(nextRowId(root, 'M2'), 'R-M2-41');
+  assert.equal(nextRowId(root, 'M3'), 'R-M3-1');
+});
+
+test('refused in plain words: no Blueprint (run /bob UPGRADE), an unknown module, a missing title or pass test; a broken check takes the row out', () => {
+  const none = addRowNative({ ...ROW, root: tempDir('orch-native-addrow-empty-'), now: NOW });
+  assert.equal(none.ok, false);
+  assert.match(none.text, /has no Blueprint .*Run \/bob UPGRADE in that project first/);
+  const root = product();
+  assert.match(addRowNative({ ...ROW, root, module: 'M7', now: NOW }).text, /the Blueprint has no module M7 \(it has M1/);
+  assert.match(addRowNative({ ...ROW, root, title: ' ', now: NOW }).text, /needs a title/);
+  assert.match(addRowNative({ ...ROW, root, pass: '', now: NOW }).text, /needs a pass test/);
+  assert.match(addRowNative({ ...ROW, root, module: 'M 1', now: NOW }).text, /needs the module/);
+  const run = (n) => (n === 'render-blueprint.mjs' && existsSync(join(root, 'docs', 'blueprint', 'rows', 'R-M1-2.yaml')) ? { status: 1, stdout: '', stderr: 'schema-check: no' } : { status: 0, stdout: '', stderr: '' });
+  const broke = addRowNative({ ...ROW, root, now: NOW, run });
+  assert.match(broke.text, /broke a Blueprint check, so it was taken out again/);
+  assert.equal(existsSync(join(root, 'docs', 'blueprint', 'rows', 'R-M1-2.yaml')), false);
+});
+
+test('--land: the row is added on a fresh copy of main and pushed there in one commit of roadmap files only', async () => {
+  const t = tempDir('orch-native-addrow-land-');
+  const bare = join(t, 'remotes', 'acme', 'app');
+  mkdirSync(bare, { recursive: true });
+  await sh(['init', '-q', '--bare', '-b', 'main', bare]);
+  const seed = join(t, 'seed');
+  await sh(['init', '-q', '-b', 'main', seed]);
+  cpSync(join(BOB, 'templates', 'blueprint-roadmap'), join(seed, 'docs', 'blueprint'), { recursive: true });
+  await sh(['-C', seed, 'add', '.']);
+  await sh(['-C', seed, 'commit', '-q', '-m', 'base']);
+  await sh(['-C', seed, 'push', '-q', bare, 'main:main']);
+  const before = await sh(['-C', bare, 'rev-parse', 'main']);
+  const io = { ...fakeIo({ github: new FakeGitHub() }), tmpdir: () => tmpdir() };
+  const r = await addRowLanded({ ...ROW, repo: 'acme/app', base: 'main', io, land: landRoadmap, gitUrl: join(t, 'remotes', '{repo}'), now: NOW });
+  assert.equal(r.ok, true, r.text);
+  assert.equal(r.id, 'R-M1-2');
+  assert.match(r.text, /It is on main \(commit [0-9a-f]{7}\)/);
+  assert.match(await sh(['-C', bare, 'show', 'main:docs/blueprint/rows/R-M1-2.yaml']), /status: "planned"/);
+  const changed = (await sh(['-C', bare, 'diff', '--name-only', before, 'main'])).split('\n').sort();
+  assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-2.yaml']);
+  assert.equal(await sh(['-C', bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: add a planned row to module M1');
+  assert.match((await addRowLanded({ ...ROW, repo: 'nope', io, land: landRoadmap, now: NOW })).text, /not a repo/);
+});
+
+test('arguments: a repo path or --land, and the title, pass test and module', () => {
+  const o = parseArgs(['/p', '--title', 't', '--plan', 'p', '--done-when', 'x', '--module', 'M1', '--json']);
+  assert.deepEqual([o.root, o.title, o.plan, o.pass, o.module, o.json], ['/p', 't', 'p', 'x', 'M1', true]);
+  assert.equal(parseArgs(['--land', 'a/b', '--title', 't', '--done-when', 'x', '--module', 'M1']).land, 'a/b');
+  assert.match(parseArgs(['--land', 'a/b', '/p', '--title', 't', '--done-when', 'x', '--module', 'M1']).error, /name no repo path/);
+  assert.match(parseArgs(['/p', '--title', 't', '--module', 'M1']).error, /--done-when is needed/);
+  assert.match(parseArgs(['--title', 't']).error, /repo path/);
+});
