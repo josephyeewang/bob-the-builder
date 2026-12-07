@@ -1,12 +1,17 @@
 # The Blueprint checks (Bob D-029, D-043) — copied by bob-init (and /bob UPGRADE) to .github/workflows/blueprint-check.yml.
 #
-# Runs on every push and pull request once the repo is on GitHub. Two checks keep docs/blueprint/ true:
+# Runs on every push and pull request once the repo is on GitHub. Two checks keep docs/blueprint/ true, and a third
+# keeps it fresh:
 #   - scripts/blueprint/schema-check.mjs: every fact file has its fields (a missing field fails, never "nothing found")
 #   - scripts/blueprint/fact-twice-check.mjs: no owned fact (a date, a target, a rule, a capability) is typed again
 #     in a chapter or a card
-# Both are copies of Bob's scripts with no dependencies; /bob UPGRADE brings newer versions. Run them by hand with:
-#   node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs .
-# READ-ONLY: it reads files in the repo and needs no secrets. A project with no docs/blueprint/ skips both, saying so.
+#   - scripts/blueprint/as-of-check.mjs: WARNS (never fails, so it can't hold back an urgent fix) when blueprint.yaml's
+#     as_of is more than 7 days older than the newest change on the default branch; skipped while as_of is still the
+#     placeholder. Add --strict to make it fail instead.
+# All three are copies of Bob's scripts with no dependencies; /bob UPGRADE brings newer versions. Run them by hand with:
+#   node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs . && node scripts/blueprint/as-of-check.mjs .
+# READ-ONLY: it reads files in the repo and needs no secrets. A project with no docs/blueprint/ skips them, saying so.
+# The full history is fetched so the freshness check can see the default branch's newest change.
 name: Blueprint checks
 
 on:
@@ -22,6 +27,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -30,3 +37,7 @@ jobs:
           if [ ! -d docs/blueprint ]; then echo "No docs/blueprint/ in this project — skipped (/bob UPGRADE adds it)."; exit 0; fi
           node scripts/blueprint/schema-check.mjs .
           node scripts/blueprint/fact-twice-check.mjs .
+      - name: The as-of date is within 7 days of the newest merge (warns, never blocks)
+        run: |
+          if [ ! -d docs/blueprint ] || [ ! -f scripts/blueprint/as-of-check.mjs ]; then echo "No docs/blueprint/ or no as-of check yet — skipped (/bob UPGRADE adds it)."; exit 0; fi
+          node scripts/blueprint/as-of-check.mjs .

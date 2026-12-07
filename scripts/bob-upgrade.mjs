@@ -14,7 +14,7 @@
 // .claude/agents/, the daily dropped-work check, the project-owned lists Bob creates once
 // (required checks, audit ledger, optional pointers), the Bob pointer in CLAUDE.md, two optional
 // templates, and whether the commit-time document check blocks or only warns. The Blueprint & Roadmap (D-043):
-// a project with no docs/blueprint/ gets Bob's template there, plus its two checks and their workflow; an existing
+// a project with no docs/blueprint/ gets Bob's template there, plus its checks and their workflow; an existing
 // docs/blueprint/ is never touched, and older roadmap documents are only named, never moved. Two more are hand steps it reports
 // and never applies, because the project fills the file in itself (D-036): the Works column of its Capability
 // Traceability Matrix, and its copy of the wiring check (templates/wired.test.mjs, with its own CONFIG).
@@ -170,10 +170,12 @@ const PIECES = [
     what: "the Blueprint's first check: every fact file in docs/blueprint/ has its fields" },
   { id: "blueprint-fact-twice-check", kind: "file", path: "scripts/blueprint/fact-twice-check.mjs", source: "scripts/blueprint/fact-twice-check.mjs", decisions: ["D-029", "D-043"], with: "blueprint",
     what: "the Blueprint's second check: no date, target, rule or capability is typed twice" },
+  { id: "blueprint-as-of-check", kind: "file", path: "scripts/blueprint/as-of-check.mjs", source: "scripts/blueprint/as-of-check.mjs", decisions: ["D-044"], with: "blueprint",
+    what: "the Blueprint's freshness check: warns when the as-of date is more than 7 days behind the newest merge" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the small file reader the two Blueprint checks use" },
   { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-043"], with: "blueprint",
-    needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-yaml-reader"],
+    needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-yaml-reader"],
     what: "runs the two Blueprint checks on GitHub on every push" },
 
   { id: "required-checks", kind: "owned", path: ".claude/required-checks.json", template: "templates/required-checks.json", decisions: ["D-018"],
@@ -595,12 +597,18 @@ function roadmapDocsNote(indent) {
     `${indent}UPGRADE copies nothing from them. Filling the Blueprint's fact files (decided.yaml, blueprint.yaml, rows/) from them is a follow-up\n` +
     `${indent}for the owner's session: one home per fact, so once a fact is in the Blueprint, the older copy points to it instead of repeating it.`;
 }
+// The fact-twice check skips every date while the Blueprint holds none; the owner's first real date turns it on.
+const FIRST_DATE_NOTE = (indent) =>
+  `${indent}Heads-up: the first real date the owner writes into the Blueprint (its as-of date, a milestone or a row) turns the fact-twice\n` +
+  `${indent}check red on every dated line in this project's documents from that date on (a launch date typed in the Product Spec, say).\n` +
+  `${indent}To fix each line: link to the milestone or row that now owns the date instead of re-typing it; wrap old history in\n` +
+  `${indent}<!-- frozen --> ... <!-- /frozen -->; or quote it. node scripts/blueprint/fact-twice-check.mjs . lists every line.`;
 function applyBlueprint() {
   if (existsSync(pj("docs/blueprint"))) return "already present — left alone (Bob never overwrites a Blueprint)";
   const r = installBlueprint(PROJ, { product: basename(PROJ) });
   if (!r.created) return "already present — left alone (Bob never overwrites a Blueprint)";
   if (!changedFiles.includes("docs/blueprint/")) changedFiles.push("docs/blueprint/");
-  blueprintNote = roadmapDocsNote("  ");
+  blueprintNote = [roadmapDocsNote("  "), FIRST_DATE_NOTE("  ")].filter(Boolean).join("\n");
   return "created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)";
 }
 let blueprintNote = null;
@@ -817,6 +825,7 @@ for (const [label, rows] of byLabel) {
       console.log(`      Applying it copies Bob's template into docs/blueprint/ (product name filled in; the as-of date is set when it is first filled) and nothing else; an existing docs/blueprint/ is never touched. Until then its checks pass on the project's existing documents.`);
       const note = roadmapDocsNote("      ");
       if (note) console.log(note);
+      console.log(FIRST_DATE_NOTE("      "));
     } else if (g === "own") {
       console.log(`      Project has its own version (${st.own}) — left alone; if it's a deliberate difference, list it in .bob/differences.md ("- ${p.id}: <why>").`);
     } else if (g === "needs-testcmd") {

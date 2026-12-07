@@ -1,4 +1,5 @@
 # One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+# value and size: an estimate (helper session, 2026-12-07), not yet the owner's ranking; the owner may change them.
 id: R-OR-07
 what: "First real use: a personal site's downloads, links and descriptions"
 module: SK
@@ -8,5 +9,7 @@ owner: "ORCHESTRATE lead"
 date: "2026-12-03"
 trigger:
 done_when: "a real product change ran the whole loop"
+value: "4"
+size: S
 status: done
 receipts: []

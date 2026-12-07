@@ -48,9 +48,17 @@ export const SCHEMA = {
     research: 'k',
     handwritten: 'o',
   },
-  row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', status: 'r', receipts: 'k' },
+  // value (1-5) and size (S, M, L) are optional: the page ranks the open rows by value for size and lists the rest
+  // as "not yet sized". why: the reason a parked row is parked (required when status is parked).
+  row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', value: 'o', size: 'o', status: 'r', why: 'o', receipts: 'k' },
 };
-const STATUS = new Set(['planned', 'building', 'done', 'not done', 'dropped']);
+const STATUS = new Set(['planned', 'building', 'done', 'not done', 'dropped', 'parked']);
+export const SIZES = new Set(['S', 'M', 'L']);
+export const VALUE = /^[1-5]$/;
+// A milestone with no date on purpose writes estimate: none and says in its condition what would set the date. A
+// placeholder in angle brackets (the template's "<YYYY-MM-DD>") is a field nobody has filled in yet.
+export const NO_DATE = 'none';
+export const isPlaceholder = (v) => typeof v === 'string' && /^\s*<.*>\s*$/.test(v);
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_FIELDS = new Set(['as_of', 'estimate', 'last_checked', 'recheck_by', 'date', 'usable_on', 'green_on']);
 export const LIGHT_WORDS = new Set(['green', 'amber', 'red']);
@@ -79,7 +87,8 @@ export function checkShape(value, shape, where, out) {
     }
     if (rule === 'r' && (!has || empty(v))) out.push(`${where}: missing "${key}"`);
     if (rule === 'k' && !has) out.push(`${where}: missing "${key}" (may be empty, but the field must be there)`);
-    if (has && DATE_FIELDS.has(key) && typeof v === 'string' && !/^\s*<.*>\s*$/.test(v) && v.trim() && !ISO.test(v.trim())) {
+    if (has && DATE_FIELDS.has(key) && typeof v === 'string' && !isPlaceholder(v) && v.trim() && !ISO.test(v.trim())
+      && !(key === 'estimate' && v.trim() === NO_DATE)) {
       out.push(`${where}: "${key}" must be a date written YYYY-MM-DD, not "${v}"`);
     }
     if (has && key === 'light' && typeof v === 'string' && !/^\s*<.*>\s*$/.test(v) && !LIGHT_WORDS.has(v.trim())) {
@@ -104,7 +113,15 @@ function main() {
     }
   };
   for (const name of ['decided.yaml', 'exit-tests.yaml', 'blueprint.yaml']) {
-    checkShape(read(path.join(bp, name)), SCHEMA[name], `docs/blueprint/${name}`, out);
+    const data = read(path.join(bp, name));
+    checkShape(data, SCHEMA[name], `docs/blueprint/${name}`, out);
+    if (name === 'blueprint.yaml' && data && Array.isArray(data.milestones)) {
+      data.milestones.forEach((ms, i) => {
+        if (ms && typeof ms.estimate === 'string' && ms.estimate.trim() === NO_DATE && empty(ms.condition)) {
+          out.push(`docs/blueprint/blueprint.yaml milestones[${i}]${ms.id ? ` (${ms.id})` : ''}: "estimate: none" needs a condition saying what would set the date`);
+        }
+      });
+    }
   }
   const rowsDir = path.join(bp, 'rows');
   const rowFiles = fs.existsSync(rowsDir) ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')).sort() : [];
@@ -115,6 +132,9 @@ function main() {
     if (row && typeof row.id === 'string' && `${row.id}.yaml` !== n) out.push(`${where}: its id "${row.id}" must match its file name`);
     if (row && typeof row.status === 'string' && !STATUS.has(row.status)) out.push(`${where}: status "${row.status}" is not one of ${[...STATUS].join(', ')}`);
     if (row && empty(row.date) && empty(row.trigger)) out.push(`${where}: needs a date or a named trigger`);
+    if (row && !empty(row.value) && !isPlaceholder(row.value) && !VALUE.test(String(row.value).trim())) out.push(`${where}: value "${row.value}" is not a whole number from 1 to 5`);
+    if (row && !empty(row.size) && !isPlaceholder(row.size) && !SIZES.has(String(row.size).trim())) out.push(`${where}: size "${row.size}" is not one of S, M, L`);
+    if (row && row.status === 'parked' && (empty(row.why) || isPlaceholder(row.why))) out.push(`${where}: a parked row needs a "why" (the page shows "Parked: <why>")`);
   }
   if (out.length) {
     console.log(`schema-check: ${out.length} problem(s):`);
@@ -124,4 +144,6 @@ function main() {
   console.log(`schema-check: every fact file has its shape (3 files, ${rowFiles.length} row file(s))`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();
+// Compared as real paths: run through a linked folder (macOS temp folders are), the two differ otherwise, and the
+// check would silently do nothing.
+if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]))) main();

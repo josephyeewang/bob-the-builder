@@ -15,9 +15,10 @@ import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 // The row's fields in the template's order, and its status words. scripts/blueprint/schema-check.mjs (SCHEMA.row,
 // STATUS) owns both; tick-row.test.mjs fails the day they differ. They are not imported from there because the
 // updater's installed copy of orchestrate/ carries only yaml-lite.mjs from scripts/ (M4 install-check OUTSIDE_FILES).
-export const ROW_FIELDS = Object.freeze(['id', 'what', 'module', 'milestone', 'capability', 'owner', 'date', 'trigger', 'done_when', 'status', 'receipts']);
-const ROW_REQUIRED = Object.freeze(['id', 'what', 'module', 'owner', 'done_when', 'status']);
-export const ROW_STATUS = Object.freeze(['planned', 'building', 'done', 'not done', 'dropped']);
+export const ROW_FIELDS = Object.freeze(['id', 'what', 'module', 'milestone', 'capability', 'owner', 'date', 'trigger', 'done_when', 'value', 'size', 'status', 'why', 'receipts']);
+const OMIT_WHEN_EMPTY = new Set(['value', 'size', 'why']);
+const ROW_REQUIRED =Object.freeze(['id', 'what', 'module', 'owner', 'done_when', 'status']);
+export const ROW_STATUS = Object.freeze(['planned', 'building', 'done', 'not done', 'dropped', 'parked']);
 export const ROW_ID = /^R-[A-Za-z0-9._-]{1,120}$/;
 
 /**
@@ -67,6 +68,7 @@ export function rowProblems(row) {
   if (row.receipts != null && !Array.isArray(row.receipts)) out.push(`${name}: receipts must be a list`);
   if (!ROW_STATUS.includes(row.status)) out.push(`${name}: status "${row.status}" is not one of ${ROW_STATUS.join(', ')}`);
   if (empty(row.date) && empty(row.trigger)) out.push(`${name}: needs a date or a named trigger`);
+  if (row.status === 'parked' && empty(row.why)) out.push(`${name}: a parked row needs a "why"`);
   const bad = rowIdProblem(row.id);
   if (bad) out.push(bad);
   return out;
@@ -82,6 +84,7 @@ export function rowYaml(row) {
   const lines = ['# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate/ao (the /idea front door and tick-row).'];
   for (const k of ROW_FIELDS) {
     const v = row[k];
+    if (OMIT_WHEN_EMPTY.has(k) && (v == null || String(v).trim() === '')) continue; // optional; a row without them stays as it was
     if (k === 'receipts') {
       const list = Array.isArray(v) ? v : [];
       lines.push(list.length ? `receipts:\n${list.map((x) => `  - ${q(x)}`).join('\n')}` : 'receipts: []');

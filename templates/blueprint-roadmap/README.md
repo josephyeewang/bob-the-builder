@@ -32,6 +32,20 @@ plants three failing cases (the line missing, a malformed date, an empty quote) 
 tell that the line is there and well formed; it can't tell a real quote from an invented one, so the owner reading
 the notice is what catches that.
 
+**Ranking the roadmap: value and size.** A row may carry `value` (1 to 5: how much finishing it matters) and `size`
+(`S`, `M` or `L`: how much work it is). Both are optional. The page builder lists the open rows under "Next, by value
+for size", ranked by value divided by size (S counts 1, M 2, L 4), ties going to the earlier date; open rows without
+both fields are listed after them as "not yet sized". Mark a guess as a guess in the row's comment until the owner
+confirms it.
+
+**Parked rows.** `status: parked` with a `why: "<the reason>"` (required) says a row is set aside on purpose. The page
+shows "Parked: <why>", keeps it out of the plan and the ranked list, and never shows its old date as due. A `trigger`
+on a parked row says what would bring it back.
+
+**Milestones with no date.** `estimate: none` says the milestone has no date on purpose; its `condition` (then
+required) says what would set one, and the page shows "no date yet: <condition>". The template's `<YYYY-MM-DD>`
+placeholder means nobody has filled the estimate in yet; the page shows the same line, marked "estimate not filled in".
+
 Parts of the Markdown templates between `<!-- generated -->` and `<!-- /generated -->` are built from the fact
 files and are never typed by hand. Frozen history sits between `<!-- frozen -->` and `<!-- /frozen -->`. For a
 small product, only the core [C] sections appear, and the Product and Market chapters may be one file with two
@@ -41,6 +55,13 @@ Two checks keep it true; run both in the product's tests:
 
 - `node <bob>/scripts/blueprint/schema-check.mjs .`: every file has its fields.
 - `node <bob>/scripts/blueprint/fact-twice-check.mjs .`: no owned fact is typed again in a chapter or card.
+
+A third keeps it fresh, and only warns, so it never holds back an urgent fix:
+
+- `node <bob>/scripts/blueprint/as-of-check.mjs .`: warns when `blueprint.yaml`'s `as_of` is more than 7 days older than
+  the newest change on the default branch (skipped while `as_of` is still the placeholder). `--strict` makes it fail.
+
+All three run on GitHub through `templates/blueprint-check.yml`, which `bob-init` and `/bob UPGRADE` copy in.
 
 The page builder makes the pages from these files and refuses data that fails the schema check:
 `node <bob>/scripts/blueprint/render-blueprint.mjs . --commit <sha> --now <ISO time> --out <dir>` writes the phone

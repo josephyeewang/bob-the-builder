@@ -15,7 +15,7 @@
 #   - Writes .claude/required-checks.json (the merge guard's one list — empty = "no CI yet" stage)
 #   - Writes docs/audit-ledger.json (Rule 30(d)), .bob-optional-pointers (Rule 23(c)),
 #     scripts/loop-check.mjs + .github/workflows/loop-check.yml (the daily dropped-work check)
-#   - Copies Bob's Blueprint & Roadmap template into docs/blueprint/ (D-043), with its two checks in
+#   - Copies Bob's Blueprint & Roadmap template into docs/blueprint/ (D-043), with its checks in
 #     scripts/blueprint/ and .github/workflows/blueprint-check.yml to run them
 #   - Writes .gitignore, .env.example, README.md
 #   - Records what it installed, and from which Bob commit, in .bob/installed.json, plus an empty
@@ -412,13 +412,13 @@ else
   echo "   ⚠ Node is not installed, so docs/blueprint/ was not written — /bob UPGRADE adds it once Node is installed."
 fi
 mkdir -p scripts/blueprint
-for f in schema-check.mjs fact-twice-check.mjs yaml-lite.mjs; do
+for f in schema-check.mjs fact-twice-check.mjs as-of-check.mjs yaml-lite.mjs; do
   if [[ ! -f "scripts/blueprint/$f" ]]; then
     cp "$BOB_ROOT/scripts/blueprint/$f" "scripts/blueprint/$f"
   fi
 done
 if [[ ! -f .github/workflows/blueprint-check.yml ]]; then
-  echo "🧭 Writing .github/workflows/blueprint-check.yml (the Blueprint's two checks, on every push once the repo is on GitHub)..."
+  echo "🧭 Writing .github/workflows/blueprint-check.yml (the Blueprint's checks, on every push once the repo is on GitHub)..."
   cp "$BOB_ROOT/templates/blueprint-check.yml" .github/workflows/blueprint-check.yml
 fi
 
