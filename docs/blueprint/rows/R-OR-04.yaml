@@ -1,0 +1,12 @@
+# One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+id: R-OR-04
+what: "Usage slow-down (parked: the owner said not to factor in usage limits)"
+module: US
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date: "2026-12-03"
+trigger: "the owner asks for usage to pace work again"
+done_when: "usage bands pace new helpers"
+status: "not done"
+receipts: ["#711"]

@@ -1,0 +1,12 @@
+# One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+id: R-OR-03
+what: "Review before every merge"
+module: RG
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date: "2026-12-04"
+trigger:
+done_when: "merge-pr refuses a head without a fresh review pass"
+status: done
+receipts: ["#712", "#716", "#718", "#719", "#720"]

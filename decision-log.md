@@ -703,3 +703,15 @@ ADRs that describe the decision without consequences are useless. The Consequenc
 
 **Limits:** Mostly `PROSE` until `orchestrate/native/` is installed on a machine: then the merge script refuses an unreviewed version. Native helpers are one vendor's. A second AI's card path (Codex) was built and parked on 2 Dec: five fresh reviews kept finding ways a run could reach the owner's files or leave programs running, so Codex stays a hands-on tool in its own tab until it can stop a run's leftover programs itself. Auto-detection is the model's judgement: the owner can always say "split this" or "just do it". Principle 12's containment still applies to products that run workers their owner does not trust.
 
+
+### D-042: M8 adopted: Bob's own Blueprint
+
+**Date:** 2026-12-07
+
+**Decision:** Bob keeps its own Blueprint in `docs/blueprint/`, made from its own template (Rule 33). `decided.yaml` holds the goal, who Bob is for, the success metrics as objectives (moved from AGENTS.md, which now points there), "not doing" and pointers to `rules.md`. `blueprint.yaml` and the row files hold the modules and ORCHESTRATE's near-term roadmap. `docs/blueprint/BLUEPRINT.md`, built from them, is the one place for Bob's status. `selftest-blueprint.sh`, which CI runs, checks the fact files and that the saved page matches a fresh build.
+
+Owner's words (2026-12-07, Bob main session): "use what we made that is best of all versions"
+
+**Why:** The status and roadmap lived in a private design document and a hand-built page, so they could disagree with the repo. Bob asks every product to keep one home per fact and did not do so itself.
+
+**Limits:** The template has no "parked" status (parked rows use "not done" with a revisit trigger) and needs a date for each milestone, so Bob lists no milestone yet; both are left for a template follow-up. The module lights are the builder's judgment, read from each piece's documented limits. Wiring the Blueprint into every other project is the open roadmap row, not this change.

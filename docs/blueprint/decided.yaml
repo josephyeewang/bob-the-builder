@@ -1,0 +1,61 @@
+# Bob's decided facts: the goal, objectives and targets, "not doing", who it's for, the rules list and the adopted
+# capabilities. One home for each (templates/blueprint-roadmap/README.md). Changes only through a decision the owner
+# approves, with its decision-log entry in the same change. Bob dogfoods its own Blueprint (Rule 33).
+goal: "Let a product leader who does not write code build, audit and evolve real products with an AI coding assistant, to a standard that holds up."
+for_whom: "A non-engineer product leader who is strong at scoping and relies on AI for the code."
+# The objectives are Bob's success metrics (AGENTS.md, "Success metrics"). Most are unmeasured outside Bob: it has
+# no telemetry by design, so each "measured by" says how it would be read and whether it is read today.
+objectives:
+  - id: O1
+    name: Self-use
+    promise: "Bob is run on Bob itself, so the method stays coherent and re-runnable."
+    target: "every change cycle"
+    measured_by: "Bob-on-Bob cycles in CHANGELOG.md and audit-log.md (15+ so far); a sanity check, not proof of effect on others"
+  - id: O2
+    name: Fewer fixes
+    promise: "A smaller share of a Bob project's commits are fixes."
+    target: "under 30%"
+    measured_by: "fix commits over all commits in a project's git log (earlier projects ran 70%); unmeasured outside Bob today"
+  - id: O3
+    name: Steadier phases
+    promise: "Deviations from the plan fall from one build phase to the next."
+    target: "falling each phase"
+    measured_by: "the Build Manifest's deviation column per phase; unmeasured at adoption scale"
+  - id: O4
+    name: Clean hardening
+    promise: "Few critical findings are left when a product reaches hardening."
+    target: "under 10 critical"
+    measured_by: "critical findings in the audit at the hardening step; unmeasured outside Bob today"
+  - id: O5
+    name: Solo builds
+    promise: "A non-engineer finishes a build end to end without an engineer's help."
+    target: "yes (qualitative)"
+    measured_by: "users' own reports through the PR-back channel; the author is the only verified case so far"
+not_doing:
+  - what: "Telemetry from projects that use Bob"
+    why: "Bob collects nothing by design; users report effect themselves through the PR-back template, so expect a slow trickle of reports, not statistics"
+    revisit_if: "the owner wants measured rather than self-reported effect"
+  - what: "Letting usage limits pace or hold work"
+    why: "the owner chose not to factor usage limits in; the slow-down code is kept, switched off"
+    revisit_if: "the owner asks for usage to pace work again"
+  - what: "A second AI's card runner (Codex helpers)"
+    why: "fresh reviews kept finding ways a run could reach the owner's files or leave programs running"
+    revisit_if: "Codex can stop a run's leftover programs itself"
+  - what: "The heavy runner setup (the earlier engine and the AO layer)"
+    why: "it needed a separate user, a second code-host login and setup per product; the native tools already do the work"
+    revisit_if: "a job comes up that the native tools cannot do"
+# Bob's rules live in rules.md, filed by when each is needed (D-028). These entries point there; they copy no rule.
+rules:
+  - id: RU1
+    name: Every numbered rule
+    text: "See rules.md; the core's one-line index lists them."
+  - id: RU2
+    name: Green is not correct
+    text: "See rules.md, Rule 25."
+  - id: RU3
+    name: Bob dogfoods Bob
+    text: "See rules.md, Rule 33."
+  - id: RU4
+    name: Bob always on
+    text: "See rules.md, Rule 34."
+capabilities_adopted: []

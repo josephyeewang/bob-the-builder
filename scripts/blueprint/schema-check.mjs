@@ -34,7 +34,7 @@ export const SCHEMA = {
   'blueprint.yaml': {
     product: 'r',
     as_of: 'r',
-    summary: map({ risk: 'r', read: 'r' }), // the judgment fields, written by the daily roadmap change
+    summary: map({ risk: 'r', read: 'r', waiting: 'o' }), // the judgment fields, written by the daily roadmap change; waiting: where the live "waiting on you" list is
     steps: { n: 'r', name: 'r', owner: 'r', supports: 'k' }, // the loop's steps (a pipeline product: its stages)
     chapters: { name: 'r', path: 'r' },
     milestones: { id: 'r', name: 'r', estimate: 'r', condition: 'o', slips: 'k' },

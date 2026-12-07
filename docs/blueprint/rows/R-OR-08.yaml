@@ -1,0 +1,12 @@
+# One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+id: R-OR-08
+what: "Live re-check of shown numbers, per product"
+module: LC
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date:
+trigger: "a product shows numbers people act on"
+done_when: "a product's shown numbers are re-checked against their live source"
+status: planned
+receipts: []

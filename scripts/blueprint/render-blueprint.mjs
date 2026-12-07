@@ -222,6 +222,7 @@ function buildModel(data, opts) {
     modules, planes, capabilities, rows, open, done, milestones, plan, strip, recentlyShipped, rowsOf, chapterFor, loop,
     risk: str(blueprint.summary?.risk),
     read: str(blueprint.summary?.read),
+    waiting: str(blueprint.summary?.waiting).trim() || "the project's digest or status page",
     rowsUnder: (ms) => rows.filter((r) => str(r.milestone) === str(ms.id)),
     rowsUnplaced: rows.filter((r) => !milestones.some((ms) => str(ms.id) === str(r.milestone))),
     research: list(blueprint.research),
@@ -315,7 +316,7 @@ function renderPhone(m) {
   L.push(`- **Overall health (counts per light):** ● Green ${h.green} · ◐ Amber ${h.amber} · ○ Red ${h.red} · ◌ Not scored ${h.none}`);
   L.push(`- **Target dates for "done":** ${m.milestones.length ? m.milestones.map((ms) => `${md(ms.id)} ${md(ms.name)} by ${md(fmtDay(ms.estimate))}`).join(' · ') : 'no milestones yet'}`);
   L.push(`- **Recently shipped:** ${m.recentlyShipped.length ? m.recentlyShipped.map((r) => `${md(r.what)} ${code(r.id)}`).join(' · ') : 'no row marked done yet'}`);
-  L.push(`- **Waiting on you:** as of ${md(m.asOf)}; live list: the project's digest or status page`);
+  L.push(`- **Waiting on you:** as of ${md(m.asOf)}; live list: ${md(m.waiting)}`);
   L.push(`- **As of ${md(m.asOf)};** newer changes are written down in the row files and the changelog`);
   L.push(`- **Biggest risk:** ${md(m.risk)}`);
   L.push(`- **The one-line read:** ${md(m.read)}`, '');
@@ -417,7 +418,7 @@ function renderPhone(m) {
   else L.push('No dated milestones yet.', '');
 
   L.push('<a id="s-5d"></a>', '## 5d · Waiting on you', '');
-  L.push(`As of ${md(m.asOf)}; live list: the project's digest or status page. (This view can't read the live task list.)`, '');
+  L.push(`As of ${md(m.asOf)}; live list: ${md(m.waiting)}. (This view can't read the live task list.)`, '');
 
   L.push('<a id="s-5e"></a>', '## 5e · Per module', '');
   L.push(m.modules.length ? m.modules.map((mod) => `[${md(mod.id)} → Next](#${mod.anchor}-next)`).join(' · ') : 'No modules yet.', '');
@@ -549,7 +550,7 @@ function renderIndex(m, tokens) {
   B.push(`<li><b>Overall health (counts per light):</b> ${chip(LIGHTS.green)} ${h.green} · ${chip(LIGHTS.amber)} ${h.amber} · ${chip(LIGHTS.red)} ${h.red} · ${chip(LIGHTS.none)} ${h.none}</li>`);
   B.push(`<li><b>Target dates for "done":</b> ${m.milestones.length ? m.milestones.map((ms) => `${rid(ms.id)} ${esc(ms.name)} by ${esc(fmtDay(ms.estimate))}`).join(' · ') : 'no milestones yet'}</li>`);
   B.push(`<li><b>Recently shipped:</b> ${m.recentlyShipped.length ? m.recentlyShipped.map((r) => `${esc(r.what)} ${rid(r.id)}`).join(' · ') : 'no row marked done yet'}</li>`);
-  B.push(`<li><b>Waiting on you:</b> as of ${esc(m.asOf)}; live list: the project's digest or status page</li>`);
+  B.push(`<li><b>Waiting on you:</b> as of ${esc(m.asOf)}; live list: ${esc(m.waiting)}</li>`);
   B.push(`<li><b>Biggest risk:</b> ${esc(m.risk)}</li>`);
   B.push(`<li><b>The one-line read:</b> ${esc(m.read)}</li></ul>`);
 
@@ -629,7 +630,7 @@ function renderIndex(m, tokens) {
     ['', '<b>Dates are estimates.</b>'],
   ]));
 
-  B.push(`<h2 id="s-5d">5d · Waiting on you</h2><p class="prose">As of ${esc(m.asOf)}; live list: the project's digest or status page. (Live asks are added to this page once the builder may read the live task list.)</p>`);
+  B.push(`<h2 id="s-5d">5d · Waiting on you</h2><p class="prose">As of ${esc(m.asOf)}; live list: ${esc(m.waiting)}. (Live asks are added to this page once the builder may read the live task list.)</p>`);
   B.push(`<h2 id="s-5e">5e · Per module</h2><p>${m.modules.length ? m.modules.map((mod) => `<a href="#${esc(mod.anchor)}-next">${esc(mod.id)} → Next</a>`).join(' · ') : 'No modules yet.'}</p>`);
   B.push('<h2 id="s-r">R · Research library</h2>', researchTable(m));
   B.push(`<footer>Generated from the fact files as of ${esc(m.asOf)}, built from <code>${esc(m.commit)}</code>. Builders' notes: rebuilt by Bob's render-blueprint.mjs; never edited by hand.</footer></main>`);

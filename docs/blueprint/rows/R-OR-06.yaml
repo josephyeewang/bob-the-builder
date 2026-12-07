@@ -1,0 +1,12 @@
+# One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+id: R-OR-06
+what: "Lessons become checks: a weekly list of repeated problems"
+module: LS
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date: "2026-12-04"
+trigger:
+done_when: "the weekly list proposes a check for each repeated problem"
+status: done
+receipts: ["#721", "#722", "#723"]
