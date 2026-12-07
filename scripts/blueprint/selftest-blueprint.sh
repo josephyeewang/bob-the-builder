@@ -420,7 +420,7 @@ addrow "$TMP/v1" R-A "2031-04-01" 4 L      # 4/4 = 1.0
 addrow "$TMP/v1" R-B "2031-04-03" 3 S      # 3/1 = 3.0
 addrow "$TMP/v1" R-C "2031-04-02" 2 S      # 2/1 = 2.0, ties R-D on score, earlier date
 addrow "$TMP/v1" R-D "2031-04-05" 4 M      # 4/2 = 2.0
-addrow "$TMP/v1" R-E "" 5 S done           # done: not listed
+addrow "$TMP/v1" R-E "" 5 S "done"         # done: not listed
 addrow "$TMP/v1" R-F "" "" ""              # not sized
 addrow "$TMP/v1" R-G "2031-04-04" 5 ""     # value without size: not sized
 expect "value and size pass the schema check" 0 "every fact file has its shape" -- node "$SC" "$TMP/v1"
