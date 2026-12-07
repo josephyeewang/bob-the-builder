@@ -70,6 +70,10 @@ Bob's Step 1a requires every product to declare success metrics. Bob is a produc
 
 **Honest gap:** four of five metrics above are structurally unmeasured because Bob has no telemetry by design. The Step [N+2] PR-back template (v2.11) is the lightweight feedback mechanism — users self-report after building with Bob. Don't expect statistical signal soon; expect a slow trickle of anecdotes.
 
+## Where Bob stands
+
+[`docs/blueprint/BLUEPRINT.md`](docs/blueprint/BLUEPRINT.md) is the one place for Bob's status and roadmap, built from the fact files beside it (Rule 33).
+
 ## Current Version
 
 **Bob's version is the one line in `VERSION`** (D-032); `bob-upgrade.mjs`, `scripts/bob-update-check.sh` and CI read it there. Until D-032 it sat on the core's last line, so every change edited the file every session reads, and parallel sessions collided on it. The dated record of what changed is `CHANGELOG.md`; the reasons are in `decision-log.md`. (This section used to restate the version and fell behind, so it only points; D-020.)

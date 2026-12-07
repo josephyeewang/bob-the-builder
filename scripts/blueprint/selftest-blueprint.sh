@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # selftest-blueprint.sh — proves each Blueprint check catches the defect it was written for, and passes clean text
 # (Rule 28's discipline, as in selftest-gate-scripts.sh). Everything runs on a generic made-up product in a temp
-# folder; nothing in the Bob repo or your projects is touched.
+# folder; nothing in the Bob repo or your projects is touched. The last section reads Bob's own docs/blueprint/
+# (Rule 33: Bob dogfoods its Blueprint) and checks it the same way, still writing only to the temp folder.
 #
 # Usage:  bash scripts/blueprint/selftest-blueprint.sh      (exit 0 = all pass)
 # Needs:  bash, node >= 18.
@@ -201,6 +202,8 @@ expect "planted stale copy of a moved date fails" 1 'date "2031-03-12"'   -- nod
 expect "planted day-month-year date fails"   1 '"20 Mar 2031"'             -- node "$CHECK" "$(plant dmy docs/market.md 'We ship on 20 Mar 2031.')"
 expect "planted month-day-year date fails"   1 '"March 20, 2031"'          -- node "$CHECK" "$(plant mdy docs/market.md 'We ship on March 20, 2031.')"
 expect "planted year-less date fails"        1 '"15 Mar" \(2031-03-15\)'   -- node "$CHECK" "$(plant yearless docs/domains/M1.md 'Dragging lands ~Sat 15 Mar.')"
+expect "planted full month name fails"       1 '"20 March 2031"'           -- node "$CHECK" "$(plant fullmonth docs/market.md 'We ship on 20 March 2031.')"
+expect "a word that starts like a month is not a date" 0 "no owned fact typed twice" -- node "$CHECK" "$(plant monthword docs/product-spec.md 'Weigh the 15 Marches and the 20 Market tests.')"
 expect "planted rule sentence fails"         1 'rule RU1 re-typed'         -- node "$CHECK" "$(plant rule docs/product-spec.md 'Rule: never show an estimate the team did not enter.')"
 expect "planted objective promise fails"     1 "objective O1's promise"    -- node "$CHECK" "$(plant promise docs/product-spec.md 'Our goal: planning the week takes under **five minutes**.')"
 expect "planted competitor one-liner fails"  1 "competitor K1's one-liner" -- node "$CHECK" "$(plant comp docs/market.md 'BigBoard: a shared wall of cards for large teams')"
@@ -392,6 +395,21 @@ expect "planted unsupported YAML → exit 2" 2 "anchors" -- render "$TMP/r5"
 expect "a bad --now is a setup error" 2 "must be an ISO time" -- node "$RB" "$TMP/r1" --now yesterday --out "$TMP/r1/pages"
 expect "the template itself renders" 0 "wrote docs/blueprint/BLUEPRINT.md" -- node "$RB" "$TMP/tpl" --commit 0000000 --now "$NOW" --out "$TMP/tpl/pages"
 expect "the rendered fixture still passes the fact-twice check" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/r1"
+
+echo "Bob's own Blueprint (Rule 33) — this repo's docs/blueprint/, read only"
+# CI runs this file, so these lines are where Bob's own Blueprint is checked on every change. Nothing in the repo
+# is written: the render runs on a copy in the temp folder.
+BOB="$(cd "$HERE/../.." && pwd)"
+expect "Bob's fact files have their shape" 0 "every fact file has its shape" -- node "$SC" "$BOB"
+expect "Bob's chapters type no owned fact twice" 0 "no owned fact typed twice" -- node "$CHECK" "$BOB"
+OWN="$TMP/own"; mkdir -p "$OWN/docs"; cp -R "$BOB/docs/blueprint" "$OWN/docs/blueprint"
+OWN_SHA="$(grep -oE 'built from `[0-9a-f]+`' "$BOB/docs/blueprint/BLUEPRINT.md" | head -1 | tr -d '`' | sed 's/built from //')"
+# The saved page names the commit it was built from; rebuilt from today's fact files at that name, it must come out
+# byte for byte the same. A hand edit, or a fact file changed without a rebuild, fails here: rebuild with
+# node scripts/blueprint/render-blueprint.mjs . and commit docs/blueprint/BLUEPRINT.md.
+expect "Bob's saved BLUEPRINT.md names its commit" 0 "" -- test -n "$OWN_SHA"
+node "$RB" "$OWN" --commit "${OWN_SHA:-0000000}" --now "$NOW" --out "$OWN/pages" >/dev/null 2>&1 || true
+expect "Bob's saved BLUEPRINT.md matches a fresh build of its fact files" 0 "" -- cmp "$BOB/docs/blueprint/BLUEPRINT.md" "$OWN/docs/blueprint/BLUEPRINT.md"
 
 echo ""
 echo "selftest-blueprint: $PASS passed, $FAIL failed"
