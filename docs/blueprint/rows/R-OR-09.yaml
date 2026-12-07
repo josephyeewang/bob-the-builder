@@ -1,0 +1,12 @@
+# One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+id: R-OR-09
+what: "Make M8 real: the Blueprint wired into every project"
+module: BP
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date: "2026-12-07"
+trigger:
+done_when: "every Bob project has a Blueprint its checks keep true, Bob's own first"
+status: building
+receipts: []

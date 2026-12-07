@@ -12,6 +12,7 @@
 #   R-3-16, R-3-17: skill-size/test-skill-size.sh · skill-review-check.mjs (skill size and review)
 #   R-3-25: find-polluter.sh (which test leaves a file behind)
 #   L1089: coherence-check.sh grep -q race + class guard · spec-audit.py joined headings · method-file pointers
+#   D-043: the Blueprint in every project — bob-init, /bob UPGRADE (adds it, never overwrites it), lib/install-blueprint.mjs
 #
 # Rule 28's discipline applied to Bob's own checkers: each check is run against the defect it
 # was written for (must catch it) AND against a clean case (must pass it). Everything happens in
@@ -628,7 +629,7 @@ expect "hand: --apply all leaves the matrix as it was" 0 "" -- cmp -s "$H/docs/m
 expect "hand: naming one is refused with the reason" 0 "a hand step: Bob never edits this file for you" -- ub hand --apply capability-matrix-works
 printf '# Capability Traceability Matrix\n| Capability | Phase 1 | Works | Evidence |\n|---|---|---|---|\n| sign in | E | e2e | signin.e2e.test |\n' > "$H/docs/matrix.md"
 sed "s|SOURCE: \['src'\]|SOURCE: ['lib']|" "$OB/templates/wired.test.mjs" > "$H/tests/wired.test.mjs"
-expect "hand: Works added and a set-up copy of the current wiring check -> both listed as present" 0 "^  bob-pointer, capability-matrix-works, wiring-check$" -- ub hand
+expect "hand: Works added and a set-up copy of the current wiring check -> both listed as present" 0 "^  bob-pointer, blueprint, capability-matrix-works, wiring-check$" -- ub hand
 expect "... and nothing is left by hand" 0 "" -- bash -c "out=\$(cd '$H' && GIT_CONFIG_GLOBAL='$UG/gitconfig' node '$OB/scripts/bob-upgrade.mjs' --today 2026-01-02) && ! grep -q 'By hand' <<<\"\$out\""
 echo "// a newer line from a later Bob" >> "$OB/templates/wired.test.mjs"
 git -C "$OB" commit -qam "Wiring check reads one more case — D-036"
@@ -639,7 +640,7 @@ echo "- wiring-check: this project scans one more import form" >> "$H/.bob/diffe
 expect "hand: listed in .bob/differences.md -> left alone" 0 "\[wiring-check\]" -- bash -c "(cd '$H' && GIT_CONFIG_GLOBAL='$UG/gitconfig' node '$OB/scripts/bob-upgrade.mjs' --today 2026-01-02) | sed -n '/^Changed here on purpose/,/^\$/p'"
 sed -i.bak '/^- wiring-check:/d' "$H/.bob/differences.md"; rm "$H/tests/wired.test.mjs"
 printf '## Phase 1 Report\n### Wiring and Simplicity\n- Gate 17: no units of work\n' > "$H/docs/phase-1-report.md"
-expect "hand: 'Gate 17: no units of work' recorded -> no wiring step asked for" 0 "^  bob-pointer, capability-matrix-works, wiring-check$" -- ub hand
+expect "hand: 'Gate 17: no units of work' recorded -> no wiring step asked for" 0 "^  bob-pointer, blueprint, capability-matrix-works, wiring-check$" -- ub hand
 git -C "$OB" checkout -q HEAD~1 -- templates/wired.test.mjs && git -C "$OB" commit -qam "back to the current wiring check"
 
 # ── 14. commit-sweep.sh (D-020): blocking mode judges what is being committed ─
@@ -1247,6 +1248,77 @@ expect "pointer: core -> templates/debugging-protocol.md" 0 "found" -- points_to
 expect "pointer: build-protocol.md -> templates/debugging-protocol.md" 0 "found" -- points_to build-protocol.md templates/debugging-protocol.md
 expect "pointer: core Step 6.5a -> the document reviewers" 0 "found" -- points_to build-protocol-core.md prebuild-reviewers/_document-reviewers.md
 expect "pointer: core -> reference/skill-craft/README.md" 0 "found" -- points_to build-protocol-core.md reference/skill-craft/README.md
+
+# ── 27. The Blueprint & Roadmap in every project (D-043) ─────────────────────
+# bob-init copies Bob's template to docs/blueprint/ and the two checks into the project; /bob UPGRADE adds the same to
+# a project without one, names its older roadmap documents without moving them, and never touches an existing one.
+echo "Blueprint in every project (D-043)"
+BP="$TMP/bp"; mkdir -p "$BP"
+printf '[user]\n\tname = selftest\n\temail = selftest@example.com\n[core]\n\thooksPath = /dev/null\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' > "$BP/gitconfig"
+bpinit() { (cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" "$1" >/dev/null 2>&1); }
+bpup() { local d="$1"; shift; (cd "$BP/$d" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 node "$HERE/bob-upgrade.mjs" --today 2031-03-02 "$@"); }
+bptree() { (cd "$1" && find . -type f | LC_ALL=C sort | while read -r f; do printf '%s ' "$f"; cksum < "$f"; done); }
+export -f bptree
+bpinit bp-new
+expect "bob-init: docs/blueprint/ gets the product name" 0 '^product: "bp-new"$' -- grep -E '^product:' "$BP/bp-new/docs/blueprint/blueprint.yaml"
+expect "bob-init: the as-of date stays the template's placeholder until the first fill" 0 '^as_of: "<YYYY-MM-DD' -- grep -E '^as_of:' "$BP/bp-new/docs/blueprint/blueprint.yaml"
+expect "bob-init: no install folder is left behind" 0 "" -- bash -c "! ls -a '$BP/bp-new/docs' | grep -q blueprint-install"
+expect "bob-init: every other file is Bob's template, unchanged" 0 "" -- diff -r -x blueprint.yaml "$HERE/../templates/blueprint-roadmap" "$BP/bp-new/docs/blueprint"
+expect "bob-init: the project's own schema check passes on it" 0 "every fact file has its shape" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/schema-check.mjs ."
+expect "bob-init: the project's own fact-twice check passes on it" 0 "no owned fact typed twice" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/fact-twice-check.mjs ."
+expect "bob-init: its workflow runs both checks" 0 "" -- bash -c "grep -q 'node scripts/blueprint/schema-check.mjs' '$BP/bp-new/.github/workflows/blueprint-check.yml' && grep -q 'node scripts/blueprint/fact-twice-check.mjs' '$BP/bp-new/.github/workflows/blueprint-check.yml'"
+expect "bob-init: the Blueprint is in the first commit" 0 "docs/blueprint/decided.yaml" -- git -C "$BP/bp-new" ls-files docs/blueprint/decided.yaml
+expect "bob-init + UPGRADE: a fresh project has nothing to update" 0 "Nothing is out of date" -- bpup bp-new
+sed -i.bak 's/^goal: .*/goal: "Our own goal, already written."/' "$BP/bp-new/docs/blueprint/decided.yaml"; rm "$BP/bp-new/docs/blueprint/decided.yaml.bak"
+bptree "$BP/bp-new/docs/blueprint" > "$BP/new-before"
+bpinit bp-new
+expect "bob-init re-run: an existing docs/blueprint/ is left alone" 0 "" -- bash -c "diff '$BP/new-before' <(bptree '$BP/bp-new/docs/blueprint')"
+# A project with no Blueprint, keeping its plan in older documents.
+mkdir -p "$BP/old/docs/plans"; echo "# Roadmap: the plan, as typed before the Blueprint" > "$BP/old/docs/plans/roadmap.md"
+echo "# Where we are" > "$BP/old/PROJECT-STATE.md"; cp "$BP/old/docs/plans/roadmap.md" "$BP/old-roadmap.md"
+expect "UPGRADE report: a project with no Blueprint is told it is missing" 0 "Missing — no Blueprint & Roadmap yet" -- bpup old
+expect "UPGRADE report: its older roadmap documents are named, not moved" 0 "already keeps roadmap or plan documents: PROJECT-STATE.md, docs/plans/roadmap.md" -- bpup old
+expect "UPGRADE report: filling the Blueprint is left to the owner's session" 0 "follow-up" -- bpup old
+expect "UPGRADE report: changes nothing" 0 "" -- test ! -e "$BP/old/docs/blueprint"
+expect "UPGRADE --apply all: adds docs/blueprint/" 0 "\[blueprint\]: created docs/blueprint/" -- bpup old --apply all
+expect "... with the product name filled in" 0 '^product: "old"$' -- grep -E '^product:' "$BP/old/docs/blueprint/blueprint.yaml"
+expect "... and the as-of date left for the owner's first fill" 0 '^as_of: "<YYYY-MM-DD' -- grep -E '^as_of:' "$BP/old/docs/blueprint/blueprint.yaml"
+expect "... and the same checks, which pass on it" 0 "every fact file has its shape" -- bash -c "cd '$BP/old' && node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs . && test -f .github/workflows/blueprint-check.yml"
+expect "... and the older roadmap is untouched" 0 "" -- cmp "$BP/old-roadmap.md" "$BP/old/docs/plans/roadmap.md"
+expect "after applying, the Blueprint is no longer missing" 0 "Nothing is out of date" -- bpup old
+# The review's case: an existing project whose Product Spec already carries dates ("Feb 3", a date after today). The
+# fresh Blueprint must not fail its checks; once the owner sets a date in it, the same lines must fail (the check is
+# live, not switched off).
+mkdir -p "$BP/dated/docs"
+printf '# Product\n\nThe beta opens Feb 3 for ten teams.\nGeneral launch is planned for 2099-06-30.\n' > "$BP/dated/docs/product-spec.md"
+expect "dated project: --apply all adds the Blueprint" 0 "\[blueprint\]: created docs/blueprint/" -- bpup dated --apply all
+expect "dated project: the workflow's commands pass on the fresh Blueprint" 0 "no owned fact typed twice" -- bash -c "cd '$BP/dated' && node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs ."
+sed -i.bak 's/^as_of: .*/as_of: "2031-01-15"/' "$BP/dated/docs/blueprint/blueprint.yaml"; rm "$BP/dated/docs/blueprint/blueprint.yaml.bak"
+expect "dated project: once the owner sets a date, the re-typed dates fail" 1 "product-spec.md:[0-9]+: date \"2099-06-30\"" -- bash -c "cd '$BP/dated' && node scripts/blueprint/fact-twice-check.mjs ."
+# "Phases, not dates": a milestone with no date keeps the placeholder and names its trigger; a row gives a trigger.
+cp -R "$BP/dated/docs/blueprint" "$BP/nodate-bp"; mkdir -p "$BP/nodate/docs"; mv "$BP/nodate-bp" "$BP/nodate/docs/blueprint"
+sed -i.bak -e 's/^    condition: .*/    condition: "after the first ten teams use it weekly"/' -e 's/^as_of: .*/as_of: "<YYYY-MM-DD>"/' "$BP/nodate/docs/blueprint/blueprint.yaml"
+sed -i.bak -e 's/^date: .*/date:/' -e 's/^trigger:.*/trigger: "when milestone B1 starts"/' "$BP/nodate/docs/blueprint/rows/R-M1-1.yaml"
+expect "no dates yet: placeholder estimate + condition, row trigger -> schema check passes" 0 "every fact file has its shape" -- node "$HERE/blueprint/schema-check.mjs" "$BP/nodate"
+# Opting out of the Blueprint opts out of its checks and workflow too.
+mkdir -p "$BP/optout/.bob"; printf -- '- blueprint: this project keeps its plan elsewhere for now\n' > "$BP/optout/.bob/differences.md"
+expect "opt-out: --apply all" 0 "" -- bpup optout --apply all
+expect "opt-out: no Blueprint, no check scripts, no workflow" 0 "" -- bash -c "cd '$BP/optout' && test ! -e docs/blueprint && test ! -e scripts/blueprint && test ! -e .github/workflows/blueprint-check.yml"
+expect "opt-out: the report shows all five as on purpose" 0 "^blueprint-check-workflow$" -- bash -c "out=\$(cd '$BP/optout' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 | sed -n '/^Changed here on purpose/,/^\$/p') && for i in blueprint blueprint-schema-check blueprint-fact-twice-check blueprint-yaml-reader blueprint-check-workflow; do grep -q \"\\[\$i\\]\" <<<\"\$out\" || { echo \"missing \$i\"; exit 1; }; done; echo blueprint-check-workflow"
+# Only documents count as older roadmap documents.
+mkdir -p "$BP/kinds/src"; echo "# Roadmap" > "$BP/kinds/roadmap.md"; echo "x" > "$BP/kinds/src/roadmap-view.tsx"
+expect "older documents: a .md roadmap is named, a code file is not" 0 "plan documents: roadmap.md\.$" -- bpup kinds
+# A project that already has a Blueprint of its own: never overwritten, whatever it holds.
+bpinit has; printf 'product: "made by hand"\n' > "$BP/has/docs/blueprint/blueprint.yaml"; rm -rf "$BP/has/docs/blueprint/rows"
+bptree "$BP/has/docs/blueprint" > "$BP/has-before"
+expect "UPGRADE report: an existing Blueprint is not offered" 0 "" -- bash -c "out=\$(cd '$BP/has' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02) && ! grep -q '\[blueprint\]' <<<\"\$out\""
+expect "UPGRADE --apply all: an existing Blueprint is left alone" 0 "" -- bash -c "(cd '$BP/has' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply all >/dev/null) && diff '$BP/has-before' <(bptree '$BP/has/docs/blueprint')"
+expect "UPGRADE --apply blueprint, named: still left alone" 0 "already present — left alone" -- bpup has --apply blueprint
+expect "... byte for byte" 0 "" -- bash -c "diff '$BP/has-before' <(bptree '$BP/has/docs/blueprint')"
+# The installer itself: refuses to write into an existing folder, and refuses a bad date.
+expect "installer: an existing docs/blueprint/ -> left alone, says so" 0 "already exists — leaving it alone" -- node "$HERE/lib/install-blueprint.mjs" "$BP/has" --product x
+expect "installer: no product name -> refused, nothing written" 2 "a product name is needed" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-none"
+expect "installer: ... and no folder left behind" 0 "" -- test ! -e "$TMP/bp-none/docs/blueprint"
 
 echo
 echo "selftest-gate-scripts: $PASS passed, $FAIL failed"

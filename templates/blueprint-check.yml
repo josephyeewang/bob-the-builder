@@ -1,0 +1,32 @@
+# The Blueprint checks (Bob D-029, D-043) — copied by bob-init (and /bob UPGRADE) to .github/workflows/blueprint-check.yml.
+#
+# Runs on every push and pull request once the repo is on GitHub. Two checks keep docs/blueprint/ true:
+#   - scripts/blueprint/schema-check.mjs: every fact file has its fields (a missing field fails, never "nothing found")
+#   - scripts/blueprint/fact-twice-check.mjs: no owned fact (a date, a target, a rule, a capability) is typed again
+#     in a chapter or a card
+# Both are copies of Bob's scripts with no dependencies; /bob UPGRADE brings newer versions. Run them by hand with:
+#   node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs .
+# READ-ONLY: it reads files in the repo and needs no secrets. A project with no docs/blueprint/ skips both, saying so.
+name: Blueprint checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  blueprint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Every fact file has its fields, and no owned fact is typed twice
+        run: |
+          if [ ! -d docs/blueprint ]; then echo "No docs/blueprint/ in this project — skipped (/bob UPGRADE adds it)."; exit 0; fi
+          node scripts/blueprint/schema-check.mjs .
+          node scripts/blueprint/fact-twice-check.mjs .

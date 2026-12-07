@@ -663,6 +663,19 @@ Never just power through. Disengagement compounds — a user who said "sounds go
 
 *Building a new product from scratch. Follow every step in order.*
 
+**The Blueprint holds the short facts (D-043).** Every project has Bob's Blueprint & Roadmap template in `docs/blueprint/` (`bob-init` copies it; `templates/blueprint-roadmap/README.md` says which file holds what). The steps below write each short fact there, once, instead of in a document of their own:
+
+| Fact | Written at | Its one home |
+|---|---|---|
+| The goal and who it is for | Step 1a | `docs/blueprint/decided.yaml` (`goal`, `for_whom`) |
+| Success metrics | Step 1a | `decided.yaml` `objectives` (promise, target as a number, how it is measured) |
+| Non-goals | Step 1a | `decided.yaml` `not_doing` (with why, and what would make us revisit it) |
+| Capabilities | Step 1a | `docs/blueprint/blueprint.yaml` `capabilities` |
+| Modules (subsystems) | Step 4a | `blueprint.yaml` `modules` |
+| Milestones and the roadmap | Steps 1a and 5a | `blueprint.yaml` `milestones`, and one file per roadmap row in `docs/blueprint/rows/` |
+
+The Product Spec, domain specs and Build Manifest hold depth and link to these facts; they never re-type them. Changes to `decided.yaml` need the owner's approval and a decision-log entry in the same change (the template's README gives the one-line format). The project's copies of `scripts/blueprint/schema-check.mjs` and `fact-twice-check.mjs` check both, in its tests and on GitHub. If Step 1 starts before `bob-init` has run, make the folder first with `node "$(realpath ~/.claude/skills/bob/..)/scripts/lib/install-blueprint.mjs" . --product <name>`. *(D-030 planned to move this mode to `modes/new.md` once the Blueprint landed; that move is still to come, as its own change.)*
+
 ### Step 0: Intake
 
 **0a: Existing Materials Check**
@@ -772,15 +785,15 @@ This walkthrough surfaces unstated assumptions ("oh wait, they're driving when t
 
 **1a: Draft**
 - Human describes the product conversationally
-- Claude drafts the Product Spec covering:
-  - What is this product? (1-paragraph elevator pitch)
-  - Who is it for? (Target users, their pain, their current alternatives)
+- Claude drafts the Product Spec (`docs/product-spec.md`, started from `docs/blueprint/chapters/product-spec.md`) covering the items below. The ones marked **→ Blueprint** are written once in the fact files and only linked from the spec:
+  - What is this product? (1-paragraph elevator pitch; its one-sentence goal **→ Blueprint**, `decided.yaml` `goal`)
+  - Who is it for? (Target users, their pain, their current alternatives; the one-line answer **→ Blueprint**, `decided.yaml` `for_whom`)
   - What problem does it solve? (The core value proposition)
-  - What are the core capabilities? (MVP scope — be ruthless about what's in vs out)
-  - **Non-goals** (explicit list of what this product does NOT do — mirrors the scope-boundary discipline in phase acceptance gates)
-  - What's the roadmap beyond MVP? (Phases, not dates)
+  - What are the core capabilities? (MVP scope — be ruthless about what's in vs out; the list **→ Blueprint**, `blueprint.yaml` `capabilities`, in the owner's words; the spec holds each one's detail under its ID)
+  - **Non-goals** (explicit list of what this product does NOT do — mirrors the scope-boundary discipline in phase acceptance gates; **→ Blueprint**, `decided.yaml` `not_doing`)
+  - What's the roadmap beyond MVP? (Phases, not dates; **→ Blueprint**, `blueprint.yaml` `milestones` and `rows/`. A milestone with no date yet keeps the template's `<YYYY-MM-DD>` placeholder as its `estimate` and names what it waits for in `condition`; a row gives a `trigger` instead of a `date`)
   - User scenarios (3-5 concrete end-to-end walkthroughs)
-  - **Success metrics** (1 north-star metric + 2-3 leading indicators; how we know the product is working, not just the code)
+  - **Success metrics** (1 north-star metric + 2-3 leading indicators; how we know the product is working, not just the code; **→ Blueprint**, `decided.yaml` `objectives`)
   - **Activation definition** ("a user is activated when X" — the first moment the product delivers its core value)
   - Business model / economics (pricing, cost structure, unit economics)
   - **Data classification** (what user data flows through this? PII / regulated / sensitive / public; informs threat model in Step 3a and security audit at hardening)
@@ -1034,6 +1047,7 @@ flowchart LR
 - From the Product Spec **and the breadboard**, identify the major subsystems (typically 3-8)
 - Each box on the breadboard usually maps to a subsystem (or a piece of one); each arrow usually maps to an integration seam
 - For each subsystem, define scope: what it does, what it doesn't do, what it connects to
+- Each subsystem is a module in `docs/blueprint/blueprint.yaml` `modules` (ID, name, one-line role, what it reads from); its domain spec holds the depth
 - `→ HG:` Human reviews subsystem list and boundaries
 
 **4b: Write Domain Specs**
@@ -1079,6 +1093,7 @@ flowchart LR
 
 **5a: Define Phases**
 - Break the build into sequential phases (typically 5-12)
+- Each phase is a milestone in `docs/blueprint/blueprint.yaml` `milestones` (ID, name, estimate: a date, or the template's `<YYYY-MM-DD>` placeholder with the trigger in `condition` while there is none), and the work in it is one roadmap row per file in `docs/blueprint/rows/` (what, module, capability, owner, date or trigger, done-when, status). The Build Manifest keeps the phase details below that the Blueprint does not hold and names the milestone by its ID
 - Each phase entry:
   - **Name:** Short descriptive name
   - **Scope:** What gets built (list specific subsystems, features, or capabilities)
@@ -1104,12 +1119,12 @@ flowchart LR
 
 Use `templates/capability-traceability-matrix.md` as the starting point — it has the Status and Works legends, the H/H++ hardening badge column, and a worked example.
 
-After defining phases, create a matrix mapping EVERY capability from the Product Spec to a build phase:
+After defining phases, create a matrix mapping EVERY capability in `docs/blueprint/blueprint.yaml` to a build phase. The matrix keeps no capability list of its own (D-043): each row names a capability by its Blueprint ID and adds the phase, status, Works and evidence.
 
 ```
 | # | Capability | Phase | Status | Works | Evidence | Notes |
 |---|-----------|-------|--------|-------|----------|-------|
-| 1 | [capability, in the owner's words] | Phase N | E/S/F/— | live/e2e/unwired/partial/none/— | [what was seen, or the test's name] | |
+| 1 | [capability ID from blueprint.yaml, e.g. C1] | Phase N | E/S/F/— | live/e2e/unwired/partial/none/— | [what was seen, or the test's name] | |
 ```
 
 Status codes (what each phase built, stubbed or left for later):
@@ -1121,7 +1136,7 @@ Status codes (what each phase built, stubbed or left for later):
 Works (what the product can actually do — Engineering Principle 11, D-036): **live** (seen working in the real product) and **e2e** (a test drives it from the product's real entry point all the way through) count as done; **unwired** (built, but nothing in the running product calls it), **partial** and **none** do not. The template has the full legend and the scoreboard.
 
 **Rules:**
-- Every capability in the Product Spec MUST have a row. No implicit capabilities.
+- Every capability in `blueprint.yaml` MUST have a row. No implicit capabilities; a new capability goes into `blueprint.yaml` first.
 - Every row MUST have a phase assignment. Unassigned capabilities are a gap.
 - Review this matrix at every `[N]c: Reconcile` — mark capabilities as they're completed, update Works, and put the scoreboard in the phase report (Phase Gate 16).
 - In the first phase that builds a unit of work (a pass, step, job or handler), copy `templates/wired.test.mjs` into the project's tests (Phase Gate 17). A capability whose pieces it finds unused is `unwired`, whatever their tests say.
@@ -1217,7 +1232,7 @@ AGENTS.md rules are advisory (~80% followed). Hooks are deterministic (100% enfo
 ```bash
 bash ~/.claude/skills/bob/../scripts/bob-init.sh <project-name>
 ```
-This generates the full folder structure (`docs/`, `contracts/`, `evals/`, `scripts/`, `tests/`, `src/`, `.claude/`), writes a project AGENTS.md that references Bob (and a CLAUDE.md that imports it) (so future sessions auto-resume — see §6a), writes `.claude/settings.json` with default hooks, the merge guard's `.claude/required-checks.json` (empty — "no CI yet"), `docs/audit-ledger.json` (Rule 30(d)), `.bob-optional-pointers` (Rule 23(c)), the daily dropped-work check (`scripts/loop-check.mjs` + `.github/workflows/loop-check.yml`), `.gitignore` and `.env.example`, and runs `git init` with an initial commit. Safe to re-run — skips anything that already exists.
+This generates the full folder structure (`docs/`, `contracts/`, `evals/`, `scripts/`, `tests/`, `src/`, `.claude/`), writes a project AGENTS.md that references Bob (and a CLAUDE.md that imports it) (so future sessions auto-resume — see §6a), writes `.claude/settings.json` with default hooks, the merge guard's `.claude/required-checks.json` (empty — "no CI yet"), `docs/audit-ledger.json` (Rule 30(d)), `.bob-optional-pointers` (Rule 23(c)), the daily dropped-work check (`scripts/loop-check.mjs` + `.github/workflows/loop-check.yml`), the Blueprint & Roadmap in `docs/blueprint/` with its two checks (`scripts/blueprint/` + `.github/workflows/blueprint-check.yml`, D-043), `.gitignore` and `.env.example`, and runs `git init` with an initial commit. Safe to re-run — skips anything that already exists.
 
 After the script runs, Claude:
 - Customizes the hook commands in `.claude/settings.json` for the chosen stack (replace the placeholder `echo` commands with real format/typecheck commands per Step 6b)
@@ -1786,6 +1801,7 @@ Before starting Step 1 (Product Spec):
 - [ ] Create project directory (wherever you keep your projects)
 - [ ] `git init` + initial commit
 - [ ] Create `docs/` directory
+- [ ] Create `docs/blueprint/` from Bob's Blueprint template (`bob-init` does this; without it, `node "$(realpath ~/.claude/skills/bob/..)/scripts/lib/install-blueprint.mjs" . --product <name>`)
 - [ ] Create placeholder CLAUDE.md (will be populated at Step 6)
 - [ ] Push to GitHub
 - [ ] Register in any multi-machine sync scripts you use (optional)
@@ -1833,7 +1849,7 @@ Before starting Step 1 (Product Spec):
 
 **Resuming-user path (Build Manifest exists):**
 
-1. Read `docs/build-manifest.md` → identify current phase and status
+1. Read `docs/build-manifest.md` → identify current phase and status; if `docs/blueprint/BLUEPRINT.md` exists, it is the "where are we" page for milestones, roadmap rows and capabilities (D-043)
 2. Read relevant project memory
 3. Check for a handoff note from a prior session (if you use one — common pattern: a synced folder like `~/sync/handoffs/<project>.md` shared across your machines). Surface any open questions FIRST.
 4. State as a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]."

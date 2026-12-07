@@ -6,9 +6,13 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
-v2.81 — 2026-12-07 — The roadmap loop runs natively: a row on the owner's go, ticked on merge
+v2.84 — 2026-12-07 — The roadmap loop runs natively: a row on the owner's go, ticked on merge (D-044): `orchestrate/native/review/add-row-native.mjs` adds a planned roadmap row per card on go (with `--land`, straight onto main); `merge-pr.mjs` ticks the row a pull request's `Row: R-…` line names after the merge, as one roadmap-only follow-up commit, and a pull request with no row still merges with a note. Rule 34 and `agents/bob-helper.md` carry the row id from brief to pull request.
 
-- `orchestrate/native/review/add-row-native.mjs` adds a planned roadmap row per card on go (with `--land`, straight onto main); `merge-pr.mjs` ticks the row a pull request's `Row: R-…` line names after the merge, as one roadmap-only follow-up commit, and a pull request with no row still merges with a note. Rule 34 and `agents/bob-helper.md` carry the row id from brief to pull request.
+v2.83 — 2026-12-07 — Every Bob project gets the Blueprint & Roadmap from Bob's template: `bob-init` and `/bob UPGRADE` copy it into `docs/blueprint/` with its two checks (an existing one is never touched; the as-of date waits for the first fill, so existing dated documents still pass), the NEW steps write their short facts there, it is the one home of the capability list and the roadmap, and session start reads `BLUEPRINT.md` (D-043; builds on D-042)
+
+v2.82 — 2026-12-07 — Bob has its own Blueprint (`docs/blueprint/`, Rule 33): its goal, success metrics and ORCHESTRATE's near-term roadmap as fact files, `BLUEPRINT.md` built from them as the one status page and checked in CI through `selftest-blueprint.sh`; the fact-twice check no longer reads a word such as "Decision" as a date.
+
+v2.81 — 2026-12-07 — Cleanup of the logged review findings from #718–#724: an undated notes entry keeps its own occasion so it can't hide a real repeat in the lessons list; one lookup of the claude a printed timer job runs, with a plain note when none is found; the after-merge template's header and the usage test's windows corrected; #722 and #723's Tier-1 audits recorded in `audit-ledger.json`.
 
 v2.80 — 2026-12-03 — ORCHESTRATE on the native tools: Bob is on by default, and the merge script refuses a version without a fresh review (D-041)
 

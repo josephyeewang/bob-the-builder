@@ -703,3 +703,47 @@ ADRs that describe the decision without consequences are useless. The Consequenc
 
 **Limits:** Mostly `PROSE` until `orchestrate/native/` is installed on a machine: then the merge script refuses an unreviewed version. Native helpers are one vendor's. A second AI's card path (Codex) was built and parked on 2 Dec: five fresh reviews kept finding ways a run could reach the owner's files or leave programs running, so Codex stays a hands-on tool in its own tab until it can stop a run's leftover programs itself. Auto-detection is the model's judgement: the owner can always say "split this" or "just do it". Principle 12's containment still applies to products that run workers their owner does not trust.
 
+
+### D-042: M8 adopted: Bob's own Blueprint
+
+**Date:** 2026-12-07
+
+**Decision:** Bob keeps its own Blueprint in `docs/blueprint/`, made from its own template (Rule 33). `decided.yaml` holds the goal, who Bob is for, the success metrics as objectives (moved from AGENTS.md, which now points there), "not doing" and pointers to `rules.md`. `blueprint.yaml` and the row files hold the modules and ORCHESTRATE's near-term roadmap. `docs/blueprint/BLUEPRINT.md`, built from them, is the one place for Bob's status. `selftest-blueprint.sh`, which CI runs, checks the fact files and that the saved page matches a fresh build.
+
+Owner's words (2026-12-07, Bob main session): "use what we made that is best of all versions"
+
+**Why:** The status and roadmap lived in a private design document and a hand-built page, so they could disagree with the repo. Bob asks every product to keep one home per fact and did not do so itself.
+
+**Limits:** The template has no "parked" status (parked rows use "not done" with a revisit trigger) and needs a date for each milestone, so Bob lists no milestone yet; both are left for a template follow-up. The module lights are the builder's judgment, read from each piece's documented limits. Wiring the Blueprint into every other project is the open roadmap row, not this change.
+
+### D-043: Every Bob project gets the Blueprint & Roadmap from Bob's template, and it is the one home of the capability list and the roadmap
+
+**Date:** 2026-12-07
+
+Owner's words (2026-12-07, Bob main session): "use what we made that is best of all versions"
+
+**Decision:** The second half of M8's adoption; D-042 is the first (Bob keeps its own Blueprint) and the home of the adoption itself. The Blueprint & Roadmap (module M8 of the ORCHESTRATE design) is adopted in every Bob project, using the template D-029 shipped, unchanged: `templates/blueprint-roadmap/`, no new format. (1) `bob-init` copies it into the new project's `docs/blueprint/`, filling in only the product name, and copies its two checks (`schema-check.mjs`, `fact-twice-check.mjs` and their reader) into the project's `scripts/blueprint/` with `.github/workflows/blueprint-check.yml` to run them, the way it already adds the daily dropped-work check. One script does the copy, `scripts/lib/install-blueprint.mjs`; `bob-init` and `/bob UPGRADE` both call it. (2) `/bob UPGRADE` offers the same to a project with no `docs/blueprint/` (included in `--apply all`; opting out of `blueprint` in `.bob/differences.md` skips its checks and workflow too), never touches an existing one, and names the project's older roadmap or plan documents without moving anything from them: filling the fact files from those is a follow-up for the owner's session. (3) The NEW steps that capture the goal, who it is for, success metrics, "not doing", capabilities, modules, milestones and roadmap rows now write them into `decided.yaml`, `blueprint.yaml` and `rows/`; the Product Spec, domain specs and Build Manifest hold depth and link to them. (4) Engineering Principle 11 and the Capability Traceability Matrix point to the Blueprint as the one home of the capability list and the roadmap. The matrix keeps no list of its own: each row names a capability by its Blueprint ID and adds only the phase, the build status, Works with its evidence, and the hardening badge. (5) At session start, a project with `docs/blueprint/` is read from `BLUEPRINT.md` for "where are we"; a project without one gets one narrated line proposing `/bob UPGRADE`.
+
+**Why:** An audit on 2026-12-07 found the template and its checks working (their self-test passing) but wired into nothing: no startup text, mode, rule, scaffold or upgrade step named them, and no product had `docs/blueprint/`. D-029 said products copy the template; D-030 planned to rewrite NEW for it; neither had happened. Meanwhile Principle 11 put the main roadmap's capability list in the matrix, a second home for the facts the Blueprint holds. The owner: use the template already made, the best of all versions, and do not invent a new format.
+
+**D-030's NEW rewrite:** partly done. The NEW steps now write to the Blueprint (surgical edits in the core's MODE: NEW and `build-protocol.md` Part II). The planned move of the NEW mode to `modes/new.md` is not done here; it stays D-030's open second half, as its own change.
+
+**The as-of date stays a placeholder until the first fill.** It says when the owner last reviewed the Blueprint, and a fresh copy has not been reviewed. A real date there would also become the fact-twice check's oldest owned date, so an existing project's dated chapters would fail the check the day UPGRADE adds the folder. The review of this change found that case; a test now upgrades a project whose Product Spec has dated lines and requires the check to pass, then requires it to fail once the owner sets a date.
+
+**Milestones before there are dates.** The NEW steps keep "phases, not dates": a milestone's `estimate` may stay the template's `<YYYY-MM-DD>` placeholder, with its trigger in `condition`, and a row may give a `trigger` instead of a `date`. The schema check already accepts both, so the template and its checks did not change.
+
+**Limits:** The Blueprint arrives as the template with placeholders: until the owner's session fills it, the checks pass on placeholders, and `BLUEPRINT.md` does not exist until the page builder (`scripts/blueprint/render-blueprint.mjs`) is first run, so session start falls back to `blueprint.yaml` and `rows/`. Moving content from older roadmap documents is a hand step, by design. The project's copies of the checks drift from Bob's until `/bob UPGRADE` brings the newer ones, as for every other copied piece. Phase Gates 16 and 17 still read the matrix's Works column; only the list moved.
+
+### D-044: M8 loop: rows added on go, ticked on merge
+
+**Date:** 2026-12-07
+
+Owner's words (2026-12-07, Bob main session): "use what we made that is best of all versions"
+
+**Decision:** The roadmap loop that D-042 and D-043 set up now runs on the native tools, without the parked AO engine. On the owner's go, the main tab adds one planned row per card with `orchestrate/native/review/add-row-native.mjs --land` and puts the row's `Row: R-…` line in that card's helper brief. The helper copies the line into its pull request's description. After a successful merge, `merge-pr.mjs` (the only merge path) marks that row done, with a receipt naming the pull request and merge commit, and pushes it as one follow-up commit that changes only `docs/blueprint/`. Rule 34 now says this instead of "add the rows to the project's roadmap if it has one" and "tick the roadmap row". A project without `docs/blueprint/` runs `/bob UPGRADE` first (D-043).
+
+**Why:** An audit on 2026-12-07 found the pieces built but not connected. Rows were created only by the parked engine's Go (`orchestrate/ao/front-door/go.mjs`), and the native tick (`tick-row-native.mjs`, #712) was a hand command that nothing called. So no merge ticked a row. "Best of all versions": the native loop reuses what the AO version already proved (`ao/blueprint/rows.mjs` for the row's shape, checks and writer, and `ao/blueprint/land-roadmap.mjs` for the leased push to main) instead of writing it again.
+
+**Conventions:** Row ids are `R-<module>-<n>`, the template's own scheme. A pull request names its row on a line of its own, `Row: R-…`, one row per pull request. The tick is a follow-up commit, not part of the pull request, because its receipt names the merge commit, which exists only after the merge. The after-merge check already lets such a commit through (`TICK_PATHS`). A pull request naming no row still merges, with a one-line note. A tick that fails leaves the merge as it is and prints the hand command.
+
+**Limits:** The tick is a direct push to the branch the change merged into. A product whose main refuses direct pushes gets the hand command instead of a tick. A row has no field for the plain-words plan, so the plan follows the title in `what`.

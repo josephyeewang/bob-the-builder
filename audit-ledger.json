@@ -122,6 +122,35 @@
       "rounds": 2,
       "evidence": "evolutions/011-evidence-meaning/fresh-audit.md",
       "at_decision": "D-039"
+    },
+    {
+      "audit": "PR #722 (native/lessons: close #721's logged review findings): the weekly lessons list's 'seen on N occasions' count, the notes-file occasion rule and the sort by occasions",
+      "ran": "2026-12-04",
+      "tier": 1,
+      "class_of_work": "calculations",
+      "material_found": 1,
+      "material_remaining": 0,
+      "minor": 1,
+      "cosmetic": 3,
+      "auditor_context": "fresh subagent (native bob/review auditor); authored no implementation",
+      "rounds": 2,
+      "evidence": "https://github.com/josephyeewang/bob-the-builder/pull/722 (audit comment on eba758d; bob/review auditor pass, 0 Material, on 340cb2a)",
+      "count_note": "Round 1 (eba758d) raised 1 Material: an entry under a sub-heading of a date heading was read as undated, so old entries were counted. Fixed in 340cb2a; round 2 found 0 Material. The earlier reviewer round on b0bd023 raised the missing tier-1 label as Material, which is what started this audit; it is not counted here. Minor and cosmetic counts are round 1's comment; the two Minors closed by #723 were logged off GitHub."
+    },
+    {
+      "audit": "PR #723 (native/lessons: date headings stack; undated notes count on the file's day): which entries are dated and which occasion each notes entry counts toward",
+      "ran": "2026-12-04",
+      "tier": 1,
+      "class_of_work": "calculations",
+      "material_found": 0,
+      "material_remaining": 0,
+      "minor": 1,
+      "cosmetic": 0,
+      "auditor_context": "fresh subagent (native bob/review auditor); authored no implementation",
+      "rounds": 1,
+      "evidence": "https://github.com/josephyeewang/bob-the-builder/pull/723 (bob/review auditor pass, 0 Material, on d2ca777)",
+      "zero_finding_rerun": "Not re-run from another angle; its logged Minor (undated entries merged into that day's dated occasion could hide a real repeat) and the missing many-headings test were closed in the follow-up cleanup PR.",
+      "count_note": "The findings were logged off GitHub (no comment on the PR); the Minor is the undated-occasion merge, and the missing test is counted with it."
     }
   ],
   "learning": {
