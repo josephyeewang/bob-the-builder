@@ -5,8 +5,8 @@
 //   gather({ settings, io, fs }) → { version, since, generated, items, sources, fixHistory }
 //     items:   [{ id, source, date, project, text, pointer, occasion, classes?, rung? }]
 //              `occasion` is what counts as one separate time a problem came up: a memory note, a pull request, a fix
-//              commit, or one day's entries of an extra notes file (an undated entry counts as written on the day the
-//              file last changed) (group.mjs needs two of them for a group).
+//              commit, one day's dated entries of an extra notes file, or all of that file's undated entries (kept apart
+//              from every dated day, so an undated entry never hides a repeat) (group.mjs needs two of them for a group).
 //     sources: [{ name, kind, status: 'read' | 'partial' | 'missing' | 'failed', items, detail? }]
 //              A source that failed to read says so: it is never shown as having found nothing.
 //     fixHistory: { [repository folder]: { [class]: fix commits in the folder's whole history } }, counted as
@@ -27,9 +27,9 @@
 //            that, by the innermost heading above it that is just a date (date headings nest: a heading ends only the
 //            date headings at its own level or deeper); a date mentioned in passing does not date it. A dated entry is
 //            kept only when that date is in the window (the older ones skipped are counted in the source's line). An
-//            undated entry counts as written on the day the file last changed (the whole file is re-read when it
-//            changes, so its time can't be told better). One file's entries of one day, dated or not, are one
-//            occasion. Pointer: file#line.
+//            undated entry is shown on the day the file last changed (the whole file is re-read when it changes, so its
+//            time can't be told better). One file's dated entries of one day are one occasion; its undated entries are
+//            one more occasion of their own, never merged into a dated day. Pointer: file#line.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, sep } from 'node:path';
@@ -250,10 +250,12 @@ function readExtra(pattern, { since }, fs, add) {
         // A dated entry before the window is an old one the re-read brought back: skipped, and counted.
         const dated = entryDate(e);
         if (dated && dated < since) { older += 1; continue; }
-        // An undated entry is taken as written the day the file last changed, so it shares that day's occasion with
-        // the entries dated that day: one session that dates some lines and not others is still one occasion.
+        // An undated entry is shown on the day the file last changed, but it keeps an occasion of its own, apart from
+        // the entries dated that day. It may have been written on any earlier day (an edit today re-reads the whole
+        // file), so merging it into today's occasion could hide a real repeat. The cost: a session that dates some
+        // lines and not others can show as two occasions, which the owner sees on the list rather than never seeing.
         const date = dated ?? day(st.mtimeMs);
-        add({ source: 'extra', date, project: basename(dirname(f)), text: clip(e.text), pointer, occasion: `${f}@${date}` });
+        add({ source: 'extra', date, project: basename(dirname(f)), text: clip(e.text), pointer, occasion: `${f}@${dated ?? 'undated'}` });
       }
     } catch (e) { problems.push(`${f}: ${why(e)}`); }
   }
