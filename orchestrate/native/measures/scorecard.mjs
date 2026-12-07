@@ -37,6 +37,7 @@ import { pathToFileURL } from 'node:url';
 import { realIo } from '../../ao/review/io.mjs';
 import { json } from '../../ao/gate/github.mjs';
 import { outDir } from '../lessons/config.mjs';
+import { pastTime } from '../../shared/still-waiting.mjs';
 import { fixCommits, logArgs } from '../lessons/fix-commits.mjs';
 import { addDays, dayStart, DAY_MS, duration, localDay, median, parseOptions, percent, repoOf, SEARCH_CAP, searchAll } from './common.mjs';
 
@@ -75,6 +76,10 @@ export function monthWindow(month, now) {
 
 // ---------- rework rate ----------
 
+// A stored time is read through the one reader (build-rule I4): unreadable, or after the window's end plus a day (the
+// search reads a day past the end for time zones), is null and the pull request is left out.
+const readTime = (value, to) => pastTime(value, to.getTime() + DAY_MS);
+
 /**
  * prs: [{ number, title, body, mergedAt (ISO), files: [path] }], any order, including the 14 days before the month.
  * → { merges, rework: [{ number, reasons: { title, body, overlap: { with, file } | null } }], bookkeeping: [path],
@@ -83,8 +88,8 @@ export function monthWindow(month, now) {
  * shared file (closest to the design's "merges that fix or undo work shipped in the last 14 days").
  */
 export function rework(prs, { from, to, days = REWORK_DAYS }) {
-  const t = (p) => Date.parse(p.mergedAt);
-  const all = prs.filter((p) => Number.isFinite(t(p))).sort((a, b) => t(a) - t(b) || a.number - b.number);
+  const t = (p) => readTime(p.mergedAt, to);
+  const all = prs.filter((p) => t(p) !== null).sort((a, b) => t(a) - t(b) || a.number - b.number);
   const month = all.filter((p) => t(p) >= from.getTime() && t(p) < to.getTime());
   const touched = new Map();
   for (const p of month) for (const f of new Set(p.files)) touched.set(f, (touched.get(f) ?? 0) + 1);
@@ -122,9 +127,10 @@ export function rework(prs, { from, to, days = REWORK_DAYS }) {
 
 /** → { count, median (ms), longest: { number, ms } } or { count: 0 } */
 export function mergeWait(prs, { from, to }) {
-  const month = prs.filter((p) => { const m = Date.parse(p.mergedAt); return m >= from.getTime() && m < to.getTime() && Number.isFinite(Date.parse(p.createdAt)); });
+  const month = prs.map((p) => ({ p, m: readTime(p.mergedAt, to), c: readTime(p.createdAt, to) }))
+    .filter(({ m, c }) => m !== null && c !== null && m >= from.getTime() && m < to.getTime());
   if (!month.length) return { count: 0 };
-  const waits = month.map((p) => ({ number: p.number, ms: Date.parse(p.mergedAt) - Date.parse(p.createdAt) }));
+  const waits = month.map(({ p, m, c }) => ({ number: p.number, ms: m - c }));
   const longest = waits.reduce((a, b) => (b.ms > a.ms ? b : a));
   return { count: waits.length, median: median(waits.map((w) => w.ms)), longest };
 }
