@@ -5,9 +5,9 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-07, built from `9de99565df7c`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-07, built from `2cf26cf38eaf`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
-[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [History & evidence](history/)
+[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)
 
 <a id="s-1"></a>
 ## 1 · Executive summary
@@ -16,7 +16,7 @@
 - **Overall health (counts per light):** ● Green 3 · ◐ Amber 6 · ○ Red 0 · ◌ Not scored 2
 - **Target dates for "done":** no milestones yet
 - **Recently shipped:** Lessons become checks: a weekly list of repeated problems `R-OR-06` · Review before every merge `R-OR-03` · First real use: a personal site's downloads, links and descriptions `R-OR-07`
-- **Waiting on you:** as of 2026-12-07; live list: the open questions in the ORCHESTRATE design's open-questions list
+- **Waiting on you:** as of 2026-12-07; live list: kept privately by the owner, outside this public repo
 - **As of 2026-12-07;** newer changes are written down in the row files and the changelog
 - **Biggest risk:** Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user.
 - **The one-line read:** ORCHESTRATE now runs as Bob always on, with a review before every merge; the open step is wiring the Blueprint into every project.
@@ -115,7 +115,7 @@ flowchart TB
 
 - **Usable on:** no date yet · **Green on:** no date yet, once `MT` is green
 - `Done Tue 1 Dec 2026:` Park the heavy setup: the earlier engine and the AO layer, kept and not run `R-OR-01`
-- `Wed 2 Dec 2026:` Any AI as a helper: a Codex card runner (parked) `R-OR-05`
+- `Parked:` Any AI as a helper: a Codex card runner (a Codex run cannot yet stop its own leftover programs, so the runner was closed unmerged) `R-OR-05`
 - `Done Thu 3 Dec 2026:` Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge `R-OR-02`
 - `Done Thu 3 Dec 2026:` First real use: a personal site's downloads, links and descriptions `R-OR-07`
 
@@ -427,7 +427,7 @@ flowchart TB
 **7 · Next**
 
 - **Usable on:** no date yet · **Green on:** no date yet
-- `Thu 3 Dec 2026:` Usage slow-down (parked: the owner said not to factor in usage limits) `R-OR-04`
+- `Parked:` Usage slow-down (the owner said not to factor in usage limits) `R-OR-04`
 
 <details><summary>8 · More detail</summary>
 
@@ -496,6 +496,14 @@ No capabilities listed yet.
 
 **Now:** Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
+<a id="s-5b"></a>
+### Next, by value for size
+
+Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to the earlier date. Generated from each row's `value` and `size`.
+
+1. Live re-check of shown numbers, per product `R-OR-08` · value 4, size M · when: a product shows numbers people act on
+2. Make M8 real: the Blueprint wired into every project `R-OR-09` · value 5, size L · Mon 7 Dec 2026
+
 ### Milestones in sequence
 
 #### Rows under no milestone
@@ -507,8 +515,8 @@ No capabilities listed yet.
 | `R-OR-01` | Park the heavy setup: the earlier engine and the AO layer, kept and not run | `SK` | — | ORCHESTRATE lead | Tue 1 Dec 2026 | the native tools carry the loop with no separate user or per-product setup | done | — |
 | `R-OR-02` | Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | Bob sizes, plans, splits and merges without being named | done | #709 |
 | `R-OR-03` | Review before every merge | `RG` | — | ORCHESTRATE lead | Fri 4 Dec 2026 | merge-pr refuses a head without a fresh review pass | done | #712, #716, #718, #719, #720 |
-| `R-OR-04` | Usage slow-down (parked: the owner said not to factor in usage limits) | `US` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | usage bands pace new helpers | not done | #711 |
-| `R-OR-05` | Any AI as a helper: a Codex card runner (parked) | `SK` | — | ORCHESTRATE lead | Wed 2 Dec 2026 | a Codex card runs with no way to reach the owner's files | not done | #710 (closed unmerged) |
+| `R-OR-04` | Usage slow-down | `US` | — | ORCHESTRATE lead | parked; revisit when: the owner asks for usage to pace work again | usage bands pace new helpers | Parked: the owner said not to factor in usage limits | #711 |
+| `R-OR-05` | Any AI as a helper: a Codex card runner | `SK` | — | ORCHESTRATE lead | parked; revisit when: Codex can stop a run's leftover programs itself | a Codex card runs with no way to reach the owner's files | Parked: a Codex run cannot yet stop its own leftover programs, so the runner was closed unmerged | #710 (closed unmerged) |
 | `R-OR-06` | Lessons become checks: a weekly list of repeated problems | `LS` | — | ORCHESTRATE lead | Fri 4 Dec 2026 | the weekly list proposes a check for each repeated problem | done | #721, #722, #723 |
 | `R-OR-07` | First real use: a personal site's downloads, links and descriptions | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | a real product change ran the whole loop | done | — |
 | `R-OR-08` | Live re-check of shown numbers, per product | `LC` | — | ORCHESTRATE lead | when: a product shows numbers people act on | a product's shown numbers are re-checked against their live source | planned | — |
@@ -534,7 +542,7 @@ No dated milestones yet.
 <a id="s-5d"></a>
 ## 5d · Waiting on you
 
-As of 2026-12-07; live list: the open questions in the ORCHESTRATE design's open-questions list. (This view can't read the live task list.)
+As of 2026-12-07; live list: kept privately by the owner, outside this public repo. (This view can't read the live task list.)
 
 <a id="s-5e"></a>
 ## 5e · Per module
@@ -548,4 +556,4 @@ No research entries yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-07, built from `9de99565df7c`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-07, built from `2cf26cf38eaf`. Never deleted: the research library and history keep every entry._
