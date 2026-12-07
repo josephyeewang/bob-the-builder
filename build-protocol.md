@@ -791,7 +791,7 @@ This walkthrough surfaces unstated assumptions ("oh wait, they're driving when t
   - What problem does it solve? (The core value proposition)
   - What are the core capabilities? (MVP scope — be ruthless about what's in vs out; the list **→ Blueprint**, `blueprint.yaml` `capabilities`, in the owner's words; the spec holds each one's detail under its ID)
   - **Non-goals** (explicit list of what this product does NOT do — mirrors the scope-boundary discipline in phase acceptance gates; **→ Blueprint**, `decided.yaml` `not_doing`)
-  - What's the roadmap beyond MVP? (Phases, not dates; **→ Blueprint**, `blueprint.yaml` `milestones` and `rows/`)
+  - What's the roadmap beyond MVP? (Phases, not dates; **→ Blueprint**, `blueprint.yaml` `milestones` and `rows/`. A milestone with no date yet keeps the template's `<YYYY-MM-DD>` placeholder as its `estimate` and names what it waits for in `condition`; a row gives a `trigger` instead of a `date`)
   - User scenarios (3-5 concrete end-to-end walkthroughs)
   - **Success metrics** (1 north-star metric + 2-3 leading indicators; how we know the product is working, not just the code; **→ Blueprint**, `decided.yaml` `objectives`)
   - **Activation definition** ("a user is activated when X" — the first moment the product delivers its core value)
@@ -1093,7 +1093,7 @@ flowchart LR
 
 **5a: Define Phases**
 - Break the build into sequential phases (typically 5-12)
-- Each phase is a milestone in `docs/blueprint/blueprint.yaml` `milestones` (ID, name, estimate), and the work in it is one roadmap row per file in `docs/blueprint/rows/` (what, module, capability, owner, date or trigger, done-when, status). The Build Manifest keeps the phase details below that the Blueprint does not hold and names the milestone by its ID
+- Each phase is a milestone in `docs/blueprint/blueprint.yaml` `milestones` (ID, name, estimate: a date, or the template's `<YYYY-MM-DD>` placeholder with the trigger in `condition` while there is none), and the work in it is one roadmap row per file in `docs/blueprint/rows/` (what, module, capability, owner, date or trigger, done-when, status). The Build Manifest keeps the phase details below that the Blueprint does not hold and names the milestone by its ID
 - Each phase entry:
   - **Name:** Short descriptive name
   - **Scope:** What gets built (list specific subsystems, features, or capabilities)

@@ -1261,7 +1261,8 @@ bptree() { (cd "$1" && find . -type f | LC_ALL=C sort | while read -r f; do prin
 export -f bptree
 bpinit bp-new
 expect "bob-init: docs/blueprint/ gets the product name" 0 '^product: "bp-new"$' -- grep -E '^product:' "$BP/bp-new/docs/blueprint/blueprint.yaml"
-expect "bob-init: ... and today's date as the as-of date" 0 '^as_of: "[0-9]{4}-[0-9]{2}-[0-9]{2}"' -- grep -E '^as_of:' "$BP/bp-new/docs/blueprint/blueprint.yaml"
+expect "bob-init: the as-of date stays the template's placeholder until the first fill" 0 '^as_of: "<YYYY-MM-DD' -- grep -E '^as_of:' "$BP/bp-new/docs/blueprint/blueprint.yaml"
+expect "bob-init: no install folder is left behind" 0 "" -- bash -c "! ls -a '$BP/bp-new/docs' | grep -q blueprint-install"
 expect "bob-init: every other file is Bob's template, unchanged" 0 "" -- diff -r -x blueprint.yaml "$HERE/../templates/blueprint-roadmap" "$BP/bp-new/docs/blueprint"
 expect "bob-init: the project's own schema check passes on it" 0 "every fact file has its shape" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/schema-check.mjs ."
 expect "bob-init: the project's own fact-twice check passes on it" 0 "no owned fact typed twice" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/fact-twice-check.mjs ."
@@ -1281,10 +1282,32 @@ expect "UPGRADE report: filling the Blueprint is left to the owner's session" 0 
 expect "UPGRADE report: changes nothing" 0 "" -- test ! -e "$BP/old/docs/blueprint"
 expect "UPGRADE --apply all: adds docs/blueprint/" 0 "\[blueprint\]: created docs/blueprint/" -- bpup old --apply all
 expect "... with the product name filled in" 0 '^product: "old"$' -- grep -E '^product:' "$BP/old/docs/blueprint/blueprint.yaml"
-expect "... and the as-of date" 0 '^as_of: "2031-03-02"' -- grep -E '^as_of:' "$BP/old/docs/blueprint/blueprint.yaml"
+expect "... and the as-of date left for the owner's first fill" 0 '^as_of: "<YYYY-MM-DD' -- grep -E '^as_of:' "$BP/old/docs/blueprint/blueprint.yaml"
 expect "... and the same checks, which pass on it" 0 "every fact file has its shape" -- bash -c "cd '$BP/old' && node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs . && test -f .github/workflows/blueprint-check.yml"
 expect "... and the older roadmap is untouched" 0 "" -- cmp "$BP/old-roadmap.md" "$BP/old/docs/plans/roadmap.md"
 expect "after applying, the Blueprint is no longer missing" 0 "Nothing is out of date" -- bpup old
+# The review's case: an existing project whose Product Spec already carries dates ("Feb 3", a date after today). The
+# fresh Blueprint must not fail its checks; once the owner sets a date in it, the same lines must fail (the check is
+# live, not switched off).
+mkdir -p "$BP/dated/docs"
+printf '# Product\n\nThe beta opens Feb 3 for ten teams.\nGeneral launch is planned for 2099-06-30.\n' > "$BP/dated/docs/product-spec.md"
+expect "dated project: --apply all adds the Blueprint" 0 "\[blueprint\]: created docs/blueprint/" -- bpup dated --apply all
+expect "dated project: the workflow's commands pass on the fresh Blueprint" 0 "no owned fact typed twice" -- bash -c "cd '$BP/dated' && node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs ."
+sed -i.bak 's/^as_of: .*/as_of: "2031-01-15"/' "$BP/dated/docs/blueprint/blueprint.yaml"; rm "$BP/dated/docs/blueprint/blueprint.yaml.bak"
+expect "dated project: once the owner sets a date, the re-typed dates fail" 1 "product-spec.md:[0-9]+: date \"2099-06-30\"" -- bash -c "cd '$BP/dated' && node scripts/blueprint/fact-twice-check.mjs ."
+# "Phases, not dates": a milestone with no date keeps the placeholder and names its trigger; a row gives a trigger.
+cp -R "$BP/dated/docs/blueprint" "$BP/nodate-bp"; mkdir -p "$BP/nodate/docs"; mv "$BP/nodate-bp" "$BP/nodate/docs/blueprint"
+sed -i.bak -e 's/^    condition: .*/    condition: "after the first ten teams use it weekly"/' -e 's/^as_of: .*/as_of: "<YYYY-MM-DD>"/' "$BP/nodate/docs/blueprint/blueprint.yaml"
+sed -i.bak -e 's/^date: .*/date:/' -e 's/^trigger:.*/trigger: "when milestone B1 starts"/' "$BP/nodate/docs/blueprint/rows/R-M1-1.yaml"
+expect "no dates yet: placeholder estimate + condition, row trigger -> schema check passes" 0 "every fact file has its shape" -- node "$HERE/blueprint/schema-check.mjs" "$BP/nodate"
+# Opting out of the Blueprint opts out of its checks and workflow too.
+mkdir -p "$BP/optout/.bob"; printf -- '- blueprint: this project keeps its plan elsewhere for now\n' > "$BP/optout/.bob/differences.md"
+expect "opt-out: --apply all" 0 "" -- bpup optout --apply all
+expect "opt-out: no Blueprint, no check scripts, no workflow" 0 "" -- bash -c "cd '$BP/optout' && test ! -e docs/blueprint && test ! -e scripts/blueprint && test ! -e .github/workflows/blueprint-check.yml"
+expect "opt-out: the report shows all five as on purpose" 0 "^blueprint-check-workflow$" -- bash -c "out=\$(cd '$BP/optout' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 | sed -n '/^Changed here on purpose/,/^\$/p') && for i in blueprint blueprint-schema-check blueprint-fact-twice-check blueprint-yaml-reader blueprint-check-workflow; do grep -q \"\\[\$i\\]\" <<<\"\$out\" || { echo \"missing \$i\"; exit 1; }; done; echo blueprint-check-workflow"
+# Only documents count as older roadmap documents.
+mkdir -p "$BP/kinds/src"; echo "# Roadmap" > "$BP/kinds/roadmap.md"; echo "x" > "$BP/kinds/src/roadmap-view.tsx"
+expect "older documents: a .md roadmap is named, a code file is not" 0 "plan documents: roadmap.md\.$" -- bpup kinds
 # A project that already has a Blueprint of its own: never overwritten, whatever it holds.
 bpinit has; printf 'product: "made by hand"\n' > "$BP/has/docs/blueprint/blueprint.yaml"; rm -rf "$BP/has/docs/blueprint/rows"
 bptree "$BP/has/docs/blueprint" > "$BP/has-before"
@@ -1294,7 +1317,8 @@ expect "UPGRADE --apply blueprint, named: still left alone" 0 "already present â
 expect "... byte for byte" 0 "" -- bash -c "diff '$BP/has-before' <(bptree '$BP/has/docs/blueprint')"
 # The installer itself: refuses to write into an existing folder, and refuses a bad date.
 expect "installer: an existing docs/blueprint/ -> left alone, says so" 0 "already exists â€” leaving it alone" -- node "$HERE/lib/install-blueprint.mjs" "$BP/has" --product x
-expect "installer: a malformed date -> refused" 2 "must be YYYY-MM-DD" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-none" --product x --today 7-Dec
+expect "installer: no product name -> refused, nothing written" 2 "a product name is needed" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-none"
+expect "installer: ... and no folder left behind" 0 "" -- test ! -e "$TMP/bp-none/docs/blueprint"
 
 echo
 echo "selftest-gate-scripts: $PASS passed, $FAIL failed"

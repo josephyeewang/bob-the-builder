@@ -166,13 +166,13 @@ const PIECES = [
     needs: ["green-gate"], warnable: true, decisions: ["D-011"], equiv: "green-gate",
     what: "switches on \"don't stop until the build passes\" (.claude/settings.json)" },
 
-  { id: "blueprint-schema-check", kind: "file", path: "scripts/blueprint/schema-check.mjs", source: "scripts/blueprint/schema-check.mjs", decisions: ["D-029", "D-043"],
+  { id: "blueprint-schema-check", kind: "file", path: "scripts/blueprint/schema-check.mjs", source: "scripts/blueprint/schema-check.mjs", decisions: ["D-029", "D-043"], with: "blueprint",
     what: "the Blueprint's first check: every fact file in docs/blueprint/ has its fields" },
-  { id: "blueprint-fact-twice-check", kind: "file", path: "scripts/blueprint/fact-twice-check.mjs", source: "scripts/blueprint/fact-twice-check.mjs", decisions: ["D-029", "D-043"],
+  { id: "blueprint-fact-twice-check", kind: "file", path: "scripts/blueprint/fact-twice-check.mjs", source: "scripts/blueprint/fact-twice-check.mjs", decisions: ["D-029", "D-043"], with: "blueprint",
     what: "the Blueprint's second check: no date, target, rule or capability is typed twice" },
-  { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"],
+  { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the small file reader the two Blueprint checks use" },
-  { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-043"],
+  { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-043"], with: "blueprint",
     needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-yaml-reader"],
     what: "runs the two Blueprint checks on GitHub on every push" },
 
@@ -215,6 +215,9 @@ function readDifferences() {
     const piece = byId[key] || PIECES.find((p) => p.path && p.path === key);
     if (piece) out[piece.id] = m[2].trim();
   }
+  // A piece that only serves another (the Blueprint's checks and their workflow) follows it: opting out of the
+  // Blueprint opts out of all of them, unless the project lists the piece on its own.
+  for (const p of PIECES) if (p.with && out[p.with] !== undefined && out[p.id] === undefined) out[p.id] = `${out[p.with] || "no reason given"} (goes with ${p.with})`;
   return out;
 }
 const DIFFS = readDifferences();
@@ -578,7 +581,7 @@ function applyOwned(piece) {
 const ROADMAP_NAME = /roadmap|blueprint|^project-state\.md$|^build-manifest\.md$/i;
 function existingRoadmapDocs() {
   const ours = new Set(PIECES.filter((p) => p.path).map((p) => p.path));
-  const found = projectFiles(PROJ, [""], { maxDepth: 5 })
+  const found = projectFiles(PROJ, [".md", ".txt", ".html"], { maxDepth: 5 })
     .map((f) => f.slice(PROJ.length + 1).split("\\").join("/"))
     .filter((r) => ROADMAP_NAME.test(basename(r)) && !r.startsWith("docs/blueprint/") && !ours.has(r));
   const m = findMatrix(PROJ, { bobRoot: BOB_ROOT });
@@ -594,11 +597,11 @@ function roadmapDocsNote(indent) {
 }
 function applyBlueprint() {
   if (existsSync(pj("docs/blueprint"))) return "already present — left alone (Bob never overwrites a Blueprint)";
-  const r = installBlueprint(PROJ, { product: basename(PROJ), today: TODAY });
+  const r = installBlueprint(PROJ, { product: basename(PROJ) });
   if (!r.created) return "already present — left alone (Bob never overwrites a Blueprint)";
   if (!changedFiles.includes("docs/blueprint/")) changedFiles.push("docs/blueprint/");
   blueprintNote = roadmapDocsNote("  ");
-  return "created docs/blueprint/ from Bob's template (product name and as-of date filled in)";
+  return "created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)";
 }
 let blueprintNote = null;
 // CLAUDE.md that only imports AGENTS.md ("@AGENTS.md") is a pointer: the pointer to Bob belongs in AGENTS.md.
@@ -811,7 +814,7 @@ for (const [label, rows] of byLabel) {
       if (g === "removed") console.log(`      If it was removed on purpose, add a line to .bob/differences.md: - ${p.id}: <why>`);
     } else if (g === "blueprint-missing") {
       console.log(`      Why Bob has it: ${explain(p.decisions)}`);
-      console.log(`      Applying it copies Bob's template into docs/blueprint/ (product name and as-of date filled in) and nothing else; an existing docs/blueprint/ is never touched.`);
+      console.log(`      Applying it copies Bob's template into docs/blueprint/ (product name filled in; the as-of date is set when it is first filled) and nothing else; an existing docs/blueprint/ is never touched. Until then its checks pass on the project's existing documents.`);
       const note = roadmapDocsNote("      ");
       if (note) console.log(note);
     } else if (g === "own") {
