@@ -6,6 +6,8 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.82 — 2026-12-07 — Every Bob project gets the Blueprint & Roadmap from Bob's template: `bob-init` and `/bob UPGRADE` copy it into `docs/blueprint/` with its two checks (an existing one is never touched), the NEW steps write their short facts there, it is the one home of the capability list and the roadmap, and session start reads `BLUEPRINT.md` (D-042)
+
 v2.80 — 2026-12-03 — ORCHESTRATE on the native tools: Bob is on by default, and the merge script refuses a version without a fresh review (D-041)
 
 - Rule 34: Bob applies to every build, fix or change ask without being named. It sizes the ask, reads back a plan for medium and larger work, splits independent pieces across native helpers (`agents/bob-helper.md`), and only the main tab merges (#709).
