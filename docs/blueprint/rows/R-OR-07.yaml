@@ -1,0 +1,12 @@
+# One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+id: R-OR-07
+what: "First real use: a personal site's downloads, links and descriptions"
+module: SK
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date: "2026-12-03"
+trigger:
+done_when: "a real product change ran the whole loop"
+status: done
+receipts: []

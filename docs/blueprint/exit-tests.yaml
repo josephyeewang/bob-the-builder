@@ -1,0 +1,3 @@
+# Milestone exit tests: pass/fail, runnable. Changes only with the owner's approval.
+# Bob has no dated milestone yet (blueprint.yaml milestones), so there is no exit test yet.
+exit_tests: []
