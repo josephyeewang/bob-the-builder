@@ -23,22 +23,41 @@ const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'review-pr.mjs');
 
 const isExe = (p) => { try { accessSync(p, constants.X_OK); return true; } catch { return false; } };
 
-// The folder of the claude your own shell runs (the first one on its PATH), so the timer reviews with the same Claude
-// Code as your tabs. With launchd's fixed list, an old Homebrew copy was found first and refused the reviewer's
-// --restricted option. Falls back to ~/.local/bin, where Claude Code's own installer puts it.
-export function claudeDir({ searchPath = process.env.PATH ?? '', home = homedir(), exe = isExe } = {}) {
+const localBin = (home) => join(home, '.local', 'bin'); // where Claude Code's own installer puts claude
+// A folder named for one version of a tool (a Node version manager's …/versions/node/v22.1.0/bin, Homebrew's
+// …/Cellar/<name>/1.2.3/bin, and the like), which goes away when that version is removed.
+const VERSIONED = /\/v?\d+\.\d+(?:\.\d+)?[^/]*\//;
+
+/** The one lookup of the claude a printed job runs: the first claude on your shell's PATH, so the job reviews with
+ *  the same Claude Code as your tabs (with launchd's fixed list, an old Homebrew copy was found first and refused the
+ *  reviewer's --restricted option). None on the PATH: ~/.local/bin. Returns { dir, onPath, versioned }. */
+export function findClaude({ searchPath = process.env.PATH ?? '', home = homedir(), exe = isExe } = {}) {
   const found = searchPath.split(':').find((d) => d.startsWith('/') && exe(join(d, 'claude')));
-  return found ?? join(home, '.local', 'bin');
+  const dir = found ?? localBin(home);
+  return { dir, onPath: found !== undefined, versioned: VERSIONED.test(`${dir}/`) };
+}
+
+/** What the printer says about the claude the job will run, so a wrong or missing one is seen before reloading. */
+export function claudeNote({ dir, onPath, versioned }) {
+  const exe = join(dir, 'claude');
+  if (!onPath) {
+    return `no claude found on your PATH, so the job will look for ${exe}, where Claude Code's installer puts it. `
+      + 'If it is not there, every run fails: install Claude Code, or print the job again from a shell where `claude` works.';
+  }
+  const note = `the job will run ${exe}, the first claude on your PATH`;
+  return versioned
+    ? `${note}. That folder belongs to one version of a tool, so the job stops finding claude when that version is removed: print and reload the job again after an upgrade.`
+    : note;
 }
 
 /** The PATH a launchd job runs with: your claude's folder first, then the system folders, Homebrew and ~/.local/bin.
  *  One definition for every Bob launchd job (the review timer, the weekly lessons list). */
-export function jobPath({ home = homedir(), claude = claudeDir({ home }) } = {}) {
-  const dirs = [claude, '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin', '/usr/local/bin', join(home, '.local', 'bin')];
+export function jobPath({ home = homedir(), claude = findClaude({ home }).dir } = {}) {
+  const dirs = [claude, '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin', '/usr/local/bin', localBin(home)];
   return dirs.filter((d, i) => dirs.indexOf(d) === i).join(':');
 }
 
-export function plist({ repos, every = DEFAULT_EVERY, allowNoChecks = false, base = null, home = homedir(), node = stableNode(process.execPath), claude = claudeDir({ home }) }) {
+export function plist({ repos, every = DEFAULT_EVERY, allowNoChecks = false, base = null, home = homedir(), node = stableNode(process.execPath), claude = findClaude({ home }).dir }) {
   if (!repos?.length || repos.some((r) => !REPO.test(r))) throw new Error('name at least one repository, written owner/repo');
   if (!Number.isInteger(every) || every < 60) throw new Error('--every is a whole number of seconds, at least 60');
   if (base !== null && (typeof base !== 'string' || !BRANCH.test(base) || base.startsWith('-'))) throw new Error('--base needs a branch name');
@@ -64,8 +83,8 @@ export function parseArgs(argv) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   try {
-    const dir = claudeDir();
-    process.stdout.write(plist({ ...parseArgs(process.argv.slice(2)), claude: dir }));
-    console.error(`launchd: the timer will run ${join(dir, 'claude')} (the first claude on your PATH, else ~/.local/bin)`);
+    const found = findClaude();
+    process.stdout.write(plist({ ...parseArgs(process.argv.slice(2)), claude: found.dir }));
+    console.error(`launchd: ${claudeNote(found)}`);
   } catch (e) { console.error(`launchd: ${e.message}`); process.exitCode = 1; }
 }

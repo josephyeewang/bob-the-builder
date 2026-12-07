@@ -16,13 +16,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { plistXml, stableNode } from '../../ao/gate/launchd.mjs';
 import { outDir, parseArgs } from './config.mjs';
-import { claudeDir, jobPath } from '../review/launchd.mjs';
+import { claudeNote, findClaude, jobPath } from '../review/launchd.mjs';
 
 export const LABEL = 'local.bob.lessons';
 export const WHEN = Object.freeze({ weekday: 1, hour: 8, minute: 0 }); // Monday 8:00
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'lessons.mjs');
 
-export function plist({ argv = [], home = homedir(), node = stableNode(process.execPath), claude = claudeDir({ home }) } = {}) {
+export function plist({ argv = [], home = homedir(), node = stableNode(process.execPath), claude = findClaude({ home }).dir } = {}) {
   parseArgs(argv); // a bad option is refused now, not on Monday morning
   // The same PATH as the review timer: your own claude's folder first, so an older copy never answers.
   const path = jobPath({ home, claude });
@@ -31,5 +31,9 @@ export function plist({ argv = [], home = homedir(), node = stableNode(process.e
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  try { process.stdout.write(plist({ argv: process.argv.slice(2) })); } catch (e) { console.error(`launchd: ${e.message}`); process.exitCode = 1; }
+  try {
+    const found = findClaude();
+    process.stdout.write(plist({ argv: process.argv.slice(2), claude: found.dir }));
+    console.error(`launchd: ${claudeNote(found)}`);
+  } catch (e) { console.error(`launchd: ${e.message}`); process.exitCode = 1; }
 }
