@@ -6,6 +6,8 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.84 — 2026-12-07 — Risky merges wait for the owner's yes: the review pass records which ask-first kinds it saw on the exact version, and `merge-pr.mjs` refuses those until given `--owner-approved "<his words>"`, which it records on the pull request with the date and commit; a new check, `scripts/decision-entry-check.mjs`, refuses a rule change that adds no decision-log entry (D-045)
+
 v2.83 — 2026-12-07 — Every Bob project gets the Blueprint & Roadmap from Bob's template: `bob-init` and `/bob UPGRADE` copy it into `docs/blueprint/` with its two checks (an existing one is never touched; the as-of date waits for the first fill, so existing dated documents still pass), the NEW steps write their short facts there, it is the one home of the capability list and the roadmap, and session start reads `BLUEPRINT.md` (D-043; builds on D-042)
 
 v2.82 — 2026-12-07 — Bob has its own Blueprint (`docs/blueprint/`, Rule 33): its goal, success metrics and ORCHESTRATE's near-term roadmap as fact files, `BLUEPRINT.md` built from them as the one status page and checked in CI through `selftest-blueprint.sh`; the fact-twice check no longer reads a word such as "Decision" as a date.

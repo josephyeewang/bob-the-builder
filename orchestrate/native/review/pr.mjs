@@ -10,6 +10,8 @@
 //                           kind, against that base branch
 //   mergeBaseOf(io, repo, base, head), baseDrift(io, repo, { review, base, head })   the base the pass was given on
 //   passWordsProblem(role, on) → why | null   whether the pass about to be posted can be read back by PASSED
+//   askWords(ask), askFirstWhy(review, { labels }) → why | null   the ask-first kinds a pass records, and whether the
+//                           owner must say yes before the merge (merge-pr.mjs --owner-approved)
 //   earlierFindings({ comments, login, marks }), withEarlier(context, earlier), earlierAnswer(notes, earlier),
 //   restated(note, earlier)  a change's earlier Material findings, put to its next review, which must answer each
 //   headCommit(io, repo, sha) → { tree, message }   the commit's git tree and its message
@@ -27,6 +29,7 @@ import { readFileSync } from 'node:fs';
 import { isStampStatus, json } from '../../ao/gate/github.mjs';
 import { MATERIAL_FAILURE } from '../../ao/review/review.mjs';
 import { STATUS_CONTEXT } from '../../ao/review/stamp.mjs';
+import { DEFAULT_ASK_TYPES } from '../../ao/review/config.mjs';
 import { REPO, BRANCH } from './config.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
@@ -54,22 +57,58 @@ export async function latestReview(io, repo, sha) {
  * The words of a pass, as review-pr.mjs posts them; a success in any other words is not a review's pass. They name the
  * base branch and the merge base (its first 12 hex) the reviewer's diff started from, so a pass given on a stacked
  * pull request's diff (feat-a..feat-b) does not count once it is retargeted to main, where it would merge all of feat-a.
+ * They end with the kinds of change the owner asks to approve first that the reviewer named (askWords: "none", the
+ * kinds' short codes, "unknown" when it did not say, or "yes" when the codes would not fit), so merge-pr.mjs reads the
+ * ask-first verdict of exactly the commit that was reviewed. A pass from before the kinds were recorded has no "ask=";
+ * merge-pr treats it as ask-first. `ask` is review-pr's res.ask (a list of kind names, or null); tests may leave it out.
  */
-export const passedDescription = (role, { base, mergeBase }) => `0 Material on this commit (${role}) base=${base}@${String(mergeBase).slice(0, 12)}`;
-export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})$/;
+export const passedDescription = (role, { base, mergeBase, ask = [] }) => {
+  const words = `0 Material on this commit (${role}) base=${base}@${String(mergeBase).slice(0, 12)}`;
+  const full = `${words} ask=${askWords(ask)}`;
+  return full.length > DESCRIPTION_MAX && Array.isArray(ask) && ask.length ? `${words} ask=yes` : full;
+};
+export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})(?: ask=([a-z0-9,-]{1,120}))?$/;
 /** GitHub keeps at most this many characters of a status's description. */
 export const DESCRIPTION_MAX = 140;
 
+/** An ask-first kind's short code: its first "ask:" label without the prefix (ask:delete → delete), else its name. */
+const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+export const askCode = (t) => slug((t.labels ?? []).find((l) => l.startsWith('ask:'))?.slice(4) ?? t.name);
+
+/** The ask-first kinds as a pass writes them: null (the reviewer did not say) → "unknown", none → "none". */
+export function askWords(ask, askTypes = DEFAULT_ASK_TYPES) {
+  if (!Array.isArray(ask)) return 'unknown';
+  if (!ask.length) return 'none';
+  return [...new Set(ask.map((name) => { const t = askTypes.find((x) => x.name === name); return t ? askCode(t) : slug(name); }))].join(',');
+}
+
 /**
- * Whether the pass words for this role and base can be posted whole and read back by PASSED as exactly that role, base
- * and merge base → why | null. A base name too long for GitHub's description, or with a character PASSED does not take
- * (+, @, a letter outside A-Z), would post a pass that nothing could ever recognise.
+ * Whether merging this pass's head needs the owner's yes first → a plain reason | null. It does when the pass names any
+ * ask-first kind, says the reviewer did not say ("unknown"), could not list them ("yes"), or predates the record (no
+ * "ask="), and when the pull request carries an ask-first kind's label now. review: latestReview's pass that counts.
  */
-export function passWordsProblem(role, { base, mergeBase }) {
-  const words = passedDescription(role, { base, mergeBase });
+export function askFirstWhy(review, { labels = [], askTypes = DEFAULT_ASK_TYPES } = {}) {
+  const why = [];
+  const said = PASSED.exec(String(review?.description ?? ''))?.[4];
+  if (said === undefined) why.push('its review was posted before reviews recorded whether a change is one, so it is treated as one');
+  else if (said === 'unknown') why.push('the reviewer did not say whether it is one, so it is treated as one');
+  else if (said === 'yes') why.push('the reviewer named more kinds than its pass can list');
+  else if (said !== 'none') for (const code of said.split(',')) why.push(askTypes.find((t) => askCode(t) === code)?.name ?? code);
+  for (const t of askTypes) if ((t.labels ?? []).some((l) => (labels ?? []).includes(l)) && !why.includes(t.name)) why.push(`${t.name} (label)`);
+  return why.length ? why.join('; ') : null;
+}
+
+/**
+ * Whether the pass words for this role, base and ask can be posted whole and read back by PASSED as exactly that role,
+ * base, merge base and ask → why | null. A base name too long for GitHub's description, or with a character PASSED does
+ * not take (+, @, a letter outside A-Z), would post a pass that nothing could ever recognise. Checked before the review
+ * with ask null ("unknown": the longest ending a pass can have, since a list too long falls back to "yes").
+ */
+export function passWordsProblem(role, { base, mergeBase, ask = null }) {
+  const words = passedDescription(role, { base, mergeBase, ask });
   if (words.length > DESCRIPTION_MAX) return `the pass would be ${words.length} characters, and GitHub keeps ${DESCRIPTION_MAX}, so the base branch name ${JSON.stringify(String(base).slice(0, 40))} is too long to record`;
   const m = PASSED.exec(words);
-  if (!m || m[1] !== role || m[2] !== base || m[3] !== String(mergeBase).slice(0, 12)) return `the base branch name ${JSON.stringify(String(base).slice(0, 80))} can't be recorded in the pass so that it reads back (letters, digits and . _ / - only)`;
+  if (!m || m[1] !== role || m[2] !== base || m[3] !== String(mergeBase).slice(0, 12) || m[4] !== words.split(' ask=').at(-1)) return `the base branch name ${JSON.stringify(String(base).slice(0, 80))} can't be recorded in the pass so that it reads back (letters, digits and . _ / - only)`;
   return null;
 }
 
