@@ -14,8 +14,9 @@ const S = (ms) => Math.floor(ms / 1000);
 const line = (rl) => JSON.stringify({ session_id: 's', model: { display_name: 'M' }, ...(rl === undefined ? {} : { rate_limits: rl }) });
 // tempDir's after() hook removes the folder when this file ends, even on failure.
 const place = () => { const dir = tempDir('orch-usage-save-'); return { dir, file: join(dir, 'sub', 'usage.json'), done: () => {} }; };
-const H5 = { used_percentage: 42.5, resets_at: S(T0 + 3_600_000) };
-const WEEK = { used_percentage: 61, resets_at: S(T0 + 3 * 86_400_000) };
+// The two windows used throughout, as seen at time `at`: the 5-hour one resets an hour later, the week three days later.
+const windowsAt = (at) => ({ h5: { used_percentage: 42.5, resets_at: S(at + 3_600_000) }, week: { used_percentage: 61, resets_at: S(at + 3 * 86_400_000) } });
+const { h5: H5, week: WEEK } = windowsAt(T0);
 
 test('writes both windows and the time, mode 0600, no temporary file left', () => {
   const p = place();
@@ -162,11 +163,9 @@ test('junk input and a junk file never throw', () => {
 });
 
 test('the command prints nothing and exits 0, on good input and on junk', () => {
-  // The command reads the real clock (it has no `now` to pass), so its windows are set from the real time;
-  // the fixed T0 windows above ended on 2026-12-04 and would be dropped as already reset.
-  const live = Date.now();
-  const h5 = { used_percentage: 42.5, resets_at: S(live + 3_600_000) };
-  const week = { used_percentage: 61, resets_at: S(live + 3 * 86_400_000) };
+  // The command reads the real clock (it has no `now` to pass), so its windows are set from the real time; the fixed
+  // T0 windows above have reset (H5 at 2026-12-01 13:00 UTC, WEEK at 2026-12-04 12:00 UTC) and would be dropped.
+  const { h5, week } = windowsAt(Date.now());
   const p = place();
   try {
     for (const input of [line({ five_hour: h5, seven_day: week }), 'junk', '']) {

@@ -1,7 +1,14 @@
 // The timer job is printed, never installed: it runs review-pr.mjs --open for the named repositories.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LABEL, claudeDir, parseArgs, plist } from './launchd.mjs';
+import { spawnSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { tempDir } from '../../shared/test-tmp.mjs';
+import { LABEL, claudeNote, findClaude, parseArgs, plist } from './launchd.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const claudeDir = (o) => findClaude(o).dir;
 
 test('the timer runs the same claude as your shell: its folder comes first on the PATH', () => {
   const exe = (p) => p === '/opt/homebrew/bin/claude' || p === '/Users/someone/.local/bin/claude';
@@ -40,4 +47,33 @@ test('#712 Cosmetic c: --base is passed on to the timer mode', () => {
   assert.match(plist({ repos: ['a/b'], base: 'release', home: '/h', node: 'n', claude: '/c' }), /<string>a\/b<\/string>\n {4}<string>--base<\/string>\n {4}<string>release<\/string>/);
   assert.ok(!plist({ repos: ['a/b'], home: '/h', node: 'n', claude: '/c' }).includes('--base'));
   for (const base of ['', '-x', 'a b']) assert.throws(() => plist({ repos: ['a/b'], base, home: '/h', node: 'n', claude: '/c' }), /--base needs a branch name/);
+});
+
+test('#720 review: one lookup says whether claude was found on the PATH, and the note says what the job will run', () => {
+  const exe = (p) => p === '/Users/someone/.nvm/versions/node/v22.1.0/bin/claude' || p === '/Users/someone/.local/bin/claude';
+  assert.deepEqual(findClaude({ searchPath: '/Users/someone/.local/bin', home: '/Users/someone', exe }), { dir: '/Users/someone/.local/bin', onPath: true, versioned: false });
+  assert.deepEqual(findClaude({ searchPath: '/usr/bin', home: '/h', exe: () => false }), { dir: '/h/.local/bin', onPath: false, versioned: false });
+  // a folder tied to one version of a tool (here a Node version manager's) is used, but the note warns it will go away
+  const nvm = findClaude({ searchPath: '/Users/someone/.nvm/versions/node/v22.1.0/bin:/Users/someone/.local/bin', home: '/Users/someone', exe });
+  assert.deepEqual(nvm, { dir: '/Users/someone/.nvm/versions/node/v22.1.0/bin', onPath: true, versioned: true });
+  assert.equal(findClaude({ searchPath: '/opt/homebrew/Cellar/claude-code/2.1.336/bin', home: '/h', exe: () => true }).versioned, true);
+  assert.match(claudeNote(nvm), /first claude on your PATH\. That folder belongs to one version of a tool[\s\S]*after an upgrade/);
+  assert.equal(claudeNote({ dir: '/Users/someone/.local/bin', onPath: true, versioned: false }), 'the job will run /Users/someone/.local/bin/claude, the first claude on your PATH');
+  assert.match(claudeNote({ dir: '/h/.local/bin', onPath: false, versioned: false }), /^no claude found on your PATH, so the job will look for \/h\/\.local\/bin\/claude[\s\S]*every run fails/);
+});
+
+test('#720 review: run directly, it prints the job and says no claude was found when none is on the PATH', () => {
+  const empty = tempDir('orch-launchd-'); // tempDir's own hook removes it
+  {
+    const run = (args) => spawnSync(process.execPath, [join(HERE, 'launchd.mjs'), ...args], { encoding: 'utf8', env: { PATH: empty, HOME: '/Users/someone' } });
+    const ok = run(['acme/app']);
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /<string>local\.bob\.native-review<\/string>[\s\S]*<string>acme\/app<\/string>/);
+    assert.match(ok.stdout, /<key>PATH<\/key><string>\/Users\/someone\/\.local\/bin:\/usr\/bin:/);
+    assert.match(ok.stderr, /^launchd: no claude found on your PATH, so the job will look for \/Users\/someone\/\.local\/bin\/claude/);
+    const bad = run(['nope']);
+    assert.equal(bad.status, 1);
+    assert.equal(bad.stdout, '');
+    assert.match(bad.stderr, /owner\/repo/);
+  }
 });
