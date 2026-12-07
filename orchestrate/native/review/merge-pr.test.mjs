@@ -3,7 +3,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../../shared/test-tmp.mjs';
@@ -384,7 +383,7 @@ async function tickWorld({ body, blueprint = true } = {}) {
   await sh(['-C', seed, 'add', '.']);
   await sh(['-C', seed, 'commit', '-q', '-m', 'base']);
   await sh(['-C', seed, 'push', '-q', bare, 'main:main']);
-  const io = { ...fakeIo({ github: w.github }), gh: w.n.gh, tmpdir: () => tmpdir() };
+  const io = { ...fakeIo({ github: w.github }), gh: w.n.gh, tmpdir: () => t };
   const head = () => sh(['-C', bare, 'rev-parse', 'main']);
   return { ...w, io, bare, head, before: await head(), tick: { gitUrl: join(t, 'remotes', '{repo}'), now: () => '2026-12-07T10:00:00.000Z' } };
 }

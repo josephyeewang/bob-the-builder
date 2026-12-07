@@ -78,7 +78,7 @@ export function addRowNative({ root, title, plan = '', pass, module, owner, mile
 
 /** The same, on a fresh copy of the base branch, pushed there as the owner (land-roadmap.mjs). `land` is its landRoadmap. */
 export async function addRowLanded({ repo, base = null, io, land, gitUrl, now, ...row }) {
-  if (!REPO_NAME.test(String(repo ?? ''))) return refuse(`"${String(repo).slice(0, 80)}" is not a repo written owner/name`);
+  if (!REPO_NAME.test(String(repo ?? ''))) return refuse(`"${String(repo).slice(0, 80)}" names no repository (write it owner/name)`);
   if (!MODULE.test(String(row.module ?? ''))) return refuse('a row needs the module it belongs to (--module, an id such as M1)');
   let added = null;
   const files = async (dir, { head }) => {

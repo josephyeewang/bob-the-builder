@@ -3,7 +3,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../../shared/test-tmp.mjs';
@@ -80,7 +79,7 @@ test('--land: the row is added on a fresh copy of main and pushed there in one c
   await sh(['-C', seed, 'commit', '-q', '-m', 'base']);
   await sh(['-C', seed, 'push', '-q', bare, 'main:main']);
   const before = await sh(['-C', bare, 'rev-parse', 'main']);
-  const io = { ...fakeIo({ github: new FakeGitHub() }), tmpdir: () => tmpdir() };
+  const io = { ...fakeIo({ github: new FakeGitHub() }), tmpdir: () => t };
   const r = await addRowLanded({ ...ROW, repo: 'acme/app', base: 'main', io, land: landRoadmap, gitUrl: join(t, 'remotes', '{repo}'), now: NOW });
   assert.equal(r.ok, true, r.text);
   assert.equal(r.id, 'R-M1-2');
@@ -89,7 +88,7 @@ test('--land: the row is added on a fresh copy of main and pushed there in one c
   const changed = (await sh(['-C', bare, 'diff', '--name-only', before, 'main'])).split('\n').sort();
   assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-2.yaml']);
   assert.equal(await sh(['-C', bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: add a planned row to module M1');
-  assert.match((await addRowLanded({ ...ROW, repo: 'nope', io, land: landRoadmap, now: NOW })).text, /not a repo/);
+  assert.match((await addRowLanded({ ...ROW, repo: 'nope', io, land: landRoadmap, now: NOW })).text, /names no repository/);
 });
 
 test('arguments: a repo path or --land, and the title, pass test and module', () => {
