@@ -322,6 +322,10 @@ expect "phone view draws the map as mermaid text" 0 '^flowchart TB' -- cat "$PV"
 expect "phone view folds with <details>" 0 '^<details><summary>8 · More detail</summary>' -- cat "$PV"
 expect "summary generated (counts per light, target dates)" 0 'Overall health.*Amber 1 · ○ Red 0 · ◌ Not scored 1' -- cat "$PV"
 expect "judgment fields rendered from blueprint.yaml summary" 0 'Biggest risk:\*\* The editor row may slip' -- cat "$PV"
+expect "no summary.waiting → the default live-list line" 0 "Waiting on you:\*\* as of 2031-03-02; live list: the project's digest or status page$" -- cat "$PV"
+product "$TMP/rw"; sed -i.bak 's|^  read: .*|&\n  waiting: "the team board'"'"'s Asks column"|' "$TMP/rw/docs/blueprint/blueprint.yaml"; render "$TMP/rw" >/dev/null
+expect "summary.waiting names where the live list is" 0 "Waiting on you:\*\* as of 2031-03-02; live list: the team board's Asks column$" -- cat "$TMP/rw/docs/blueprint/BLUEPRINT.md"
+expect "summary.waiting shows on the rich page too" 0 "live list: the team board&#39;s Asks column|live list: the team board's Asks column" -- cat "$TMP/rw/pages/index.html"
 expect "product name comes from blueprint.yaml, not the folder" 0 '^# Weekplan: Blueprint & Roadmap$' -- cat "$PV"
 expect "map light = the worst part (green + amber → amber)" 0 '<br/>Where the week is typed<br/>◐ Amber"\]$' -- cat "$PV"
 expect "module with no parts is not scored" 0 '<br/>Keeps every saved plan<br/>◌ Not scored"\]$' -- cat "$PV"
@@ -403,12 +407,14 @@ BOB="$(cd "$HERE/../.." && pwd)"
 expect "Bob's fact files have their shape" 0 "every fact file has its shape" -- node "$SC" "$BOB"
 expect "Bob's chapters type no owned fact twice" 0 "no owned fact typed twice" -- node "$CHECK" "$BOB"
 OWN="$TMP/own"; mkdir -p "$OWN/docs"; cp -R "$BOB/docs/blueprint" "$OWN/docs/blueprint"
+# The copy's page is removed first, so the comparison below can only see a page this build wrote.
+rm -f "$OWN/docs/blueprint/BLUEPRINT.md"
 OWN_SHA="$(grep -oE 'built from `[0-9a-f]+`' "$BOB/docs/blueprint/BLUEPRINT.md" | head -1 | tr -d '`' | sed 's/built from //')"
 # The saved page names the commit it was built from; rebuilt from today's fact files at that name, it must come out
 # byte for byte the same. A hand edit, or a fact file changed without a rebuild, fails here: rebuild with
-# node scripts/blueprint/render-blueprint.mjs . and commit docs/blueprint/BLUEPRINT.md.
+# node scripts/blueprint/render-blueprint.mjs . --out "$(mktemp -d)" and commit docs/blueprint/BLUEPRINT.md.
 expect "Bob's saved BLUEPRINT.md names its commit" 0 "" -- test -n "$OWN_SHA"
-node "$RB" "$OWN" --commit "${OWN_SHA:-0000000}" --now "$NOW" --out "$OWN/pages" >/dev/null 2>&1 || true
+expect "Bob's fact files build a page" 0 "wrote docs/blueprint/BLUEPRINT.md" -- node "$RB" "$OWN" --commit "${OWN_SHA:-0000000}" --now "$NOW" --out "$OWN/pages"
 expect "Bob's saved BLUEPRINT.md matches a fresh build of its fact files" 0 "" -- cmp "$BOB/docs/blueprint/BLUEPRINT.md" "$OWN/docs/blueprint/BLUEPRINT.md"
 
 echo ""

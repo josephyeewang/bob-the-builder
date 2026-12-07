@@ -58,17 +58,9 @@ When two or more sessions work on Bob at once, each area has one writer. A chang
 
 Bob's rules live in `rules.md` (D-028), filed by when each is needed; `build-protocol-core.md` has a one-line index. This file does not repeat them. Rules 25 (Green ≠ Correct) and 33 (Bob dogfoods Bob) matter most when changing Bob itself.
 
-## Success metrics (v2.11 — dogfooding Step 1a)
+## Success metrics
 
-Bob's Step 1a requires every product to declare success metrics. Bob is a product. Here are its.
-
-- **Self-application count** — Bob has been applied to Bob (Bob-on-Bob) across v2.2 → v2.13 (12+ EVOLVE cycles + 3 AUDIT passes on the protocol itself). *Current: 15+ cycles.* Note: self-application is a sanity check that the protocol is internally coherent and re-runnable — it is NOT a claim of effectiveness on external users. Real effectiveness signal requires the PR-back channel (Step [N+2]c). Per A7g's stop condition (v2.13), the honest read on the four metrics below is "structurally unmeasured" — not "passing."
-- **Fix-commit ratio in projects using Bob** — target <30% (baseline: prior projects ran 70%). *Current: unmeasured externally; requires per-project manual git-log analysis. See A7g findings (v2.10 changelog).*
-- **Deviation count declining over consecutive phases** — Build Manifest tracks this column per phase. *Current: unmeasured at adoption scale.*
-- **Audit findings at hardening** — target <10 critical items at Step [N+1]. *Current: unmeasured externally.*
-- **Non-engineer can complete a build end-to-end without engineer hand-holding** — qualitative. *Current: Bob's author (the target persona) is the only verified data point.*
-
-**Honest gap:** four of five metrics above are structurally unmeasured because Bob has no telemetry by design. The Step [N+2] PR-back template (v2.11) is the lightweight feedback mechanism — users self-report after building with Bob. Don't expect statistical signal soon; expect a slow trickle of anecdotes.
+Bob's success metrics, and how far each is measured today, are the objectives in [`docs/blueprint/decided.yaml`](docs/blueprint/decided.yaml), shown on [`docs/blueprint/BLUEPRINT.md`](docs/blueprint/BLUEPRINT.md).
 
 ## Where Bob stands
 

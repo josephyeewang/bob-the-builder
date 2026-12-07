@@ -6,6 +6,7 @@ as_of: "2026-12-07"
 summary:
   risk: "Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user."
   read: "ORCHESTRATE now runs as Bob always on, with a review before every merge; the open step is wiring the Blueprint into every project."
+  waiting: "the open questions in the ORCHESTRATE design's open-questions list"
 # The depth stays in Bob's existing documents; they are linked here, never copied.
 chapters:
   - name: Product

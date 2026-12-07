@@ -10,12 +10,12 @@ objectives:
     name: Self-use
     promise: "Bob is run on Bob itself, so the method stays coherent and re-runnable."
     target: "every change cycle"
-    measured_by: "Bob-on-Bob cycles in CHANGELOG.md and audit-log.md; a sanity check, not proof of effect on others"
+    measured_by: "Bob-on-Bob cycles in CHANGELOG.md and audit-log.md (15+ so far); a sanity check, not proof of effect on others"
   - id: O2
     name: Fewer fixes
     promise: "A smaller share of a Bob project's commits are fixes."
     target: "under 30%"
-    measured_by: "fix commits over all commits in a project's git log; unmeasured outside Bob today"
+    measured_by: "fix commits over all commits in a project's git log (earlier projects ran 70%); unmeasured outside Bob today"
   - id: O3
     name: Steadier phases
     promise: "Deviations from the plan fall from one build phase to the next."
@@ -33,7 +33,7 @@ objectives:
     measured_by: "users' own reports through the PR-back channel; the author is the only verified case so far"
 not_doing:
   - what: "Telemetry from projects that use Bob"
-    why: "Bob collects nothing by design; effect is reported by users themselves"
+    why: "Bob collects nothing by design; users report effect themselves through the PR-back template, so expect a slow trickle of reports, not statistics"
     revisit_if: "the owner wants measured rather than self-reported effect"
   - what: "Letting usage limits pace or hold work"
     why: "the owner chose not to factor usage limits in; the slow-down code is kept, switched off"
