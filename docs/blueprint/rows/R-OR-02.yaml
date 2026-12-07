@@ -1,0 +1,12 @@
+# One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+id: R-OR-02
+what: "Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge"
+module: SK
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date: "2026-12-03"
+trigger:
+done_when: "Bob sizes, plans, splits and merges without being named"
+status: done
+receipts: ["#709"]

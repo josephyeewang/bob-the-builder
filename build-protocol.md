@@ -663,7 +663,7 @@ Never just power through. Disengagement compounds — a user who said "sounds go
 
 *Building a new product from scratch. Follow every step in order.*
 
-**The Blueprint holds the short facts (D-042).** Every project has Bob's Blueprint & Roadmap template in `docs/blueprint/` (`bob-init` copies it; `templates/blueprint-roadmap/README.md` says which file holds what). The steps below write each short fact there, once, instead of in a document of their own:
+**The Blueprint holds the short facts (D-043).** Every project has Bob's Blueprint & Roadmap template in `docs/blueprint/` (`bob-init` copies it; `templates/blueprint-roadmap/README.md` says which file holds what). The steps below write each short fact there, once, instead of in a document of their own:
 
 | Fact | Written at | Its one home |
 |---|---|---|
@@ -1119,7 +1119,7 @@ flowchart LR
 
 Use `templates/capability-traceability-matrix.md` as the starting point — it has the Status and Works legends, the H/H++ hardening badge column, and a worked example.
 
-After defining phases, create a matrix mapping EVERY capability in `docs/blueprint/blueprint.yaml` to a build phase. The matrix keeps no capability list of its own (D-042): each row names a capability by its Blueprint ID and adds the phase, status, Works and evidence.
+After defining phases, create a matrix mapping EVERY capability in `docs/blueprint/blueprint.yaml` to a build phase. The matrix keeps no capability list of its own (D-043): each row names a capability by its Blueprint ID and adds the phase, status, Works and evidence.
 
 ```
 | # | Capability | Phase | Status | Works | Evidence | Notes |
@@ -1232,7 +1232,7 @@ AGENTS.md rules are advisory (~80% followed). Hooks are deterministic (100% enfo
 ```bash
 bash ~/.claude/skills/bob/../scripts/bob-init.sh <project-name>
 ```
-This generates the full folder structure (`docs/`, `contracts/`, `evals/`, `scripts/`, `tests/`, `src/`, `.claude/`), writes a project AGENTS.md that references Bob (and a CLAUDE.md that imports it) (so future sessions auto-resume — see §6a), writes `.claude/settings.json` with default hooks, the merge guard's `.claude/required-checks.json` (empty — "no CI yet"), `docs/audit-ledger.json` (Rule 30(d)), `.bob-optional-pointers` (Rule 23(c)), the daily dropped-work check (`scripts/loop-check.mjs` + `.github/workflows/loop-check.yml`), the Blueprint & Roadmap in `docs/blueprint/` with its two checks (`scripts/blueprint/` + `.github/workflows/blueprint-check.yml`, D-042), `.gitignore` and `.env.example`, and runs `git init` with an initial commit. Safe to re-run — skips anything that already exists.
+This generates the full folder structure (`docs/`, `contracts/`, `evals/`, `scripts/`, `tests/`, `src/`, `.claude/`), writes a project AGENTS.md that references Bob (and a CLAUDE.md that imports it) (so future sessions auto-resume — see §6a), writes `.claude/settings.json` with default hooks, the merge guard's `.claude/required-checks.json` (empty — "no CI yet"), `docs/audit-ledger.json` (Rule 30(d)), `.bob-optional-pointers` (Rule 23(c)), the daily dropped-work check (`scripts/loop-check.mjs` + `.github/workflows/loop-check.yml`), the Blueprint & Roadmap in `docs/blueprint/` with its two checks (`scripts/blueprint/` + `.github/workflows/blueprint-check.yml`, D-043), `.gitignore` and `.env.example`, and runs `git init` with an initial commit. Safe to re-run — skips anything that already exists.
 
 After the script runs, Claude:
 - Customizes the hook commands in `.claude/settings.json` for the chosen stack (replace the placeholder `echo` commands with real format/typecheck commands per Step 6b)
@@ -1849,7 +1849,7 @@ Before starting Step 1 (Product Spec):
 
 **Resuming-user path (Build Manifest exists):**
 
-1. Read `docs/build-manifest.md` → identify current phase and status; if `docs/blueprint/BLUEPRINT.md` exists, it is the "where are we" page for milestones, roadmap rows and capabilities (D-042)
+1. Read `docs/build-manifest.md` → identify current phase and status; if `docs/blueprint/BLUEPRINT.md` exists, it is the "where are we" page for milestones, roadmap rows and capabilities (D-043)
 2. Read relevant project memory
 3. Check for a handoff note from a prior session (if you use one — common pattern: a synced folder like `~/sync/handoffs/<project>.md` shared across your machines). Surface any open questions FIRST.
 4. State as a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]."

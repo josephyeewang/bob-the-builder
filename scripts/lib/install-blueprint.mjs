@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// install-blueprint.mjs — copy Bob's Blueprint & Roadmap template into a project as docs/blueprint/ (D-029, D-042).
+// install-blueprint.mjs — copy Bob's Blueprint & Roadmap template into a project as docs/blueprint/ (D-029, D-043).
 //
 // The one place that does this: bob-init.sh calls it for a new project, and bob-upgrade.mjs calls it for a project
 // that has none. It copies templates/blueprint-roadmap/ as it is (the format is the template's, never a new one) and

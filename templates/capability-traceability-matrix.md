@@ -2,7 +2,7 @@
 
 > Mandatory artifact per Build Protocol Step 5a-ii. Maps every capability to a build phase and tracks its lifecycle through implementation and hardening. Without this matrix, capabilities silently fall through the cracks between specs and code.
 >
-> **Not the capability list (D-042).** The list itself lives once, in the Blueprint: each capability's ID and name under `capabilities` in `docs/blueprint/blueprint.yaml`, and the roadmap as one file per row in `docs/blueprint/rows/`. Each row here names a capability by that ID and adds only what the Blueprint does not hold: the phase, the build status, Works with its evidence, and the hardening badge. Renaming or adding a capability is a change to `blueprint.yaml`, never to this table.
+> **Not the capability list (D-043).** The list itself lives once, in the Blueprint: each capability's ID and name under `capabilities` in `docs/blueprint/blueprint.yaml`, and the roadmap as one file per row in `docs/blueprint/rows/`. Each row here names a capability by that ID and adds only what the Blueprint does not hold: the phase, the build status, Works with its evidence, and the hardening badge. Renaming or adding a capability is a change to `blueprint.yaml`, never to this table.
 
 ## How to use
 

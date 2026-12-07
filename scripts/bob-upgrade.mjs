@@ -13,7 +13,7 @@
 // the hooks and helper in .claude/hooks/, their entries in .claude/settings.json, the reviewer in
 // .claude/agents/, the daily dropped-work check, the project-owned lists Bob creates once
 // (required checks, audit ledger, optional pointers), the Bob pointer in CLAUDE.md, two optional
-// templates, and whether the commit-time document check blocks or only warns. The Blueprint & Roadmap (D-042):
+// templates, and whether the commit-time document check blocks or only warns. The Blueprint & Roadmap (D-043):
 // a project with no docs/blueprint/ gets Bob's template there, plus its two checks and their workflow; an existing
 // docs/blueprint/ is never touched, and older roadmap documents are only named, never moved. Two more are hand steps it reports
 // and never applies, because the project fills the file in itself (D-036): the Works column of its Capability
@@ -166,13 +166,13 @@ const PIECES = [
     needs: ["green-gate"], warnable: true, decisions: ["D-011"], equiv: "green-gate",
     what: "switches on \"don't stop until the build passes\" (.claude/settings.json)" },
 
-  { id: "blueprint-schema-check", kind: "file", path: "scripts/blueprint/schema-check.mjs", source: "scripts/blueprint/schema-check.mjs", decisions: ["D-029", "D-042"],
+  { id: "blueprint-schema-check", kind: "file", path: "scripts/blueprint/schema-check.mjs", source: "scripts/blueprint/schema-check.mjs", decisions: ["D-029", "D-043"],
     what: "the Blueprint's first check: every fact file in docs/blueprint/ has its fields" },
-  { id: "blueprint-fact-twice-check", kind: "file", path: "scripts/blueprint/fact-twice-check.mjs", source: "scripts/blueprint/fact-twice-check.mjs", decisions: ["D-029", "D-042"],
+  { id: "blueprint-fact-twice-check", kind: "file", path: "scripts/blueprint/fact-twice-check.mjs", source: "scripts/blueprint/fact-twice-check.mjs", decisions: ["D-029", "D-043"],
     what: "the Blueprint's second check: no date, target, rule or capability is typed twice" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"],
     what: "the small file reader the two Blueprint checks use" },
-  { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-042"],
+  { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-043"],
     needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-yaml-reader"],
     what: "runs the two Blueprint checks on GitHub on every push" },
 
@@ -188,7 +188,7 @@ const PIECES = [
     what: "optional: the one open-items list, for when several sessions work at once" },
   { id: "deferred-actions", kind: "optional", path: "docs/deferred-actions.md", template: "templates/deferred-actions.md", decisions: ["D-018"],
     what: "optional: the list of everything promised but not yet done" },
-  { id: "blueprint", kind: "blueprint", path: "docs/blueprint", decisions: ["D-029", "D-042"],
+  { id: "blueprint", kind: "blueprint", path: "docs/blueprint", decisions: ["D-029", "D-043"],
     what: "the Blueprint & Roadmap: the goal, objectives, \"not doing\", capabilities, modules and roadmap rows, each written once, in Bob's template" },
   { id: "commit-sweep", kind: "sweep", decisions: ["D-019"],
     what: "the document check that runs on every commit — blocks the commit, or only warns" },
@@ -572,7 +572,7 @@ function applyOwned(piece) {
   writeProject(piece.path, text);
   return damaged ? `restored Bob's starting list (the "no automatic checks on GitHub yet" stage: merges go ahead, each with a notice). The damaged copy is in ${join(".bob", "backups", TODAY, piece.path)} — if it named checks, add them back to the new file by hand.` : "created";
 }
-// ── The Blueprint (D-042): Bob's template, copied once; an existing docs/blueprint/ is never touched ─────────────
+// ── The Blueprint (D-043): Bob's template, copied once; an existing docs/blueprint/ is never touched ─────────────
 // A project's older roadmap or blueprint documents are only NAMED: moving their content into the fact files is a
 // follow-up for the owner's session, because only the owner can say which of two disagreeing copies is true.
 const ROADMAP_NAME = /roadmap|blueprint|^project-state\.md$|^build-manifest\.md$/i;

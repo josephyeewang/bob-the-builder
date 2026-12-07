@@ -1,0 +1,12 @@
+# One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+id: R-OR-01
+what: "Park the heavy setup: the earlier engine and the AO layer, kept and not run"
+module: SK
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date: "2026-12-01"
+trigger:
+done_when: "the native tools carry the loop with no separate user or per-product setup"
+status: done
+receipts: []

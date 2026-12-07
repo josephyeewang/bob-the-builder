@@ -1,0 +1,214 @@
+# Bob's shared data file: the product name, the summary's judgment fields, the loop's steps, milestones, modules,
+# capabilities, competitors, research, chapter paths and the as-of date. Changed by the daily roadmap change.
+# Dates are written once, here or in a row file; hand-written text links to them instead of re-typing them.
+product: Bob
+as_of: "2026-12-07"
+summary:
+  risk: "Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user."
+  read: "ORCHESTRATE now runs as Bob always on, with a review before every merge; the open step is wiring the Blueprint into every project."
+  waiting: "the open questions in the ORCHESTRATE design's open-questions list"
+# The depth stays in Bob's existing documents; they are linked here, never copied.
+chapters:
+  - name: Product
+    path: README.md
+  - name: Method
+    path: build-protocol.md
+  - name: ORCHESTRATE
+    path: orchestrate/README.md
+# No dated milestone yet: each milestone needs an estimate date, and none has been set.
+milestones: []
+# The loop every build ask runs through (Rule 34), each step owned by one module.
+steps:
+  - n: "1"
+    name: Size and plan the ask
+    owner: SK
+    supports: [MT]
+  - n: "2"
+    name: Build on helpers
+    owner: SK
+    supports: [TS]
+  - n: "3"
+    name: Review the exact head
+    owner: RG
+    supports: [RT, AU]
+  - n: "4"
+    name: Merge only what passed
+    owner: RG
+    supports: [AM]
+  - n: "5"
+    name: Tick the roadmap
+    owner: BP
+    supports: []
+  - n: "6"
+    name: Turn repeats into checks
+    owner: LS
+    supports: []
+modules:
+  - id: SK
+    name: Skill and helpers
+    plane: Method
+    role: "The /bob front door, Rule 34's always-on coordination and the helper each card runs on"
+    parts:
+      - name: Front door
+        light: green
+        line: "skill/SKILL.md loads the core and asks one question"
+      - name: Helper definition
+        light: green
+        line: "agents/bob-helper.md points at the one worker-rules file"
+    stage:
+      usable_on:
+      green_on:
+      reads_from: [MT]
+      done_test: "yes"
+  - id: MT
+    name: Protocol and rules
+    plane: Method
+    role: "The build method: core, full protocol, modes, reference and rules.md"
+    parts:
+      - name: Rules in one place
+        light: green
+        line: "rules.md, indexed by the core; pointer and one-home checks run in CI"
+      - name: Effect on other projects
+        light: amber
+        line: "unmeasured: no telemetry by design"
+    stage:
+      usable_on:
+      green_on:
+      reads_from: []
+      done_test: "yes"
+  - id: AU
+    name: Audit lenses
+    plane: Method
+    role: "The lens library an audit panel is chosen from"
+    parts:
+      - name: Lens library
+        light: green
+        line: "one file per lens; panels chosen by the selection rubric"
+    stage:
+      usable_on:
+      green_on:
+      reads_from: [MT]
+      done_test: "no"
+  - id: TS
+    name: Templates and scripts
+    plane: Method
+    role: "The templates a project copies and the checks and tools Bob runs"
+    parts:
+      - name: Checks in CI
+        light: green
+        line: "scripts-ci runs the self-tests on every change"
+    stage:
+      usable_on:
+      green_on:
+      reads_from: []
+      done_test: "yes"
+  - id: BP
+    name: Blueprint and Roadmap (M8)
+    plane: ORCHESTRATE
+    role: "One home for each short fact and the one status page, built from fact files"
+    parts:
+      - name: Template and checks
+        light: green
+        line: "schema and fact-twice checks, with a self-test in CI"
+      - name: Page builder
+        light: green
+        line: "same input, byte-identical output"
+      - name: Wired into every project
+        light: amber
+        line: "Bob's own Blueprint is the first; new and upgraded projects not yet"
+    stage:
+      usable_on:
+      green_on:
+      reads_from: [RG]
+      done_test: "yes"
+  - id: RG
+    name: Review and merge gate
+    plane: ORCHESTRATE
+    role: "A fresh review of a pull request's exact head, and a merge only of what passed"
+    parts:
+      - name: Review of the head
+        light: green
+        line: "review-pr posts a bob/review verdict on that exact commit"
+      - name: Merge gate
+        light: green
+        line: "merge-pr merges only green, reviewed heads with no Material verdict"
+      - name: Last-second window
+        light: amber
+        line: "a change in the final call's window is not seen; only branch protection closes it"
+    stage:
+      usable_on:
+      green_on:
+      reads_from: []
+      done_test: "yes"
+  - id: RT
+    name: Review timer
+    plane: ORCHESTRATE
+    role: "Reviews open pull requests from other tabs on a timer"
+    parts:
+      - name: Timer mode
+        light: green
+        line: "review-pr --open reviews green, unreviewed heads"
+      - name: Scheduled job
+        light: amber
+        line: "printed, not installed: switched on by hand"
+    stage:
+      usable_on:
+      green_on:
+      reads_from: [RG]
+      done_test: "yes"
+  - id: AM
+    name: After-merge alarm
+    plane: ORCHESTRATE
+    role: "Opens an issue when a merge into main skipped the review"
+    parts:
+      - name: Check on main
+        light: green
+        line: "runs on every push to Bob's main"
+      - name: Advisory only
+        light: amber
+        line: "flags a skipped review; does not stop or undo it"
+    stage:
+      usable_on:
+      green_on:
+      reads_from: [RG]
+      done_test: "yes"
+  - id: LS
+    name: Lessons list
+    plane: ORCHESTRATE
+    role: "A weekly list of repeated problems, each with a proposed check"
+    parts:
+      - name: Weekly list
+        light: green
+        line: "gathers, groups and proposes; changes no rule itself"
+      - name: Scheduled job
+        light: amber
+        line: "printed, not installed: switched on by hand"
+    stage:
+      usable_on:
+      green_on:
+      reads_from: [RG]
+      done_test: "yes"
+  - id: US
+    name: Usage slow-down
+    plane: ORCHESTRATE
+    role: "Built and parked: would slow work before the usage limit"
+    parts: []
+    stage:
+      usable_on:
+      green_on:
+      reads_from: []
+      done_test: "yes"
+  - id: LC
+    name: Live re-check
+    plane: ORCHESTRATE
+    role: "Re-checks a product's shown numbers against their live source"
+    parts: []
+    stage:
+      usable_on:
+      green_on:
+      reads_from: []
+      done_test: "no"
+capabilities: []
+competitors: []
+research: []
+handwritten: []

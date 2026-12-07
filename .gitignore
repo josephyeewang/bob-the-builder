@@ -44,3 +44,6 @@ lens-retros/*.json
 
 # Generated standalone export previews and local verification artifacts
 .audit/
+
+# The Blueprint's rich page (render-blueprint.mjs's default --out); built, never saved. BLUEPRINT.md is saved.
+.blueprint-pages/

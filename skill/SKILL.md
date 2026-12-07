@@ -32,7 +32,7 @@ This check must never block the session: if the script errors or is missing, pro
 
 3. **Streamlined startup (v2.9) — ONLY ONE question at startup: which mode.** Do all of this in ONE turn — never as preliminary yes/no questions:
    - Silently detect state (manifest exists? git status? what kind of project is this?)
-   - **Where are we (D-042):** if the project has `docs/blueprint/`, read `docs/blueprint/BLUEPRINT.md` as the "where are we" source (before its first build, `blueprint.yaml` and `rows/` in the same folder). If it has none, add one line to the narration block saying that `/bob UPGRADE` adds Bob's Blueprint & Roadmap; a line, not a question
+   - **Where are we (D-043):** if the project has `docs/blueprint/`, read `docs/blueprint/BLUEPRINT.md` as the "where are we" source (before its first build, `blueprint.yaml` and `rows/` in the same folder). If it has none, add one line to the narration block saying that `/bob UPGRADE` adds Bob's Blueprint & Roadmap; a line, not a question
    - Tentatively classify complexity (Light / Standard / Heavy) — propose, don't ask
    - Show ONE narration block with project sensing + tentative complexity + housekeeping flags
    - Present the mode menu and ask: **which mode?** That's it.

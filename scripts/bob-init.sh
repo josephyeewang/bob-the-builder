@@ -15,7 +15,7 @@
 #   - Writes .claude/required-checks.json (the merge guard's one list — empty = "no CI yet" stage)
 #   - Writes docs/audit-ledger.json (Rule 30(d)), .bob-optional-pointers (Rule 23(c)),
 #     scripts/loop-check.mjs + .github/workflows/loop-check.yml (the daily dropped-work check)
-#   - Copies Bob's Blueprint & Roadmap template into docs/blueprint/ (D-042), with its two checks in
+#   - Copies Bob's Blueprint & Roadmap template into docs/blueprint/ (D-043), with its two checks in
 #     scripts/blueprint/ and .github/workflows/blueprint-check.yml to run them
 #   - Writes .gitignore, .env.example, README.md
 #   - Records what it installed, and from which Bob commit, in .bob/installed.json, plus an empty
@@ -397,7 +397,7 @@ if [[ ! -f .github/workflows/loop-check.yml ]]; then
 fi
 
 # ──────────────────────────────────────────────────────────────────────
-# 3f. The Blueprint & Roadmap (D-029, D-042): Bob's template copied to
+# 3f. The Blueprint & Roadmap (D-029, D-043): Bob's template copied to
 #     docs/blueprint/ (product name + as-of date filled in), and its two
 #     checks copied into scripts/blueprint/ with a workflow that runs them.
 #     An existing docs/blueprint/ is never touched.

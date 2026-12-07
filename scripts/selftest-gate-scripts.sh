@@ -12,7 +12,7 @@
 #   R-3-16, R-3-17: skill-size/test-skill-size.sh · skill-review-check.mjs (skill size and review)
 #   R-3-25: find-polluter.sh (which test leaves a file behind)
 #   L1089: coherence-check.sh grep -q race + class guard · spec-audit.py joined headings · method-file pointers
-#   D-042: the Blueprint in every project — bob-init, /bob UPGRADE (adds it, never overwrites it), lib/install-blueprint.mjs
+#   D-043: the Blueprint in every project — bob-init, /bob UPGRADE (adds it, never overwrites it), lib/install-blueprint.mjs
 #
 # Rule 28's discipline applied to Bob's own checkers: each check is run against the defect it
 # was written for (must catch it) AND against a clean case (must pass it). Everything happens in
@@ -1249,10 +1249,10 @@ expect "pointer: build-protocol.md -> templates/debugging-protocol.md" 0 "found"
 expect "pointer: core Step 6.5a -> the document reviewers" 0 "found" -- points_to build-protocol-core.md prebuild-reviewers/_document-reviewers.md
 expect "pointer: core -> reference/skill-craft/README.md" 0 "found" -- points_to build-protocol-core.md reference/skill-craft/README.md
 
-# ── 27. The Blueprint & Roadmap in every project (D-042) ─────────────────────
+# ── 27. The Blueprint & Roadmap in every project (D-043) ─────────────────────
 # bob-init copies Bob's template to docs/blueprint/ and the two checks into the project; /bob UPGRADE adds the same to
 # a project without one, names its older roadmap documents without moving them, and never touches an existing one.
-echo "Blueprint in every project (D-042)"
+echo "Blueprint in every project (D-043)"
 BP="$TMP/bp"; mkdir -p "$BP"
 printf '[user]\n\tname = selftest\n\temail = selftest@example.com\n[core]\n\thooksPath = /dev/null\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' > "$BP/gitconfig"
 bpinit() { (cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" "$1" >/dev/null 2>&1); }

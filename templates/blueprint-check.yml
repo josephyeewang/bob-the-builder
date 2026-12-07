@@ -1,4 +1,4 @@
-# The Blueprint checks (Bob D-029, D-042) — copied by bob-init (and /bob UPGRADE) to .github/workflows/blueprint-check.yml.
+# The Blueprint checks (Bob D-029, D-043) — copied by bob-init (and /bob UPGRADE) to .github/workflows/blueprint-check.yml.
 #
 # Runs on every push and pull request once the repo is on GitHub. Two checks keep docs/blueprint/ true:
 #   - scripts/blueprint/schema-check.mjs: every fact file has its fields (a missing field fails, never "nothing found")
