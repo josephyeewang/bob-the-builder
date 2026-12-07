@@ -5,7 +5,7 @@ Checks on what the user sees and on the code's tidiness, run on every pull reque
 | Check | Fails when | File |
 |---|---|---|
 | **Does each page load** (smoke) | a declared page or route answers with an error (a server error never passes) or doesn't answer | `smoke.mjs` |
-| **Looks like the locked design** (visual) | a page's screenshot differs from its reference image by more than the declared tolerance, or has no reference image | `visual-check.mjs`, `png.mjs` |
+| **Looks like the locked design** (visual) | a page's screenshot (taken after scrolling to the bottom and waiting for its images, so lazy-loaded images are in it) differs from its reference image by more than the declared tolerance, or has no reference image | `visual-check.mjs`, `png.mjs` |
 | **Accessibility** | the axe-core scan finds a serious or critical problem, such as a form control with no label | `a11y-scan.mjs` |
 | **Speed budget** | a declared page loads slower than its budget (1 second unless the page says otherwise) | `speed-budget.mjs` |
 | **Dead and duplicated code** | Knip finds a new unused file, export or dependency, or jscpd finds a new copied block; what the code had when you adopted the scan is baselined | `code-scan.mjs` |
