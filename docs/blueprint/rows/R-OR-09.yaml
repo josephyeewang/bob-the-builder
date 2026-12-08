@@ -1,4 +1,5 @@
 # One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+# value and size: an estimate (helper session, 2026-12-07), not yet the owner's ranking; the owner may change them.
 id: R-OR-09
 what: "Make M8 real: the Blueprint wired into every project"
 module: BP
@@ -8,5 +9,7 @@ owner: "ORCHESTRATE lead"
 date: "2026-12-07"
 trigger:
 done_when: "every Bob project has a Blueprint its checks keep true, Bob's own first"
+value: "5"
+size: L
 status: building
 receipts: []

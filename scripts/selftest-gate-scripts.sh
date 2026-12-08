@@ -13,6 +13,7 @@
 #   R-3-25: find-polluter.sh (which test leaves a file behind)
 #   L1089: coherence-check.sh grep -q race + class guard · spec-audit.py joined headings · method-file pointers
 #   D-043: the Blueprint in every project — bob-init, /bob UPGRADE (adds it, never overwrites it), lib/install-blueprint.mjs
+#   D-045: decision-entry-check.mjs (a rule change carries a decision; on Bob's own pull request in CI too)
 #
 # Rule 28's discipline applied to Bob's own checkers: each check is run against the defect it
 # was written for (must catch it) AND against a clean case (must pass it). Everything happens in
@@ -1267,6 +1268,7 @@ expect "bob-init: every other file is Bob's template, unchanged" 0 "" -- diff -r
 expect "bob-init: the project's own schema check passes on it" 0 "every fact file has its shape" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/schema-check.mjs ."
 expect "bob-init: the project's own fact-twice check passes on it" 0 "no owned fact typed twice" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/fact-twice-check.mjs ."
 expect "bob-init: its workflow runs both checks" 0 "" -- bash -c "grep -q 'node scripts/blueprint/schema-check.mjs' '$BP/bp-new/.github/workflows/blueprint-check.yml' && grep -q 'node scripts/blueprint/fact-twice-check.mjs' '$BP/bp-new/.github/workflows/blueprint-check.yml'"
+expect "bob-init: the as-of check is copied in and skips the fresh placeholder (D-046)" 0 "placeholder.*skipped" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/as-of-check.mjs ."
 expect "bob-init: the Blueprint is in the first commit" 0 "docs/blueprint/decided.yaml" -- git -C "$BP/bp-new" ls-files docs/blueprint/decided.yaml
 expect "bob-init + UPGRADE: a fresh project has nothing to update" 0 "Nothing is out of date" -- bpup bp-new
 sed -i.bak 's/^goal: .*/goal: "Our own goal, already written."/' "$BP/bp-new/docs/blueprint/decided.yaml"; rm "$BP/bp-new/docs/blueprint/decided.yaml.bak"
@@ -1279,11 +1281,13 @@ echo "# Where we are" > "$BP/old/PROJECT-STATE.md"; cp "$BP/old/docs/plans/roadm
 expect "UPGRADE report: a project with no Blueprint is told it is missing" 0 "Missing — no Blueprint & Roadmap yet" -- bpup old
 expect "UPGRADE report: its older roadmap documents are named, not moved" 0 "already keeps roadmap or plan documents: PROJECT-STATE.md, docs/plans/roadmap.md" -- bpup old
 expect "UPGRADE report: filling the Blueprint is left to the owner's session" 0 "follow-up" -- bpup old
+expect "UPGRADE report: warns that the first real date turns the fact-twice check on, and how to fix it (D-046)" 0 "link to the milestone or row that now owns the date" -- bpup old
 expect "UPGRADE report: changes nothing" 0 "" -- test ! -e "$BP/old/docs/blueprint"
 expect "UPGRADE --apply all: adds docs/blueprint/" 0 "\[blueprint\]: created docs/blueprint/" -- bpup old --apply all
 expect "... with the product name filled in" 0 '^product: "old"$' -- grep -E '^product:' "$BP/old/docs/blueprint/blueprint.yaml"
 expect "... and the as-of date left for the owner's first fill" 0 '^as_of: "<YYYY-MM-DD' -- grep -E '^as_of:' "$BP/old/docs/blueprint/blueprint.yaml"
 expect "... and the same checks, which pass on it" 0 "every fact file has its shape" -- bash -c "cd '$BP/old' && node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs . && test -f .github/workflows/blueprint-check.yml"
+expect "... and the as-of freshness check, which its workflow runs (D-046)" 0 "as-of-check: " -- bash -c "cd '$BP/old' && grep -q 'node scripts/blueprint/as-of-check.mjs' .github/workflows/blueprint-check.yml && node scripts/blueprint/as-of-check.mjs ."
 expect "... and the older roadmap is untouched" 0 "" -- cmp "$BP/old-roadmap.md" "$BP/old/docs/plans/roadmap.md"
 expect "after applying, the Blueprint is no longer missing" 0 "Nothing is out of date" -- bpup old
 # The review's case: an existing project whose Product Spec already carries dates ("Feb 3", a date after today). The
@@ -1315,10 +1319,71 @@ expect "UPGRADE report: an existing Blueprint is not offered" 0 "" -- bash -c "o
 expect "UPGRADE --apply all: an existing Blueprint is left alone" 0 "" -- bash -c "(cd '$BP/has' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply all >/dev/null) && diff '$BP/has-before' <(bptree '$BP/has/docs/blueprint')"
 expect "UPGRADE --apply blueprint, named: still left alone" 0 "already present — left alone" -- bpup has --apply blueprint
 expect "... byte for byte" 0 "" -- bash -c "diff '$BP/has-before' <(bptree '$BP/has/docs/blueprint')"
+# A project set up before D-046: no as-of check, no shared rules file, and its own older schema check. Taking only the
+# as-of check must bring the rules file it reads, so the check loads; the older schema check is left as it is.
+bpinit preasof
+rm "$BP/preasof/scripts/blueprint/as-of-check.mjs" "$BP/preasof/scripts/blueprint/rules.mjs"
+printf '// an older schema check, kept by the project\nconsole.log("schema-check: old copy");\n' > "$BP/preasof/scripts/blueprint/schema-check.mjs"
+expect "pre-D-046 project: --apply blueprint-as-of-check brings the rules file it needs" 0 "\[blueprint-rules\]: .*needed by blueprint-as-of-check" -- bpup preasof --apply blueprint-as-of-check
+expect "... and the as-of check loads and runs (no crash on a missing import)" 0 "^as-of-check: " -- bash -c "cd '$BP/preasof' && node scripts/blueprint/as-of-check.mjs ."
+expect "... and the project's older schema check is left as it was" 0 "old copy" -- cat "$BP/preasof/scripts/blueprint/schema-check.mjs"
+for bpid in blueprint-schema-check blueprint-as-of-check blueprint-check-workflow; do
+  expect "$bpid declares the shared rules file as a need" 0 '"blueprint-rules"' -- awk -v id="id: \"$bpid\"" 'index($0, id) { getline; print }' "$HERE/bob-upgrade.mjs"
+done
 # The installer itself: refuses to write into an existing folder, and refuses a bad date.
 expect "installer: an existing docs/blueprint/ -> left alone, says so" 0 "already exists — leaving it alone" -- node "$HERE/lib/install-blueprint.mjs" "$BP/has" --product x
 expect "installer: no product name -> refused, nothing written" 2 "a product name is needed" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-none"
 expect "installer: ... and no folder left behind" 0 "" -- test ! -e "$TMP/bp-none/docs/blueprint"
+
+# ── 28. decision-entry-check.mjs: a change to Bob's rules carries a decision (D-045) ──
+echo "decision-entry-check.mjs (D-045)"
+DE="$TMP/decision"; newrepo "$DE"
+printf '# Rules\n\n34. Merge only reviewed work.\n' > "$DE/rules.md"
+printf '# Core\n\n| # | Rule | Tag | Group |\n|---|---|---|---|\n| 34 | Merge only reviewed work. | `PROSE` | 1 |\n\nOther text.\n' > "$DE/build-protocol-core.md"
+mkdir -p "$DE/agents"; printf 'helper\n' > "$DE/agents/bob-helper.md"
+printf '# Decisions\n\n### D-001: First\n\nWhy.\n' > "$DE/decision-log.md"
+printf 'x\n' > "$DE/app.txt"
+git -C "$DE" add -A; git -C "$DE" commit -qm base
+# Each case is a branch off main with one change; the check compares it with main.
+decase() { git -C "$DE" checkout -q main; git -C "$DE" checkout -q -b "$1"; }
+decommit() { git -C "$DE" add -A; git -C "$DE" commit -qm "$1"; }
+decase plain; printf 'y\n' > "$DE/app.txt"; decommit plain
+expect "no rule changed -> passes" 0 "no rule changed" -- node "$HERE/decision-entry-check.mjs" "$DE"
+decase rule-no-entry; printf '\n35. A planted new rule.\n' >> "$DE/rules.md"; decommit rule
+expect "planted rule change, no decision entry -> REFUSED" 1 "REFUSED: this change edits rules.md" -- node "$HERE/decision-entry-check.mjs" "$DE"
+printf '\n### D-002: Rule 35, planted\n\nWhy.\n' >> "$DE/decision-log.md"; decommit entry
+expect "the same change with a new D- entry -> passes" 0 "adds D-002" -- node "$HERE/decision-entry-check.mjs" "$DE"
+decase index; sed -i.bak 's/^| 34 | Merge only reviewed work\./| 34 | Merge only reviewed, approved work./' "$DE/build-protocol-core.md"; rm "$DE/build-protocol-core.md.bak"; decommit index
+expect "the core's rule index changed, no entry -> REFUSED" 1 "build-protocol-core.md \\(its rule index\\)" -- node "$HERE/decision-entry-check.mjs" "$DE"
+decase core-prose; printf 'More text.\n' >> "$DE/build-protocol-core.md"; decommit prose
+expect "the core changed outside the rule index -> passes" 0 "no rule changed" -- node "$HERE/decision-entry-check.mjs" "$DE"
+decase helper; printf 'helper, changed\n' > "$DE/agents/bob-helper.md"; decommit helper
+expect "agents/bob-helper.md changed, no entry -> REFUSED" 1 "agents/bob-helper.md" -- node "$HERE/decision-entry-check.mjs" "$DE"
+decase reused; printf '\n35. Another.\n' >> "$DE/rules.md"; printf '\n### D-001: First, edited\n' >> "$DE/decision-log.md"; decommit reused
+expect "an entry reusing an existing D- number is not new -> REFUSED" 1 "adds no new decision" -- node "$HERE/decision-entry-check.mjs" "$DE"
+# CI sets GITHUB_BASE_REF on every pull request run, and this scratch repository has no origin/<it> (the first CI run
+# of this check failed all seven cases above on exactly that): the check falls back to the local branch, then main.
+expect "GITHUB_BASE_REF=main with no origin/main -> compares with local main" 1 "REFUSED" -- env GITHUB_BASE_REF=main node "$HERE/decision-entry-check.mjs" "$DE"
+expect "GITHUB_BASE_REF names a branch that is not here -> falls back to main" 1 "REFUSED" -- env GITHUB_BASE_REF=release node "$HERE/decision-entry-check.mjs" "$DE"
+git -C "$DE" checkout -q main
+expect "on main with nothing to compare -> cannot run (2), not a pass, and says why" 2 "no base to compare with \\(origin/main: not here; main: HEAD is already in it" -- env -u GITHUB_BASE_REF node "$HERE/decision-entry-check.mjs" "$DE"
+git -C "$DE" checkout -q rule-no-entry
+# Compared with main, this branch changed a rule and added D-002; compared with its own last commit, it changed no rule.
+expect "--base names the commit to compare with" 0 "no rule changed since" -- node "$HERE/decision-entry-check.mjs" "$DE" --base rule-no-entry~1
+# A product's hand-made copy of the after-merge flag from before D-045 misreads the new review pass ("ask=..."):
+# /bob UPGRADE reports it as older, --apply refreshes it, and a product without a copy is never given one.
+AM="$TMP/aftermerge"; newrepo "$AM/old"; newrepo "$AM/none"; mkdir -p "$AM/old/.github/workflows"
+git -C "$HERE/.." show 043043b0:orchestrate/native/review/after-merge-check.mjs > "$AM/old/.github/workflows/after-merge-check.mjs"
+expect "UPGRADE: a pre-D-045 after-merge-check copy -> Bob has a newer version" 0 "\\[after-merge-check\\]" -- bash -c "cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01"
+expect "UPGRADE --apply after-merge-check: refreshed to Bob's" 0 "" -- bash -c "(cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01 --apply after-merge-check >/dev/null) && cmp -s '$AM/old/.github/workflows/after-merge-check.mjs' '$HERE/../orchestrate/native/review/after-merge-check.mjs'"
+expect "UPGRADE: no copy -> not offered" 0 "" -- bash -c "! (cd '$AM/none' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01) | grep -q after-merge-check"
+# Bob itself, in CI on a pull request (GITHUB_BASE_REF is set there and the checkout has full history): this very
+# change must carry a decision if it touches a rule. Run locally, there is no pull request to judge, so it is skipped.
+if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+  expect "Bob's own pull request: a rule change carries a decision" 0 "" -- node "$HERE/decision-entry-check.mjs" "$HERE/.."
+else
+  echo "  SKIP  Bob's own pull request (no GITHUB_BASE_REF: not a pull request run)"
+fi
 
 echo
 echo "selftest-gate-scripts: $PASS passed, $FAIL failed"

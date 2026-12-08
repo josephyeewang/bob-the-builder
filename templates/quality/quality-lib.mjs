@@ -199,3 +199,53 @@ export async function needTool(name) {
 export function isMain(metaUrl) {
   return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(metaUrl));
 }
+
+// A full-page screenshot only shows what has loaded. Images marked loading="lazy" (and anything else that loads as it
+// scrolls into view) stay blank until the page is scrolled past them, so the screenshot would miss them. Before the
+// shot: scroll to the bottom one screen at a time (the page may grow as it loads), wait for every image to finish
+// loading or fail, then go back to the top. Runs inside the page; it reads no data from the product.
+async function scrollThroughPage({ stepWaitMs = 100, maxSteps = 200, imageTimeoutMs = 10000 } = {}) {
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  const step = Math.max(1, window.innerHeight || 800);
+  let y = 0;
+  for (let i = 0; i < maxSteps && y < document.documentElement.scrollHeight; i++) {
+    y += step;
+    window.scrollTo(0, y);
+    await pause(stepWaitMs);
+  }
+  const waits = [...document.images].filter((img) => !img.complete).map((img) => new Promise((done) => {
+    img.addEventListener('load', done, { once: true });
+    img.addEventListener('error', done, { once: true });
+  }));
+  await Promise.race([Promise.all(waits), pause(imageTimeoutMs)]);
+  window.scrollTo(0, 0);
+  await pause(stepWaitMs);
+  return { steps: Math.ceil(y / step), images: document.images.length, waitedFor: waits.length };
+}
+
+// Then wait for quiet: the load state was reached before the scroll, so asking for it again returns at once. Instead,
+// count the requests the scroll started and wait until none has been in flight for quietMs, at most capMs. A page that
+// never goes quiet is shot anyway, with a note in the log, so a chatty page can't hang the check.
+export async function loadWholePage(tab, { log = () => {}, quietMs = 500, capMs = 10000, pollMs = 50 } = {}) {
+  let inflight = 0;
+  const up = () => { inflight += 1; };
+  const down = () => { inflight = Math.max(0, inflight - 1); };
+  const events = [['request', up], ['requestfinished', down], ['requestfailed', down]];
+  for (const [ev, fn] of events) tab.on(ev, fn);
+  try {
+    const r = await tab.evaluate(scrollThroughPage, {});
+    const start = Date.now();
+    let quietSince = null;
+    while (Date.now() - start < capMs) {
+      if (inflight === 0) {
+        quietSince ??= Date.now();
+        if (Date.now() - quietSince >= quietMs) return { ...r, quiet: true };
+      } else quietSince = null;
+      await new Promise((res) => setTimeout(res, pollMs));
+    }
+    log(`  note: ${inflight} request(s) still in flight after ${capMs / 1000} s of waiting for the page to go quiet; screenshot taken anyway`);
+    return { ...r, quiet: false };
+  } finally {
+    for (const [ev, fn] of events) tab.off(ev, fn);
+  }
+}

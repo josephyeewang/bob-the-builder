@@ -21,7 +21,9 @@
 // posts nothing and may be run again. An earlier success counts only when the owner's own login posted it, in a
 // review's own words, from the auditor on a Tier 1 pull request, and on the diff that would merge now: the pass names the base branch and the merge base it was given on, so
 // a retargeted pull request (a stacked one moved onto main) or a rewritten base is reviewed again. The merge base
-// posted is the one the reviewer's diff actually started from, and a base name the pass can't record is refused.
+// posted is the one the reviewer's diff actually started from, and a base name the pass can't record is refused. The
+// pass also records the kinds of change the owner asks to approve first that the reviewer named (pr.mjs askWords), so
+// merge-pr.mjs waits for the owner's yes on exactly that commit.
 //
 // After a Material verdict, the next review of that change is not cold: the earlier Material findings go into its brief
 // (the owner's findings comments on this pull request and on every pull request, open or closed, from the same branch
@@ -212,8 +214,10 @@ function held(res, earlier) {
 async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, headOwner, patchId }) {
   const now = io.now();
   if (res.outcome === 'pass') {
-    // The merge base posted is the one the review package's diff started from, so the pass names what was read.
-    const on = { base, mergeBase: res.base };
+    // The merge base posted is the one the review package's diff started from, so the pass names what was read. The
+    // ask-first kinds the reviewer named go into the pass too (null, "did not say", is recorded as such), so merge-pr
+    // reads them for exactly this commit and waits for the owner's yes.
+    const on = { base, mergeBase: res.base, ask: Array.isArray(res.ask) ? res.ask : null };
     const words = HEX40.test(res.base ?? '') ? passWordsProblem(res.role, on) : 'the review named no merge base';
     if (words) {
       print(`0 Material on ${short(head)}, but the pass can't be posted: ${words}.`);
@@ -231,8 +235,8 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, 
     }
     print(`0 Material — stamped ${short(head)}`);
     for (const f of [...minor, ...cosmetic]) print(`  ${f.level}${f.file ? ` ${f.file}${f.line ? `:${f.line}` : ''}` : ''}: ${f.says}`);
-    if (res.ask?.length) print(`  The reviewer says this change is one Joe asks to approve first: ${res.ask.join(', ')}.`);
-    if (res.ask === null) print('  The reviewer did not say whether this change is one Joe asks to approve first; treat it as one.');
+    if (res.ask?.length) print(`  The reviewer says this change is one Joe asks to approve first: ${res.ask.join(', ')}. merge-pr.mjs will wait for his yes (--owner-approved).`);
+    if (!Array.isArray(res.ask)) print('  The reviewer did not say whether this change is one Joe asks to approve first; merge-pr.mjs treats it as one and will wait for his yes (--owner-approved).');
     return 0;
   }
   if (res.outcome === 'blocked') {

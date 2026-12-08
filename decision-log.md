@@ -748,6 +748,32 @@ Owner's words (2026-12-07, Bob main session): "use what we made that is best of 
 
 **Limits:** The tick is a direct push to the branch the change merged into. A product whose main refuses direct pushes gets the hand command instead of a tick. A row has no field for the plain-words plan, so the plan follows the title in `what`.
 
+### D-045: Risky merges wait for the owner's yes, and a rule change carries a decision
+
+**Date:** 2026-12-07
+
+Owner's words (2026-12-07, Bob main session): Joe chose "Safety: risky merges wait" from the pillar-audit options.
+
+**Decision:** Two checks close the gaps a fresh audit of ORCHESTRATE's safety pillar found. (1) The reviewer's pass now records the kinds of change the owner asks to approve first that it saw on the reviewed version (public pages, production data or settings, deletes, messages to people, a first customer launch), as `ask=` at the end of the `bob/review` status, so the verdict is tied to that exact commit. `merge-pr.mjs` reads it and refuses the merge when the pass names any kind, says the reviewer did not say, or predates the record, or when the one shared definition of ask-first kinds (`DEFAULT_ASK_TYPES`, read by `ao/review/ask-reasons.mjs` askReasons, moved out of the AO gate so both use it) finds an `ask:` label, a changed path such as a migration or the hosting settings file, or a removed file: "This change needs Joe's yes first (<reason>). Ask him; then re-run with --owner-approved "his words"." Given `--owner-approved`, it posts a comment on the pull request with the words, the date and the head commit, then merges; if the comment cannot be posted, nothing merges. Rule 34 says the main tab passes only the owner's own words from the chat, never its own. (2) `scripts/decision-entry-check.mjs`: a change to `rules.md`, the rule index in `build-protocol-core.md` or `agents/bob-helper.md` must add a new `D-` entry to this log. The self-test proves it on planted cases and runs it on Bob's own pull request in CI.
+
+**Why:** The reviewer already said when a change was ask-first, but only in its printout and a local stamp, and the merge went ahead regardless, so the owner's deploy rule depended on the main tab noticing. And rule edits could land with no recorded reason.
+
+**Limits:** The owner's words are text the main tab passes on; the script cannot prove who typed them, so the rule and the recorded comment are the line, not a lock. A pass posted before this change has no `ask=` and is treated as ask-first, so pull requests reviewed earlier need the owner's yes or a new commit and review. The longest base branch name a review takes is 73 characters, down from 85. A product's hand-made copy of the after-merge flag from before this change can't read the new pass and flags every merge until it is copied again; `/bob UPGRADE` refreshes a copy it finds (piece `after-merge-check`) and never adds one. The decision check runs inside the self-test step in CI (a worker may not edit workflow files); it can be given its own CI step later. It checks that a new entry exists, not that it explains the rule change.
+
+### D-046: The roadmap ranks open work by value for size, and the Blueprint warns when it goes stale
+
+**Date:** 2026-12-07
+
+Owner's words (2026-12-07, Bob main session): "Most valuable first" and "One Truth: one status home"
+
+**Decision:** Two changes to the Blueprint & Roadmap template (D-029, D-043) and Bob's own copy (D-042), from a review of ORCHESTRATE's pillars the same day. (1) *Most valuable first.* A roadmap row may carry `value` (1 to 5) and `size` (S, M, L). The page builder lists the open rows under "Next, by value for size", ranked by value divided by size (S counts 1, M 2, L 4), ties going to the earlier date; open rows without both fields follow as "not yet sized". Both fields are optional, so no existing row breaks. Bob's own rows carry an estimate, labelled as one in each row's comment, until the owner confirms them. (2) *One status home that never goes stale.* `scripts/blueprint/as-of-check.mjs` compares `blueprint.yaml`'s `as_of` with the newest change on the default branch and **warns** when the gap is more than 7 days; it is skipped while `as_of` is still the placeholder. It warns rather than fails so a stale review date can never hold back an urgent fix; `--strict` makes it fail for a project that wants that. It runs in the template's `blueprint-check.yml` (which `bob-init` and `/bob UPGRADE` copy, with the script) and, for Bob itself, inside `selftest-blueprint.sh`, which Bob's CI already runs.
+
+**Template gaps closed in the same change:** a `parked` row status with a required `why`, shown as "Parked: <why>" and never as due (Bob's usage slow-down and Codex runner rows move to it); `estimate: none` for a milestone with no date on purpose (its condition is then required), told apart from the unfilled `<YYYY-MM-DD>` placeholder, and both shown as "no date yet: <condition>" instead of the literal placeholder; the phone view's "History & evidence" link only when `history/` exists; the schema check and the page builder compare real paths before running, so a run through a linked folder no longer silently does nothing (a self-test now runs every Blueprint script through a link); the session-start nudge only in Bob projects that have not opted out; the core's short session-start steps read `BLUEPRINT.md`, as Appendix C does; UPGRADE's report warns that the owner's first real date turns the fact-twice check on for the project's existing dated lines, and says how to fix each; the Capability Traceability Matrix text names `blueprint.yaml` as the capability list.
+
+**Why:** The pillar review found the roadmap listed open work by date only, so the most valuable next step was not visible, and nothing noticed when the page's judgment fields went unread while work kept merging. A status page that can go stale quietly is a second, older status home.
+
+**Limits:** Value and size are judgments, entered by hand; the ranking is only as good as they are. The freshness check compares dates, not content: a re-dated `as_of` with no real review passes. ORCHESTRATE's row writer (`orchestrate/ao/blueprint/rows.mjs`) mirrors the row fields and statuses, as its test requires, and leaves the new optional fields out of a row that has none.
+
 ### D-047: Prune old rules and a monthly scorecard, as native on-demand scripts (P5.4, P5.5, P6.4, §1.5)
 
 **Date:** 2026-12-07

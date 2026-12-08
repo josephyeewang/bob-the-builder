@@ -1,4 +1,5 @@
 # One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+# value and size: an estimate (helper session, 2026-12-07), not yet the owner's ranking; the owner may change them.
 id: R-OR-06
 what: "Lessons become checks: a weekly list of repeated problems"
 module: LS
@@ -8,5 +9,7 @@ owner: "ORCHESTRATE lead"
 date: "2026-12-04"
 trigger:
 done_when: "the weekly list proposes a check for each repeated problem"
+value: "3"
+size: S
 status: done
 receipts: ["#721", "#722", "#723"]

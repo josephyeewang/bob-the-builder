@@ -9,5 +9,7 @@ owner: "<who>"
 date: "<YYYY-MM-DD, or leave empty and give a trigger>"
 trigger:
 done_when: "<a short sentence; name the objective by ID (e.g. meets O1's target), never re-type its number>"
-status: planned
+value: "<optional: 1 to 5, how much finishing it matters>"
+size: "<optional: S, M or L, how much work it is>"
+status: planned   # planned, building, done, not done, dropped, or parked (then add why: "<the reason>")
 receipts: []

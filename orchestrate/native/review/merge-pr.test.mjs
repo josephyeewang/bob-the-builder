@@ -9,7 +9,7 @@ import { tempDir } from '../../shared/test-tmp.mjs';
 import { sh } from '../../ao/blueprint/land-scenarios.test-helper.mjs';
 import { FakeGitHub, REPO, sha, green, fakeIo } from '../../ao/gate/fake-world.test-helper.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
-import { main, mayMerge, mergeOne, parseArgs, rowsNamed, tickAfterMerge } from './merge-pr.mjs';
+import { main, mayMerge, mergeOne, parseArgs, approvalComment, mergeBody, rowsNamed, tickAfterMerge } from './merge-pr.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 import { passedDescription } from './pr.mjs';
 
@@ -362,6 +362,110 @@ test('#716 review Cosmetic: mayMerge reads the comments it is given (the same-br
   const view = { state: 'OPEN', draft: false, head: HEAD, base: 'main', title: 't', number: 1, checks: [STAMP('SUCCESS')], comments: [] };
   const sibling = [{ author: 'me', body: '**Bob review: 1 Material finding(s) on `aaaaaaa`.** Fix.\n\n1. **material**: x\n' }];
   assert.match(mayMerge(view, { base: 'main', login: 'me', message: 'x', allowNoChecks: true, ci: { present: false }, comments: sibling }).why, /has a findings comment from me/);
+});
+
+// Card S (D-045): an ask-first change waits for the owner's yes, read from the pass on exactly the reviewed head.
+const PASS_ASK = (ask) => ({ description: passedDescription('reviewer', { base: 'main', mergeBase: MERGE_BASE, ask }) });
+const OLD_PASS = { description: `0 Material on this commit (reviewer) base=main@${MERGE_BASE.slice(0, 12)}` };
+const YES = 'Yes, go ahead and delete the old page.\nShip it.';
+const commentsOn = (w) => w.github.pr(REPO, 1).comments;
+
+test('Card S: a pass naming an ask-first kind is refused without the owner\'s words, in plain words, and nothing is posted', async () => {
+  const cases = [
+    [{}, PASS_ASK(['deletes']), /\(deletes \(the reviewer says so\)\)/],
+    [{}, PASS_ASK(['public pages', 'messages to people']), /\(public pages \(the reviewer says so\); messages to people \(the reviewer says so\)\)/],
+    [{}, PASS_ASK(null), /\(unclassified \(the reviewer did not say whether it is ask-type\)\)/],
+    [{}, OLD_PASS, /\(unclassified \(the reviewer did not say whether it is ask-type\); its review was posted before reviews recorded the ask-first kinds\)/],
+    [{ labels: ['ask:production'] }, PASS_ASK([]), /\(production settings or data \(label ask:production\)\)/],
+    // Minor 2 / review Material: the reviewer's ask=none does not clear a change the shared definition calls ask-first.
+    [{ files: [{ status: 'removed', filename: 'docs/old.md' }, { status: 'modified', filename: 'src/app.js' }] }, PASS_ASK([]), /\(deletes \(removes docs\/old\.md\)\)/],
+    [{ files: [{ status: 'added', filename: 'db/migrations/0042_add_total.sql' }] }, PASS_ASK([]), /\(production settings or data \(touches db\/migrations\/0042_add_total\.sql\)\)/],
+    [{ files: [{ status: 'modified', filename: 'vercel.json' }] }, PASS_ASK([]), /\(production settings or data \(touches vercel\.json\)\)/],
+  ];
+  for (const [pr, review, why] of cases) {
+    const w = world(pr, { review: [['success', review]] });
+    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1, review.description);
+    assert.match(w.out[0], /^Not merged: acme\/app#1: This change needs Joe's yes first \(.*\)\. Ask him; then re-run with --owner-approved "his words"\.$/);
+    assert.match(w.out[0], why);
+    assert.equal(w.github.mergeCalls().length, 0);
+    assert.equal(commentsOn(w).length, 0, 'no approval is recorded without his words');
+  }
+});
+
+test('Card S: with --owner-approved, his words, the date and the head are recorded on the pull request, then it merges', async () => {
+  const github = new FakeGitHub({ now: () => new Date('2026-12-07T10:00:00Z') });
+  github.addPr(REPO, { head: HEAD, checks: [...green(), STAMP('SUCCESS')] });
+  const n = nativeGh(github);
+  n.plant(REPO, HEAD, 'success', PASS_ASK(['deletes']));
+  const out = [];
+  assert.equal(await mergeOne({ io: { gh: n.gh, now: github.now }, repo: REPO, n: 1, ownerApproved: YES, print: (l) => out.push(l) }), 0, out.join('\n'));
+  const [c] = github.pr(REPO, 1).comments;
+  assert.equal(c.body, approvalComment({ words: YES, head: HEAD, date: '2026-12-07T10:00:00.000Z', reason: 'deletes (the reviewer says so)' }));
+  assert.ok(c.body.includes('> Yes, go ahead and delete the old page.\n> Ship it.'), 'his words, verbatim');
+  assert.ok(c.body.includes(HEAD) && c.body.includes('2026-12-07T10:00:00.000Z'));
+  const i = github.calls.findIndex((x) => x.args[0] === 'pr' && x.args[1] === 'comment');
+  const j = github.calls.findIndex((x) => x.args[0] === 'pr' && x.args[1] === 'merge');
+  assert.ok(i >= 0 && i < j, 'recorded before the merge');
+  assert.equal(github.mergeCalls()[0].args.at(-1), mergeBody(HEAD, 'deletes (the reviewer says so)'));
+  assert.match(out[0], /^Merged acme\/app#1 at aaaaaaa \(reviewed, checks green, the owner's yes recorded\)/);
+});
+
+test('Card S: a pass that names no ask-first kind merges as before, and --owner-approved then posts nothing', async () => {
+  for (const ownerApproved of [null, YES]) {
+    const w = world({}, { review: [['success', PASS_ASK([])]] });
+    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, ownerApproved, print: w.print }), 0, w.out.join('\n'));
+    assert.equal(commentsOn(w).length, 0);
+    assert.equal(w.github.mergeCalls()[0].args.at(-1), mergeBody(HEAD));
+  }
+});
+
+test('Card S review Material: a change that removes a file, or adds a migration, passed with ask=none, merges only with the owner\'s words', async () => {
+  for (const [files, reason] of [
+    [[{ status: 'removed', filename: 'docs/old.md' }], 'deletes (removes docs/old.md)'],
+    [[{ status: 'added', filename: 'db/migrations/0042_add_total.sql' }], 'production settings or data (touches db/migrations/0042_add_total.sql)'],
+  ]) {
+    const refused = world({ files }, { review: [['success', PASS_ASK([])]] });
+    assert.equal(await mergeOne({ io: refused.io, repo: REPO, n: 1, print: refused.print }), 1);
+    assert.match(refused.out[0], /This change needs Joe's yes first/);
+    assert.equal(refused.github.mergeCalls().length, 0);
+    const w = world({ files }, { review: [['success', PASS_ASK([])]] });
+    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, ownerApproved: YES, print: w.print }), 0, w.out.join('\n'));
+    assert.ok(commentsOn(w)[0].body.includes(`Why it needed his yes: ${reason}.`), commentsOn(w)[0].body);
+    assert.equal(w.github.mergeCalls()[0].args.at(-1), mergeBody(HEAD, reason));
+  }
+  // The list of changed files that can't be read counts as ask-first, never as routine.
+  const unread = world({}, { review: [['success', PASS_ASK([])]] });
+  const io = { gh: async (args, o) => (/\/pulls\/\d+\/files/.test(args[2] ?? '') ? { code: 1, stdout: '', stderr: 'HTTP 502' } : unread.n.gh(args, o)) };
+  assert.equal(await mergeOne({ io, repo: REPO, n: 1, print: unread.print }), 1);
+  assert.match(unread.out[0], /unknown \(the list of changed files could not be read\)/);
+});
+
+test('Card S: the owner\'s yes that cannot be recorded stops the merge', async () => {
+  const w = world({}, { review: [['success', PASS_ASK(['deletes'])]] });
+  const io = { gh: async (args, o) => (args[0] === 'pr' && args[1] === 'comment' ? { code: 1, stdout: '', stderr: 'HTTP 502' } : w.n.gh(args, o)) };
+  assert.equal(await mergeOne({ io, repo: REPO, n: 1, ownerApproved: YES, print: w.print }), 1);
+  assert.match(w.out[0], /the owner's yes could not be recorded on the pull request \(HTTP 502\)/);
+  assert.equal(w.github.mergeCalls().length, 0);
+});
+
+test('Card S: mayMerge waits on the ask-first reasons it is given, and refuses when they were not read', () => {
+  const view = { state: 'OPEN', draft: false, head: HEAD, base: 'main', title: 't', number: 1, checks: [STAMP('SUCCESS')], comments: [], labels: [] };
+  const facts = { base: 'main', login: 'owner-login', message: 'x', allowNoChecks: true, ci: { present: false }, review: { state: 'SUCCESS', by: 'owner-login', materialSeen: false, materialVerdicts: [], ...PASS_ASK([]) } };
+  assert.equal(mayMerge(view, { ...facts, ask: [] }).merge, true);
+  assert.equal(mayMerge(view, { ...facts, ask: ['deletes (removes a)'] }).merge, false);
+  assert.equal(mayMerge(view, { ...facts, ask: ['deletes (removes a)', 'x'], ownerApproved: 'yes' }).askFirst, 'deletes (removes a); x');
+  assert.match(mayMerge(view, facts).why, /whether it is a change the owner asks to approve first was not read/);
+});
+
+test('Card S: --owner-approved takes the owner\'s words; empty, missing, a flag or given twice is refused', async () => {
+  assert.deepEqual(parseArgs(['a/b', '3', '--owner-approved', YES]), { repo: 'a/b', n: 3, allowNoChecks: false, ownerApproved: YES });
+  assert.deepEqual(parseArgs(['--owner-approved=yes do it', 'a/b', '3', '--base', 'release']), { repo: 'a/b', n: 3, allowNoChecks: false, base: 'release', ownerApproved: 'yes do it' });
+  for (const bad of [['a/b', '1', '--owner-approved'], ['a/b', '1', '--owner-approved', '  '], ['a/b', '1', '--owner-approved', '--base', 'x'], ['a/b', '1', '--owner-approved='], ['a/b', '1', '--owner-approved', 'a', '--owner-approved', 'b']]) {
+    assert.match(parseArgs(bad).error ?? '', /owner-approved/, JSON.stringify(bad));
+  }
+  const w = world({}, { review: [['success', PASS_ASK(['deletes'])]] });
+  assert.equal(await main(['acme/app', '1', '--owner-approved', YES], { io: w.io, print: w.print }), 0, w.out.join('\n'));
+  assert.equal(commentsOn(w).length, 1);
 });
 
 // ── tick on merge: the row the description names is marked done on main in one follow-up commit ──────────────────────
