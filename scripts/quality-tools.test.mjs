@@ -302,33 +302,30 @@ test('every check file in templates/quality is in the adoption list the end-to-e
 });
 
 test('visual: before the shot the page is scrolled to the bottom, its lazy images waited for, then back to the top', async () => {
-  const { scrollThroughPage, loadWholePage } = await import('../templates/quality/visual-check.mjs');
+  const { loadWholePage } = await import('../templates/quality/quality-lib.mjs');
   // A fake page 2,500 px tall in an 800 px window: one image already loaded, and one lazy image that is still loading
-  // and finishes a moment after something starts waiting for it, but only if the page was scrolled down to it.
+  // and finishes a moment after something starts waiting for it, but only if the page was scrolled down to it. The
+  // fake tab runs the in-page function here, as the browser would, against that fake page.
   const scrolls = [];
   let deepest = 0;
   const lazy = { complete: false, addEventListener(ev, fn) { if (ev === 'load' && deepest >= 1600) setTimeout(fn, 5); } };
   const loaded = { complete: true, addEventListener() { throw new Error('a loaded image is not waited for'); } };
+  let waited = null;
+  const tab = { evaluate: async (fn, arg) => fn(arg), waitForLoadState: async (state) => { waited = state; } };
   const saved = { window: globalThis.window, document: globalThis.document };
   globalThis.window = { innerHeight: 800, scrollTo: (x, y) => { scrolls.push(y); deepest = Math.max(deepest, y); } };
   globalThis.document = { documentElement: { scrollHeight: 2500 }, images: [loaded, lazy] };
   try {
     const t0 = Date.now();
-    const r = await scrollThroughPage({ stepWaitMs: 1, imageTimeoutMs: 3000 });
+    const r = await loadWholePage(tab);
     assert.deepEqual(scrolls, [800, 1600, 2400, 3200, 0], 'one screen at a time to past the bottom, then back to the top');
     assert.equal(r.waitedFor, 1, 'only the image still loading is waited for');
-    assert.ok(Date.now() - t0 < 2000, 'it waits for the image to load, not for the whole timeout');
+    assert.ok(Date.now() - t0 < 5000, 'it waits for the image to load, not for the whole 10 s timeout');
+    assert.equal(waited, 'networkidle');
   } finally {
     globalThis.window = saved.window;
     globalThis.document = saved.document;
   }
-  let waited = null;
-  const tab = {
-    evaluate: async (fn, arg) => { assert.equal(fn, scrollThroughPage); assert.deepEqual(arg, {}); return { steps: 4 }; },
-    waitForLoadState: async (state) => { waited = state; },
-  };
-  assert.deepEqual(await loadWholePage(tab), { steps: 4 });
-  assert.equal(waited, 'networkidle');
   const src = readFileSync(join(T, 'visual-check.mjs'), 'utf8');
   assert.match(src, /await loadWholePage\(tab\);\n\s*return await tab\.screenshot\(\{ fullPage: true/, 'the screenshot is taken after the page is scrolled through');
 });
