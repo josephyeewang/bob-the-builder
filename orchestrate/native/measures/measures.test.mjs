@@ -322,15 +322,19 @@ test('scorecard: end to end; measures it cannot count say "not counted: needs", 
   const dir = repoWithRules();
   writeFileSync(join(dir, 'audit-ledger.json'), JSON.stringify({ entries: [{ ran: '2026-11-03', tier: 1, class_of_work: 'calculations', material_found: 1, audit: 'one' }, { ran: '2026-11-20', tier: 1, class_of_work: 'calculations', material_found: 1, audit: 'two' }] }));
   const home = tempDir('orch-measures-home-');
-  const prs = [{ number: 1, title: 'a', body: '', createdAt: at(2, 10), mergedAt: at(2, 12), files: [{ path: 'a.mjs' }] }, { number: 2, title: 'b', body: '', createdAt: at(4, 9), mergedAt: at(4, 12), files: [{ path: 'a.mjs' }] }];
+  const prs = [{ number: 1, title: 'a', body: '', createdAt: at(2, 10), mergedAt: at(2, 12), files: [{ path: 'a.mjs' }] }, { number: 2, title: 'b', body: '', createdAt: at(4, 9), mergedAt: at(4, 12), files: [{ path: 'a.mjs' }] },
+    // #2 only shares a file; #3 says "fix" and shares a file, so only #3 is in the headline.
+    { number: 3, title: 'fix b', body: '', createdAt: new Date(2026, 10, 5, 9, 30).toISOString(), mergedAt: at(5, 12), files: [{ path: 'a.mjs' }] }];
   const calls = [];
   const io = { ...realGit, gh: async (args) => { calls.push(args); return { code: 0, stdout: JSON.stringify(prs), stderr: '' }; } };
   const out = capture();
   assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r'], io, now: NOW, home, ...out }), 0);
   const text = out.lines.join('\n');
   assert.match(text, /# Scorecard: o\/r, November 2026/);
-  assert.match(text, /\*\*50%\*\* \(1 of 2 merges\)/);
-  assert.match(text, /Median \*\*2\.5 hours\*\*, longest \*\*3\.0 hours\*\* \(#2\), over 2 merges/);
+  assert.match(text, /## Rework rate\n\n\*\*33%\*\* \(1 of 3 merges\)\./);
+  assert.match(text, /Other readings, for the trend: the title alone 33% \(1\) · the title or description, with no file test, 33% \(1\) · either the words or a shared file 67% \(2;/);
+  assert.match(text, /Latest examples: #3 \(says it in the title; shares a\.mjs with #2\)\./);
+  assert.match(text, /Median \*\*2\.5 hours\*\*, longest \*\*3\.0 hours\*\* \(#2\), over 3 merges/);
   assert.match(text, /Audit ledger: \*\*1\*\* repeat /);
   assert.match(text, /Lessons lists: not counted: needs a weekly lessons list/);
   assert.match(text, /Lessons made into checks\n\nNot counted: needs a weekly lessons list/);

@@ -10,11 +10,12 @@
 // The month defaults to the last full calendar month (this Mac's time zone). The current month reads "to date".
 //
 // The measures (each one's heuristic is printed with it):
-//   Rework rate        merged pull requests that are rework, as a share of the month's merges. Rework: the title or the
-//                      description says fix, revert or undo (any form of the word), or the pull request changed a file
-//                      that another pull request merged in the 14 days before it also changed. Files that a quarter or
-//                      more of the month's merges changed (at least 4 of them), like a changelog, are bookkeeping and
-//                      left out of the file test; they are listed.
+//   Rework rate        merged pull requests that are rework, as a share of the month's merges. Rework (the owner's
+//                      choice, D-047): the title or the description says fix, revert or undo (any form of the word)
+//                      AND the pull request changed a file that another pull request merged in the 14 days before it
+//                      also changed. Files that a quarter or more of the month's merges changed (at least 4 of them),
+//                      like a changelog, are bookkeeping and left out of the file test; they are listed. The title
+//                      alone, the words alone, and the words or a shared file are printed below it as other readings.
 //   Repeats            the same kind of Material finding within 30 days. From audit-ledger.json: a Tier-1 entry with
 //                      Material findings whose class of work had another such entry in the 30 days before it (the ledger
 //                      records Material counts by class of work, not each finding's kind, so this is a coarse stand-in).
@@ -259,14 +260,13 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   if (!rw) out.push('Not counted: the merged pull requests could not be read (see below).');
   else if (!rw.merges) out.push('No pull requests were merged in the month.');
   else {
-    out.push(`**${percent(rw.rework.length, rw.merges)}** (${rw.rework.length} of ${rw.merges} merges).`, '');
-    out.push(`How it is counted: a merged pull request is rework when its title or description says fix, revert or undo (any form of the word), or when it changed a file that another pull request merged in the ${REWORK_DAYS} days before it also changed. Words are a blunt test: a description that mentions a fix in passing counts. Shared files are a blunt test too: building one feature over several pull requests counts.`);
-    out.push(`By reason (each pull request once, first reason that applies): the title says it ${rw.byReason.title} · only the description says it ${rw.byReason.bodyOnly} · only a shared file ${rw.byReason.overlapOnly}.`);
     const rd = rw.readings;
-    out.push(`Narrower readings, for the trend: the title alone ${percent(rd.title, rw.merges)} (${rd.title}) · the title or description ${percent(rd.words, rw.merges)} (${rd.words}) · the words AND a shared file with a merge of the ${REWORK_DAYS} days before, closest to "fixes work shipped in the last ${REWORK_DAYS} days", ${percent(rd.wordsAndFile, rw.merges)} (${rd.wordsAndFile}).`);
-    if (rw.rework.length >= 0.8 * rw.merges) out.push(`Read with care: at ${percent(rw.rework.length, rw.merges)} the full test is saturated. In a busy repository most pull requests share a file with one merged in the last ${REWORK_DAYS} days, so watch the narrower readings for change month to month.`);
+    out.push(`**${percent(rd.wordsAndFile, rw.merges)}** (${rd.wordsAndFile} of ${rw.merges} merges).`, '');
+    out.push(`How it is counted: a merged pull request is rework when its title or description says fix, revert or undo (any form of the word) AND it changed a file that another pull request merged in the ${REWORK_DAYS} days before it also changed: a fix to work shipped in the last ${REWORK_DAYS} days. Words are a blunt test (a description that mentions a fix in passing counts), so the file test keeps it to fixes of recent work.`);
+    out.push(`Other readings, for the trend: the title alone ${percent(rd.title, rw.merges)} (${rd.title}) · the title or description, with no file test, ${percent(rd.words, rw.merges)} (${rd.words}) · either the words or a shared file ${percent(rw.rework.length, rw.merges)} (${rw.rework.length}; in a busy repository most pull requests share a file with a recent merge, so this one runs near 100%).`);
     out.push(rw.bookkeeping.length ? `Left out of the file test as bookkeeping (changed by a quarter or more of the month's merges, and at least ${BOOKKEEPING_MIN}): ${rw.bookkeeping.join(', ')}.` : `No file was changed by a quarter or more of the month's merges, so none was left out as bookkeeping.`);
-    const ex = rw.rework.slice(-5).map((r) => `#${r.number} (${r.reasons.title ? 'title' : r.reasons.body ? 'description' : `shares ${r.reasons.overlap.file} with #${r.reasons.overlap.with}`})`);
+    const ex = rw.rework.filter((r) => (r.reasons.title || r.reasons.body) && r.reasons.overlap).slice(-5)
+      .map((r) => `#${r.number} (says it in the ${r.reasons.title ? 'title' : 'description'}; shares ${r.reasons.overlap.file} with #${r.reasons.overlap.with})`);
     if (ex.length) out.push(`Latest examples: ${ex.join(', ')}.`);
   }
   out.push('');
