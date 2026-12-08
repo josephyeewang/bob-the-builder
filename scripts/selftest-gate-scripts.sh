@@ -1356,6 +1356,13 @@ expect "on main with nothing to compare -> cannot run (2), not a pass, and says 
 git -C "$DE" checkout -q rule-no-entry
 # Compared with main, this branch changed a rule and added D-002; compared with its own last commit, it changed no rule.
 expect "--base names the commit to compare with" 0 "no rule changed since" -- node "$HERE/decision-entry-check.mjs" "$DE" --base rule-no-entry~1
+# A product's hand-made copy of the after-merge flag from before D-045 misreads the new review pass ("ask=..."):
+# /bob UPGRADE reports it as older, --apply refreshes it, and a product without a copy is never given one.
+AM="$TMP/aftermerge"; newrepo "$AM/old"; newrepo "$AM/none"; mkdir -p "$AM/old/.github/workflows"
+git -C "$HERE/.." show 043043b0:orchestrate/native/review/after-merge-check.mjs > "$AM/old/.github/workflows/after-merge-check.mjs"
+expect "UPGRADE: a pre-D-045 after-merge-check copy -> Bob has a newer version" 0 "\\[after-merge-check\\]" -- bash -c "cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01"
+expect "UPGRADE --apply after-merge-check: refreshed to Bob's" 0 "" -- bash -c "(cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01 --apply after-merge-check >/dev/null) && cmp -s '$AM/old/.github/workflows/after-merge-check.mjs' '$HERE/../orchestrate/native/review/after-merge-check.mjs'"
+expect "UPGRADE: no copy -> not offered" 0 "" -- bash -c "! (cd '$AM/none' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01) | grep -q after-merge-check"
 # Bob itself, in CI on a pull request (GITHUB_BASE_REF is set there and the checkout has full history): this very
 # change must carry a decision if it touches a rule. Run locally, there is no pull request to judge, so it is skipped.
 if [[ -n "${GITHUB_BASE_REF:-}" ]]; then

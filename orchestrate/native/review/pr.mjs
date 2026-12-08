@@ -10,8 +10,8 @@
 //                           kind, against that base branch
 //   mergeBaseOf(io, repo, base, head), baseDrift(io, repo, { review, base, head })   the base the pass was given on
 //   passWordsProblem(role, on) → why | null   whether the pass about to be posted can be read back by PASSED
-//   askWords(ask), askFirstWhy(review, { labels }) → why | null   the ask-first kinds a pass records, and whether the
-//                           owner must say yes before the merge (merge-pr.mjs --owner-approved)
+//   askWords(ask), passAsk(review) → { ask, recorded }   the ask-first kinds a pass records, written and read back
+//                           (merge-pr.mjs adds labels, paths and removed files through ao/review/ask-reasons.mjs)
 //   earlierFindings({ comments, login, marks }), withEarlier(context, earlier), earlierAnswer(notes, earlier),
 //   restated(note, earlier)  a change's earlier Material findings, put to its next review, which must answer each
 //   headCommit(io, repo, sha) → { tree, message }   the commit's git tree and its message
@@ -83,19 +83,17 @@ export function askWords(ask, askTypes = DEFAULT_ASK_TYPES) {
 }
 
 /**
- * Whether merging this pass's head needs the owner's yes first → a plain reason | null. It does when the pass names any
- * ask-first kind, says the reviewer did not say ("unknown"), could not list them ("yes"), or predates the record (no
- * "ask="), and when the pull request carries an ask-first kind's label now. review: latestReview's pass that counts.
+ * The ask-first kinds a pass records, read back as the reviewer's kind names → { ask, recorded }. ask: the names (a
+ * code with no kind is kept as written), or null when the reviewer did not say ("unknown"), named more than the pass
+ * could list ("yes"), or the pass predates the record (recorded: false). The labels, changed paths and removed files are
+ * not read here: ao/review/ask-reasons.mjs askReasons, which merge-pr.mjs calls with this list, is the one reading.
  */
-export function askFirstWhy(review, { labels = [], askTypes = DEFAULT_ASK_TYPES } = {}) {
-  const why = [];
+export function passAsk(review, askTypes = DEFAULT_ASK_TYPES) {
   const said = PASSED.exec(String(review?.description ?? ''))?.[4];
-  if (said === undefined) why.push('its review was posted before reviews recorded whether a change is one, so it is treated as one');
-  else if (said === 'unknown') why.push('the reviewer did not say whether it is one, so it is treated as one');
-  else if (said === 'yes') why.push('the reviewer named more kinds than its pass can list');
-  else if (said !== 'none') for (const code of said.split(',')) why.push(askTypes.find((t) => askCode(t) === code)?.name ?? code);
-  for (const t of askTypes) if ((t.labels ?? []).some((l) => (labels ?? []).includes(l)) && !why.includes(t.name)) why.push(`${t.name} (label)`);
-  return why.length ? why.join('; ') : null;
+  if (said === undefined) return { ask: null, recorded: false };
+  if (said === 'unknown' || said === 'yes') return { ask: null, recorded: true };
+  if (said === 'none') return { ask: [], recorded: true };
+  return { ask: said.split(',').map((code) => askTypes.find((t) => askCode(t) === code)?.name ?? code), recorded: true };
 }
 
 /**

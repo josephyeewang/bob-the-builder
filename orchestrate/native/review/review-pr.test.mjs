@@ -383,7 +383,7 @@ test('Minors 1-3: the merge base posted is the reviewed one; a pass that could n
   } finally { w.t.done(); }
   const mb = 'c'.repeat(40);
   assert.equal(passWordsProblem('reviewer', { base: 'main', mergeBase: mb }), null);
-  // Checked before the review with the longest ending a pass can have (" ask=unknown"), so the longest base is 74.
+  // Checked before the review with the longest ending a pass can have (" ask=unknown"), so the longest base a review takes is 73 (the reviewer's words are one character longer than the auditor's, which take 74).
   assert.match(passWordsProblem('reviewer', { base: 'b'.repeat(74), mergeBase: mb }), /GitHub keeps 140/, 'one character longer than the auditor\'s');
   assert.equal(passWordsProblem('auditor', { base: 'b'.repeat(74), mergeBase: mb }), null);
   for (const base of ['feat+x', 'me@work', 'fonctionnalité']) assert.match(passWordsProblem('auditor', { base, mergeBase: mb }), /can't be recorded/);

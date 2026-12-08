@@ -6,7 +6,7 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
-v2.85 — 2026-12-07 — Risky merges wait for the owner's yes: the review pass records which ask-first kinds it saw on the exact version, and `merge-pr.mjs` refuses those until given `--owner-approved "<his words>"`, which it records on the pull request with the date and commit; a new check, `scripts/decision-entry-check.mjs`, refuses a rule change that adds no decision-log entry (D-045)
+v2.85 — 2026-12-07 — Risky merges wait for the owner's yes: the review pass records which ask-first kinds it saw on the exact version, and `merge-pr.mjs` refuses those, and any change the shared ask-first definition flags (an `ask:` label, a migration or hosting settings file, a removed file), until given `--owner-approved "<his words>"`, which it records on the pull request with the date and commit; a new check, `scripts/decision-entry-check.mjs`, refuses a rule change that adds no decision-log entry; `/bob UPGRADE` refreshes a product's copy of the after-merge flag, which an older copy needs to read the new pass (D-045)
 
 v2.84 — 2026-12-07 — The roadmap loop runs natively: a row on the owner's go, ticked on merge (D-044): `orchestrate/native/review/add-row-native.mjs` adds a planned roadmap row per card on go (with `--land`, straight onto main); `merge-pr.mjs` ticks the row a pull request's `Row: R-…` line names after the merge, as one roadmap-only follow-up commit, and a pull request with no row still merges with a note. Rule 34 and `agents/bob-helper.md` carry the row id from brief to pull request.
 

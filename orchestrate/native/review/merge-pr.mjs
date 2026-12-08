@@ -23,8 +23,11 @@
 //
 // Ask-first changes wait for the owner's yes (Rule 34, D-045). The pass review-pr posts records the kinds of change the
 // owner asks to approve first that the reviewer named (public pages, production data or settings, deletes, messages to
-// people, a first customer launch). When the pass on the head names any, does not say, predates that record, or the pull
-// request carries one of those kinds' labels, the merge is refused unless --owner-approved carries the owner's own words
+// people, a first customer launch). The change is ask-first when the pass on the head names any, does not say, or
+// predates that record, or when, read through the one shared definition the AO gate uses too (ao/review/ask-reasons.mjs
+// askReasons over config.mjs DEFAULT_ASK_TYPES), it carries one of those kinds' labels, touches one of their paths (a
+// migration, the hosting settings file) or removes a file; the list of changed files unread counts as ask-first. Then
+// the merge is refused unless --owner-approved carries the owner's own words
 // from the chat, verbatim. Given them, it posts a comment on the pull request recording the words, the date and the head
 // it merges (a comment that fails to post stops the merge), and names the approval in the squash commit's body.
 //
@@ -55,7 +58,9 @@ import { realIo } from '../../ao/review/io.mjs';
 import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
 import { nativeConfig, TIER1_LABELS } from './config.mjs';
-import { takeBase, materialCommentOn, changeComments, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy, askFirstWhy, prBody } from './pr.mjs';
+import { takeBase, materialCommentOn, changeComments, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy, passAsk, prBody } from './pr.mjs';
+import { askReasons } from '../../ao/review/ask-reasons.mjs';
+import { DEFAULT_ASK_TYPES } from '../../ao/review/config.mjs';
 import { actionsExpected, noActionsWhy } from './workflows.mjs';
 import { landRoadmap } from '../../ao/blueprint/land-roadmap.mjs';
 import { nodeFs } from '../../ao/front-door/config.mjs';
@@ -76,10 +81,11 @@ const sameLabels = (a, b) => JSON.stringify([...(a ?? [])].sort()) === JSON.stri
  * message: one with a CI skip marker ran no workflow, so its green checks prove nothing), actions (workflows.mjs
  * actionsExpected, read whenever the head has a check other than bob/review: none of them proves a workflow ran),
  * comments (pr.mjs changeComments: this pull request's and its same-branch siblings', as review-pr reads them; the
- * view's own when not given), ownerApproved (the owner's words from --owner-approved, or null). A merge that needs the
- * owner's yes first says why in `askFirst` (pr.mjs askFirstWhy); without his words it is refused.
+ * view's own when not given), ask (askFirstOf: the reasons this change needs the owner's yes, [] when routine; not
+ * given, nothing merges), ownerApproved (the owner's words from --owner-approved, or null). A merge that needs the
+ * owner's yes first says why in `askFirst`; without his words it is refused.
  */
-export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS, drift = null, message = null, actions = null, comments = null, ownerApproved = null } = {}) {
+export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS, drift = null, message = null, actions = null, comments = null, ask = null, ownerApproved = null } = {}) {
   if (view.state !== 'OPEN') return { merge: false, why: `it is ${String(view.state).toLowerCase()}, not open` };
   if (view.draft) return { merge: false, why: 'it is a draft' };
   if (!HEX40.test(view.head ?? '')) return { merge: false, why: 'it names no head commit' };
@@ -111,10 +117,22 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
     const next = !review ? 'run review-pr.mjs first' : review.materialSeen ? 'fix the findings on the pull request and push' : 'run review-pr.mjs';
     return { merge: false, why: `${short(view.head)} ${why}: ${next}` };
   }
-  // The ask-first verdict of exactly this head's pass (and the ask-first labels the pull request carries now).
-  const askFirst = askFirstWhy(review, { labels: view.labels });
+  // The ask-first reasons: this head's pass, and the labels, changed paths and removed files the change has now.
+  if (!Array.isArray(ask)) return { merge: false, why: 'whether it is a change the owner asks to approve first was not read' };
+  const askFirst = ask.length ? ask.join('; ') : null;
   if (askFirst && !ownerApproved) return { merge: false, askFirst, why: askFirstRefusal(askFirst) };
   return { merge: true, head: view.head, subject: `${view.title} (#${view.number})`, askFirst };
+}
+
+/**
+ * Why this change needs the owner's yes first → [reason], [] when routine: the one reading (ao/review/ask-reasons.mjs
+ * askReasons, which the AO gate uses too) of its labels, changed paths and removed files, with the kinds the pass on
+ * its head records as the reviewer's (pr.mjs passAsk). A pass from before that record is one reason more.
+ */
+export async function askFirstOf(io, repo, view, review, askTypes = DEFAULT_ASK_TYPES) {
+  const { ask, recorded } = passAsk(review, askTypes);
+  const why = await askReasons({ cfg: { askTypes }, io, repo, view, stamp: { ask } });
+  return recorded ? why : [...why, 'its review was posted before reviews recorded the ask-first kinds'];
 }
 
 /** The refusal for an ask-first change merged without the owner's words. */
@@ -212,7 +230,8 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
     const sameRepo = String(v.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
     const actions = hex && v.base === into && actionsToRead(v) ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo, headRepo: v.headRepo }) : null;
     const comments = await changeComments(io, repo, v);
-    return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ownerApproved });
+    const ask = hex && review ? await askFirstOf(io, repo, v, review) : null;
+    return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved });
   };
   try {
     view = await readPr(io, repo, n);
