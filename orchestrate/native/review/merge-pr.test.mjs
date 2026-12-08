@@ -2,9 +2,14 @@
 // posted (and no Material verdict ever), merges, and the merge names that head.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-helper.mjs';
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { tempDir } from '../../shared/test-tmp.mjs';
+import { sh } from '../../ao/blueprint/land-scenarios.test-helper.mjs';
+import { FakeGitHub, REPO, sha, green, fakeIo } from '../../ao/gate/fake-world.test-helper.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
-import { main, mayMerge, mergeOne, parseArgs, approvalComment, mergeBody } from './merge-pr.mjs';
+import { main, mayMerge, mergeOne, parseArgs, approvalComment, mergeBody, rowsNamed, tickAfterMerge } from './merge-pr.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 import { passedDescription } from './pr.mjs';
 
@@ -436,4 +441,87 @@ test('Card S: --owner-approved takes the owner\'s words; empty, missing, a flag 
   const w = world({}, { review: [['success', PASS_ASK(['deletes'])]] });
   assert.equal(await main(['acme/app', '1', '--owner-approved', YES], { io: w.io, print: w.print }), 0, w.out.join('\n'));
   assert.equal(commentsOn(w).length, 1);
+});
+
+// ── tick on merge: the row the description names is marked done on main in one follow-up commit ──────────────────────
+const MERGED = sha('9');
+const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+
+/** A merge world whose repository is a real bare git remote: with the Blueprint template, or (blueprint: false) without. */
+async function tickWorld({ body, blueprint = true } = {}) {
+  const w = world({}, { body });
+  w.github.mergeCommitFor = () => MERGED;
+  const t = tempDir('orch-native-mergetick-');
+  const bare = join(t, 'remotes', 'acme', 'app');
+  mkdirSync(bare, { recursive: true });
+  await sh(['init', '-q', '--bare', '-b', 'main', bare]);
+  const seed = join(t, 'seed');
+  await sh(['init', '-q', '-b', 'main', seed]);
+  if (blueprint) cpSync(join(BOB, 'templates', 'blueprint-roadmap'), join(seed, 'docs', 'blueprint'), { recursive: true });
+  writeFileSync(join(seed, 'app.js'), 'export const x = 1;\n');
+  await sh(['-C', seed, 'add', '.']);
+  await sh(['-C', seed, 'commit', '-q', '-m', 'base']);
+  await sh(['-C', seed, 'push', '-q', bare, 'main:main']);
+  const io = { ...fakeIo({ github: w.github }), gh: w.n.gh, tmpdir: () => t };
+  const head = () => sh(['-C', bare, 'rev-parse', 'main']);
+  return { ...w, io, bare, head, before: await head(), tick: { gitUrl: join(t, 'remotes', '{repo}'), now: () => '2026-12-07T10:00:00.000Z' } };
+}
+
+test('tick on merge: a "Row: R-…" line in the description marks that row done on main, in one roadmap-only commit', async () => {
+  const w = await tickWorld({ body: 'Builds the export.\n\nRow: R-M1-1\n' });
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick: w.tick }), 0, w.out.join('\n'));
+  assert.equal(w.github.mergeCalls().length, 1);
+  assert.match(w.out[1], new RegExp(`^Row R-M1-1 ticked done on main: merged acme/app#1 at ${MERGED.slice(0, 12)} \\(commit [0-9a-f]{7}\\)`));
+  const row = await sh(['-C', w.bare, 'show', 'main:docs/blueprint/rows/R-M1-1.yaml']);
+  assert.match(row, /^status: "done"$/m);
+  assert.match(row, /^date: "2026-12-07"$/m);
+  assert.ok(row.includes(`- "merged acme/app#1 at ${MERGED.slice(0, 12)}"`), row);
+  const changed = (await sh(['-C', w.bare, 'diff', '--name-only', w.before, 'main'])).split('\n').sort();
+  assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-1.yaml'], 'only the files after-merge-check lets through (TICK_PATHS)');
+  assert.equal(await sh(['-C', w.bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: R-M1-1 done (acme/app#1)');
+  // Ticking the same pull request again changes nothing.
+  const again = [];
+  assert.deepEqual(await tickAfterMerge({ io: w.io, repo: REPO, n: 1, into: 'main', print: (l) => again.push(l), tick: w.tick }), { ticked: true, id: 'R-M1-1', already: true });
+  assert.match(again[0], /^Row R-M1-1 was already done for acme\/app#1; nothing changed\.$/);
+});
+
+test('tick on merge: a row that is not there, or none named, never blocks the merge, and one line says no row was ticked', async () => {
+  const missing = await tickWorld({ body: 'Row: R-M9-9' });
+  assert.equal(await mergeOne({ io: missing.io, repo: REPO, n: 1, print: missing.print, tick: missing.tick }), 0);
+  assert.equal(missing.github.mergeCalls().length, 1);
+  assert.match(missing.out[0], /^Merged acme\/app#1/);
+  assert.match(missing.out[1], /^Row R-M9-9 not ticked: the roadmap row R-M9-9 isn't in docs\/blueprint\/rows\. The merge stands; tick it by hand: node orchestrate\/native\/review\/tick-row-native\.mjs .* R-M9-9 --pr acme\/app#1 --sha 9{40}$/);
+  assert.equal(await missing.head(), missing.before, 'nothing pushed');
+  const none = await tickWorld({ body: 'No row here.' });
+  assert.equal(await mergeOne({ io: none.io, repo: REPO, n: 1, print: none.print, tick: none.tick }), 0);
+  assert.deepEqual(none.out.slice(1), ['No roadmap row ticked: acme/app#1 names none (a "Row: R-…" line in its description).']);
+  const many = await tickWorld({ body: 'Row: R-M1-1\nRow: R-M1-2' });
+  assert.equal(await mergeOne({ io: many.io, repo: REPO, n: 1, print: many.print, tick: many.tick }), 0);
+  assert.match(many.out[1], /^No roadmap row ticked: acme\/app#1 names more than one row \(R-M1-1, R-M1-2\)/);
+  assert.equal(await many.head(), many.before);
+});
+
+test('tick on merge: a product with no Blueprint merges, with a clear note to run /bob UPGRADE first', async () => {
+  const w = await tickWorld({ body: 'Row: R-M1-1', blueprint: false });
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick: w.tick }), 0);
+  assert.equal(w.github.mergeCalls().length, 1);
+  assert.equal(w.out[1], 'No roadmap row ticked: acme/app has no Blueprint (docs/blueprint/blueprint.yaml), so there is no roadmap to add a row to. Run /bob UPGRADE in that project first.');
+  assert.equal(await w.head(), w.before);
+});
+
+test('tick on merge: GitHub naming no merge commit, or an unreadable description, leaves the merge and prints the hand command', async () => {
+  const w = await tickWorld({ body: 'Row: R-M1-1' });
+  w.github.mergeCommitFor = () => null;
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick: w.tick }), 0);
+  assert.match(w.out[1], /^Row R-M1-1 not ticked: GitHub did not name acme\/app#1's merge commit\. Tick it by hand: /);
+  const out = [];
+  const r = await tickAfterMerge({ io: { gh: async () => ({ code: 1, stdout: '', stderr: 'HTTP 502' }) }, repo: REPO, n: 1, into: 'main', print: (l) => out.push(l) });
+  assert.equal(r.ticked, false);
+  assert.match(out[0], /^No roadmap row ticked: .*If it names a row, tick it by hand/);
+});
+
+test('the row line: "Row: R-…" on a line of its own, any letter case, each id once', () => {
+  assert.deepEqual(rowsNamed('Row: R-M1-2\n  row:R-M1-2  \nRow: R-M2-1 and more\nThe Row: R-M3-1\nRow: R-M4-x_1.b'), ['R-M1-2', 'R-M4-x_1.b']);
+  assert.deepEqual(rowsNamed(''), []);
+  assert.deepEqual(rowsNamed('Card: idea/C-1 (roadmap row R-M1-1).'), [], 'the AO card line is not the native convention');
 });
