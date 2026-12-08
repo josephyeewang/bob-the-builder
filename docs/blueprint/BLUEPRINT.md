@@ -5,9 +5,9 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-07, built from `2cf26cf38eaf`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-07, built from `9e7e0aa4ffe5`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
-[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)
+[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5b) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)
 
 <a id="s-1"></a>
 ## 1 · Executive summary
@@ -556,4 +556,4 @@ No research entries yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-07, built from `2cf26cf38eaf`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-07, built from `9e7e0aa4ffe5`. Never deleted: the research library and history keep every entry._
