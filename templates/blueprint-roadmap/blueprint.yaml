@@ -22,7 +22,7 @@ chapters:
 milestones:
   - id: B1
     name: "<milestone name>"
-    estimate: "<YYYY-MM-DD>"
+    estimate: "<YYYY-MM-DD>"   # or: none (no date on purpose; the condition then says what would set one)
     condition: "<one condition the date depends on>"
     slips: []
 steps:                   # the loop's steps (a pipeline product: its stages), each owned by exactly one module

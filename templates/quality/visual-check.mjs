@@ -1,16 +1,17 @@
 // visual-check.mjs — screenshot each declared page and compare it with its reference image from the locked design.
 // A page fails when more than visual.maxDiffRatio of its pixels differ (a pixel differs when a channel moves by more
 // than visual.pixelThreshold), when its size changed, or when it has no reference image (fail closed).
+// Before each shot the page is scrolled to the bottom and its images waited for, so lazy-loaded images are captured.
 // Every screenshot is written to visual.outDir so the check job can attach them for a person to look at.
 // --update-references writes the screenshots as the new references instead: run it in the check job (fonts differ
 // between machines), download the files, and commit them only as part of a change whose approval names them.
 
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { pageUrl } from './quality-lib.mjs';
+import { pageUrl, loadWholePage } from './quality-lib.mjs';
 import { decodePng, compareImages } from './png.mjs';
 
-async function screenshot(browser, config, page) {
+async function screenshot(browser, config, page, log) {
   const context = await browser.newContext({
     viewport: { width: config.visual.width, height: config.visual.height },
     deviceScaleFactor: 1,
@@ -19,6 +20,7 @@ async function screenshot(browser, config, page) {
   try {
     const tab = await context.newPage();
     await tab.goto(pageUrl(config, page.path), { waitUntil: 'networkidle', timeout: 60000 });
+    await loadWholePage(tab, { log });
     return await tab.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
   } finally {
     await context.close();
@@ -32,7 +34,7 @@ export async function visualCheck({ config, browser, log = () => {}, updateRefer
   mkdirSync(updateReferences ? referenceDir : outDir, { recursive: true });
   const failures = [];
   for (const page of pages) {
-    const shot = await screenshot(browser, config, page);
+    const shot = await screenshot(browser, config, page, log);
     if (updateReferences) {
       writeFileSync(join(referenceDir, `${page.name}.png`), shot);
       log(`  wrote reference ${page.name}.png`);

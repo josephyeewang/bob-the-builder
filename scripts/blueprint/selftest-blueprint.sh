@@ -15,11 +15,10 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/bob-blueprint-selftest.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 PASS=0; FAIL=0
 
-# expect <name> <wanted-exit> <grep-pattern-or-empty> -- <command...>
-expect() {
-  local name="$1" want="$2" pattern="$3"; shift 4
-  local out code
-  set +e; out="$("$@" 2>&1)"; code=$?; set -e
+# judge <name> <wanted-exit> <grep-pattern-or-empty> <exit> <output>: count and print one result. LAST_OUT keeps the
+# output for a caller that prints it.
+judge() {
+  local name="$1" want="$2" pattern="$3" code="$4" out="$5"
   if [[ "$code" == "$want" ]] && { [[ -z "$pattern" ]] || grep -qE -- "$pattern" <<<"$out"; }; then
     echo "  PASS  $name"; PASS=$((PASS + 1))
   else
@@ -29,6 +28,31 @@ expect() {
     FAIL=$((FAIL + 1))
   fi
 }
+
+# expect <name> <wanted-exit> <grep-pattern-or-empty> -- <command...>
+expect() {
+  local name="$1" want="$2" pattern="$3"; shift 4
+  local out code
+  set +e; out="$("$@" 2>&1)"; code=$?; set -e
+  judge "$name" "$want" "$pattern" "$code" "$out"
+}
+
+# expect_shown: like expect, running the command once, then printing its own output under the result, so a check that
+# passes while it warns (the as-of check) is seen in the log, not hidden by a PASS. Lines are indented, so a planted
+# fixture's GitHub warning note stays text; with ANNOTATE=1 (Bob's own check) a "::" line is passed through unindented,
+# so GitHub shows it as a note on the run.
+expect_shown() {
+  local name="$1" want="$2" pattern="$3"; shift 4
+  local out code
+  set +e; out="$("$@" 2>&1)"; code=$?; set -e
+  judge "$name" "$want" "$pattern" "$code" "$out"
+  shown_lines "$out"
+}
+shown_lines() {
+  # shellcheck disable=SC2001
+  if [[ "${ANNOTATE:-}" == 1 ]]; then sed -e '/^::/!s/^/        > /' <<<"$1"; else sed -e 's/^/        > /' <<<"$1"; fi
+}
+export -f shown_lines
 
 # A clean made-up product: fact files plus chapters full of text that must NOT fail.
 product() {
@@ -323,7 +347,8 @@ expect "phone view folds with <details>" 0 '^<details><summary>8 · More detail<
 expect "summary generated (counts per light, target dates)" 0 'Overall health.*Amber 1 · ○ Red 0 · ◌ Not scored 1' -- cat "$PV"
 expect "judgment fields rendered from blueprint.yaml summary" 0 'Biggest risk:\*\* The editor row may slip' -- cat "$PV"
 expect "no summary.waiting → the default live-list line" 0 "Waiting on you:\*\* as of 2031-03-02; live list: the project's digest or status page$" -- cat "$PV"
-product "$TMP/rw"; sed -i.bak 's|^  read: .*|&\n  waiting: "the team board'"'"'s Asks column"|' "$TMP/rw/docs/blueprint/blueprint.yaml"; render "$TMP/rw" >/dev/null
+# awk, not sed: a "\n" in a sed replacement is a literal "n" on macOS's sed.
+product "$TMP/rw"; awk '{print} /^  read: /{print "  waiting: \"the team board'"'"'s Asks column\""}' "$TMP/rw/docs/blueprint/blueprint.yaml" > "$TMP/rw.yaml" && mv "$TMP/rw.yaml" "$TMP/rw/docs/blueprint/blueprint.yaml"; render "$TMP/rw" >/dev/null
 expect "summary.waiting names where the live list is" 0 "Waiting on you:\*\* as of 2031-03-02; live list: the team board's Asks column$" -- cat "$TMP/rw/docs/blueprint/BLUEPRINT.md"
 expect "summary.waiting shows on the rich page too" 0 "live list: the team board&#39;s Asks column|live list: the team board's Asks column" -- cat "$TMP/rw/pages/index.html"
 expect "product name comes from blueprint.yaml, not the folder" 0 '^# Weekplan: Blueprint & Roadmap$' -- cat "$PV"
@@ -398,6 +423,99 @@ product "$TMP/r5"; printf 'extra: &anchor x\n' >> "$TMP/r5/docs/blueprint/bluepr
 expect "planted unsupported YAML → exit 2" 2 "anchors" -- render "$TMP/r5"
 expect "a bad --now is a setup error" 2 "must be an ISO time" -- node "$RB" "$TMP/r1" --now yesterday --out "$TMP/r1/pages"
 expect "the template itself renders" 0 "wrote docs/blueprint/BLUEPRINT.md" -- node "$RB" "$TMP/tpl" --commit 0000000 --now "$NOW" --out "$TMP/tpl/pages"
+expect "the template's milestone placeholder renders as no date yet, never a literal <YYYY-MM-DD>" 0 'Estimate:\*\* no date yet: .* \(estimate not filled in\)$' -- cat "$TMP/tpl/docs/blueprint/BLUEPRINT.md"
+expect "... and no literal date placeholder is left in the milestone lines" 0 "" -- bash -c '! grep -E "Estimate:|Target dates" "$1" | grep -q "YYYY-MM-DD"' _ "$TMP/tpl/docs/blueprint/BLUEPRINT.md"
+
+echo "value and size: the ranked Next list (D-046)"
+# addrow <product> <id> <date-or-empty> <value-or-empty> <size-or-empty> [status] [why]
+addrow() {
+  local d="$1" id="$2" date="$3" value="$4" size="$5" status="${6:-planned}" why="${7:-}"
+  { printf 'id: %s\nwhat: "Row %s"\nmodule: M1\nmilestone: B1\ncapability:\nowner: lead\n' "$id" "$id"
+    if [[ -n "$date" ]]; then printf 'date: "%s"\ntrigger:\n' "$date"; else printf 'date:\ntrigger: "when the store lands"\n'; fi
+    printf 'done_when: "it works"\n'
+    if [[ -n "$value" ]]; then printf 'value: %s\n' "$value"; fi
+    if [[ -n "$size" ]]; then printf 'size: %s\n' "$size"; fi
+    printf 'status: %s\n' "$status"
+    if [[ -n "$why" ]]; then printf 'why: "%s"\n' "$why"; fi
+    printf 'receipts: []\n'; } > "$d/docs/blueprint/rows/$id.yaml"
+}
+product "$TMP/v1"
+addrow "$TMP/v1" R-A "2031-04-01" 4 L      # 4/4 = 1.0
+addrow "$TMP/v1" R-B "2031-04-03" 3 S      # 3/1 = 3.0
+addrow "$TMP/v1" R-C "2031-04-02" 2 S      # 2/1 = 2.0, ties R-D on score, earlier date
+addrow "$TMP/v1" R-D "2031-04-05" 4 M      # 4/2 = 2.0
+addrow "$TMP/v1" R-E "" 5 S "done"         # done: not listed
+addrow "$TMP/v1" R-F "" "" ""              # not sized
+addrow "$TMP/v1" R-G "2031-04-04" 5 ""     # value without size: not sized
+expect "value and size pass the schema check" 0 "every fact file has its shape" -- node "$SC" "$TMP/v1"
+render "$TMP/v1" >/dev/null
+VPV="$TMP/v1/docs/blueprint/BLUEPRINT.md"
+expect "the ranked list is generated" 0 '^### Next, by value for size$' -- cat "$VPV"
+expect "the best value for size comes first" 0 '^1\. Row R-B `R-B` · value 3, size S · Thu 3 Apr 2031$' -- cat "$VPV"
+expect "the full order: R-B, R-C, R-D, R-A (a tie goes to the earlier date)" 0 '^R-B R-C R-D R-A$' -- bash -c 'grep -oE "^[0-9]+\. Row R-[A-Z]" "$1" | sed "s/.*Row //" | tr "\n" " " | sed "s/ $//"' _ "$VPV"
+expect "done rows are not in the ranked list" 0 "" -- bash -c '! grep -qE "^[0-9]+\. Row R-E" "$1"' _ "$VPV"
+expect "rows without both fields are listed after, as not yet sized" 0 '^\*\*Not yet sized:\*\* Drag a task to another day `R-M1-1`, Row R-G `R-G`, Row R-F `R-F`$' -- cat "$VPV"
+expect "the ranked list is on the rich page too" 0 '<h3 id="s-5c-next">Next, by value for size</h3>' -- cat "$TMP/v1/pages/index.html"
+product "$TMP/v2"; addrow "$TMP/v2" R-X "2031-04-01" 6 S
+expect "planted value 6 → schema check fails" 1 'value "6" is not a whole number from 1 to 5' -- node "$SC" "$TMP/v2"
+product "$TMP/v3"; addrow "$TMP/v3" R-X "2031-04-01" 3 XL
+expect "planted size XL → schema check fails" 1 'size "XL" is not one of S, M, L' -- node "$SC" "$TMP/v3"
+
+echo "parked rows, milestones with no date, the history link (D-046)"
+product "$TMP/p1"; addrow "$TMP/p1" R-P "2031-02-01" "" "" parked "the owner paused it"
+expect "a parked row with a why passes the schema check" 0 "every fact file has its shape" -- node "$SC" "$TMP/p1"
+render "$TMP/p1" >/dev/null
+expect "a parked row shows Parked: <why> on its module card" 0 '^- `Parked:` Row R-P \(the owner paused it\) `R-P`$' -- cat "$TMP/p1/docs/blueprint/BLUEPRINT.md"
+expect "a parked row shows Parked: <why> in its status column" 0 '\| Parked: the owner paused it \|' -- cat "$TMP/p1/docs/blueprint/BLUEPRINT.md"
+expect "a parked row's past date never shows as due" 0 "" -- bash -c '! grep -q "Sat 1 Feb 2031" "$1"' _ "$TMP/p1/docs/blueprint/BLUEPRINT.md"
+expect "a parked row is not in the Now/Next/Later strip or the ranked list" 0 "" -- bash -c '! grep -E "^\*\*Now:\*\*|^\*\*Not yet sized:\*\*" "$1" | grep -q "R-P"' _ "$TMP/p1/docs/blueprint/BLUEPRINT.md"
+product "$TMP/p2"; addrow "$TMP/p2" R-P "2031-02-01" "" "" parked
+expect "planted parked row with no why → schema check fails" 1 'a parked row needs a "why"' -- node "$SC" "$TMP/p2"
+product "$TMP/n1"; sed -i.bak 's/^    estimate: "2031-03-20"/    estimate: none/' "$TMP/n1/docs/blueprint/blueprint.yaml"
+expect "estimate: none (no date on purpose) passes the schema check" 0 "every fact file has its shape" -- node "$SC" "$TMP/n1"
+render "$TMP/n1" >/dev/null
+expect "estimate: none renders as no date yet: <condition>" 0 '^- \*\*Estimate:\*\* no date yet: if the editor row merges$' -- cat "$TMP/n1/docs/blueprint/BLUEPRINT.md"
+expect "... in the summary's target dates too" 0 'Target dates for "done":\*\* B1 First plan saved no date yet: if the editor row merges$' -- cat "$TMP/n1/docs/blueprint/BLUEPRINT.md"
+product "$TMP/n2"; sed -i.bak -e 's/^    estimate: "2031-03-20"/    estimate: none/' -e '/^    condition: /d' "$TMP/n2/docs/blueprint/blueprint.yaml"
+expect "planted estimate: none with no condition → schema check fails" 1 '"estimate: none" needs a condition' -- node "$SC" "$TMP/n2"
+product "$TMP/n3"; sed -i.bak 's/^    estimate: "2031-03-20"/    estimate: "soon"/' "$TMP/n3/docs/blueprint/blueprint.yaml"
+expect "planted estimate that is neither a date, none, nor a placeholder → schema check fails" 1 '"estimate" must be a date' -- node "$SC" "$TMP/n3"
+expect "the history link shows when history/ exists" 0 '\[History & evidence\]\(history/\)' -- cat "$PV"
+product "$TMP/h1"; rm -rf "$TMP/h1/docs/blueprint/history"; render "$TMP/h1" >/dev/null
+expect "no history/ → no dead History & evidence link" 0 "" -- bash -c '! grep -q "(history/)" "$1"' _ "$TMP/h1/docs/blueprint/BLUEPRINT.md"
+
+echo "run through a linked folder (macOS temp folders are links)"
+ln -s "$HERE" "$TMP/linked-scripts"
+product "$TMP/l1"; sed -i.bak '/done_when:/d' "$TMP/l1/docs/blueprint/rows/R-M1-1.yaml"
+expect "schema-check run through a linked path still checks (planted missing field fails)" 1 'missing "done_when"' -- node "$TMP/linked-scripts/schema-check.mjs" "$TMP/l1"
+product "$TMP/l2"; printf 'Usable from 2031-03-15.\n' >> "$TMP/l2/docs/domains/M1.md"
+expect "fact-twice-check run through a linked path still checks" 1 'date "2031-03-15"' -- node "$TMP/linked-scripts/fact-twice-check.mjs" "$TMP/l2"
+product "$TMP/l3"
+expect "render-blueprint run through a linked path still writes the page" 0 "wrote docs/blueprint/BLUEPRINT.md" -- node "$TMP/linked-scripts/render-blueprint.mjs" "$TMP/l3" --commit abc1234 --now "$NOW" --out "$TMP/l3/pages"
+expect "as-of-check run through a linked path still checks" 0 "as-of-check: " -- node "$TMP/linked-scripts/as-of-check.mjs" "$TMP/l3"
+
+echo "as-of-check.mjs — the never-stale check (D-046)"
+AC="$HERE/as-of-check.mjs"
+# gitrepo <product> <commit date>: one commit on main, dated as given. A throwaway repo's own settings.
+gitrepo() {
+  git -C "$1" init -q -b main && git -C "$1" add -A \
+    && GIT_COMMITTER_DATE="$2T12:00:00Z" GIT_AUTHOR_DATE="$2T12:00:00Z" git -C "$1" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm init
+}
+product "$TMP/a1"; gitrepo "$TMP/a1" 2031-03-09
+expect "as_of 7 days behind the newest merge → fresh" 0 "within 7 days" -- node "$AC" "$TMP/a1"
+product "$TMP/a2"; gitrepo "$TMP/a2" 2031-03-10
+expect_shown "planted as_of 8 days behind → the warning is printed, exit 0 (never blocks)" 0 "warning \(does not block\).*8 days older" -- node "$AC" "$TMP/a2"
+expect "... and in GitHub Actions, a warning note" 0 "^::warning title=Blueprint as-of date is stale::" -- env GITHUB_ACTIONS=true node "$AC" "$TMP/a2"
+expect_shown "... and --strict makes it fail" 1 "STALE" -- node "$AC" "$TMP/a2" --strict
+expect "--days changes the allowed gap" 0 "within 8 days" -- node "$AC" "$TMP/a2" --days 8
+expect "--ref picks the branch to compare with" 0 "newest change on main" -- node "$AC" "$TMP/a2" --ref main
+product "$TMP/a3"; sed -i.bak 's/^as_of: .*/as_of: "<YYYY-MM-DD: when the judgment fields were last reviewed>"/' "$TMP/a3/docs/blueprint/blueprint.yaml"; gitrepo "$TMP/a3" 2031-12-01
+expect "as_of still the placeholder → skipped, saying so" 0 "placeholder.*skipped" -- node "$AC" "$TMP/a3"
+product "$TMP/a4"
+expect "outside git → skipped, saying so" 0 "no git history.*skipped" -- node "$AC" "$TMP/a4"
+expect "a bad option is a setup error" 2 "unknown option" -- node "$AC" "$TMP/a1" --nope
+expect "an explicit --ref that does not exist is a setup error, never a quiet skip" 2 "--ref no-such-branch is not a branch or commit" -- node "$AC" "$TMP/a1" --ref no-such-branch
+expect "an explicit --ref outside git is a setup error" 2 "not in a git repository" -- node "$AC" "$TMP/a4" --ref main
 expect "the rendered fixture still passes the fact-twice check" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/r1"
 
 echo "Bob's own Blueprint (Rule 33) — this repo's docs/blueprint/, read only"
@@ -406,6 +524,15 @@ echo "Bob's own Blueprint (Rule 33) — this repo's docs/blueprint/, read only"
 BOB="$(cd "$HERE/../.." && pwd)"
 expect "Bob's fact files have their shape" 0 "every fact file has its shape" -- node "$SC" "$BOB"
 expect "Bob's chapters type no owned fact twice" 0 "no owned fact typed twice" -- node "$CHECK" "$BOB"
+# The never-stale check on Bob itself: it warns (exit 0) and never blocks. Its own line is printed under the result
+# whatever it says, so a stale as-of date shows in CI's log (and, on GitHub, as a warning note on the run).
+BOB_ASOF_LOG="$(ANNOTATE=1 expect_shown "Bob's as-of date is checked against the newest merge (warns, never blocks; its line follows)" 0 "^as-of-check: " -- node "$HERE/as-of-check.mjs" "$BOB"; echo "PASS=$PASS FAIL=$FAIL")"
+# The block above ran in a subshell so its output could be checked; carry its counts back and print it.
+eval "$(tail -1 <<<"$BOB_ASOF_LOG")"
+sed '$d' <<<"$BOB_ASOF_LOG"
+expect "the self-test log carries Bob's own as-of line, under its result" 0 "^        > as-of-check: " -- printf '%s\n' "$BOB_ASOF_LOG"
+expect "with ANNOTATE=1 a ::warning line passes through unindented; other lines stay indented" 0 "^::warning title=t::m$" -- bash -c 'out="$(ANNOTATE=1 shown_lines "$(printf "::warning title=t::m\nplain\n")")"; grep -q "^        > plain$" <<<"$out" && printf "%s\n" "$out"'
+expect "without ANNOTATE a ::warning line stays indented text" 0 "^        > ::warning title=t::m$" -- bash -c 'shown_lines "$(printf "::warning title=t::m\n")"'
 OWN="$TMP/own"; mkdir -p "$OWN/docs"; cp -R "$BOB/docs/blueprint" "$OWN/docs/blueprint"
 # The copy's page is removed first, so the comparison below can only see a page this build wrote.
 rm -f "$OWN/docs/blueprint/BLUEPRINT.md"

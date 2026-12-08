@@ -1,4 +1,5 @@
 # One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+# value and size: an estimate (helper session, 2026-12-07), not yet the owner's ranking; the owner may change them.
 id: R-OR-03
 what: "Review before every merge"
 module: RG
@@ -8,5 +9,7 @@ owner: "ORCHESTRATE lead"
 date: "2026-12-04"
 trigger:
 done_when: "merge-pr refuses a head without a fresh review pass"
+value: "5"
+size: M
 status: done
 receipts: ["#712", "#716", "#718", "#719", "#720"]

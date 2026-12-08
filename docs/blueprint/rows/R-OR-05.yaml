@@ -1,6 +1,7 @@
 # One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
+# value and size: an estimate (helper session, 2026-12-07), not yet the owner's ranking; the owner may change them.
 id: R-OR-05
-what: "Any AI as a helper: a Codex card runner (parked)"
+what: "Any AI as a helper: a Codex card runner"
 module: SK
 milestone:
 capability:
@@ -8,5 +9,8 @@ owner: "ORCHESTRATE lead"
 date: "2026-12-02"
 trigger: "Codex can stop a run's leftover programs itself"
 done_when: "a Codex card runs with no way to reach the owner's files"
-status: "not done"
+value: "3"
+size: L
+status: parked
+why: "a Codex run cannot yet stop its own leftover programs, so the runner was closed unmerged"
 receipts: ["#710 (closed unmerged)"]

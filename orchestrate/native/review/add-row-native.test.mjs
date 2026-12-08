@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { nodeFs } from '../../ao/front-door/config.mjs';
-import { ROW_FIELDS, readRow } from '../../ao/blueprint/rows.mjs';
+import { OMIT_WHEN_EMPTY, ROW_FIELDS, readRow } from '../../ao/blueprint/rows.mjs';
 import { landRoadmap } from '../../ao/blueprint/land-roadmap.mjs';
 import { FakeGitHub, fakeIo } from '../../ao/gate/fake-world.test-helper.mjs';
 import { sh } from '../../ao/blueprint/land-scenarios.test-helper.mjs';
@@ -32,7 +32,7 @@ test('a row is added in the template\'s shape with the next id, the page rebuilt
   assert.equal(r.id, 'R-M1-2', 'the template already has R-M1-1');
   assert.match(r.text, /^Row R-M1-2 added \(planned\): Export the weekly list: add a download button/);
   const { row, text } = readRow(root, 'R-M1-2', nodeFs);
-  assert.deepEqual(Object.keys(row), ROW_FIELDS, 'every template field, in its order');
+  assert.deepEqual(Object.keys(row), ROW_FIELDS.filter((k) => !OMIT_WHEN_EMPTY.has(k)), 'every template field, in its order (the optional value, size and why are left out when empty)');
   assert.deepEqual([row.status, row.module, row.owner, row.done_when, row.trigger, row.date, row.receipts], ['planned', 'M1', 'the owner', ROW.pass, 'the owner said go on 2026-12-07', null, []]);
   assert.match(text, /^id: "R-M1-2"$/m);
   const check = schemaCheck(root);

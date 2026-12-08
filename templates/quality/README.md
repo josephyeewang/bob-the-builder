@@ -5,7 +5,7 @@ Checks on what the user sees and on the code's tidiness, run on every pull reque
 | Check | Fails when | File |
 |---|---|---|
 | **Does each page load** (smoke) | a declared page or route answers with an error (a server error never passes) or doesn't answer | `smoke.mjs` |
-| **Looks like the locked design** (visual) | a page's screenshot differs from its reference image by more than the declared tolerance, or has no reference image | `visual-check.mjs`, `png.mjs` |
+| **Looks like the locked design** (visual) | a page's screenshot (taken after scrolling to the bottom and waiting for its images, so lazy-loaded images are in it) differs from its reference image by more than the declared tolerance, or has no reference image | `visual-check.mjs`, `png.mjs` (the scroll-and-wait is `loadWholePage` in `quality-lib.mjs`) |
 | **Accessibility** | the axe-core scan finds a serious or critical problem, such as a form control with no label | `a11y-scan.mjs` |
 | **Speed budget** | a declared page loads slower than its budget (1 second unless the page says otherwise) | `speed-budget.mjs` |
 | **Dead and duplicated code** | Knip finds a new unused file, export or dependency, or jscpd finds a new copied block; what the code had when you adopted the scan is baselined | `code-scan.mjs` |
@@ -42,6 +42,10 @@ Make **Quality checks / quality** a required check (Bob Step 6b, `.claude/requir
 - **visual:** the job's `screenshots` artifact holds each page's new screenshot (`.quality/out/`) next to its reference. If the change was meant to alter the look, make new references as in step 3 above and commit them with the change; the change's approval should name them.
 - **code scan:** delete the dead code or reuse the copied block. Rewrite the baseline only to drop findings that were fixed, never to accept a new one silently.
 - **speed:** the job prints each run's time; the middle of the runs counts, so one slow run alone doesn't fail it.
+
+**Updating from a kit before Bob v2.86:** refresh your reference screenshots once (step 3 above), in the same change that
+copies the new `visual-check.mjs` and `quality-lib.mjs`. The visual check now scrolls each page and waits for its
+images, so lazy-loaded images appear in the new screenshots and an old reference without them would fail.
 
 ## How Bob proves these checks
 

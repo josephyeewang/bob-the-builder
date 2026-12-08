@@ -21,8 +21,11 @@
 // LIGHTS: a module's light is generated as the colour of its worst part (blueprint.yaml modules[].parts); a
 // module with no parts listed shows "◌ Not scored". The judgment fields (the biggest risk, the one-line read) are
 // read from blueprint.yaml summary, where the daily roadmap change writes them; card prose files are linked, not
-// copied. Not yet in the data, said plainly: row value and size (so no ranked "next" list), checkpoints held and
-// "where you touch it" (those card lines say so).
+// copied. RANKED NEXT: open rows with a value (1-5) and a size (S, M, L) are listed by value for size (S counts 1,
+// M 2, L 4), ties broken by date; open rows without both are listed after, as "not yet sized". PARKED rows show
+// "Parked: <why>" and never sit in the plan as if they were due. A milestone with no date (estimate: none, or the
+// template's placeholder still unfilled) shows "no date yet: <condition>". Not yet in the data, said plainly:
+// checkpoints held and "where you touch it" (those card lines say so).
 //
 // Usage:  node scripts/blueprint/render-blueprint.mjs <product-root> [--commit <sha>] [--now <ISO time>]
 //                [--built-at <ISO time>] [--out <dir>]
@@ -40,10 +43,10 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
+import { ISO as ISO_DAY, NO_DATE, SIZE_WEIGHT, VALUE, isPlaceholder } from './rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STALE_MS = 2 * 60 * 60 * 1000;
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 function setupError(msg) {
@@ -148,6 +151,24 @@ function fmtTime(iso) {
   return `${new Date(iso).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 }
 const byDateThenId = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : str(a.id) < str(b.id) ? -1 : str(a.id) > str(b.id) ? 1 : 0);
+// Dated rows first, earliest first; undated rows after them; then by ID.
+const byDateUndatedLast = (a, b) => {
+  const da = isDay(a.date), db = isDay(b.date);
+  if (da !== db) return da ? -1 : 1;
+  return da ? byDateThenId(a, b) : (str(a.id) < str(b.id) ? -1 : str(a.id) > str(b.id) ? 1 : 0);
+};
+// Value for size: a row's value (1-5) divided by its size's weight. Bigger is better value for the effort.
+const sizeOf = (r) => { const z = str(r.size).trim(); return z in SIZE_WEIGHT ? z : null; };
+const valueOf = (r) => { const v = str(r.value).trim(); return VALUE.test(v) ? Number(v) : null; };
+// A milestone's estimate as the page says it: a day, or "no date yet: <condition>" (estimate: none on purpose, or
+// the template's placeholder not filled in yet; the second says so).
+function estimateText(ms) {
+  if (isDay(ms.estimate)) return fmtDay(ms.estimate);
+  const cond = str(ms.condition).trim() && !isPlaceholder(ms.condition) ? str(ms.condition).trim() : 'no condition written yet';
+  return `no date yet: ${cond}${str(ms.estimate).trim() === NO_DATE ? '' : ' (estimate not filled in)'}`;
+}
+const isParked = (r) => str(r.status) === 'parked';
+const statusText = (r) => (isParked(r) ? `Parked: ${str(r.why)}` : str(r.status));
 
 function buildModel(data, opts) {
   const { decided, blueprint, exitTests, rows } = data;
@@ -169,7 +190,7 @@ function buildModel(data, opts) {
     status: c.row ? (rowById.has(str(c.row)) ? str(rowById.get(str(c.row)).status) : 'no row file') : 'no row',
   }));
 
-  const open = rows.filter((r) => !['done', 'dropped', 'not done'].includes(str(r.status)));
+  const open = rows.filter((r) => !['done', 'dropped', 'not done', 'parked'].includes(str(r.status)));
   const done = rows.filter((r) => str(r.status) === 'done');
   const loop = list(blueprint.steps).map((st) => ({ n: str(st.n), name: str(st.name), owner: str(st.owner), supports: list(st.supports).map(str) }));
   const rowsOf = (m) => {
@@ -192,6 +213,9 @@ function buildModel(data, opts) {
     next: open.filter((r) => str(r.status) === 'planned' && isDay(r.date)).sort(byDateThenId).slice(0, 3),
     later: open.filter((r) => !isDay(r.date)).sort((a, b) => (str(a.id) < str(b.id) ? -1 : 1)),
   };
+  const ranked = open.filter((r) => sizeOf(r) && valueOf(r)).map((r) => ({ ...r, score: valueOf(r) / SIZE_WEIGHT[sizeOf(r)] }))
+    .sort((a, b) => b.score - a.score || byDateUndatedLast(a, b));
+  const unsized = open.filter((r) => !(sizeOf(r) && valueOf(r))).sort(byDateUndatedLast);
   const recentlyShipped = done.filter((r) => isDay(r.date)).sort(byDateThenId).reverse().slice(0, 3);
 
   const chapterFor = (m) => {
@@ -219,7 +243,7 @@ function buildModel(data, opts) {
     forWhom: str(decided.for_whom),
     objectives: list(decided.objectives),
     notDoing: list(decided.not_doing),
-    modules, planes, capabilities, rows, open, done, milestones, plan, strip, recentlyShipped, rowsOf, chapterFor, loop,
+    modules, planes, capabilities, rows, open, done, milestones, plan, strip, recentlyShipped, rowsOf, chapterFor, loop, ranked, unsized,
     risk: str(blueprint.summary?.risk),
     read: str(blueprint.summary?.read),
     waiting: str(blueprint.summary?.waiting).trim() || "the project's digest or status page",
@@ -229,6 +253,7 @@ function buildModel(data, opts) {
     chapters: list(blueprint.chapters),
     cards: data.cards,
     history: data.history,
+    hasHistory: data.exists(path.join('docs', 'blueprint', 'history')),
     today: opts.now ? opts.now.slice(0, 10) : isDay(str(blueprint.as_of)) ? str(blueprint.as_of) : null,
     todayLabel: opts.now ? 'today' : 'as of',
   };
@@ -268,7 +293,8 @@ const NOT_IN_DATA = '—';
 const researchFields = (r) => (r && typeof r === 'object' && !Array.isArray(r)
   ? { date: str(r.date), finding: str(r.finding ?? r.what ?? r.title), informs: str(r.informs ?? r.module ?? r.row), link: str(r.path ?? r.link), superseded: str(r.superseded_by) }
   : { date: '', finding: str(r), informs: '', link: '', superseded: '' });
-const rowWhen = (r) => (isDay(r.date) ? fmtDay(r.date) : r.trigger ? `when: ${str(r.trigger)}` : str(r.date));
+const rowWhen = (r) => (isParked(r) ? (r.trigger ? `parked; revisit when: ${str(r.trigger)}` : 'parked') : isDay(r.date) ? fmtDay(r.date) : r.trigger ? `when: ${str(r.trigger)}` : str(r.date));
+const sizedText = (r) => `value ${valueOf(r)}, size ${sizeOf(r)}`;
 const healthCounts = (m) => {
   const c = { green: 0, amber: 0, red: 0, none: 0 };
   for (const mod of m.modules) c[mod.light.cls]++;
@@ -297,7 +323,7 @@ const ROW_HEAD = ['ID', 'What', 'Module', 'Capability', 'Owner', 'Date or trigge
 function rowsFoldMd(label, rs) {
   if (!rs.length) return [`${md(label)}: none yet.`, ''];
   return [`<details><summary>${md(label)} (${rs.length})</summary>`, '',
-    ...table(ROW_HEAD, rs.map((r) => [code(r.id), md(r.what), code(r.module), r.capability ? code(r.capability) : NOT_IN_DATA, md(r.owner), md(rowWhen(r)), md(r.done_when), md(r.status), list(r.receipts).map((x) => md(x)).join(', ') || NOT_IN_DATA])),
+    ...table(ROW_HEAD, rs.map((r) => [code(r.id), md(r.what), code(r.module), r.capability ? code(r.capability) : NOT_IN_DATA, md(r.owner), md(rowWhen(r)), md(r.done_when), md(statusText(r)), list(r.receipts).map((x) => md(x)).join(', ') || NOT_IN_DATA])),
     '', '</details>', ''];
 }
 
@@ -309,12 +335,12 @@ function renderPhone(m) {
   L.push('     "generated means generated". Change the fact files and rebuild instead. -->');
   L.push('', '<a id="s-0"></a>', `# ${md(m.title)}: Blueprint & Roadmap`, '');
   L.push(`**As of ${md(m.asOf)}, built from ${code(m.commit)}.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.`, '');
-  L.push('[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [History & evidence](history/)', '');
+  L.push(`[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)${m.hasHistory ? ' · [History & evidence](history/)' : ''}`, '');
 
   L.push('<a id="s-1"></a>', '## 1 · Executive summary', '');
   L.push(`- **One-line purpose:** ${md(m.goal)}`);
   L.push(`- **Overall health (counts per light):** ● Green ${h.green} · ◐ Amber ${h.amber} · ○ Red ${h.red} · ◌ Not scored ${h.none}`);
-  L.push(`- **Target dates for "done":** ${m.milestones.length ? m.milestones.map((ms) => `${md(ms.id)} ${md(ms.name)} by ${md(fmtDay(ms.estimate))}`).join(' · ') : 'no milestones yet'}`);
+  L.push(`- **Target dates for "done":** ${m.milestones.length ? m.milestones.map((ms) => `${md(ms.id)} ${md(ms.name)} ${isDay(ms.estimate) ? 'by ' : ''}${md(estimateText(ms))}`).join(' · ') : 'no milestones yet'}`);
   L.push(`- **Recently shipped:** ${m.recentlyShipped.length ? m.recentlyShipped.map((r) => `${md(r.what)} ${code(r.id)}`).join(' · ') : 'no row marked done yet'}`);
   L.push(`- **Waiting on you:** as of ${md(m.asOf)}; live list: ${md(m.waiting)}`);
   L.push(`- **As of ${md(m.asOf)};** newer changes are written down in the row files and the changelog`);
@@ -367,8 +393,8 @@ function renderPhone(m) {
     if (mod.parts.length) L.push(...table(['Part', 'Light', 'In one line'], mod.parts.map((p) => [md(p?.name), chipMd(worstPart([p])), md(p?.line)])), '');
     L.push(`<a id="${mod.anchor}-next"></a>`, '', '**7 · Next**', '');
     L.push(`- **Usable on:** ${isDay(mod.stage.usable_on) ? md(fmtDay(mod.stage.usable_on)) : 'no date yet'} · **Green on:** ${isDay(mod.stage.green_on) ? md(fmtDay(mod.stage.green_on)) : 'no date yet'}${mod.reads.length ? `, once ${mod.reads.map(code).join(', ')} ${mod.reads.length > 1 ? 'are' : 'is'} green` : ''}`);
-    for (const r of s.dated) L.push(`- ${code(`${str(r.status) === 'done' ? 'Done ' : ''}${fmtDay(r.date)}:`)} ${md(r.what)} ${code(r.id)}`);
-    for (const r of s.undated) L.push(`- ${code('After that · No date yet:')} ${md(r.what)}${r.trigger ? ` (when: ${md(r.trigger)})` : ''} ${code(r.id)}`);
+    for (const r of s.dated) L.push(isParked(r) ? `- ${code('Parked:')} ${md(r.what)} (${md(r.why)}) ${code(r.id)}` : `- ${code(`${str(r.status) === 'done' ? 'Done ' : ''}${fmtDay(r.date)}:`)} ${md(r.what)} ${code(r.id)}`);
+    for (const r of s.undated) if (isParked(r)) L.push(`- ${code('Parked:')} ${md(r.what)} (${md(r.why)}) ${code(r.id)}`); else L.push(`- ${code('After that · No date yet:')} ${md(r.what)}${r.trigger ? ` (when: ${md(r.trigger)})` : ''} ${code(r.id)}`);
     if (!s.dated.length && !s.undated.length) L.push('- No roadmap rows for this module yet.');
     L.push('', '<details><summary>8 · More detail</summary>', '');
     L.push(`- **Capabilities this module delivers:** ${caps.length ? caps.map((c) => `${code(c.id)} ${md(c.name)} · ${md(c.maturity)}`).join(' · ') : 'none listed'}`);
@@ -391,11 +417,17 @@ function renderPhone(m) {
   L.push('<a id="s-5c"></a>', '## 5c · The dated plan = the roadmap', '');
   const ids = (rs) => (rs.length ? rs.map((r) => `${md(r.what)} ${code(r.id)}`).join(', ') : 'nothing');
   L.push(`**Now:** ${ids(m.strip.now)} · **Next:** ${ids(m.strip.next)} · **Later:** ${m.strip.later.length ? m.strip.later.map((r) => `${md(r.what)} ${code(r.id)}${r.trigger ? ` (trigger: ${md(r.trigger)})` : ''}`).join(', ') : 'nothing'}`, '');
+  L.push('<a id="s-5c-next"></a>', '### Next, by value for size', '');
+  L.push('Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to the earlier date. Generated from each row\'s `value` and `size`.', '');
+  if (m.ranked.length) m.ranked.forEach((r, i) => L.push(`${i + 1}. ${md(r.what)} ${code(r.id)} · ${md(sizedText(r))} · ${md(rowWhen(r))}`));
+  else L.push('No open row is sized yet.');
+  if (m.unsized.length) L.push('', `**Not yet sized:** ${m.unsized.map((r) => `${md(r.what)} ${code(r.id)}`).join(', ')}`);
+  L.push('');
   L.push('### Milestones in sequence', '');
   for (const ms of m.milestones) {
     L.push(`#### ${code(ms.id)} · ${md(ms.name)}`, '');
     L.push(`- **Exit test:** ${ms.tests.length ? ms.tests.map((t) => `${md(t.passes_when)} (${code(t.test)})`).join('; ') : 'none written yet'}`);
-    L.push(`- **Estimate:** ${md(fmtDay(ms.estimate))}${ms.condition ? `, ${md(ms.condition)}` : ''}`);
+    L.push(`- **Estimate:** ${isDay(ms.estimate) ? `${md(fmtDay(ms.estimate))}${ms.condition ? `, ${md(ms.condition)}` : ''}` : md(estimateText(ms))}`);
     L.push(`- **Slip history:** ${ms.slips.length ? ms.slips.map((sl) => `${md(fmtDay(sl?.from))} → ${md(fmtDay(sl?.to))}: ${md(sl?.reason)}`).join(' · ') : 'no slips'}`, '');
     L.push(...rowsFoldMd(`Rows under ${str(ms.id)}`, m.rowsUnder(ms)));
   }
@@ -541,14 +573,14 @@ ${body}
 function renderIndex(m, tokens) {
   const h = healthCounts(m);
   const B = [];
-  B.push('<nav class="bar" aria-label="Contents"><a href="#s-1">Summary</a><a href="#s-2">Objectives</a><a href="#s-2a">Not doing</a><a href="#s-3-0">Map</a><a href="#s-3-n">Cards</a><a href="#s-3-c">Capabilities</a><a href="#s-5a">Status</a><a href="#s-5c">Plan</a><a href="#s-5d">Waiting on you</a><a href="#s-5e">Per module</a><a href="#s-r">Research</a><a href="history.html">History &amp; evidence</a></nav>');
+  B.push('<nav class="bar" aria-label="Contents"><a href="#s-1">Summary</a><a href="#s-2">Objectives</a><a href="#s-2a">Not doing</a><a href="#s-3-0">Map</a><a href="#s-3-n">Cards</a><a href="#s-3-c">Capabilities</a><a href="#s-5a">Status</a><a href="#s-5c">Plan</a><a href="#s-5c-next">Next by value</a><a href="#s-5d">Waiting on you</a><a href="#s-5e">Per module</a><a href="#s-r">Research</a><a href="history.html">History &amp; evidence</a></nav>');
   B.push('<main>');
   B.push('<p class="prose">This page is the one current view, generated from the fact files. Phone view: <code>docs/blueprint/BLUEPRINT.md</code> in the repo · <a href="history.html">History &amp; evidence</a></p>');
 
   B.push('<h2 id="s-1">1 · Executive summary</h2><ul>');
   B.push(`<li><b>One-line purpose:</b> ${esc(m.goal)}</li>`);
   B.push(`<li><b>Overall health (counts per light):</b> ${chip(LIGHTS.green)} ${h.green} · ${chip(LIGHTS.amber)} ${h.amber} · ${chip(LIGHTS.red)} ${h.red} · ${chip(LIGHTS.none)} ${h.none}</li>`);
-  B.push(`<li><b>Target dates for "done":</b> ${m.milestones.length ? m.milestones.map((ms) => `${rid(ms.id)} ${esc(ms.name)} by ${esc(fmtDay(ms.estimate))}`).join(' · ') : 'no milestones yet'}</li>`);
+  B.push(`<li><b>Target dates for "done":</b> ${m.milestones.length ? m.milestones.map((ms) => `${rid(ms.id)} ${esc(ms.name)} ${isDay(ms.estimate) ? 'by ' : ''}${esc(estimateText(ms))}`).join(' · ') : 'no milestones yet'}</li>`);
   B.push(`<li><b>Recently shipped:</b> ${m.recentlyShipped.length ? m.recentlyShipped.map((r) => `${esc(r.what)} ${rid(r.id)}`).join(' · ') : 'no row marked done yet'}</li>`);
   B.push(`<li><b>Waiting on you:</b> as of ${esc(m.asOf)}; live list: ${esc(m.waiting)}</li>`);
   B.push(`<li><b>Biggest risk:</b> ${esc(m.risk)}</li>`);
@@ -588,8 +620,8 @@ function renderIndex(m, tokens) {
     B.push(`<p><b>5 · Health:</b> ${chip(mod.light)}${mod.parts.length ? ` · ${partCounts(mod)}` : ' (no parts listed yet)'}</p>`);
     if (mod.parts.length) B.push(htable(['Part', 'Light', 'In one line'], mod.parts.map((p) => [esc(p?.name), chip(worstPart([p])), esc(p?.line)])));
     B.push(`<h4 id="${esc(mod.anchor)}-next">7 · Next</h4><ul><li><b>Usable on:</b> ${isDay(mod.stage.usable_on) ? esc(fmtDay(mod.stage.usable_on)) : 'no date yet'} · <b>Green on:</b> ${isDay(mod.stage.green_on) ? esc(fmtDay(mod.stage.green_on)) : 'no date yet'}${mod.reads.length ? `, once ${mod.reads.map(rid).join(', ')} ${mod.reads.length > 1 ? 'are' : 'is'} green` : ''}</li>`);
-    for (const r of s.dated) B.push(`<li><code>${esc(`${str(r.status) === 'done' ? 'Done ' : ''}${fmtDay(r.date)}:`)}</code> ${esc(r.what)} ${rid(r.id)}</li>`);
-    for (const r of s.undated) B.push(`<li><code>After that · No date yet:</code> ${esc(r.what)}${r.trigger ? ` (when: ${esc(r.trigger)})` : ''} ${rid(r.id)}</li>`);
+    for (const r of s.dated) B.push(isParked(r) ? `<li><code>Parked:</code> ${esc(r.what)} (${esc(r.why)}) ${rid(r.id)}</li>` : `<li><code>${esc(`${str(r.status) === 'done' ? 'Done ' : ''}${fmtDay(r.date)}:`)}</code> ${esc(r.what)} ${rid(r.id)}</li>`);
+    for (const r of s.undated) if (isParked(r)) B.push(`<li><code>Parked:</code> ${esc(r.what)} (${esc(r.why)}) ${rid(r.id)}</li>`); else B.push(`<li><code>After that · No date yet:</code> ${esc(r.what)}${r.trigger ? ` (when: ${esc(r.trigger)})` : ''} ${rid(r.id)}</li>`);
     if (!s.dated.length && !s.undated.length) B.push('<li>No roadmap rows for this module yet.</li>');
     B.push('</ul><details><summary>8 · More detail</summary><ul>');
     B.push(`<li><b>Capabilities this module delivers:</b> ${caps.length ? caps.map((c) => `${rid(c.id)} ${esc(c.name)} · ${esc(c.maturity)}`).join(' · ') : 'none listed'}</li>`);
@@ -611,12 +643,15 @@ function renderIndex(m, tokens) {
   B.push('<h2 id="s-5c">5c · The dated plan = the roadmap</h2><div class="strip">');
   const items = (rs, trig) => (rs.length ? rs.map((r) => `${esc(r.what)} ${rid(r.id)}${trig && r.trigger ? ` <span class="rcpt">(trigger: ${esc(r.trigger)})</span>` : ''}`).join('<br>') : 'nothing');
   B.push(`<div><b>Now</b><br>${items(m.strip.now)}</div><div><b>Next</b><br>${items(m.strip.next)}</div><div><b>Later</b><br>${items(m.strip.later, true)}</div></div>`);
+  B.push('<h3 id="s-5c-next">Next, by value for size</h3><p class="prose">Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to the earlier date. Generated from each row\'s <code>value</code> and <code>size</code>.</p>');
+  B.push(m.ranked.length ? `<ol>${m.ranked.map((r) => `<li>${esc(r.what)} ${rid(r.id)} · ${esc(sizedText(r))} · ${esc(rowWhen(r))}</li>`).join('')}</ol>` : '<p>No open row is sized yet.</p>');
+  if (m.unsized.length) B.push(`<p><b>Not yet sized:</b> ${m.unsized.map((r) => `${esc(r.what)} ${rid(r.id)}`).join(', ')}</p>`);
   B.push('<h3>Timeline and slip chart</h3>', timeline(m));
   B.push('<h3>Milestones in sequence</h3>');
   for (const ms of m.milestones) {
     B.push(`<h4>${rid(ms.id)} · ${esc(ms.name)}</h4><ul>`);
     B.push(`<li><b>Exit test:</b> ${ms.tests.length ? ms.tests.map((t) => `${esc(t.passes_when)} (<code>${esc(t.test)}</code>)`).join('; ') : 'none written yet'}</li>`);
-    B.push(`<li><b>Estimate:</b> ${esc(fmtDay(ms.estimate))}${ms.condition ? `, ${esc(ms.condition)}` : ''}</li>`);
+    B.push(`<li><b>Estimate:</b> ${isDay(ms.estimate) ? `${esc(fmtDay(ms.estimate))}${ms.condition ? `, ${esc(ms.condition)}` : ''}` : esc(estimateText(ms))}</li>`);
     B.push(`<li><b>Slip history:</b> ${ms.slips.length ? ms.slips.map((sl) => `${esc(fmtDay(sl?.from))} → ${esc(fmtDay(sl?.to))}: ${esc(sl?.reason)}`).join(' · ') : 'no slips'}</li></ul>`);
     B.push(rowsFoldHtml(`Rows under ${str(ms.id)}`, m.rowsUnder(ms)));
   }
@@ -640,7 +675,7 @@ function renderIndex(m, tokens) {
 function rowsFoldHtml(label, rs) {
   if (!rs.length) return `<p>${esc(label)}: none yet.</p>`;
   return `<details><summary>${esc(label)} (${rs.length})</summary>${htable(ROW_HEAD,
-    rs.map((r) => [rid(r.id), esc(r.what), rid(r.module), r.capability ? rid(r.capability) : NOT_IN_DATA, esc(r.owner), esc(rowWhen(r)), esc(r.done_when), esc(r.status), list(r.receipts).map(rid).join(' ') || NOT_IN_DATA]))}</details>`;
+    rs.map((r) => [rid(r.id), esc(r.what), rid(r.module), r.capability ? rid(r.capability) : NOT_IN_DATA, esc(r.owner), esc(rowWhen(r)), esc(r.done_when), esc(statusText(r)), list(r.receipts).map(rid).join(' ') || NOT_IN_DATA]))}</details>`;
 }
 
 function researchTable(m) {
@@ -658,7 +693,7 @@ function timeline(m) {
     if (isDay(ms.estimate)) all.push(ms.estimate);
     for (const sl of ms.slips) for (const d of [sl?.from, sl?.to]) if (isDay(d)) all.push(d);
   }
-  const datedRows = m.rows.filter((r) => isDay(r.date)).sort(byDateThenId);
+  const datedRows = m.rows.filter((r) => isDay(r.date) && !isParked(r)).sort(byDateThenId);
   for (const r of datedRows) all.push(r.date);
   if (!all.length) return '<p>No dated milestones or rows yet.</p>';
   if (m.today) all.push(m.today);
@@ -690,7 +725,7 @@ function renderHistory(m, tokens) {
   const B = [];
   B.push('<nav class="bar" aria-label="Contents"><a href="index.html">Front page</a><a href="#app-a">A · Document info</a><a href="#app-g">G · Roadmap detail</a><a href="#app-j">J · Chapters</a><a href="#app-r">Research library</a><a href="#app-files">History files</a></nav><main>');
   B.push('<p class="banner prose"><b>Not needed for a first read.</b> The front page is the one current view; this page keeps the history and the evidence behind it, so every old link still lands. <a href="index.html">Back to the front page</a></p>');
-  B.push(`<h2 id="app-a">A · Document info</h2><ul><li><b>The as-of date:</b> ${esc(m.asOf)}; its test fails when it is more than 7 days behind the newest merged change.</li><li><b>Built from:</b> main at <code>${esc(m.commit)}</code>${m.builtAt ? `, ${esc(fmtTime(m.builtAt))}` : ''}.</li><li><b>Notes on the repo copy:</b> the phone view, <code>docs/blueprint/BLUEPRINT.md</code>, is generated from the same fact files; these pages are built, not saved in the repo.</li><li><b>Version, adoption, update rules:</b> <span class="ph">(hand-written; ${NOT_YET})</span></li></ul>`);
+  B.push(`<h2 id="app-a">A · Document info</h2><ul><li><b>The as-of date:</b> ${esc(m.asOf)}; as-of-check.mjs warns when it is more than 7 days behind the newest merged change.</li><li><b>Built from:</b> main at <code>${esc(m.commit)}</code>${m.builtAt ? `, ${esc(fmtTime(m.builtAt))}` : ''}.</li><li><b>Notes on the repo copy:</b> the phone view, <code>docs/blueprint/BLUEPRINT.md</code>, is generated from the same fact files; these pages are built, not saved in the repo.</li><li><b>Version, adoption, update rules:</b> <span class="ph">(hand-written; ${NOT_YET})</span></li></ul>`);
   B.push('<h2 id="app-g">G · Roadmap detail: every slip, newest first</h2>');
   const slips = [];
   for (const ms of m.milestones) for (const sl of ms.slips) slips.push({ ms, sl, date: str(sl?.date), id: str(ms.id) });
@@ -727,4 +762,6 @@ function main() {
   console.log(`render-blueprint: wrote docs/blueprint/BLUEPRINT.md, ${path.join(opts.out, 'index.html')} and history.html (as of ${model.asOf}, built from ${model.commit}${model.stale ? '; stamp stale → red header' : ''})`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) main();
+// Compared as real paths: run through a linked folder (macOS temp folders are), the two differ otherwise, and the
+// builder would silently write nothing.
+if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]))) main();
