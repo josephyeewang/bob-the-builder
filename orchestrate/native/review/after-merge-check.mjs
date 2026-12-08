@@ -42,7 +42,7 @@ export const DEFAULT_BRANCH = 'main';
 export const CONTEXT = 'bob/review'; // ao/review/stamp.mjs STATUS_CONTEXT; this file is copied alone, so it is named here
 // ao/review/review.mjs MATERIAL_FAILURE and native/review/pr.mjs PASSED, named here for the same reason.
 const MATERIAL = /^\d+ Material finding\(s\); see the comment$/;
-export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})$/;
+export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})(?: ask=([a-z0-9,-]{1,120}))?$/;
 export const DEFAULT_TIER1_LABELS = 'tier-1';
 export const DEFAULT_TICK_PATHS = 'docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md';
 export const LOOKUPS = 3;

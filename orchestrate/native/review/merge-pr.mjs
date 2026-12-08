@@ -21,7 +21,18 @@
 // commit's subject and body are named ("<title> (#n)" and "Reviewed at <sha12> (bob/review)."), so no commit message
 // of the branch, with a marker or not, is carried into main. Otherwise it prints why and merges nothing.
 //
+// Ask-first changes wait for the owner's yes (Rule 34, D-045). The pass review-pr posts records the kinds of change the
+// owner asks to approve first that the reviewer named (public pages, production data or settings, deletes, messages to
+// people, a first customer launch). The change is ask-first when the pass on the head names any, does not say, or
+// predates that record, or when, read through the one shared definition the AO gate uses too (ao/review/ask-reasons.mjs
+// askReasons over config.mjs DEFAULT_ASK_TYPES), it carries one of those kinds' labels, touches one of their paths (a
+// migration, the hosting settings file) or removes a file; the list of changed files unread counts as ask-first. Then
+// the merge is refused unless --owner-approved carries the owner's own words
+// from the chat, verbatim. Given them, it posts a comment on the pull request recording the words, the date and the head
+// it merges (a comment that fails to post stops the merge), and names the approval in the squash commit's body.
+//
 //   node orchestrate/native/review/merge-pr.mjs <owner/repo> <pr-number> [--allow-no-checks] [--base <branch>]
+//        [--owner-approved "<the owner's words, verbatim>"]
 //   Exit: 0 merged · 1 not merged
 //
 // After the merge it ticks the pull request's roadmap row (Rule 34): the description names it on a line of its own,
@@ -47,7 +58,9 @@ import { realIo } from '../../ao/review/io.mjs';
 import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
 import { nativeConfig, TIER1_LABELS } from './config.mjs';
-import { takeBase, materialCommentOn, changeComments, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy, prBody } from './pr.mjs';
+import { takeBase, materialCommentOn, changeComments, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy, passAsk, prBody } from './pr.mjs';
+import { askReasons } from '../../ao/review/ask-reasons.mjs';
+import { DEFAULT_ASK_TYPES } from '../../ao/review/config.mjs';
 import { actionsExpected, noActionsWhy } from './workflows.mjs';
 import { landRoadmap } from '../../ao/blueprint/land-roadmap.mjs';
 import { nodeFs } from '../../ao/front-door/config.mjs';
@@ -68,9 +81,11 @@ const sameLabels = (a, b) => JSON.stringify([...(a ?? [])].sort()) === JSON.stri
  * message: one with a CI skip marker ran no workflow, so its green checks prove nothing), actions (workflows.mjs
  * actionsExpected, read whenever the head has a check other than bob/review: none of them proves a workflow ran),
  * comments (pr.mjs changeComments: this pull request's and its same-branch siblings', as review-pr reads them; the
- * view's own when not given).
+ * view's own when not given), ask (askFirstOf: the reasons this change needs the owner's yes, [] when routine; not
+ * given, nothing merges), ownerApproved (the owner's words from --owner-approved, or null). A merge that needs the
+ * owner's yes first says why in `askFirst`; without his words it is refused.
  */
-export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS, drift = null, message = null, actions = null, comments = null } = {}) {
+export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS, drift = null, message = null, actions = null, comments = null, ask = null, ownerApproved = null } = {}) {
   if (view.state !== 'OPEN') return { merge: false, why: `it is ${String(view.state).toLowerCase()}, not open` };
   if (view.draft) return { merge: false, why: 'it is a draft' };
   if (!HEX40.test(view.head ?? '')) return { merge: false, why: 'it names no head commit' };
@@ -102,7 +117,31 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
     const next = !review ? 'run review-pr.mjs first' : review.materialSeen ? 'fix the findings on the pull request and push' : 'run review-pr.mjs';
     return { merge: false, why: `${short(view.head)} ${why}: ${next}` };
   }
-  return { merge: true, head: view.head, subject: `${view.title} (#${view.number})` };
+  // The ask-first reasons: this head's pass, and the labels, changed paths and removed files the change has now.
+  if (!Array.isArray(ask)) return { merge: false, why: 'whether it is a change the owner asks to approve first was not read' };
+  const askFirst = ask.length ? ask.join('; ') : null;
+  if (askFirst && !ownerApproved) return { merge: false, askFirst, why: askFirstRefusal(askFirst) };
+  return { merge: true, head: view.head, subject: `${view.title} (#${view.number})`, askFirst };
+}
+
+/**
+ * Why this change needs the owner's yes first → [reason], [] when routine: the one reading (ao/review/ask-reasons.mjs
+ * askReasons, which the AO gate uses too) of its labels, changed paths and removed files, with the kinds the pass on
+ * its head records as the reviewer's (pr.mjs passAsk). A pass from before that record is one reason more.
+ */
+export async function askFirstOf(io, repo, view, review, askTypes = DEFAULT_ASK_TYPES) {
+  const { ask, recorded } = passAsk(review, askTypes);
+  const why = await askReasons({ cfg: { askTypes }, io, repo, view, stamp: { ask } });
+  return recorded ? why : [...why, 'its review was posted before reviews recorded the ask-first kinds'];
+}
+
+/** The refusal for an ask-first change merged without the owner's words. */
+export const askFirstRefusal = (reason) => `This change needs Joe's yes first (${reason}). Ask him; then re-run with --owner-approved "his words"`;
+
+/** The comment that records the owner's yes on the pull request: his words verbatim (quoted), the date and the head. */
+export function approvalComment({ words, head, date, reason }) {
+  const quoted = String(words).split('\n').map((l) => `> ${l}`).join('\n');
+  return `**Owner approval recorded for an ask-first change** on \`${String(head).slice(0, 12)}\` (${head}), ${date} (merge-pr.mjs --owner-approved).\n\nWhy it needed his yes: ${reason}.\n\nHis words, verbatim:\n\n${quoted}\n`;
 }
 
 /** A check as the decision read it: its name and where it stood, nothing that changes with time. */
@@ -123,7 +162,7 @@ function changedSince(was, now, head, login, { checks = false } = {}) {
 }
 
 /** The squash commit's body: which head was reviewed. Named, so no commit message of the branch is carried into main. */
-export const mergeBody = (head) => `Reviewed at ${String(head).slice(0, 12)} (bob/review).`;
+export const mergeBody = (head, askFirst = null) => `Reviewed at ${String(head).slice(0, 12)} (bob/review).${askFirst ? `\n\nAsk-first (${askFirst}): the owner's yes is recorded on the pull request.` : ''}`;
 
 /** The roadmap rows a pull request's description names: each `Row: R-…` line, once. */
 export function rowsNamed(body) {
@@ -175,7 +214,7 @@ export async function tickAfterMerge({ io, repo, n, into, print, tick = {} }) {
   return { ticked: true, id };
 }
 
-export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null, print, tick = {} }) {
+export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null, ownerApproved = null, print, tick = {} }) {
   let d;
   let view;
   let into;
@@ -191,7 +230,8 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
     const sameRepo = String(v.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
     const actions = hex && v.base === into && actionsToRead(v) ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo, headRepo: v.headRepo }) : null;
     const comments = await changeComments(io, repo, v);
-    return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments });
+    const ask = hex && review ? await askFirstOf(io, repo, v, review) : null;
+    return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved });
   };
   try {
     view = await readPr(io, repo, n);
@@ -218,20 +258,40 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
     const late = changedSince(again, last, d.head, login, { checks: true });
     if (late) { print(`Not merged: ${repo}#${n}: ${late} just before the merge. Run this again.`); return 1; }
   } catch (e) { print(`Not merged: ${e.message}`); return 1; }
-  const r = await io.gh(['pr', 'merge', String(n), '--repo', repo, '--squash', '--match-head-commit', d.head, '--subject', d.subject, '--body', mergeBody(d.head)]);
+  // An ask-first change: the owner's words are recorded on the pull request before the merge, or nothing merges.
+  if (d2.askFirst) {
+    const date = (io.now?.() ?? new Date()).toISOString();
+    const body = approvalComment({ words: ownerApproved, head: d2.head, date, reason: d2.askFirst });
+    const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: body });
+    if (c.code !== 0) { print(`Not merged: ${repo}#${n}: the owner's yes could not be recorded on the pull request (${String(c.stderr).trim().slice(0, 200)}). Run this again.`); return 1; }
+  }
+  const r = await io.gh(['pr', 'merge', String(n), '--repo', repo, '--squash', '--match-head-commit', d.head, '--subject', d.subject, '--body', mergeBody(d.head, d2.askFirst)]);
   if (r.code !== 0) { print(`Not merged: GitHub refused ${repo}#${n} at ${short(d.head)}: ${String(r.stderr).trim().slice(0, 300)}`); return 1; }
-  print(`Merged ${repo}#${n} at ${short(d.head)} (reviewed, checks green).`);
+  print(`Merged ${repo}#${n} at ${short(d.head)} (reviewed, checks green${d2.askFirst ? ', the owner\'s yes recorded' : ''}).`);
   await tickAfterMerge({ io, repo, n, into, print, tick });
   return 0;
 }
 
+/** Takes `--owner-approved "<words>"` (or `--owner-approved=<words>`) out of the words. → { rest, words } | { error } */
+export function takeOwnerApproved(argv, usage) {
+  const i = argv.findIndex((a) => a === '--owner-approved' || a.startsWith('--owner-approved='));
+  if (i < 0) return { rest: argv, words: null };
+  const inline = argv[i].startsWith('--owner-approved=');
+  const words = inline ? argv[i].slice('--owner-approved='.length) : argv[i + 1];
+  if (typeof words !== 'string' || !words.trim() || words.startsWith('--')) return { error: `--owner-approved needs the owner's own words from the chat, in quotes\n${usage}` };
+  if (argv.slice(i + 1).some((a) => a === '--owner-approved' || a.startsWith('--owner-approved='))) return { error: `--owner-approved is given once\n${usage}` };
+  return { rest: [...argv.slice(0, i), ...argv.slice(i + (inline ? 1 : 2))], words };
+}
+
 export function parseArgs(argv) {
-  const allowNoChecks = argv.includes('--allow-no-checks');
-  const usage = 'usage: merge-pr.mjs <owner/repo> <pr-number> [--allow-no-checks] [--base <branch>]';
-  const b = takeBase(argv.filter((a) => a !== '--allow-no-checks'), usage);
+  const usage = 'usage: merge-pr.mjs <owner/repo> <pr-number> [--allow-no-checks] [--base <branch>] [--owner-approved "<the owner\'s words>"]';
+  const o = takeOwnerApproved(argv, usage);
+  if (o.error) return o;
+  const allowNoChecks = o.rest.includes('--allow-no-checks');
+  const b = takeBase(o.rest.filter((a) => a !== '--allow-no-checks'), usage);
   if (b.error) return b;
   const t = repoAndPr(b.rest, usage);
-  return t.error ? t : { ...t, allowNoChecks, ...(b.base ? { base: b.base } : {}) };
+  return t.error ? t : { ...t, allowNoChecks, ...(b.base ? { base: b.base } : {}), ...(o.words !== null ? { ownerApproved: o.words } : {}) };
 }
 
 export async function main(argv = process.argv.slice(2), { io, print = (l) => console.log(l) } = {}) {
@@ -240,7 +300,7 @@ export async function main(argv = process.argv.slice(2), { io, print = (l) => co
   if (!io) {
     try { io = realIo(nativeConfig()); } catch (e) { print(`merge-pr: ${e.message}`); return 1; }
   }
-  return mergeOne({ io, repo: o.repo, n: o.n, allowNoChecks: o.allowNoChecks, base: o.base ?? null, print });
+  return mergeOne({ io, repo: o.repo, n: o.n, allowNoChecks: o.allowNoChecks, base: o.base ?? null, ownerApproved: o.ownerApproved ?? null, print });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
