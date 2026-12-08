@@ -15,6 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
+import { ISO, NO_DATE, SIZE_WEIGHT, VALUE, isPlaceholder } from './rules.mjs';
 
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required).
@@ -53,15 +54,9 @@ export const SCHEMA = {
   row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', value: 'o', size: 'o', status: 'r', why: 'o', receipts: 'k' },
 };
 const STATUS = new Set(['planned', 'building', 'done', 'not done', 'dropped', 'parked']);
-// The one home of the Blueprint's value and size rules; render-blueprint.mjs ranks with the same weights.
-export const SIZE_WEIGHT = Object.freeze({ S: 1, M: 2, L: 4 });
+// The date, placeholder, "no date", value and size rules live in rules.mjs (shared with the page builder and the
+// as-of check).
 const SIZES = new Set(Object.keys(SIZE_WEIGHT));
-export const VALUE = /^[1-5]$/;
-// A milestone with no date on purpose writes estimate: none and says in its condition what would set the date. A
-// placeholder in angle brackets (the template's "<YYYY-MM-DD>") is a field nobody has filled in yet.
-export const NO_DATE = 'none';
-export const isPlaceholder = (v) => typeof v === 'string' && /^\s*<.*>\s*$/.test(v);
-export const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_FIELDS = new Set(['as_of', 'estimate', 'last_checked', 'recheck_by', 'date', 'usable_on', 'green_on']);
 export const LIGHT_WORDS = new Set(['green', 'amber', 'red']);
 

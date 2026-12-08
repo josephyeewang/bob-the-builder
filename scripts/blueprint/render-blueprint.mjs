@@ -43,7 +43,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO as ISO_DAY, NO_DATE, SIZE_WEIGHT, VALUE, isPlaceholder } from './schema-check.mjs';
+import { ISO as ISO_DAY, NO_DATE, SIZE_WEIGHT, VALUE, isPlaceholder } from './rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STALE_MS = 2 * 60 * 60 * 1000;
@@ -335,7 +335,7 @@ function renderPhone(m) {
   L.push('     "generated means generated". Change the fact files and rebuild instead. -->');
   L.push('', '<a id="s-0"></a>', `# ${md(m.title)}: Blueprint & Roadmap`, '');
   L.push(`**As of ${md(m.asOf)}, built from ${code(m.commit)}.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.`, '');
-  L.push(`[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5b) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)${m.hasHistory ? ' · [History & evidence](history/)' : ''}`, '');
+  L.push(`[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)${m.hasHistory ? ' · [History & evidence](history/)' : ''}`, '');
 
   L.push('<a id="s-1"></a>', '## 1 · Executive summary', '');
   L.push(`- **One-line purpose:** ${md(m.goal)}`);
@@ -417,7 +417,7 @@ function renderPhone(m) {
   L.push('<a id="s-5c"></a>', '## 5c · The dated plan = the roadmap', '');
   const ids = (rs) => (rs.length ? rs.map((r) => `${md(r.what)} ${code(r.id)}`).join(', ') : 'nothing');
   L.push(`**Now:** ${ids(m.strip.now)} · **Next:** ${ids(m.strip.next)} · **Later:** ${m.strip.later.length ? m.strip.later.map((r) => `${md(r.what)} ${code(r.id)}${r.trigger ? ` (trigger: ${md(r.trigger)})` : ''}`).join(', ') : 'nothing'}`, '');
-  L.push('<a id="s-5b"></a>', '### Next, by value for size', '');
+  L.push('<a id="s-5c-next"></a>', '### Next, by value for size', '');
   L.push('Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to the earlier date. Generated from each row\'s `value` and `size`.', '');
   if (m.ranked.length) m.ranked.forEach((r, i) => L.push(`${i + 1}. ${md(r.what)} ${code(r.id)} · ${md(sizedText(r))} · ${md(rowWhen(r))}`));
   else L.push('No open row is sized yet.');
@@ -573,7 +573,7 @@ ${body}
 function renderIndex(m, tokens) {
   const h = healthCounts(m);
   const B = [];
-  B.push('<nav class="bar" aria-label="Contents"><a href="#s-1">Summary</a><a href="#s-2">Objectives</a><a href="#s-2a">Not doing</a><a href="#s-3-0">Map</a><a href="#s-3-n">Cards</a><a href="#s-3-c">Capabilities</a><a href="#s-5a">Status</a><a href="#s-5c">Plan</a><a href="#s-5b">Next by value</a><a href="#s-5d">Waiting on you</a><a href="#s-5e">Per module</a><a href="#s-r">Research</a><a href="history.html">History &amp; evidence</a></nav>');
+  B.push('<nav class="bar" aria-label="Contents"><a href="#s-1">Summary</a><a href="#s-2">Objectives</a><a href="#s-2a">Not doing</a><a href="#s-3-0">Map</a><a href="#s-3-n">Cards</a><a href="#s-3-c">Capabilities</a><a href="#s-5a">Status</a><a href="#s-5c">Plan</a><a href="#s-5c-next">Next by value</a><a href="#s-5d">Waiting on you</a><a href="#s-5e">Per module</a><a href="#s-r">Research</a><a href="history.html">History &amp; evidence</a></nav>');
   B.push('<main>');
   B.push('<p class="prose">This page is the one current view, generated from the fact files. Phone view: <code>docs/blueprint/BLUEPRINT.md</code> in the repo · <a href="history.html">History &amp; evidence</a></p>');
 
@@ -643,7 +643,7 @@ function renderIndex(m, tokens) {
   B.push('<h2 id="s-5c">5c · The dated plan = the roadmap</h2><div class="strip">');
   const items = (rs, trig) => (rs.length ? rs.map((r) => `${esc(r.what)} ${rid(r.id)}${trig && r.trigger ? ` <span class="rcpt">(trigger: ${esc(r.trigger)})</span>` : ''}`).join('<br>') : 'nothing');
   B.push(`<div><b>Now</b><br>${items(m.strip.now)}</div><div><b>Next</b><br>${items(m.strip.next)}</div><div><b>Later</b><br>${items(m.strip.later, true)}</div></div>`);
-  B.push('<h3 id="s-5b">Next, by value for size</h3><p class="prose">Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to the earlier date. Generated from each row\'s <code>value</code> and <code>size</code>.</p>');
+  B.push('<h3 id="s-5c-next">Next, by value for size</h3><p class="prose">Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to the earlier date. Generated from each row\'s <code>value</code> and <code>size</code>.</p>');
   B.push(m.ranked.length ? `<ol>${m.ranked.map((r) => `<li>${esc(r.what)} ${rid(r.id)} · ${esc(sizedText(r))} · ${esc(rowWhen(r))}</li>`).join('')}</ol>` : '<p>No open row is sized yet.</p>');
   if (m.unsized.length) B.push(`<p><b>Not yet sized:</b> ${m.unsized.map((r) => `${esc(r.what)} ${rid(r.id)}`).join(', ')}</p>`);
   B.push('<h3>Timeline and slip chart</h3>', timeline(m));

@@ -17,7 +17,8 @@
 // "The newest merged change" is the committer date of the newest commit on the default branch: --ref <ref> if
 // given; otherwise origin's default branch (origin/HEAD), then origin/main, origin/master, then HEAD.
 // A --ref that can't be found is a setup error (exit 2), never a quiet skip.
-// Needs schema-check.mjs and yaml-lite.mjs beside it (the date and placeholder rules live there, once).
+// Needs rules.mjs and yaml-lite.mjs beside it (the date and placeholder rules live in rules.mjs, once); never another
+// check, so a project with an older or no schema-check.mjs still runs it.
 //
 // Usage:  node scripts/blueprint/as-of-check.mjs [product-root] [--ref <ref>] [--days <n>] [--strict]
 // Exit:   0 = fresh, skipped, or stale with a warning · 1 = stale with --strict · 2 = setup error
@@ -27,7 +28,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, isPlaceholder } from './schema-check.mjs';
+import { ISO, isPlaceholder } from './rules.mjs';
 
 const DAY_MS = 86400000;
 

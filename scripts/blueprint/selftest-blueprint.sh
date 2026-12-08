@@ -15,11 +15,10 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/bob-blueprint-selftest.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 PASS=0; FAIL=0
 
-# expect <name> <wanted-exit> <grep-pattern-or-empty> -- <command...>
-expect() {
-  local name="$1" want="$2" pattern="$3"; shift 4
-  local out code
-  set +e; out="$("$@" 2>&1)"; code=$?; set -e
+# judge <name> <wanted-exit> <grep-pattern-or-empty> <exit> <output>: count and print one result. LAST_OUT keeps the
+# output for a caller that prints it.
+judge() {
+  local name="$1" want="$2" pattern="$3" code="$4" out="$5"
   if [[ "$code" == "$want" ]] && { [[ -z "$pattern" ]] || grep -qE -- "$pattern" <<<"$out"; }; then
     echo "  PASS  $name"; PASS=$((PASS + 1))
   else
@@ -30,16 +29,30 @@ expect() {
   fi
 }
 
-# expect_shown: expect, then print the command's own output under the result, so a check that passes while it warns
-# (the as-of check) is seen in the log, not hidden by a PASS. Lines are indented, so a planted fixture's GitHub warning
-# note stays text; with ANNOTATE=1 (Bob's own check) a "::warning" line is passed through as GitHub's note on the run.
+# expect <name> <wanted-exit> <grep-pattern-or-empty> -- <command...>
+expect() {
+  local name="$1" want="$2" pattern="$3"; shift 4
+  local out code
+  set +e; out="$("$@" 2>&1)"; code=$?; set -e
+  judge "$name" "$want" "$pattern" "$code" "$out"
+}
+
+# expect_shown: like expect, running the command once, then printing its own output under the result, so a check that
+# passes while it warns (the as-of check) is seen in the log, not hidden by a PASS. Lines are indented, so a planted
+# fixture's GitHub warning note stays text; with ANNOTATE=1 (Bob's own check) a "::" line is passed through unindented,
+# so GitHub shows it as a note on the run.
 expect_shown() {
   local name="$1" want="$2" pattern="$3"; shift 4
-  expect "$name" "$want" "$pattern" -- "$@"
-  local out; set +e; out="$("$@" 2>&1)"; set -e
-  # shellcheck disable=SC2001
-  if [[ "${ANNOTATE:-}" == 1 ]]; then sed -e '/^::/!s/^/        > /' <<<"$out"; else sed -e 's/^/        > /' <<<"$out"; fi
+  local out code
+  set +e; out="$("$@" 2>&1)"; code=$?; set -e
+  judge "$name" "$want" "$pattern" "$code" "$out"
+  shown_lines "$out"
 }
+shown_lines() {
+  # shellcheck disable=SC2001
+  if [[ "${ANNOTATE:-}" == 1 ]]; then sed -e '/^::/!s/^/        > /' <<<"$1"; else sed -e 's/^/        > /' <<<"$1"; fi
+}
+export -f shown_lines
 
 # A clean made-up product: fact files plus chapters full of text that must NOT fail.
 product() {
@@ -442,7 +455,7 @@ expect "the best value for size comes first" 0 '^1\. Row R-B `R-B` · value 3, s
 expect "the full order: R-B, R-C, R-D, R-A (a tie goes to the earlier date)" 0 '^R-B R-C R-D R-A$' -- bash -c 'grep -oE "^[0-9]+\. Row R-[A-Z]" "$1" | sed "s/.*Row //" | tr "\n" " " | sed "s/ $//"' _ "$VPV"
 expect "done rows are not in the ranked list" 0 "" -- bash -c '! grep -qE "^[0-9]+\. Row R-E" "$1"' _ "$VPV"
 expect "rows without both fields are listed after, as not yet sized" 0 '^\*\*Not yet sized:\*\* Drag a task to another day `R-M1-1`, Row R-G `R-G`, Row R-F `R-F`$' -- cat "$VPV"
-expect "the ranked list is on the rich page too" 0 '<h3 id="s-5b">Next, by value for size</h3>' -- cat "$TMP/v1/pages/index.html"
+expect "the ranked list is on the rich page too" 0 '<h3 id="s-5c-next">Next, by value for size</h3>' -- cat "$TMP/v1/pages/index.html"
 product "$TMP/v2"; addrow "$TMP/v2" R-X "2031-04-01" 6 S
 expect "planted value 6 → schema check fails" 1 'value "6" is not a whole number from 1 to 5' -- node "$SC" "$TMP/v2"
 product "$TMP/v3"; addrow "$TMP/v3" R-X "2031-04-01" 3 XL
@@ -513,7 +526,13 @@ expect "Bob's fact files have their shape" 0 "every fact file has its shape" -- 
 expect "Bob's chapters type no owned fact twice" 0 "no owned fact typed twice" -- node "$CHECK" "$BOB"
 # The never-stale check on Bob itself: it warns (exit 0) and never blocks. Its own line is printed under the result
 # whatever it says, so a stale as-of date shows in CI's log (and, on GitHub, as a warning note on the run).
-ANNOTATE=1 expect_shown "Bob's as-of date is checked against the newest merge (warns, never blocks; its line follows)" 0 "^as-of-check: " -- node "$HERE/as-of-check.mjs" "$BOB"
+BOB_ASOF_LOG="$(ANNOTATE=1 expect_shown "Bob's as-of date is checked against the newest merge (warns, never blocks; its line follows)" 0 "^as-of-check: " -- node "$HERE/as-of-check.mjs" "$BOB"; echo "PASS=$PASS FAIL=$FAIL")"
+# The block above ran in a subshell so its output could be checked; carry its counts back and print it.
+eval "$(tail -1 <<<"$BOB_ASOF_LOG")"
+sed '$d' <<<"$BOB_ASOF_LOG"
+expect "the self-test log carries Bob's own as-of line, under its result" 0 "^        > as-of-check: " -- printf '%s\n' "$BOB_ASOF_LOG"
+expect "with ANNOTATE=1 a ::warning line passes through unindented; other lines stay indented" 0 "^::warning title=t::m$" -- bash -c 'out="$(ANNOTATE=1 shown_lines "$(printf "::warning title=t::m\nplain\n")")"; grep -q "^        > plain$" <<<"$out" && printf "%s\n" "$out"'
+expect "without ANNOTATE a ::warning line stays indented text" 0 "^        > ::warning title=t::m$" -- bash -c 'shown_lines "$(printf "::warning title=t::m\n")"'
 OWN="$TMP/own"; mkdir -p "$OWN/docs"; cp -R "$BOB/docs/blueprint" "$OWN/docs/blueprint"
 # The copy's page is removed first, so the comparison below can only see a page this build wrote.
 rm -f "$OWN/docs/blueprint/BLUEPRINT.md"

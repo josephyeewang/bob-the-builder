@@ -1319,6 +1319,17 @@ expect "UPGRADE report: an existing Blueprint is not offered" 0 "" -- bash -c "o
 expect "UPGRADE --apply all: an existing Blueprint is left alone" 0 "" -- bash -c "(cd '$BP/has' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply all >/dev/null) && diff '$BP/has-before' <(bptree '$BP/has/docs/blueprint')"
 expect "UPGRADE --apply blueprint, named: still left alone" 0 "already present — left alone" -- bpup has --apply blueprint
 expect "... byte for byte" 0 "" -- bash -c "diff '$BP/has-before' <(bptree '$BP/has/docs/blueprint')"
+# A project set up before D-046: no as-of check, no shared rules file, and its own older schema check. Taking only the
+# as-of check must bring the rules file it reads, so the check loads; the older schema check is left as it is.
+bpinit preasof
+rm "$BP/preasof/scripts/blueprint/as-of-check.mjs" "$BP/preasof/scripts/blueprint/rules.mjs"
+printf '// an older schema check, kept by the project\nconsole.log("schema-check: old copy");\n' > "$BP/preasof/scripts/blueprint/schema-check.mjs"
+expect "pre-D-046 project: --apply blueprint-as-of-check brings the rules file it needs" 0 "\[blueprint-rules\]: .*needed by blueprint-as-of-check" -- bpup preasof --apply blueprint-as-of-check
+expect "... and the as-of check loads and runs (no crash on a missing import)" 0 "^as-of-check: " -- bash -c "cd '$BP/preasof' && node scripts/blueprint/as-of-check.mjs ."
+expect "... and the project's older schema check is left as it was" 0 "old copy" -- cat "$BP/preasof/scripts/blueprint/schema-check.mjs"
+for bpid in blueprint-schema-check blueprint-as-of-check blueprint-check-workflow; do
+  expect "$bpid declares the shared rules file as a need" 0 '"blueprint-rules"' -- awk -v id="id: \"$bpid\"" 'index($0, id) { getline; print }' "$HERE/bob-upgrade.mjs"
+done
 # The installer itself: refuses to write into an existing folder, and refuses a bad date.
 expect "installer: an existing docs/blueprint/ -> left alone, says so" 0 "already exists — leaving it alone" -- node "$HERE/lib/install-blueprint.mjs" "$BP/has" --product x
 expect "installer: no product name -> refused, nothing written" 2 "a product name is needed" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-none"
