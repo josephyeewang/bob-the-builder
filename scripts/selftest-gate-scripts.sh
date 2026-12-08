@@ -1347,8 +1347,12 @@ decase helper; printf 'helper, changed\n' > "$DE/agents/bob-helper.md"; decommit
 expect "agents/bob-helper.md changed, no entry -> REFUSED" 1 "agents/bob-helper.md" -- node "$HERE/decision-entry-check.mjs" "$DE"
 decase reused; printf '\n35. Another.\n' >> "$DE/rules.md"; printf '\n### D-001: First, edited\n' >> "$DE/decision-log.md"; decommit reused
 expect "an entry reusing an existing D- number is not new -> REFUSED" 1 "adds no new decision" -- node "$HERE/decision-entry-check.mjs" "$DE"
+# CI sets GITHUB_BASE_REF on every pull request run, and this scratch repository has no origin/<it> (the first CI run
+# of this check failed all seven cases above on exactly that): the check falls back to the local branch, then main.
+expect "GITHUB_BASE_REF=main with no origin/main -> compares with local main" 1 "REFUSED" -- env GITHUB_BASE_REF=main node "$HERE/decision-entry-check.mjs" "$DE"
+expect "GITHUB_BASE_REF names a branch that is not here -> falls back to main" 1 "REFUSED" -- env GITHUB_BASE_REF=release node "$HERE/decision-entry-check.mjs" "$DE"
 git -C "$DE" checkout -q main
-expect "on main with nothing to compare -> cannot run (2), not a pass" 2 "no base to compare with" -- node "$HERE/decision-entry-check.mjs" "$DE"
+expect "on main with nothing to compare -> cannot run (2), not a pass, and says why" 2 "no base to compare with \\(origin/main: not here; main: HEAD is already in it" -- env -u GITHUB_BASE_REF node "$HERE/decision-entry-check.mjs" "$DE"
 git -C "$DE" checkout -q rule-no-entry
 # Compared with main, this branch changed a rule and added D-002; compared with its own last commit, it changed no rule.
 expect "--base names the commit to compare with" 0 "no rule changed since" -- node "$HERE/decision-entry-check.mjs" "$DE" --base rule-no-entry~1

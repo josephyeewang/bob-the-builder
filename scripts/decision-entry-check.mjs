@@ -11,8 +11,9 @@
 // committed history only (base...HEAD), as CI sees the pull request.
 //
 // Usage: node scripts/decision-entry-check.mjs [DIR] [--base REF]
-//        Without --base: origin/$GITHUB_BASE_REF when CI sets it (a pull request), else where this branch left
-//        origin/main or main (git merge-base). On main itself, with nothing to compare, it says so and exits 2.
+//        Without --base: where this branch left the first of origin/$GITHUB_BASE_REF, $GITHUB_BASE_REF (when CI sets
+//        it, on a pull request), origin/main and main that exists here (git merge-base). With none to compare (on
+//        main itself), it exits 2 and names each ref it tried and why it did not do.
 // Exit: 0 = no rule changed, or a rule changed and a new decision was added · 1 = REFUSED (a rule changed, no new
 //       decision) · 2 = cannot run (not a git repository, or no base to compare with: nothing compared is not a pass).
 
@@ -32,14 +33,21 @@ const stop = (code, msg) => { process[code === 0 ? 'stdout' : 'stderr'].write(`d
 if (tryGit('rev-parse', '--git-dir') === null) stop(2, `${DIR} is not a git repository`);
 if (bi >= 0 && !base) stop(2, '--base needs a commit or branch');
 if (!base) {
+  // CI's base branch first (as fetched, then as a local branch), then main. GITHUB_BASE_REF can be set while the
+  // repository checked has no such remote branch (a scratch repository under a CI run), so it is never the only try.
   const ci = process.env.GITHUB_BASE_REF;
-  const candidates = ci ? [`origin/${ci}`] : ['origin/main', 'main'];
+  const candidates = [...new Set([...(ci ? [`origin/${ci}`, ci] : []), 'origin/main', 'main'])];
+  const head = git('rev-parse', 'HEAD').trim();
+  const tried = [];
   for (const c of candidates) {
-    if (tryGit('rev-parse', '--verify', '--quiet', `${c}^{commit}`) === null) continue;
+    if (tryGit('rev-parse', '--verify', '--quiet', `${c}^{commit}`) === null) { tried.push(`${c}: not here`); continue; }
     const mb = tryGit('merge-base', c, 'HEAD')?.trim();
-    if (mb && mb !== git('rev-parse', 'HEAD').trim()) { base = mb; break; }
+    if (!mb) { tried.push(`${c}: no common commit with HEAD`); continue; }
+    if (mb === head) { tried.push(`${c}: HEAD is already in it, nothing to compare`); continue; }
+    base = mb;
+    break;
   }
-  if (!base) stop(2, 'no base to compare with (on main itself, or no main to compare against); pass --base REF');
+  if (!base) stop(2, `no base to compare with (${tried.join('; ')}${ci ? `; GITHUB_BASE_REF=${ci}` : ''}); pass --base REF`);
 }
 if (tryGit('rev-parse', '--verify', '--quiet', `${base}^{commit}`) === null) stop(2, `the base ${base} is not a commit here`);
 
