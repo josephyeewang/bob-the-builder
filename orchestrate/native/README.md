@@ -62,6 +62,21 @@ Helpers open pull requests; the main tab merges. Before a merge, a fresh reviewe
 
 Tests: `node --test orchestrate/native/lessons/*.test.mjs`.
 
+## measures/ — prune old rules, and the monthly scorecard
+
+**What and why.** Two plain scripts, run by hand, with no timer (D-047). `prune-rules.mjs` proposes rules that may be ready to go, so the rule list stays short and each rule earns its place (design v4 P5.4). `scorecard.mjs` prints one month's measures for a repository, so the owner can see whether speed comes with redone work and whether the same mistakes come back (§1.5, P5.5, P6.4). Both only read and print: they never edit a rule file, never commit and never post anywhere.
+
+| Command | What it does |
+|---|---|
+| `node orchestrate/native/measures/prune-rules.mjs [--dir <repo>] [--file <rule file>]... [--repo owner/repo] [--days 180]` | One line per rule that is **superseded** (its text says "superseded by Rule N", or another rule says "replaces Rule N"), **duplicated** (75% or more of the two rules' words are shared) or **not cited** (no commit message and no pull request title or description in the last 180 days names "Rule N" or its bold title, and its first line is older than 180 days by git blame), each with its evidence. The header shows the count of rules next to the count of checks (scripts under `scripts/` and test files). Rule files: `--file`, else `rules.md`, else `AGENTS.md` and `CLAUDE.md`. A rule is a top-level list item whose text starts in bold; in a file that numbers its rules, only the numbered items. Pull requests that can't be read leave "not cited" unjudged. Exit 0, 1 (a source failed) or 2. |
+| `node orchestrate/native/measures/scorecard.mjs [--dir <repo>] [--repo owner/repo] [--month YYYY-MM] [--ledger <file>] [--lessons <folder>]` | The month's scorecard (default: the last full month; the current month reads "to date"). **Rework rate:** merges whose title or description says fix, revert or undo AND that share a file with a pull request merged in the 14 days before, as a share of the month's merges (the owner's choice, D-047); files a quarter or more of the merges change (at least 4), like a changelog, are left out of the file test and listed; the title alone, the words alone, and the words or a shared file are printed below it as other readings. **Repeats:** a Tier-1 ledger entry with Material findings whose class of work had one in the 30 days before (the ledger has no per-finding kind, so this is coarse), and lessons classes with two occasions 30 days apart or less. **Merge wait:** opened to merged, median and longest. **Lessons made into checks:** of the classes in the lessons lists made by the month's end, the share with a confirmed existing check or a `Class:` fix commit closed at rung 2 or higher; ticks counted beside it. **Not counted** (each says what it needs): touches per week, pushes acted on, allowance per finished card, time from go to live. Exit 0, 1 (a source failed or was read in part) or 2. |
+
+**Switching on a monthly run (later, by hand).** Nothing here installs itself. When the owner wants it, a paste step will add a launchd job that runs `scorecard.mjs` on the 1st of each month, as `lessons/launchd.mjs` does for the weekly list.
+
+**Known limits.** GitHub's search returns at most 1,000 pull requests, so a date range that reaches that is split in half and read again; only a single day with 1,000 or more is read in part (and said so). GitHub lists at most 100 files per pull request; a pull request at that cap is named, since its shared files may be undercounted. The word test counts a description that mentions a fix in passing. Lessons classes are named by a model each week, so one problem named two ways is two classes. A repository younger than 180 days has no rule old enough for the "not cited" test; the ones not named anywhere yet are shown, not proposed.
+
+Tests: `node --test orchestrate/native/measures/*.test.mjs`.
+
 ## usage/ — slow down before the usage limit
 
 **What and why.** Work slows down before the subscription limit, so it never hits the wall (design v4 §5.4). Claude Code hands out usage in one place only: the status line's input (`rate_limits.five_hour` and `rate_limits.seven_day`, each with a percent used and a reset time). Hooks are not given it. So the status line saves it to a file, and a hook reads the file.
