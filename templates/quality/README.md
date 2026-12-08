@@ -43,6 +43,10 @@ Make **Quality checks / quality** a required check (Bob Step 6b, `.claude/requir
 - **code scan:** delete the dead code or reuse the copied block. Rewrite the baseline only to drop findings that were fixed, never to accept a new one silently.
 - **speed:** the job prints each run's time; the middle of the runs counts, so one slow run alone doesn't fail it.
 
+**Updating from a kit before Bob v2.86:** refresh your reference screenshots once (step 3 above), in the same change that
+copies the new `visual-check.mjs` and `quality-lib.mjs`. The visual check now scrolls each page and waits for its
+images, so lazy-loaded images appear in the new screenshots and an old reference without them would fail.
+
 ## How Bob proves these checks
 
 `scripts/quality-tools.test.mjs` (no dependencies) and `scripts/quality-tools-e2e.mjs`, which adopts the checks into a copy of `fixtures/quality-app`, plants one fault at a time (a route returning a server error, a screen drift, an unlabelled control, a slow page, a dead export, a duplicated block, an empty live-figure field) and requires each to fail while the clean copy passes. Both run in Bob's CI.

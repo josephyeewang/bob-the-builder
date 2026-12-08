@@ -30,6 +30,17 @@ expect() {
   fi
 }
 
+# expect_shown: expect, then print the command's own output under the result, so a check that passes while it warns
+# (the as-of check) is seen in the log, not hidden by a PASS. Lines are indented, so a planted fixture's GitHub warning
+# note stays text; with ANNOTATE=1 (Bob's own check) a "::warning" line is passed through as GitHub's note on the run.
+expect_shown() {
+  local name="$1" want="$2" pattern="$3"; shift 4
+  expect "$name" "$want" "$pattern" -- "$@"
+  local out; set +e; out="$("$@" 2>&1)"; set -e
+  # shellcheck disable=SC2001
+  if [[ "${ANNOTATE:-}" == 1 ]]; then sed -e '/^::/!s/^/        > /' <<<"$out"; else sed -e 's/^/        > /' <<<"$out"; fi
+}
+
 # A clean made-up product: fact files plus chapters full of text that must NOT fail.
 product() {
   local d="$1"
@@ -480,9 +491,9 @@ gitrepo() {
 product "$TMP/a1"; gitrepo "$TMP/a1" 2031-03-09
 expect "as_of 7 days behind the newest merge → fresh" 0 "within 7 days" -- node "$AC" "$TMP/a1"
 product "$TMP/a2"; gitrepo "$TMP/a2" 2031-03-10
-expect "planted as_of 8 days behind → a warning, exit 0 (never blocks)" 0 "warning \(does not block\).*8 days older" -- node "$AC" "$TMP/a2"
+expect_shown "planted as_of 8 days behind → the warning is printed, exit 0 (never blocks)" 0 "warning \(does not block\).*8 days older" -- node "$AC" "$TMP/a2"
 expect "... and in GitHub Actions, a warning note" 0 "^::warning title=Blueprint as-of date is stale::" -- env GITHUB_ACTIONS=true node "$AC" "$TMP/a2"
-expect "... and --strict makes it fail" 1 "STALE" -- node "$AC" "$TMP/a2" --strict
+expect_shown "... and --strict makes it fail" 1 "STALE" -- node "$AC" "$TMP/a2" --strict
 expect "--days changes the allowed gap" 0 "within 8 days" -- node "$AC" "$TMP/a2" --days 8
 expect "--ref picks the branch to compare with" 0 "newest change on main" -- node "$AC" "$TMP/a2" --ref main
 product "$TMP/a3"; sed -i.bak 's/^as_of: .*/as_of: "<YYYY-MM-DD: when the judgment fields were last reviewed>"/' "$TMP/a3/docs/blueprint/blueprint.yaml"; gitrepo "$TMP/a3" 2031-12-01
@@ -490,6 +501,8 @@ expect "as_of still the placeholder → skipped, saying so" 0 "placeholder.*skip
 product "$TMP/a4"
 expect "outside git → skipped, saying so" 0 "no git history.*skipped" -- node "$AC" "$TMP/a4"
 expect "a bad option is a setup error" 2 "unknown option" -- node "$AC" "$TMP/a1" --nope
+expect "an explicit --ref that does not exist is a setup error, never a quiet skip" 2 "--ref no-such-branch is not a branch or commit" -- node "$AC" "$TMP/a1" --ref no-such-branch
+expect "an explicit --ref outside git is a setup error" 2 "not in a git repository" -- node "$AC" "$TMP/a4" --ref main
 expect "the rendered fixture still passes the fact-twice check" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/r1"
 
 echo "Bob's own Blueprint (Rule 33) — this repo's docs/blueprint/, read only"
@@ -498,8 +511,9 @@ echo "Bob's own Blueprint (Rule 33) — this repo's docs/blueprint/, read only"
 BOB="$(cd "$HERE/../.." && pwd)"
 expect "Bob's fact files have their shape" 0 "every fact file has its shape" -- node "$SC" "$BOB"
 expect "Bob's chapters type no owned fact twice" 0 "no owned fact typed twice" -- node "$CHECK" "$BOB"
-# The never-stale check on Bob itself: it warns (exit 0) and never blocks, so CI shows the warning without failing.
-expect "Bob's as-of date is checked against the newest merge (warns, never blocks)" 0 "as-of-check: " -- node "$HERE/as-of-check.mjs" "$BOB"
+# The never-stale check on Bob itself: it warns (exit 0) and never blocks. Its own line is printed under the result
+# whatever it says, so a stale as-of date shows in CI's log (and, on GitHub, as a warning note on the run).
+ANNOTATE=1 expect_shown "Bob's as-of date is checked against the newest merge (warns, never blocks; its line follows)" 0 "^as-of-check: " -- node "$HERE/as-of-check.mjs" "$BOB"
 OWN="$TMP/own"; mkdir -p "$OWN/docs"; cp -R "$BOB/docs/blueprint" "$OWN/docs/blueprint"
 # The copy's page is removed first, so the comparison below can only see a page this build wrote.
 rm -f "$OWN/docs/blueprint/BLUEPRINT.md"

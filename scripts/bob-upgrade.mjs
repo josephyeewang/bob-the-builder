@@ -177,10 +177,10 @@ const PIECES = [
   { id: "blueprint-as-of-check", kind: "file", path: "scripts/blueprint/as-of-check.mjs", source: "scripts/blueprint/as-of-check.mjs", decisions: ["D-046"], with: "blueprint",
     what: "the Blueprint's freshness check: warns when the as-of date is more than 7 days behind the newest merge" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
-    what: "the small file reader the two Blueprint checks use" },
+    what: "the small file reader the three Blueprint checks use" },
   { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-043"], with: "blueprint",
     needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-yaml-reader"],
-    what: "runs the two Blueprint checks on GitHub on every push" },
+    what: "runs the three Blueprint checks on GitHub on every push" },
 
   { id: "required-checks", kind: "owned", path: ".claude/required-checks.json", template: "templates/required-checks.json", decisions: ["D-018"],
     equiv: "merge-guard", what: "this project's list of checks a merge must pass (starts empty = \"no automatic checks on GitHub yet\")" },

@@ -53,13 +53,15 @@ export const SCHEMA = {
   row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', value: 'o', size: 'o', status: 'r', why: 'o', receipts: 'k' },
 };
 const STATUS = new Set(['planned', 'building', 'done', 'not done', 'dropped', 'parked']);
-export const SIZES = new Set(['S', 'M', 'L']);
+// The one home of the Blueprint's value and size rules; render-blueprint.mjs ranks with the same weights.
+export const SIZE_WEIGHT = Object.freeze({ S: 1, M: 2, L: 4 });
+const SIZES = new Set(Object.keys(SIZE_WEIGHT));
 export const VALUE = /^[1-5]$/;
 // A milestone with no date on purpose writes estimate: none and says in its condition what would set the date. A
 // placeholder in angle brackets (the template's "<YYYY-MM-DD>") is a field nobody has filled in yet.
 export const NO_DATE = 'none';
 export const isPlaceholder = (v) => typeof v === 'string' && /^\s*<.*>\s*$/.test(v);
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
+export const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_FIELDS = new Set(['as_of', 'estimate', 'last_checked', 'recheck_by', 'date', 'usable_on', 'green_on']);
 export const LIGHT_WORDS = new Set(['green', 'amber', 'red']);
 

@@ -43,10 +43,10 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
+import { ISO as ISO_DAY, NO_DATE, SIZE_WEIGHT, VALUE, isPlaceholder } from './schema-check.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STALE_MS = 2 * 60 * 60 * 1000;
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 function setupError(msg) {
@@ -158,16 +158,14 @@ const byDateUndatedLast = (a, b) => {
   return da ? byDateThenId(a, b) : (str(a.id) < str(b.id) ? -1 : str(a.id) > str(b.id) ? 1 : 0);
 };
 // Value for size: a row's value (1-5) divided by its size's weight. Bigger is better value for the effort.
-const SIZE_WEIGHT = { S: 1, M: 2, L: 4 };
 const sizeOf = (r) => { const z = str(r.size).trim(); return z in SIZE_WEIGHT ? z : null; };
-const valueOf = (r) => { const v = str(r.value).trim(); return /^[1-5]$/.test(v) ? Number(v) : null; };
-const isPh = (v) => typeof v === 'string' && /^\s*<.*>\s*$/.test(v);
+const valueOf = (r) => { const v = str(r.value).trim(); return VALUE.test(v) ? Number(v) : null; };
 // A milestone's estimate as the page says it: a day, or "no date yet: <condition>" (estimate: none on purpose, or
 // the template's placeholder not filled in yet; the second says so).
 function estimateText(ms) {
   if (isDay(ms.estimate)) return fmtDay(ms.estimate);
-  const cond = str(ms.condition).trim() && !isPh(ms.condition) ? str(ms.condition).trim() : 'no condition written yet';
-  return `no date yet: ${cond}${str(ms.estimate).trim() === 'none' ? '' : ' (estimate not filled in)'}`;
+  const cond = str(ms.condition).trim() && !isPlaceholder(ms.condition) ? str(ms.condition).trim() : 'no condition written yet';
+  return `no date yet: ${cond}${str(ms.estimate).trim() === NO_DATE ? '' : ' (estimate not filled in)'}`;
 }
 const isParked = (r) => str(r.status) === 'parked';
 const statusText = (r) => (isParked(r) ? `Parked: ${str(r.why)}` : str(r.status));
@@ -337,7 +335,7 @@ function renderPhone(m) {
   L.push('     "generated means generated". Change the fact files and rebuild instead. -->');
   L.push('', '<a id="s-0"></a>', `# ${md(m.title)}: Blueprint & Roadmap`, '');
   L.push(`**As of ${md(m.asOf)}, built from ${code(m.commit)}.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.`, '');
-  L.push(`[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)${m.hasHistory ? ' · [History & evidence](history/)' : ''}`, '');
+  L.push(`[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5b) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)${m.hasHistory ? ' · [History & evidence](history/)' : ''}`, '');
 
   L.push('<a id="s-1"></a>', '## 1 · Executive summary', '');
   L.push(`- **One-line purpose:** ${md(m.goal)}`);
@@ -575,7 +573,7 @@ ${body}
 function renderIndex(m, tokens) {
   const h = healthCounts(m);
   const B = [];
-  B.push('<nav class="bar" aria-label="Contents"><a href="#s-1">Summary</a><a href="#s-2">Objectives</a><a href="#s-2a">Not doing</a><a href="#s-3-0">Map</a><a href="#s-3-n">Cards</a><a href="#s-3-c">Capabilities</a><a href="#s-5a">Status</a><a href="#s-5c">Plan</a><a href="#s-5d">Waiting on you</a><a href="#s-5e">Per module</a><a href="#s-r">Research</a><a href="history.html">History &amp; evidence</a></nav>');
+  B.push('<nav class="bar" aria-label="Contents"><a href="#s-1">Summary</a><a href="#s-2">Objectives</a><a href="#s-2a">Not doing</a><a href="#s-3-0">Map</a><a href="#s-3-n">Cards</a><a href="#s-3-c">Capabilities</a><a href="#s-5a">Status</a><a href="#s-5c">Plan</a><a href="#s-5b">Next by value</a><a href="#s-5d">Waiting on you</a><a href="#s-5e">Per module</a><a href="#s-r">Research</a><a href="history.html">History &amp; evidence</a></nav>');
   B.push('<main>');
   B.push('<p class="prose">This page is the one current view, generated from the fact files. Phone view: <code>docs/blueprint/BLUEPRINT.md</code> in the repo · <a href="history.html">History &amp; evidence</a></p>');
 

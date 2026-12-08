@@ -223,8 +223,29 @@ async function scrollThroughPage({ stepWaitMs = 100, maxSteps = 200, imageTimeou
   return { steps: Math.ceil(y / step), images: document.images.length, waitedFor: waits.length };
 }
 
-export async function loadWholePage(tab) {
-  const r = await tab.evaluate(scrollThroughPage, {});
-  await tab.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
-  return r;
+// Then wait for quiet: the load state was reached before the scroll, so asking for it again returns at once. Instead,
+// count the requests the scroll started and wait until none has been in flight for quietMs, at most capMs. A page that
+// never goes quiet is shot anyway, with a note in the log, so a chatty page can't hang the check.
+export async function loadWholePage(tab, { log = () => {}, quietMs = 500, capMs = 10000, pollMs = 50 } = {}) {
+  let inflight = 0;
+  const up = () => { inflight += 1; };
+  const down = () => { inflight = Math.max(0, inflight - 1); };
+  const events = [['request', up], ['requestfinished', down], ['requestfailed', down]];
+  for (const [ev, fn] of events) tab.on(ev, fn);
+  try {
+    const r = await tab.evaluate(scrollThroughPage, {});
+    const start = Date.now();
+    let quietSince = null;
+    while (Date.now() - start < capMs) {
+      if (inflight === 0) {
+        quietSince ??= Date.now();
+        if (Date.now() - quietSince >= quietMs) return { ...r, quiet: true };
+      } else quietSince = null;
+      await new Promise((res) => setTimeout(res, pollMs));
+    }
+    log(`  note: ${inflight} request(s) still in flight after ${capMs / 1000} s of waiting for the page to go quiet; screenshot taken anyway`);
+    return { ...r, quiet: false };
+  } finally {
+    for (const [ev, fn] of events) tab.off(ev, fn);
+  }
 }

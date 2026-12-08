@@ -16,6 +16,8 @@
 //
 // "The newest merged change" is the committer date of the newest commit on the default branch: --ref <ref> if
 // given; otherwise origin's default branch (origin/HEAD), then origin/main, origin/master, then HEAD.
+// A --ref that can't be found is a setup error (exit 2), never a quiet skip.
+// Needs schema-check.mjs and yaml-lite.mjs beside it (the date and placeholder rules live there, once).
 //
 // Usage:  node scripts/blueprint/as-of-check.mjs [product-root] [--ref <ref>] [--days <n>] [--strict]
 // Exit:   0 = fresh, skipped, or stale with a warning · 1 = stale with --strict · 2 = setup error
@@ -25,8 +27,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
+import { ISO, isPlaceholder } from './schema-check.mjs';
 
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_MS = 86400000;
 
 function setupError(msg) {
@@ -74,14 +76,14 @@ export function newestMergeDay(root, ref = null) {
 
 // → { state: 'skipped' | 'fresh' | 'stale', message }
 export function checkAsOf(asOf, newest, days) {
-  if (typeof asOf !== 'string' || /^\s*<.*>\s*$/.test(asOf) || !asOf.trim()) {
+  if (typeof asOf !== 'string' || isPlaceholder(asOf) || !asOf.trim()) {
     return { state: 'skipped', message: 'as_of is still the template placeholder (the Blueprint has not been filled in yet) — skipped' };
   }
   if (!ISO.test(asOf.trim())) return { state: 'skipped', message: `as_of "${asOf}" is not a YYYY-MM-DD date (schema-check.mjs reports that) — skipped` };
   if (!newest) return { state: 'skipped', message: 'no git history or default branch found — skipped' };
   const gap = Math.round((Date.parse(`${newest.day}T00:00:00Z`) - Date.parse(`${asOf.trim()}T00:00:00Z`)) / DAY_MS);
   if (gap > days) {
-    return { state: 'stale', message: `as_of ${asOf.trim()} is ${gap} days older than the newest change on ${newest.ref} (${newest.day}), more than ${days}. Re-read the judgment fields in docs/blueprint/blueprint.yaml (summary: risk, read), set as_of to the day you did, and rebuild the page.` };
+    return { state: 'stale', message: `as_of ${asOf.trim()} is ${gap} day${gap === 1 ? '' : 's'} older than the newest change on ${newest.ref} (${newest.day}), more than ${days}. Re-read the judgment fields in docs/blueprint/blueprint.yaml (summary: risk, read), set as_of to the day you did, and rebuild the page.` };
   }
   return { state: 'fresh', message: `as_of ${asOf.trim()} is within ${days} days of the newest change on ${newest.ref} (${newest.day})` };
 }
@@ -94,6 +96,12 @@ function main() {
   try { bp = parseYaml(fs.readFileSync(file, 'utf8'), 'docs/blueprint/blueprint.yaml'); } catch (e) {
     if (e instanceof YamlLiteError) setupError(e.message);
     throw e;
+  }
+  // A --ref the owner named must exist: comparing with nothing would read as "skipped" and hide the typo.
+  if (o.ref) {
+    const git = (...args) => spawnSync('git', ['-C', o.root, ...args], { encoding: 'utf8' });
+    if (git('rev-parse', '--git-dir').status !== 0) setupError(`--ref ${o.ref} was given, but ${o.root} is not in a git repository`);
+    if (git('rev-parse', '--verify', '--quiet', `${o.ref}^{commit}`).status !== 0) setupError(`--ref ${o.ref} is not a branch or commit in this repository`);
   }
   const r = checkAsOf(bp?.as_of, newestMergeDay(o.root, o.ref), o.days);
   if (r.state !== 'stale') { console.log(`as-of-check: ${r.message}`); return; }

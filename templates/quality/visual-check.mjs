@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { pageUrl, loadWholePage } from './quality-lib.mjs';
 import { decodePng, compareImages } from './png.mjs';
 
-async function screenshot(browser, config, page) {
+async function screenshot(browser, config, page, log) {
   const context = await browser.newContext({
     viewport: { width: config.visual.width, height: config.visual.height },
     deviceScaleFactor: 1,
@@ -20,7 +20,7 @@ async function screenshot(browser, config, page) {
   try {
     const tab = await context.newPage();
     await tab.goto(pageUrl(config, page.path), { waitUntil: 'networkidle', timeout: 60000 });
-    await loadWholePage(tab);
+    await loadWholePage(tab, { log });
     return await tab.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
   } finally {
     await context.close();
@@ -34,7 +34,7 @@ export async function visualCheck({ config, browser, log = () => {}, updateRefer
   mkdirSync(updateReferences ? referenceDir : outDir, { recursive: true });
   const failures = [];
   for (const page of pages) {
-    const shot = await screenshot(browser, config, page);
+    const shot = await screenshot(browser, config, page, log);
     if (updateReferences) {
       writeFileSync(join(referenceDir, `${page.name}.png`), shot);
       log(`  wrote reference ${page.name}.png`);

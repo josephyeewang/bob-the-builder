@@ -301,31 +301,77 @@ test('every check file in templates/quality is in the adoption list the end-to-e
   for (const f of readdirSync(T).filter((f) => f.endsWith('.mjs'))) assert.ok(readme.includes(f), `README.md does not mention ${f}`);
 });
 
+// A fake browser tab for loadWholePage: it runs the in-page function here, against a fake page, as the browser would,
+// and emits request events the way Playwright's page does (on/off).
+function fakeTab() {
+  const handlers = { request: new Set(), requestfinished: new Set(), requestfailed: new Set() };
+  return {
+    handlers,
+    emit: (ev) => { for (const fn of handlers[ev]) fn(); },
+    on: (ev, fn) => { handlers[ev].add(fn); },
+    off: (ev, fn) => { handlers[ev].delete(fn); },
+    evaluate: async (fn, arg) => fn(arg),
+  };
+}
+
 test('visual: before the shot the page is scrolled to the bottom, its lazy images waited for, then back to the top', async () => {
   const { loadWholePage } = await import('../templates/quality/quality-lib.mjs');
   // A fake page 2,500 px tall in an 800 px window: one image already loaded, and one lazy image that is still loading
-  // and finishes a moment after something starts waiting for it, but only if the page was scrolled down to it. The
-  // fake tab runs the in-page function here, as the browser would, against that fake page.
+  // and finishes a moment after something starts waiting for it, but only if the page was scrolled down to it.
   const scrolls = [];
   let deepest = 0;
   const lazy = { complete: false, addEventListener(ev, fn) { if (ev === 'load' && deepest >= 1600) setTimeout(fn, 5); } };
   const loaded = { complete: true, addEventListener() { throw new Error('a loaded image is not waited for'); } };
-  let waited = null;
-  const tab = { evaluate: async (fn, arg) => fn(arg), waitForLoadState: async (state) => { waited = state; } };
+  const tab = fakeTab();
   const saved = { window: globalThis.window, document: globalThis.document };
   globalThis.window = { innerHeight: 800, scrollTo: (x, y) => { scrolls.push(y); deepest = Math.max(deepest, y); } };
   globalThis.document = { documentElement: { scrollHeight: 2500 }, images: [loaded, lazy] };
   try {
     const t0 = Date.now();
-    const r = await loadWholePage(tab);
+    const r = await loadWholePage(tab, { quietMs: 50, capMs: 3000, pollMs: 5 });
     assert.deepEqual(scrolls, [800, 1600, 2400, 3200, 0], 'one screen at a time to past the bottom, then back to the top');
     assert.equal(r.waitedFor, 1, 'only the image still loading is waited for');
-    assert.ok(Date.now() - t0 < 5000, 'it waits for the image to load, not for the whole 10 s timeout');
-    assert.equal(waited, 'networkidle');
+    assert.equal(r.quiet, true);
+    assert.ok(Date.now() - t0 < 2500, 'it waits for the image to load, not for the whole timeout');
+    assert.deepEqual(Object.values(tab.handlers).map((h) => h.size), [0, 0, 0], 'its request listeners are removed afterwards');
   } finally {
     globalThis.window = saved.window;
     globalThis.document = saved.document;
   }
   const src = readFileSync(join(T, 'visual-check.mjs'), 'utf8');
-  assert.match(src, /await loadWholePage\(tab\);\n\s*return await tab\.screenshot\(\{ fullPage: true/, 'the screenshot is taken after the page is scrolled through');
+  assert.match(src, /await loadWholePage\(tab, \{ log \}\);\n\s*return await tab\.screenshot\(\{ fullPage: true/, 'the screenshot is taken after the page is scrolled through');
+});
+
+test('visual: after the scroll it waits until no request has been in flight for the quiet time, and notes a page that never goes quiet', async () => {
+  const { loadWholePage } = await import('../templates/quality/quality-lib.mjs');
+  const saved = { window: globalThis.window, document: globalThis.document };
+  globalThis.window = { innerHeight: 800, scrollTo: () => {} };
+  globalThis.document = { documentElement: { scrollHeight: 800 }, images: [] };
+  try {
+    // Two requests start during the scroll; one ends 120 ms later, the other fails 200 ms later. The wait must not end
+    // before the last one is done plus the quiet time.
+    const tab = fakeTab();
+    const evaluate = tab.evaluate;
+    tab.evaluate = async (fn, arg) => {
+      tab.emit('request'); tab.emit('request');
+      setTimeout(() => tab.emit('requestfinished'), 120);
+      setTimeout(() => tab.emit('requestfailed'), 200);
+      return evaluate(fn, arg);
+    };
+    const t0 = Date.now();
+    const r = await loadWholePage(tab, { quietMs: 150, capMs: 3000, pollMs: 5 });
+    assert.equal(r.quiet, true);
+    assert.ok(Date.now() - t0 >= 340, `waited for the last request and then the quiet time (${Date.now() - t0} ms)`);
+    // A request that never ends: the wait stops at the cap, says so in the log, and the shot goes ahead.
+    const busy = fakeTab();
+    const busyEval = busy.evaluate;
+    busy.evaluate = async (fn, arg) => { busy.emit('request'); return busyEval(fn, arg); };
+    const notes = [];
+    const r2 = await loadWholePage(busy, { quietMs: 50, capMs: 300, pollMs: 5, log: (l) => notes.push(l) });
+    assert.equal(r2.quiet, false);
+    assert.match(notes.join('\n'), /1 request\(s\) still in flight after 0\.3 s .*screenshot taken anyway/);
+  } finally {
+    globalThis.window = saved.window;
+    globalThis.document = saved.document;
+  }
 });
