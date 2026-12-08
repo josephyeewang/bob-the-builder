@@ -84,7 +84,7 @@ const readTime = (value, to) => pastTime(value, to.getTime() + DAY_MS);
 /**
  * prs: [{ number, title, body, mergedAt (ISO), files: [path] }], any order, including the 14 days before the month.
  * → { merges, rework: [{ number, reasons: { title, body, overlap: { with, file } | null } }], bookkeeping: [path],
- *     byReason: { title, bodyOnly, overlapOnly }, readings: { title, words, wordsAndFile } }
+ *     byReason: { title, bodyOnly, overlapOnly }, readings: { title, words, file, wordsAndFile } }
  * readings are narrower counts printed beside the rate: the title alone; the title or description; and the words AND a
  * shared file (closest to the design's "merges that fix or undo work shipped in the last 14 days").
  */
@@ -98,7 +98,7 @@ export function rework(prs, { from, to, days = REWORK_DAYS }) {
   const skip = new Set(bookkeeping);
   const out = [];
   const byReason = { title: 0, bodyOnly: 0, overlapOnly: 0 };
-  const readings = { title: 0, words: 0, wordsAndFile: 0 };
+  const readings = { title: 0, words: 0, file: 0, wordsAndFile: 0 };
   for (const p of month) {
     const title = REWORK_WORDS.test(p.title ?? '');
     const body = REWORK_WORDS.test(p.body ?? '');
@@ -115,6 +115,7 @@ export function rework(prs, { from, to, days = REWORK_DAYS }) {
     }
     if (title) readings.title += 1;
     if (title || body) readings.words += 1;
+    if (overlap) readings.file += 1;
     if ((title || body) && overlap) readings.wordsAndFile += 1;
     if (title || body || overlap) {
       out.push({ number: p.number, reasons: { title, body, overlap } });
@@ -262,7 +263,7 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   else {
     const rd = rw.readings;
     out.push(`**${percent(rd.wordsAndFile, rw.merges)}** (${rd.wordsAndFile} of ${rw.merges} merges).`, '');
-    out.push(`How it is counted: a merged pull request is rework when its title or description says fix, revert or undo (any form of the word) AND it changed a file that another pull request merged in the ${REWORK_DAYS} days before it also changed: a fix to work shipped in the last ${REWORK_DAYS} days. Words are a blunt test (a description that mentions a fix in passing counts), so the file test keeps it to fixes of recent work.`);
+    out.push(`How it is counted: a merged pull request is rework when its title or description says fix, revert or undo (any form of the word) AND it changed a file that another pull request merged in the ${REWORK_DAYS} days before it also changed. The file test removed ${rd.words - rd.wordsAndFile} of the ${rd.words} pull requests that say it; ${percent(rd.file, rw.merges)} of all merges share a file with a recent merge.${rd.words - rd.wordsAndFile <= 0.1 * rd.words ? ' So in practice the words decide it: read it as "the title or description mentions fix, revert or undo", which includes a description that mentions a fix in passing; it is not proof that recent work was redone.' : ' A description that mentions a fix in passing still counts, so it is not proof that recent work was redone.'}`);
     out.push(`Other readings, for the trend: the title alone ${percent(rd.title, rw.merges)} (${rd.title}) · the title or description, with no file test, ${percent(rd.words, rw.merges)} (${rd.words}) · either the words or a shared file ${percent(rw.rework.length, rw.merges)} (${rw.rework.length}; in a busy repository most pull requests share a file with a recent merge, so this one runs near 100%).`);
     out.push(rw.bookkeeping.length ? `Left out of the file test as bookkeeping (changed by a quarter or more of the month's merges, and at least ${BOOKKEEPING_MIN}): ${rw.bookkeeping.join(', ')}.` : `No file was changed by a quarter or more of the month's merges, so none was left out as bookkeeping.`);
     const ex = rw.rework.filter((r) => (r.reasons.title || r.reasons.body) && r.reasons.overlap).slice(-5)
@@ -333,10 +334,12 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
   let rw = null;
   let wait = null;
   try {
-    const got = await mergedPrs(theIo, repo, localDay(addDays(win.from, -REWORK_DAYS - 1)), localDay(addDays(win.to, 1)));
+    const fromDay = localDay(addDays(win.from, -REWORK_DAYS - 1));
+    const toDay = localDay(addDays(win.to, 1));
+    const got = await mergedPrs(theIo, repo, fromDay, toDay);
     rw = rework(got.prs, win);
     wait = mergeWait(got.prs, win);
-    notes.push(`merged pull requests in ${repo} from ${localDay(addDays(win.from, -REWORK_DAYS))}: ${got.prs.length}${got.partial ? ` (read in part: one day held ${SEARCH_CAP} or more merges, more than GitHub's search returns)` : ''}`);
+    notes.push(`merged pull requests in ${repo} merged ${fromDay} to ${toDay} (the month, the ${REWORK_DAYS}-day look-back and a day either side for time zones): ${got.prs.length}${got.partial ? ` (read in part: one day held ${SEARCH_CAP} or more merges, more than GitHub's search returns)` : ''}`);
     if (got.partial) failed = true;
     if (got.capped.length) notes.push(`GitHub lists at most ${GH_FILES_CAP} files per pull request; ${got.capped.length} had that many, so their shared files may be undercounted: ${got.capped.map((n) => `#${n}`).join(', ')}`);
   } catch (e) { failed = true; notes.push(`merged pull requests in ${repo}: FAILED (${e.message})`); }
@@ -369,7 +372,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
       if (log.code !== 0) { failed = true; notes.push(`fix commits in ${root}: FAILED (git log ${log.code})`); }
       const fixes = log.code === 0 ? fixCommits(log.stdout).filter((f) => f.date <= lastDay) : [];
       intoChecks = lists.length ? lessonsIntoChecks(lists, fixes) : null;
-      if (log.code !== 0) intoChecks.fixesNote = ' The fix commits could not be read, so only confirmed existing checks count.';
+      if (log.code !== 0 && intoChecks) intoChecks.fixesNote = ' The fix commits could not be read, so only confirmed existing checks count.';
       notes.push(`lessons lists in ${lessonsDir}: ${every.lists.length} (${every.lists.map((x) => x.day).join(', ')}); ${lists.length} made by ${lastDay}`);
       if (log.code === 0) notes.push(`fix commits with a Class: line in ${root} up to ${lastDay}: ${fixes.length}`);
     }

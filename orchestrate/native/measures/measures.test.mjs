@@ -178,11 +178,13 @@ const at = (day, hour = 12) => new Date(2026, 10, day, hour).toISOString(); // N
 const pr = (number, mergedDay, files, extra = {}) => ({ number, title: `change ${number}`, body: '', createdAt: at(mergedDay, 8), mergedAt: at(mergedDay), files, ...extra });
 const NOV = monthWindow('2026-11', NOW);
 
-test('rework: a change with no fix words that touches a file merged 3 days earlier counts as rework', () => {
-  const prs = [pr(1, 10, ['a.mjs']), pr(2, 13, ['a.mjs'])];
+test('rework: a fix that touches a file merged 3 days earlier is in the headline; the same change without fix words is only in the words-or-file reading', () => {
+  const prs = [pr(1, 10, ['a.mjs']), pr(2, 13, ['a.mjs']), pr(3, 14, ['a.mjs'], { title: 'fix a' })];
   const r = rework(prs, NOV);
-  assert.deepEqual(r.rework, [{ number: 2, reasons: { title: false, body: false, overlap: { with: 1, file: 'a.mjs' } } }]);
-  assert.deepEqual(r.byReason, { title: 0, bodyOnly: 0, overlapOnly: 1 });
+  assert.deepEqual(r.rework, [{ number: 2, reasons: { title: false, body: false, overlap: { with: 1, file: 'a.mjs' } } },
+    { number: 3, reasons: { title: true, body: false, overlap: { with: 2, file: 'a.mjs' } } }]);
+  assert.deepEqual(r.byReason, { title: 1, bodyOnly: 0, overlapOnly: 1 });
+  assert.deepEqual(r.readings, { title: 1, words: 1, file: 2, wordsAndFile: 1 }); // the headline is wordsAndFile: #3 only
 });
 
 test('rework: an overlap older than 14 days, a merge after it, and a different file do not count', () => {
@@ -196,7 +198,7 @@ test('rework: words count in the title and in the description, in any form, but 
     pr(4, 6, ['d'], { title: 'prefix and fixture tidy' }), pr(5, 7, ['e'], { body: 'a hotfix' })];
   const r = rework(prs, NOV);
   assert.deepEqual(r.rework.map((x) => x.number), [1, 2, 3, 5]);
-  assert.deepEqual(r.readings, { title: 2, words: 4, wordsAndFile: 0 });
+  assert.deepEqual(r.readings, { title: 2, words: 4, file: 0, wordsAndFile: 0 });
 });
 
 test('rework: a merge just before the month is looked back to, but only the month\'s merges are counted', () => {
@@ -334,6 +336,9 @@ test('scorecard: end to end; measures it cannot count say "not counted: needs", 
   assert.match(text, /## Rework rate\n\n\*\*33%\*\* \(1 of 3 merges\)\./);
   assert.match(text, /Other readings, for the trend: the title alone 33% \(1\) · the title or description, with no file test, 33% \(1\) · either the words or a shared file 67% \(2;/);
   assert.match(text, /Latest examples: #3 \(says it in the title; shares a\.mjs with #2\)\./);
+  // The page says what the number measures: here the file test removed none of the 1 that says it.
+  assert.match(text, /The file test removed 0 of the 1 pull requests that say it; 67% of all merges share a file with a recent merge\. So in practice the words decide it/);
+  assert.match(text, /merged 2026-10-17 to 2026-12-02 \(the month, the 14-day look-back and a day either side for time zones\): 3/);
   assert.match(text, /Median \*\*2\.5 hours\*\*, longest \*\*3\.0 hours\*\* \(#2\), over 3 merges/);
   assert.match(text, /Audit ledger: \*\*1\*\* repeat /);
   assert.match(text, /Lessons lists: not counted: needs a weekly lessons list/);
@@ -372,4 +377,19 @@ test('search: a range that hits the 1,000-result cap is split and read whole; on
   const full = await searchAll(async () => Array.from({ length: 1000 }, (_, i) => ({ number: i })), '2026-11-05', '2026-11-05');
   assert.equal(full.partial, true);
   await assert.rejects(searchAll(async () => ({}), '2026-11-01', '2026-11-02'), /not a list/);
+});
+
+test('scorecard: a failed git log with only a lessons list made after the month keeps the lessons repeats (no crash)', async () => {
+  const dir = repoWithRules();
+  const home = tempDir('orch-measures-home-');
+  mkdirSync(join(home, '.bob', 'lessons'), { recursive: true });
+  writeFileSync(join(home, '.bob', 'lessons', '2026-12-04.bundle.json'), JSON.stringify(bundle([{ class: 'k', evidence: ['M1', 'M2'] }], [{ id: 'M1', date: '2026-11-01', occasion: 'a' }, { id: 'M2', date: '2026-11-08', occasion: 'b' }])));
+  const io = { git: (args) => (args.includes('--no-merges') ? Promise.resolve({ code: 128, stdout: '', stderr: 'broken' }) : realGit.git(args)), gh: ghAnswer([]) };
+  const out = capture();
+  assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r'], io, now: NOW, home, ...out }), 1);
+  const text = out.lines.join('\n');
+  assert.match(text, /Lessons lists: \*\*1\*\* class came back within 30 days/);
+  assert.match(text, /Lessons made into checks\n\nNot counted: needs a weekly lessons list made by the month's end \(the lists there were all made after it\)/);
+  assert.match(text, /fix commits in .*: FAILED \(git log 128\)/);
+  assert.doesNotMatch(text, /lessons lists: FAILED/);
 });
