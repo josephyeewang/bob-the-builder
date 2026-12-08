@@ -149,6 +149,10 @@ const PIECES = [
     equiv: "loop-check", what: "runs the daily dropped-work check on GitHub once a day" },
   { id: "warn-only-helper", kind: "file", path: ".claude/hooks/warn-only.mjs", source: "scripts/hooks/warn-only.mjs", bobPath: "scripts/hooks/warn-only.mjs", decisions: ["D-019"], onlyIfWarn: true,
     what: "runs a safety check in trial mode (it says what it would have stopped, and stops nothing)" },
+  // A product copies the after-merge flag by hand (orchestrate/native/README.md); Bob refreshes a copy it finds, since an
+  // old copy misreads a newer review pass (D-045 added "ask=" to it) and flags every merge. Never added where absent.
+  { id: "after-merge-check", kind: "file", path: ".github/workflows/after-merge-check.mjs", source: "orchestrate/native/review/after-merge-check.mjs", bobPath: "orchestrate/native/review/after-merge-check.mjs", decisions: ["D-045"], onlyIfPresent: true,
+    what: "the after-merge flag's script (opens an issue when a merge skipped review); an old copy misreads the current review pass" },
 
   { id: "guard-settings-block-no-verify", kind: "setting", event: "PreToolUse", matcher: "Bash", marker: "block-no-verify.js", hookFile: "block-no-verify.js",
     needs: ["guard-block-no-verify", "guard-shell-scan"], warnable: true, decisions: ["D-017"], equiv: "no-verify",
@@ -461,6 +465,7 @@ function statusOf(piece, { runChecks = true } = {}) {
       if (entryMode(obj.hooks[piece.event][findEntry(obj, piece)]) === "warn") settingsWarn = true;
     }
     if (piece.onlyIfWarn && cur === null && !settingsWarn) return { status: "hidden" };
+    if (piece.onlyIfPresent && cur === null) return { status: "hidden" };
     const bob = bobContent(piece);
     if (cur === null) {
       if (DIFFS[piece.id] !== undefined) return { status: "purpose" };

@@ -383,10 +383,11 @@ test('Minors 1-3: the merge base posted is the reviewed one; a pass that could n
   } finally { w.t.done(); }
   const mb = 'c'.repeat(40);
   assert.equal(passWordsProblem('reviewer', { base: 'main', mergeBase: mb }), null);
-  assert.match(passWordsProblem('reviewer', { base: 'b'.repeat(86), mergeBase: mb }), /GitHub keeps 140/, 'one character longer than the auditor\'s');
-  assert.equal(passWordsProblem('auditor', { base: 'b'.repeat(86), mergeBase: mb }), null);
+  // Checked before the review with the longest ending a pass can have (" ask=unknown"), so the longest base a review takes is 73 (the reviewer's words are one character longer than the auditor's, which take 74).
+  assert.match(passWordsProblem('reviewer', { base: 'b'.repeat(74), mergeBase: mb }), /GitHub keeps 140/, 'one character longer than the auditor\'s');
+  assert.equal(passWordsProblem('auditor', { base: 'b'.repeat(74), mergeBase: mb }), null);
   for (const base of ['feat+x', 'me@work', 'fonctionnalité']) assert.match(passWordsProblem('auditor', { base, mergeBase: mb }), /can't be recorded/);
-  for (const base of ['feat+x', 'b'.repeat(86)]) {
+  for (const base of ['feat+x', 'b'.repeat(74)]) {
     const v = await world(() => verdictAnswer({ head: v.remote.head }), { pr: { base } });
     try {
       v.n.set.mergeBases[base] = v.mb;
@@ -395,6 +396,24 @@ test('Minors 1-3: the merge base posted is the reviewed one; a pass that could n
       assert.equal(v.reviewer.seen.length, 0);
     } finally { v.t.done(); }
   }
+});
+
+test('Card S: the pass records the ask-first kinds the reviewer named, "unknown" when it named none in the right shape', async () => {
+  for (const [ask, words] of [[[], 'none'], [['deletes', 'public pages'], 'delete,public-page'], [null, 'unknown']]) {
+    const w = await world(() => verdictAnswer({ head: w.remote.head, ask }));
+    try {
+      assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+      const said = w.github.statuses[0].description;
+      assert.ok(said.endsWith(` ask=${words}`), said);
+      assert.equal(said, passedDescription('reviewer', { base: 'main', mergeBase: w.mb, ask }));
+      if (words !== 'none') assert.match(w.out.join('\n'), /merge-pr\.mjs (will wait for his yes|treats it as one)/);
+    } finally { w.t.done(); }
+  }
+  // Every kind named and a base too long for all their codes: the pass says "yes" (still ask-first) and still fits.
+  const all = ['first customer-visible feature', 'messages to people', 'public pages', 'production settings or data', 'deletes'];
+  const long = passedDescription('reviewer', { base: 'b'.repeat(70), mergeBase: 'c'.repeat(40), ask: all });
+  assert.ok(long.endsWith(' ask=yes') && long.length <= 140, long);
+  assert.equal(passWordsProblem('reviewer', { base: 'b'.repeat(70), mergeBase: 'c'.repeat(40), ask: all }), null);
 });
 
 test('--allow-no-checks is refused when workflow files (head or base) or check suites mean checks may still appear', async () => {
