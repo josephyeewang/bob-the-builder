@@ -282,6 +282,7 @@ test('repeats (ledger): a Material class of work again within 30 days counts; 31
   assert.deepEqual(r.repeats.map((x) => [x.entry.class_of_work, x.entry.ran, x.after.ran]), [['calculations', '2026-11-19', '2026-10-20'], ['platform', '2026-11-12', '2026-11-12']]);
   assert.equal(r.inMonth, 10);
   assert.equal(r.withMaterial, 7);
+  assert.equal(r.leftOut, 2); // the two "mixed" entries with Material findings in the month
 });
 
 const bundle = (groups, items) => ({ items, result: { groups } });
@@ -392,4 +393,21 @@ test('scorecard: a failed git log with only a lessons list made after the month 
   assert.match(text, /Lessons made into checks\n\nNot counted: needs a weekly lessons list made by the month's end \(the lists there were all made after it\)/);
   assert.match(text, /fix commits in .*: FAILED \(git log 128\)/);
   assert.doesNotMatch(text, /lessons lists: FAILED/);
+});
+
+test('scorecard: a month with no fix words says so plainly; mixed ledger entries are named as left out', async () => {
+  const dir = repoWithRules();
+  writeFileSync(join(dir, 'audit-ledger.json'), JSON.stringify({ entries: [
+    { ran: '2026-11-03', tier: 1, class_of_work: 'mixed', material_found: 2, audit: 'one' },
+    { ran: '2026-11-04', tier: 1, class_of_work: 'calculations', material_found: 1, audit: 'two' }] }));
+  const prs = [{ number: 1, title: 'add a', body: 'new thing', createdAt: at(2, 10), mergedAt: at(2, 12), files: [{ path: 'a.mjs' }] },
+    { number: 2, title: 'add b', body: '', createdAt: at(3, 10), mergedAt: at(3, 12), files: [{ path: 'a.mjs' }] }];
+  const out = capture();
+  assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r'], io: { ...realGit, gh: ghAnswer(prs) }, now: NOW, home: tempDir('orch-measures-home-'), ...out }), 0);
+  const text = out.lines.join('\n');
+  assert.match(text, /\*\*0%\*\* \(0 of 2 merges\)/);
+  assert.match(text, /No merge this month mentions a fix, revert or undo, so nothing counts\./);
+  assert.doesNotMatch(text, /The file test removed|words decide it/);
+  assert.match(text, /Audit ledger: \*\*0\*\* repeats/);
+  assert.match(text, /Left out: 1 Tier-1 entry with Material findings in the month whose class of work is "mixed" or not given\./);
 });

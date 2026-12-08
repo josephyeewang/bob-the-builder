@@ -142,7 +142,9 @@ export function mergeWait(prs, { from, to }) {
 /**
  * entries: the audit ledger's entries. A repeat: a Tier-1 entry in the month with material_found > 0 whose class of
  * work ('mixed' aside) had another Tier-1 entry with material_found > 0 in the 30 days before it (same day counts;
- * on the same day, only an entry listed earlier in the ledger). → { inMonth, withMaterial, repeats: [{ entry, after }] }
+ * on the same day, only an entry listed earlier in the ledger). An entry whose class is 'mixed' (several kinds of
+ * work in one entry) or not given can't be matched to one kind, so it is left out and counted in `leftOut`.
+ * → { inMonth, withMaterial, leftOut, repeats: [{ entry, after }] }
  */
 export function ledgerRepeats(entries, { from, to, days = REPEAT_DAYS }) {
   const ok = entries.map((e, i) => ({ e, i, day: String(e?.ran ?? '') })).filter(({ day }) => /^\d{4}-\d{2}-\d{2}$/.test(day));
@@ -150,14 +152,15 @@ export function ledgerRepeats(entries, { from, to, days = REPEAT_DAYS }) {
   const material = ok.filter(({ e }) => e.tier === 1 && Number(e.material_found) > 0);
   const inMonth = ok.filter(({ day }) => inWin(day));
   const repeats = [];
+  let leftOut = 0;
   for (const x of material.filter(({ day }) => inWin(day))) {
-    if (!x.e.class_of_work || x.e.class_of_work === 'mixed') continue;
+    if (!x.e.class_of_work || x.e.class_of_work === 'mixed') { leftOut += 1; continue; }
     const start = addDays(dayStart(x.day), -days);
     const before = material.filter((y) => y !== x && y.e.class_of_work === x.e.class_of_work && dayStart(y.day) >= start
       && (dayStart(y.day) < dayStart(x.day) || (y.day === x.day && y.i < x.i)));
     if (before.length) repeats.push({ entry: x.e, after: before[before.length - 1].e });
   }
-  return { inMonth: inMonth.length, withMaterial: inMonth.filter(({ e }) => e.tier === 1 && Number(e.material_found) > 0).length, repeats };
+  return { inMonth: inMonth.length, withMaterial: inMonth.filter(({ e }) => e.tier === 1 && Number(e.material_found) > 0).length, leftOut, repeats };
 }
 
 /**
@@ -263,7 +266,9 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   else {
     const rd = rw.readings;
     out.push(`**${percent(rd.wordsAndFile, rw.merges)}** (${rd.wordsAndFile} of ${rw.merges} merges).`, '');
-    out.push(`How it is counted: a merged pull request is rework when its title or description says fix, revert or undo (any form of the word) AND it changed a file that another pull request merged in the ${REWORK_DAYS} days before it also changed. The file test removed ${rd.words - rd.wordsAndFile} of the ${rd.words} pull requests that say it; ${percent(rd.file, rw.merges)} of all merges share a file with a recent merge.${rd.words - rd.wordsAndFile <= 0.1 * rd.words ? ' So in practice the words decide it: read it as "the title or description mentions fix, revert or undo", which includes a description that mentions a fix in passing; it is not proof that recent work was redone.' : ' A description that mentions a fix in passing still counts, so it is not proof that recent work was redone.'}`);
+    const how = `How it is counted: a merged pull request is rework when its title or description says fix, revert or undo (any form of the word) AND it changed a file that another pull request merged in the ${REWORK_DAYS} days before it also changed.`;
+    if (!rd.words) out.push(`${how} No merge this month mentions a fix, revert or undo, so nothing counts.`);
+    else out.push(`${how} The file test removed ${rd.words - rd.wordsAndFile} of the ${rd.words} pull requests that say it; ${percent(rd.file, rw.merges)} of all merges share a file with a recent merge.${rd.words - rd.wordsAndFile <= 0.1 * rd.words ? ' So in practice the words decide it: read it as "the title or description mentions fix, revert or undo", which includes a description that mentions a fix in passing; it is not proof that recent work was redone.' : ' A description that mentions a fix in passing still counts, so it is not proof that recent work was redone.'}`);
     out.push(`Other readings, for the trend: the title alone ${percent(rd.title, rw.merges)} (${rd.title}) · the title or description, with no file test, ${percent(rd.words, rw.merges)} (${rd.words}) · either the words or a shared file ${percent(rw.rework.length, rw.merges)} (${rw.rework.length}; in a busy repository most pull requests share a file with a recent merge, so this one runs near 100%).`);
     out.push(rw.bookkeeping.length ? `Left out of the file test as bookkeeping (changed by a quarter or more of the month's merges, and at least ${BOOKKEEPING_MIN}): ${rw.bookkeeping.join(', ')}.` : `No file was changed by a quarter or more of the month's merges, so none was left out as bookkeeping.`);
     const ex = rw.rework.filter((r) => (r.reasons.title || r.reasons.body) && r.reasons.overlap).slice(-5)
@@ -278,6 +283,7 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
     const r = ledger.result;
     out.push(`Audit ledger: **${r.repeats.length}** repeat${r.repeats.length === 1 ? '' : 's'} (${r.inMonth} entr${r.inMonth === 1 ? 'y' : 'ies'} in the month, ${r.withMaterial} Tier-1 with Material findings).${r.repeats.map((x) => ` Class of work "${x.entry.class_of_work}": ${x.entry.ran} ("${clip(x.entry.audit)}") after ${x.after.ran} ("${clip(x.after.audit)}").`).join('')}`);
     out.push('The ledger records Material counts by class of work, not each finding\'s kind, so this groups by class of work: a coarse stand-in. Counting it by kind needs each Material finding\'s kind written in the ledger.');
+    if (r.leftOut) out.push(`Left out: ${r.leftOut} Tier-1 entr${r.leftOut === 1 ? 'y' : 'ies'} with Material findings in the month whose class of work is "mixed" or not given. A mixed entry covers several kinds of work, so it can't be matched to one kind.`);
   }
   if (lessons.missing) out.push(`Lessons lists: not counted: needs a weekly lessons list (none in ${lessons.missing}; run lessons/lessons.mjs).`);
   else {
