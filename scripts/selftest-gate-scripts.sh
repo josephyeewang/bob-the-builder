@@ -1267,7 +1267,7 @@ expect "bob-init: every other file is Bob's template, unchanged" 0 "" -- diff -r
 expect "bob-init: the project's own schema check passes on it" 0 "every fact file has its shape" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/schema-check.mjs ."
 expect "bob-init: the project's own fact-twice check passes on it" 0 "no owned fact typed twice" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/fact-twice-check.mjs ."
 expect "bob-init: its workflow runs both checks" 0 "" -- bash -c "grep -q 'node scripts/blueprint/schema-check.mjs' '$BP/bp-new/.github/workflows/blueprint-check.yml' && grep -q 'node scripts/blueprint/fact-twice-check.mjs' '$BP/bp-new/.github/workflows/blueprint-check.yml'"
-expect "bob-init: the as-of check is copied in and skips the fresh placeholder (D-044)" 0 "placeholder.*skipped" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/as-of-check.mjs ."
+expect "bob-init: the as-of check is copied in and skips the fresh placeholder (D-046)" 0 "placeholder.*skipped" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/as-of-check.mjs ."
 expect "bob-init: the Blueprint is in the first commit" 0 "docs/blueprint/decided.yaml" -- git -C "$BP/bp-new" ls-files docs/blueprint/decided.yaml
 expect "bob-init + UPGRADE: a fresh project has nothing to update" 0 "Nothing is out of date" -- bpup bp-new
 sed -i.bak 's/^goal: .*/goal: "Our own goal, already written."/' "$BP/bp-new/docs/blueprint/decided.yaml"; rm "$BP/bp-new/docs/blueprint/decided.yaml.bak"
@@ -1280,13 +1280,13 @@ echo "# Where we are" > "$BP/old/PROJECT-STATE.md"; cp "$BP/old/docs/plans/roadm
 expect "UPGRADE report: a project with no Blueprint is told it is missing" 0 "Missing — no Blueprint & Roadmap yet" -- bpup old
 expect "UPGRADE report: its older roadmap documents are named, not moved" 0 "already keeps roadmap or plan documents: PROJECT-STATE.md, docs/plans/roadmap.md" -- bpup old
 expect "UPGRADE report: filling the Blueprint is left to the owner's session" 0 "follow-up" -- bpup old
-expect "UPGRADE report: warns that the first real date turns the fact-twice check on, and how to fix it (D-044)" 0 "link to the milestone or row that now owns the date" -- bpup old
+expect "UPGRADE report: warns that the first real date turns the fact-twice check on, and how to fix it (D-046)" 0 "link to the milestone or row that now owns the date" -- bpup old
 expect "UPGRADE report: changes nothing" 0 "" -- test ! -e "$BP/old/docs/blueprint"
 expect "UPGRADE --apply all: adds docs/blueprint/" 0 "\[blueprint\]: created docs/blueprint/" -- bpup old --apply all
 expect "... with the product name filled in" 0 '^product: "old"$' -- grep -E '^product:' "$BP/old/docs/blueprint/blueprint.yaml"
 expect "... and the as-of date left for the owner's first fill" 0 '^as_of: "<YYYY-MM-DD' -- grep -E '^as_of:' "$BP/old/docs/blueprint/blueprint.yaml"
 expect "... and the same checks, which pass on it" 0 "every fact file has its shape" -- bash -c "cd '$BP/old' && node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs . && test -f .github/workflows/blueprint-check.yml"
-expect "... and the as-of freshness check, which its workflow runs (D-044)" 0 "as-of-check: " -- bash -c "cd '$BP/old' && grep -q 'node scripts/blueprint/as-of-check.mjs' .github/workflows/blueprint-check.yml && node scripts/blueprint/as-of-check.mjs ."
+expect "... and the as-of freshness check, which its workflow runs (D-046)" 0 "as-of-check: " -- bash -c "cd '$BP/old' && grep -q 'node scripts/blueprint/as-of-check.mjs' .github/workflows/blueprint-check.yml && node scripts/blueprint/as-of-check.mjs ."
 expect "... and the older roadmap is untouched" 0 "" -- cmp "$BP/old-roadmap.md" "$BP/old/docs/plans/roadmap.md"
 expect "after applying, the Blueprint is no longer missing" 0 "Nothing is out of date" -- bpup old
 # The review's case: an existing project whose Product Spec already carries dates ("Feb 3", a date after today). The

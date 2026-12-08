@@ -170,7 +170,7 @@ const PIECES = [
     what: "the Blueprint's first check: every fact file in docs/blueprint/ has its fields" },
   { id: "blueprint-fact-twice-check", kind: "file", path: "scripts/blueprint/fact-twice-check.mjs", source: "scripts/blueprint/fact-twice-check.mjs", decisions: ["D-029", "D-043"], with: "blueprint",
     what: "the Blueprint's second check: no date, target, rule or capability is typed twice" },
-  { id: "blueprint-as-of-check", kind: "file", path: "scripts/blueprint/as-of-check.mjs", source: "scripts/blueprint/as-of-check.mjs", decisions: ["D-044"], with: "blueprint",
+  { id: "blueprint-as-of-check", kind: "file", path: "scripts/blueprint/as-of-check.mjs", source: "scripts/blueprint/as-of-check.mjs", decisions: ["D-046"], with: "blueprint",
     what: "the Blueprint's freshness check: warns when the as-of date is more than 7 days behind the newest merge" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the small file reader the two Blueprint checks use" },

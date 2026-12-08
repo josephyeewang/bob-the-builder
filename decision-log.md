@@ -734,7 +734,21 @@ Owner's words (2026-12-07, Bob main session): "use what we made that is best of 
 
 **Limits:** The Blueprint arrives as the template with placeholders: until the owner's session fills it, the checks pass on placeholders, and `BLUEPRINT.md` does not exist until the page builder (`scripts/blueprint/render-blueprint.mjs`) is first run, so session start falls back to `blueprint.yaml` and `rows/`. Moving content from older roadmap documents is a hand step, by design. The project's copies of the checks drift from Bob's until `/bob UPGRADE` brings the newer ones, as for every other copied piece. Phase Gates 16 and 17 still read the matrix's Works column; only the list moved.
 
-### D-044: The roadmap ranks open work by value for size, and the Blueprint warns when it goes stale
+### D-044: M8 loop: rows added on go, ticked on merge
+
+**Date:** 2026-12-07
+
+Owner's words (2026-12-07, Bob main session): "use what we made that is best of all versions"
+
+**Decision:** The roadmap loop that D-042 and D-043 set up now runs on the native tools, without the parked AO engine. On the owner's go, the main tab adds one planned row per card with `orchestrate/native/review/add-row-native.mjs --land` and puts the row's `Row: R-…` line in that card's helper brief. The helper copies the line into its pull request's description. After a successful merge, `merge-pr.mjs` (the only merge path) marks that row done, with a receipt naming the pull request and merge commit, and pushes it as one follow-up commit that changes only `docs/blueprint/`. Rule 34 now says this instead of "add the rows to the project's roadmap if it has one" and "tick the roadmap row". A project without `docs/blueprint/` runs `/bob UPGRADE` first (D-043).
+
+**Why:** An audit on 2026-12-07 found the pieces built but not connected. Rows were created only by the parked engine's Go (`orchestrate/ao/front-door/go.mjs`), and the native tick (`tick-row-native.mjs`, #712) was a hand command that nothing called. So no merge ticked a row. "Best of all versions": the native loop reuses what the AO version already proved (`ao/blueprint/rows.mjs` for the row's shape, checks and writer, and `ao/blueprint/land-roadmap.mjs` for the leased push to main) instead of writing it again.
+
+**Conventions:** Row ids are `R-<module>-<n>`, the template's own scheme. A pull request names its row on a line of its own, `Row: R-…`, one row per pull request. The tick is a follow-up commit, not part of the pull request, because its receipt names the merge commit, which exists only after the merge. The after-merge check already lets such a commit through (`TICK_PATHS`). A pull request naming no row still merges, with a one-line note. A tick that fails leaves the merge as it is and prints the hand command.
+
+**Limits:** The tick is a direct push to the branch the change merged into. A product whose main refuses direct pushes gets the hand command instead of a tick. A row has no field for the plain-words plan, so the plan follows the title in `what`.
+
+### D-046: The roadmap ranks open work by value for size, and the Blueprint warns when it goes stale
 
 **Date:** 2026-12-07
 

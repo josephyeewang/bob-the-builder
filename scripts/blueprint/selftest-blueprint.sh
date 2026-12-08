@@ -402,7 +402,7 @@ expect "the template itself renders" 0 "wrote docs/blueprint/BLUEPRINT.md" -- no
 expect "the template's milestone placeholder renders as no date yet, never a literal <YYYY-MM-DD>" 0 'Estimate:\*\* no date yet: .* \(estimate not filled in\)$' -- cat "$TMP/tpl/docs/blueprint/BLUEPRINT.md"
 expect "... and no literal date placeholder is left in the milestone lines" 0 "" -- bash -c '! grep -E "Estimate:|Target dates" "$1" | grep -q "YYYY-MM-DD"' _ "$TMP/tpl/docs/blueprint/BLUEPRINT.md"
 
-echo "value and size: the ranked Next list (D-044)"
+echo "value and size: the ranked Next list (D-046)"
 # addrow <product> <id> <date-or-empty> <value-or-empty> <size-or-empty> [status] [why]
 addrow() {
   local d="$1" id="$2" date="$3" value="$4" size="$5" status="${6:-planned}" why="${7:-}"
@@ -437,7 +437,7 @@ expect "planted value 6 → schema check fails" 1 'value "6" is not a whole numb
 product "$TMP/v3"; addrow "$TMP/v3" R-X "2031-04-01" 3 XL
 expect "planted size XL → schema check fails" 1 'size "XL" is not one of S, M, L' -- node "$SC" "$TMP/v3"
 
-echo "parked rows, milestones with no date, the history link (D-044)"
+echo "parked rows, milestones with no date, the history link (D-046)"
 product "$TMP/p1"; addrow "$TMP/p1" R-P "2031-02-01" "" "" parked "the owner paused it"
 expect "a parked row with a why passes the schema check" 0 "every fact file has its shape" -- node "$SC" "$TMP/p1"
 render "$TMP/p1" >/dev/null
@@ -470,7 +470,7 @@ product "$TMP/l3"
 expect "render-blueprint run through a linked path still writes the page" 0 "wrote docs/blueprint/BLUEPRINT.md" -- node "$TMP/linked-scripts/render-blueprint.mjs" "$TMP/l3" --commit abc1234 --now "$NOW" --out "$TMP/l3/pages"
 expect "as-of-check run through a linked path still checks" 0 "as-of-check: " -- node "$TMP/linked-scripts/as-of-check.mjs" "$TMP/l3"
 
-echo "as-of-check.mjs — the never-stale check (D-044)"
+echo "as-of-check.mjs — the never-stale check (D-046)"
 AC="$HERE/as-of-check.mjs"
 # gitrepo <product> <commit date>: one commit on main, dated as given. A throwaway repo's own settings.
 gitrepo() {

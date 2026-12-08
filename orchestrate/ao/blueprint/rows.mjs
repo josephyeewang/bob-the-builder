@@ -81,7 +81,7 @@ const scalar = (v) => (v == null || v === '' ? '' : ` ${q(v)}`);
 
 /** The row as YAML, fields in the template's order. Every value is quoted, so text can't break the file. */
 export function rowYaml(row) {
-  const lines = ['# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate/ao (the /idea front door and tick-row).'];
+  const lines = ['# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).'];
   for (const k of ROW_FIELDS) {
     const v = row[k];
     if (OMIT_WHEN_EMPTY.has(k) && (v == null || String(v).trim() === '')) continue; // optional; a row without them stays as it was
