@@ -5,9 +5,9 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-07, built from `9e7e0aa4ffe5`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-07, built from `40e9f4a9d478`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
-[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5b) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)
+[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)
 
 <a id="s-1"></a>
 ## 1 · Executive summary
@@ -496,7 +496,7 @@ No capabilities listed yet.
 
 **Now:** Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
-<a id="s-5b"></a>
+<a id="s-5c-next"></a>
 ### Next, by value for size
 
 Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to the earlier date. Generated from each row's `value` and `size`.
@@ -556,4 +556,4 @@ No research entries yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-07, built from `9e7e0aa4ffe5`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-07, built from `40e9f4a9d478`. Never deleted: the research library and history keep every entry._
