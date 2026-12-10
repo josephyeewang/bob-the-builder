@@ -6,13 +6,20 @@
 // its exit code, and writes a short summary file. A helper reads that one file with its file reader instead.
 //
 // Usage (from anywhere inside the project, or one of its worktrees):
-//   node scripts/test-summary.mjs [--keep N] -- <test command...>
+//   node scripts/test-summary.mjs [--keep N] [--cwd <dir>] -- <test command...>
 //   node scripts/test-summary.mjs -- npm test
+//   node <worktree>/scripts/test-summary.mjs --cwd <worktree> -- npm test    (a helper that may not cd)
 //   node scripts/test-summary.mjs -- node --test test/
 //   node scripts/test-summary.mjs -- "npm run build && npm test"     (ONE argument: run by /bin/sh -c)
 // Several arguments are run directly, exactly as given (no shell). A single argument is run by the shell, so a
 // command line with && or a pipe works when quoted as one argument.
 //   --keep N   after writing, keep only the newest N summaries of THIS worktree (default: keep every summary).
+//   --cwd DIR  run the command in DIR, and name DIR's tree (its path, head and changes) in the summary, which goes
+//              under DIR's main checkout. DIR must be an existing folder; otherwise nothing runs (exit 2).
+// Wrong-folder guard: without --cwd, when this script file sits in a DIFFERENT checkout of the SAME repository than
+// the current folder (a worktree's copy run from the main checkout, say), the wrapper refuses and runs nothing (exit 2):
+// the tests would run in one tree while the helper meant the other. Two different repositories (a project running
+// Bob's own copy), or either side outside git, are never refused; any folder inside the same tree runs as usual.
 //
 // Where the summary goes:
 //   <project>/.claude/local-data/test-summary/<worktree-name>/<UTC stamp>.txt
@@ -362,7 +369,8 @@ export function prune(dir, keep) {
 // ── Running ──────────────────────────────────────────────────────────────────────────────────────
 function usage(msg) {
   if (msg) process.stderr.write(`test-summary: ${msg}\n`);
-  process.stderr.write('Usage: node scripts/test-summary.mjs [--keep N] -- <test command...>\n');
+  process.stderr.write('Usage: node scripts/test-summary.mjs [--keep N] [--cwd <dir>] -- <test command...>\n');
+  process.stderr.write('  A helper that may not cd: node <worktree>/scripts/test-summary.mjs --cwd <worktree> -- <test command>\n');
   process.exitCode = 2;
 }
 
@@ -377,6 +385,11 @@ export function parseArgs(args) {
       if (!/^[1-9]\d*$/.test(v || '')) return { error: '--keep needs a whole number of 1 or more' };
       opt.keep = Number(v); continue;
     }
+    if (a === '--cwd' || a.startsWith('--cwd=')) {
+      const v = a.includes('=') ? a.slice(6) : args[++i];
+      if (!v) return { error: '--cwd needs a folder' };
+      opt.cwd = v; continue;
+    }
     if (a === '-h' || a === '--help') return { help: true };
     if (a.startsWith('--')) return { error: `unknown option ${a} (put the test command after --)` };
     break;
@@ -386,12 +399,43 @@ export function parseArgs(args) {
   return opt;
 }
 
+/** → the real path of dir (resolved from `from`) when it is an existing folder, else null. */
+export function realFolder(dir, from = process.cwd()) {
+  try { const p = realpathSync(resolve(from, dir)); return lstatSync(p).isDirectory() ? p : null; } catch { return null; }
+}
+
+/** → null when it is safe to run in cwd; or the one-line refusal when scriptFile sits in a different checkout of the
+ *  same repository (same shared git folder, different top folder). Either side outside git, or two repositories: null. */
+export function wrongFolder(scriptFile, cwd) {
+  let scriptDir;
+  try { scriptDir = dirname(realpathSync(scriptFile)); } catch { return null; }
+  const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  const scriptTop = git(scriptDir, 'rev-parse', '--show-toplevel');
+  const cwdTop = git(cwd, 'rev-parse', '--show-toplevel');
+  if (!scriptTop || !cwdTop || real(scriptTop) === real(cwdTop)) return null;
+  const shared = (d) => {
+    const c = git(d, 'rev-parse', '--path-format=absolute', '--git-common-dir') || git(d, 'rev-parse', '--git-common-dir');
+    return c ? real(isAbsolute(c) ? c : resolve(d, c)) : null;
+  };
+  const a = shared(scriptDir); const b = shared(cwd);
+  if (!a || !b || a !== b) return null;
+  return `test-summary: this script belongs to ${scriptTop} but you are in ${cwdTop}; pass --cwd ${scriptTop} (or cd there).`;
+}
+
 async function main() {
   const opt = parseArgs(process.argv.slice(2));
   if (opt.help) { usage(); process.exitCode = 0; return; }
   if (opt.error) { usage(opt.error); return; }
 
-  const cwd = process.cwd();
+  const here = process.cwd();
+  let cwd = here;
+  if (opt.cwd !== undefined) {
+    cwd = realFolder(opt.cwd, here);
+    if (!cwd) { process.stderr.write(`test-summary: --cwd ${opt.cwd} is not an existing folder; nothing was run.\n`); process.exitCode = 2; return; }
+  } else {
+    const refusal = wrongFolder(process.argv[1], here);
+    if (refusal) { process.stderr.write(`${refusal}\n`); process.exitCode = 2; return; }
+  }
   const loc = locate(cwd);
   const head = loc.inGit ? git(cwd, 'rev-parse', 'HEAD') : null;
   const dirty = loc.inGit ? (git(cwd, 'status', '--porcelain') || '').trim() !== '' : false;
@@ -408,7 +452,7 @@ async function main() {
   const [cmd, ...args] = opt.argv.length === 1 ? ['/bin/sh', '-c', opt.argv[0]] : opt.argv;
   const result = await new Promise((done) => {
     let child;
-    try { child = spawn(cmd, args, { stdio: ['inherit', 'pipe', 'pipe'] }); } catch (e) { done({ code: 127, spawnError: e.code || e.message }); return; }
+    try { child = spawn(cmd, args, { cwd, stdio: ['inherit', 'pipe', 'pipe'] }); } catch (e) { done({ code: 127, spawnError: e.code || e.message }); return; }
     const outs = { stdout: lineSplitter(), stderr: lineSplitter() };
     for (const name of ['stdout', 'stderr']) {
       child[name].on('data', (b) => { process[name].write(b); outs[name].push(b.toString('utf8')); });
@@ -434,7 +478,7 @@ async function main() {
     const text = summaryText({ worktree: loc.worktree, head, dirty, inGit: loc.inGit, argv: opt.argv, start, end, ...result, output: chunks.join(''), outputCut });
     const file = writeSummary(dir, start, text);
     if (opt.keep) prune(dir, opt.keep);
-    const shown = relative(cwd, file);
+    const shown = relative(here, file);
     process.stderr.write(`\ntest-summary: ${text.split('\n')[0].replace(/^Result: /, '')}. Summary: ${shown.startsWith('..') || isAbsolute(shown) ? file : `.${sep}${shown}`}\n`);
     process.stderr.write(`test-summary-file: ${file}\n`);
   } catch (e) {
