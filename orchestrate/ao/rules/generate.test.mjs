@@ -20,7 +20,7 @@ test('worker rules: Bob\'s worker wording copied whole, plus never merge, never 
 test('worker rules: run tests through the test-summary wrapper, read its file, and stop on a block (D-048)', () => {
   const t = workerRules();
   assert.ok(t.includes(WORKER_TESTS));
-  assert.match(WORKER_TESTS, /node scripts\/test-summary\.mjs -- <test command>/);
+  assert.match(WORKER_TESTS, /node <worktree>\/scripts\/test-summary\.mjs --cwd <worktree> -- <test command>/);
   assert.match(WORKER_TESTS, /never grep raw test logs/);
   assert.ok(WORKER_TESTS.includes('If any check BLOCKS a command: stop and report; never point another tool at the same target; a block is never a wrong-tool slip.'));
   // The wrapper the rule names exists in Bob's scripts/ folder.
