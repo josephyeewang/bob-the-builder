@@ -11,7 +11,7 @@
 //
 // What it looks at — ONLY the pieces Bob installs into a project (the list is PIECES below):
 // the hooks and helper in .claude/hooks/, their entries in .claude/settings.json, the reviewer in
-// .claude/agents/, the daily dropped-work check, the project-owned lists Bob creates once
+// .claude/agents/, the daily dropped-work check, the test-summary wrapper (scripts/test-summary.mjs), the project-owned lists Bob creates once
 // (required checks, audit ledger, optional pointers), the Bob pointer in CLAUDE.md, two optional
 // templates, and whether the commit-time document check blocks or only warns. The Blueprint & Roadmap (D-043):
 // a project with no docs/blueprint/ gets Bob's template there, plus its checks and their workflow; an existing
@@ -147,6 +147,8 @@ const PIECES = [
     equiv: "loop-check", what: "the daily dropped-work check (stale pull requests, open items with no owner, a silent nightly job)" },
   { id: "loop-check-workflow", kind: "file", path: ".github/workflows/loop-check.yml", source: "templates/loop-check.yml", decisions: ["D-018"],
     equiv: "loop-check", what: "runs the daily dropped-work check on GitHub once a day" },
+  { id: "test-summary", kind: "file", path: "scripts/test-summary.mjs", source: "scripts/test-summary.mjs", decisions: ["D-048"],
+    equiv: "test-summary", what: "the test-summary wrapper: runs the tests unchanged and writes a short summary file a helper reads instead of searching raw logs" },
   { id: "warn-only-helper", kind: "file", path: ".claude/hooks/warn-only.mjs", source: "scripts/hooks/warn-only.mjs", bobPath: "scripts/hooks/warn-only.mjs", decisions: ["D-019"], onlyIfWarn: true,
     what: "runs a safety check in trial mode (it says what it would have stopped, and stops nothing)" },
   // A product copies the after-merge flag by hand (orchestrate/native/README.md); Bob refreshes a copy it finds, since an
@@ -265,6 +267,7 @@ const EQUIV = {
   "green-gate": /green[-_.]?gate/i,
   "no-verify": /(block[-_.]?)?no[-_.]?verify/i,
   "config-protection": /config[-_.]?protect/i,
+  "test-summary": /test[-_.]?summary/i,
 };
 const EQUIV_DIRS = ["scripts", "script", "tools", "bin", "hooks", ".husky", ".githooks", ".claude/hooks", ".claude/scripts", ".github/scripts", ".github/workflows"];
 const SKIP_DIRS = new Set(["node_modules", ".git", ".bob", "dist", "build", ".next", "vendor", "__pycache__"]);

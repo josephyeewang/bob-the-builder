@@ -1,8 +1,8 @@
 // generate.test.mjs: the rules files are exactly what the generator makes from Bob's own wording, and carry the limits.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS } from './generate.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS } from './generate.mjs';
 import { WORKER_JOB, WORKER_RULES, WORKER_COMMITS, WORKER_REPORT } from '../../modules/M5-review-audit/worker-prompt.mjs';
 import { LEAD_WORDING, PLAN_FORMAT, HANDOFF_WORDING } from '../../modules/M3-lead/lead-wording.mjs';
 
@@ -15,6 +15,16 @@ test('worker rules: Bob\'s worker wording copied whole, plus never merge, never 
   const t = workerRules();
   for (const s of [WORKER_JOB, ...WORKER_RULES, WORKER_COMMITS, WORKER_REPORT, ...WORKER_LIMITS]) assert.ok(t.includes(s), s);
   for (const re of [/Never merge a pull request/, /Never push to main/, /\.github\/workflows\//, /open one pull request, and stop/]) assert.match(t, re);
+});
+
+test('worker rules: run tests through the test-summary wrapper, read its file, and stop on a block (D-048)', () => {
+  const t = workerRules();
+  assert.ok(t.includes(WORKER_TESTS));
+  assert.match(WORKER_TESTS, /node scripts\/test-summary\.mjs -- <test command>/);
+  assert.match(WORKER_TESTS, /never grep raw test logs/);
+  assert.ok(WORKER_TESTS.includes('If any check BLOCKS a command: stop and report; never point another tool at the same target; a block is never a wrong-tool slip.'));
+  // The wrapper the rule names exists in Bob's scripts/ folder.
+  assert.ok(existsSync(new URL('../../../scripts/test-summary.mjs', import.meta.url)));
 });
 
 test('planner rules: cards only from the approved plan, and the Lead\'s wording without the engine\'s file formats', () => {
