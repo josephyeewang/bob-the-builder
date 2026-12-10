@@ -14,6 +14,7 @@
 #   L1089: coherence-check.sh grep -q race + class guard · spec-audit.py joined headings · method-file pointers
 #   D-043: the Blueprint in every project — bob-init, /bob UPGRADE (adds it, never overwrites it), lib/install-blueprint.mjs
 #   D-045: decision-entry-check.mjs (a rule change carries a decision; on Bob's own pull request in CI too)
+#   D-048: test-summary.mjs (its node:test suite) and its /bob UPGRADE piece
 #
 # Rule 28's discipline applied to Bob's own checkers: each check is run against the defect it
 # was written for (must catch it) AND against a clean case (must pass it). Everything happens in
@@ -1377,6 +1378,15 @@ git -C "$HERE/.." show 043043b0:orchestrate/native/review/after-merge-check.mjs 
 expect "UPGRADE: a pre-D-045 after-merge-check copy -> Bob has a newer version" 0 "\\[after-merge-check\\]" -- bash -c "cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01"
 expect "UPGRADE --apply after-merge-check: refreshed to Bob's" 0 "" -- bash -c "(cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01 --apply after-merge-check >/dev/null) && cmp -s '$AM/old/.github/workflows/after-merge-check.mjs' '$HERE/../orchestrate/native/review/after-merge-check.mjs'"
 expect "UPGRADE: no copy -> not offered" 0 "" -- bash -c "! (cd '$AM/none' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01) | grep -q after-merge-check"
+# D-048: the test-summary wrapper. Its own node:test suite, then /bob UPGRADE: a project without it is offered it, --apply
+# copies Bob's exactly, and a project with its own same-job tool keeps that one.
+echo "test-summary.mjs"
+expect "its node:test suite (pass and fail runs, vitest, exit codes, two worktrees, odd names, redaction, keep)" 0 "# fail 0" -- \
+  env -u NODE_TEST_CONTEXT node --test --test-reporter=tap "$HERE/test-summary.test.mjs"
+TS="$TMP/testsummary"; newrepo "$TS/none"; newrepo "$TS/own"; mkdir -p "$TS/own/scripts"; echo "# this project's own" > "$TS/own/scripts/test-summary.sh"
+expect "UPGRADE: a project without the wrapper -> missing, named [test-summary]" 0 "\\[test-summary\\] scripts/test-summary.mjs" -- bash -c "cd '$TS/none' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01"
+expect "UPGRADE --apply test-summary: Bob's copy, byte for byte" 0 "" -- bash -c "(cd '$TS/none' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01 --apply test-summary >/dev/null) && cmp -s '$TS/none/scripts/test-summary.mjs' '$HERE/test-summary.mjs'"
+expect "UPGRADE: a project's own same-job tool is left alone" 0 "Project has its own version \\(scripts/test-summary.sh\\)" -- bash -c "cd '$TS/own' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01"
 # Bob itself, in CI on a pull request (GITHUB_BASE_REF is set there and the checkout has full history): this very
 # change must carry a decision if it touches a rule. Run locally, there is no pull request to judge, so it is skipped.
 if [[ -n "${GITHUB_BASE_REF:-}" ]]; then

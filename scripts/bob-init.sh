@@ -15,6 +15,7 @@
 #   - Writes .claude/required-checks.json (the merge guard's one list — empty = "no CI yet" stage)
 #   - Writes docs/audit-ledger.json (Rule 30(d)), .bob-optional-pointers (Rule 23(c)),
 #     scripts/loop-check.mjs + .github/workflows/loop-check.yml (the daily dropped-work check)
+#   - Copies scripts/test-summary.mjs (D-048): run tests through it and read the short summary file it writes
 #   - Copies Bob's Blueprint & Roadmap template into docs/blueprint/ (D-043), with its checks in
 #     scripts/blueprint/ and .github/workflows/blueprint-check.yml to run them
 #   - Writes .gitignore, .env.example, README.md
@@ -390,6 +391,9 @@ EOF
 fi
 if [[ ! -f scripts/loop-check.mjs ]]; then
   cp "$BOB_ROOT/templates/loop-check.mjs" scripts/loop-check.mjs
+fi
+if [[ ! -f scripts/test-summary.mjs ]]; then
+  cp "$BOB_ROOT/scripts/test-summary.mjs" scripts/test-summary.mjs
 fi
 if [[ ! -f .github/workflows/loop-check.yml ]]; then
   echo "🔁 Writing .github/workflows/loop-check.yml (daily dropped-work check — runs once the repo is on GitHub)..."
