@@ -7,12 +7,15 @@
 //        [--extra <file or glob>]... [--skip memory|github|commits|extra]... [--model opus] [--effort high]
 //
 // Writes ~/.bob/lessons/<YYYY-MM-DD>.md (and the bundle it was made from, <YYYY-MM-DD>.bundle.json) and prints the
-// path. That is all it writes: it never changes any instructions, rules, memory or settings, never writes into a
-// repository and never posts anywhere. Each ticked line becomes its own reviewed change later, made by hand.
-// Exit: 0 = written, every source read · 1 = written, but a source or the grouping failed (the list says which) ·
-//       2 = nothing written (a bad option or settings file, or the list could not be saved).
+// path. It never changes any instructions, rules, memory or settings.
+// Then, for each line the owner ticked in an earlier list and not proposed yet, it opens one pull request proposing a
+// planned roadmap row for that check (propose.mjs: a fresh worktree of the target checkout, never its default branch,
+// never a merge); the results are added under "Proposed checks" at the end of the new list. --dry-run only says what
+// it would propose; --no-propose skips the step.
+// Exit: 0 = written, every source read · 1 = written, but a source, the grouping or a proposal failed (the list says
+//       which) · 2 = nothing written (a bad option or settings file, or the list could not be saved).
 
-import { chmodSync, lstatSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, lstatSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -20,6 +23,7 @@ import { realIo } from '../../ao/review/io.mjs';
 import { localDay, outDir, settings as readSettings } from './config.mjs';
 import { gather } from './gather.mjs';
 import { bobFolder, group, knownChecks as listChecks, ORCHESTRATE } from './group.mjs';
+import { proposeTicked } from './propose.mjs';
 
 const POINTERS_SHOWN = 6;
 const STATUS_WORDS = { read: 'read', partial: 'read in part', missing: 'missing', failed: 'FAILED' };
@@ -72,7 +76,7 @@ export function outsideRepo(dir, folders = [bobFolder(), ORCHESTRATE]) {
 
 const save = (file, text) => { writeFileSync(`${file}.tmp`, text, { mode: 0o600 }); renameSync(`${file}.tmp`, file); chmodSync(file, 0o600); };
 
-export async function run({ argv = [], home = homedir(), io = null, now = new Date(), fs, knownChecks = null, readFile, print = console.log, warn = console.error } = {}) {
+export async function run({ argv = [], home = homedir(), io = null, now = new Date(), fs, knownChecks = null, readFile, propose = proposeTicked, print = console.log, warn = console.error } = {}) {
   let s;
   try { s = readSettings({ argv, home, readFile, now }); } catch (e) { warn(`lessons: ${e.message}`); return 2; }
   const theIo = io ?? realIo({ ghPath: 'gh', gitPath: 'git', claudePath: 'claude' });
@@ -97,10 +101,21 @@ export async function run({ argv = [], home = homedir(), io = null, now = new Da
     save(file, render({ bundle, result, groupError, day }));
   } catch (e) { warn(`lessons: could not save the list: ${e.message}`); return 2; }
   print(file);
+  let proposeFailed = false;
+  if (s.propose) {
+    // The lists ticked so far (this one has no ticks yet) → one proposed check each, recorded so it is proposed once.
+    let p;
+    try { p = await propose({ home, to: s.proposeTo, dryRun: s.dryRun, privateWords: s.privateWords, now }); } catch (e) { p = { code: 2, lines: [`propose: ${e?.message ?? e}`] }; }
+    proposeFailed = p.code !== 0;
+    // stdout stays the list's path alone; what the proposer did goes to the log and into the list.
+    for (const l of p.lines) warn(`lessons: ${l}`);
+    const said = p.lines.filter((l) => !l.startsWith('no newly ticked'));
+    if (said.length) try { appendFileSync(file, `\n## Proposed checks${s.dryRun ? ' (dry run: nothing opened)' : ''}\n\n${said.map((l) => `- ${l}`).join('\n')}\n`); } catch (e) { warn(`lessons: could not add the proposals to the list: ${e.message}`); }
+  }
   const failed = bundle.sources.filter((x) => x.status === 'failed' || x.status === 'partial');
   for (const x of failed) warn(`lessons: ${x.name} ${STATUS_WORDS[x.status]}: ${x.detail ?? ''}`);
   if (groupError) warn(`lessons: the grouping failed: ${groupError}`);
-  return failed.length || groupError ? 1 : 0;
+  return failed.length || groupError || proposeFailed ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

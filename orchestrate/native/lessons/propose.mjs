@@ -1,0 +1,253 @@
+#!/usr/bin/env node
+// A ticked lesson becomes a proposed check (roadmap row R-LS-2). The owner ticks a line in a weekly lessons list
+// (~/.bob/lessons/<YYYY-MM-DD>.md, "[ ]" → "[x]"). The next lessons run (or this command by hand) opens, for each
+// lesson ticked since, ONE pull request that adds a planned roadmap row to the target checkout's Blueprint:
+//   module LS · what: the proposed check · done_when: the check catches a repeat of that problem ·
+//   status planned, trigger "needs your go: proposed from lesson <id>"
+// so the front door lists it under "Needs your go". The pull request's description starts with
+// "No row: proposed check from lesson <id>" (it adds a row; it builds none, so the merge ticks nothing).
+//
+// How, for each newly ticked lesson: a fresh worktree of the target's default branch at
+// <target>/.claude/worktrees/lesson-<class>-<date>, Bob's own add-row-native.mjs in path mode on it, the trigger set to
+// "needs your go", the Blueprint page rebuilt and checked, one commit, a push of branch lesson/<class>-<date> and
+// `gh pr create`. The worktree is removed after the push; the branch stays. It never merges and never pushes to the
+// default branch.
+//
+// A lesson is proposed once: ~/.bob/lessons/proposed.json records each class proposed (with its lesson id, branch,
+// row and pull request), and a class already there is not proposed again, from any later list. A lesson whose
+// proposal failed is not recorded, so the next run tries it again.
+//
+// Privacy: the lessons list is personal. When the target repository is public, the row and pull request carry only
+// the proposed check, the class and the lesson id (never the problem's words or where it was seen), and a proposal
+// holding any of the owner's privateWords (~/.bob/lessons.json) is refused, not opened.
+//
+//   node orchestrate/native/lessons/propose.mjs [--to <checkout>] [--dry-run]
+//     --to: the checkout to propose into (default: proposeTo in ~/.bob/lessons.json, else the Bob checkout).
+//     --dry-run: say what would be proposed; run no git, gh or add-row step and record nothing.
+//   Exit: 0 nothing failed · 1 a proposal failed (said which) · 2 cannot run.
+
+import { readdirSync, readFileSync, realpathSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { ghEnv, runCmd } from '../../ao/review/io.mjs';
+import { nodeFs } from '../../ao/front-door/config.mjs';
+import { readRow, refreshBlueprint, writeRow } from '../../ao/blueprint/rows.mjs';
+import { repoFromRemote } from '../measures/common.mjs';
+import { localDay, outDir, readConfig, configFile, expandHome } from './config.mjs';
+import { bobFolder } from './group.mjs';
+import { tickedLines } from './ticks.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const ADD_ROW = join(HERE, '..', 'review', 'add-row-native.mjs');
+export const MODULE = 'LS';
+export const recordFile = (home) => join(outDir(home), 'proposed.json');
+const LIST = /^(\d{4}-\d{2}-\d{2})\.md$/;
+const clip = (t, n) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
+export const slug = (c) => String(c).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'lesson';
+
+/** The record of classes already proposed. A missing file is empty; a broken one is an error (never overwritten). */
+export function readRecord(home, readFile = (f) => readFileSync(f, 'utf8')) {
+  let text;
+  try { text = readFile(recordFile(home)); } catch (e) { if (e?.code === 'ENOENT') return { proposed: {} }; throw new Error(`${recordFile(home)} can't be read (${e?.code ?? e?.message})`); }
+  let o;
+  try { o = JSON.parse(text); } catch { throw new Error(`${recordFile(home)} is not JSON; fix or remove it by hand`); }
+  if (!o || typeof o.proposed !== 'object' || Array.isArray(o.proposed)) throw new Error(`${recordFile(home)} has no "proposed" object; fix or remove it by hand`);
+  return o;
+}
+
+export function saveRecord(home, record) {
+  const f = recordFile(home);
+  mkdirSync(dirname(f), { recursive: true, mode: 0o700 });
+  writeFileSync(`${f}.tmp`, `${JSON.stringify(record, null, 1)}\n`, { mode: 0o600 });
+  renameSync(`${f}.tmp`, f);
+}
+
+/**
+ * Every ticked line in every list in the lessons folder, matched to the group its bundle holds. → { ticked: [{ lesson,
+ * day, n, class, group }], skipped: [why] }. A ticked line whose bundle is missing, or whose numbered group has another
+ * class, is skipped with its reason: the list was edited, so what was ticked can't be told for sure.
+ */
+export function findTicked(dir, { readDir = (d) => readdirSync(d), readFile = (f) => readFileSync(f, 'utf8') } = {}) {
+  let names;
+  try { names = readDir(dir); } catch (e) { if (e?.code === 'ENOENT') return { ticked: [], skipped: [] }; throw e; }
+  const ticked = [];
+  const skipped = [];
+  for (const name of names.filter((n) => LIST.test(n)).sort()) {
+    const day = LIST.exec(name)[1];
+    const ticks = tickedLines(readFile(join(dir, name)));
+    if (!ticks.length) continue;
+    let groups;
+    try { groups = JSON.parse(readFile(join(dir, `${day}.bundle.json`)))?.result?.groups ?? []; } catch (e) { skipped.push(`${day}: its bundle can't be read (${e?.code ?? e?.message}), so its ticks were not proposed`); continue; }
+    for (const t of ticks) {
+      const lesson = `${day}#${t.n}`;
+      const g = groups[t.n - 1];
+      if (!g || g.class !== t.class) { skipped.push(`lesson ${lesson} (\`${t.class}\`): line ${t.n} of the bundle is ${g ? `\`${g.class}\`` : 'missing'}, so the list was edited; not proposed`); continue; }
+      ticked.push({ lesson, day, n: t.n, class: t.class, group: g });
+    }
+  }
+  return { ticked, skipped };
+}
+
+/** The ticked lessons not proposed yet: the first tick of each class not in the record. */
+export function newlyTicked(ticked, record) {
+  const seen = new Set(Object.keys(record.proposed ?? {}));
+  const out = [];
+  for (const t of ticked) { if (seen.has(t.class)) continue; seen.add(t.class); out.push(t); }
+  return out;
+}
+
+/** The row's words. On a public repository only the check, the class and the lesson id; never the problem's words. */
+export function rowFields(t, { isPublic }) {
+  const g = t.group;
+  const where = [g.layer ? `${g.layer} layer` : null, g.rung ? `rung ${g.rung}` : null].filter(Boolean).join(', ');
+  const repeat = isPublic ? `the problem of lesson ${t.lesson} (class ${t.class})` : `"${clip(g.problem, 200)}" (lesson ${t.lesson}, class ${t.class})`;
+  return {
+    title: clip(g.proposal, 240),
+    pass: `the check catches a repeat of ${repeat}${where ? `; it reaches ${where}` : ''}`,
+    trigger: `needs your go: proposed from lesson ${t.lesson}`,
+  };
+}
+
+export function prBody(t, { row, isPublic, fields }) {
+  const g = t.group;
+  const lines = [`No row: proposed check from lesson ${t.lesson}`, '',
+    `Adds the planned roadmap row \`${row}\` (module ${MODULE}, needs your go): ${fields.title}`, '',
+    `Done when: ${fields.pass}.`, '',
+    `The owner ticked this lesson (class \`${t.class}\`) in the weekly lessons list of ${t.day}. Merging adds the planned row only; building the check is its own card, after your go.`];
+  if (!isPublic) lines.push('', `Repeated problem: ${clip(g.problem, 400)} (seen on ${g.occasions} occasions).`);
+  lines.push('', 'Opened by orchestrate/native/lessons/propose.mjs.');
+  return `${lines.join('\n')}\n`;
+}
+
+/** The first privateWord a text holds, or null (any case). */
+export const privateHit = (text, words) => (words ?? []).find((w) => String(w).trim() && String(text).toLowerCase().includes(String(w).trim().toLowerCase())) ?? null;
+
+/** The real runner: git and node as the owner, gh as the owner's own login (no robot token). */
+export const realRun = (cmd, args, { cwd, input } = {}) => runCmd(cmd, args, { cwd, input, env: cmd === 'gh' ? ghEnv() : process.env, timeoutMs: 5 * 60_000 });
+
+/** Facts about the target checkout, read before anything is written: its folder, repository, default branch, visibility. */
+export async function target(to, run) {
+  const top = await run('git', ['-C', to, 'rev-parse', '--show-toplevel']);
+  if (top.code !== 0) return { ok: false, reason: `${to} is not a git checkout` };
+  const root = top.stdout.trim();
+  const url = await run('git', ['-C', root, 'remote', 'get-url', 'origin']);
+  const repo = url.code === 0 ? repoFromRemote(url.stdout) : null;
+  if (!repo) return { ok: false, reason: `${root} has no GitHub origin` };
+  const head = await run('git', ['-C', root, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
+  const base = head.code === 0 && head.stdout.trim().startsWith('origin/') ? head.stdout.trim().slice('origin/'.length) : 'main';
+  const vis = await run('gh', ['repo', 'view', repo, '--json', 'visibility', '--jq', '.visibility']);
+  // Unknown visibility is treated as public: the cautious reading.
+  const isPublic = !(vis.code === 0 && /^(PRIVATE|INTERNAL)$/.test(vis.stdout.trim()));
+  return { ok: true, root, repo, base, isPublic };
+}
+
+const step = async (run, what, cmd, args, opts) => {
+  const r = await run(cmd, args, opts);
+  if (r.code !== 0) throw new Error(`${what} failed (exit ${r.code}): ${clip(r.stderr || r.stdout, 300)}`);
+  return r;
+};
+
+/**
+ * One proposal, on a fresh worktree. → { ok: true, branch, row, pr } | { ok: false, reason }
+ * refresh: rows.mjs refreshBlueprint (tests pass a fake); fs: the file reader/writer rows.mjs uses.
+ */
+export async function proposeOne({ t, tg, run, now, refresh = refreshBlueprint, fs = nodeFs, privateWords = [] }) {
+  const fields = rowFields(t, tg);
+  if (tg.isPublic) {
+    const hit = privateHit(`${fields.title} ${fields.pass} ${t.class}`, privateWords);
+    if (hit !== null) return { ok: false, reason: `the proposal names one of your private words ("${hit}") and ${tg.repo} is public, so it was not opened; word it again in a lessons list, or open it by hand` };
+  }
+  const stamp = localDay(now).replace(/-/g, '');
+  const name = `${slug(t.class)}-${stamp}`;
+  const branch = `lesson/${name}`;
+  const wt = join(tg.root, '.claude', 'worktrees', `lesson-${name}`);
+  let made = false;
+  try {
+    await step(run, 'fetching the default branch', 'git', ['-C', tg.root, 'fetch', 'origin', tg.base]);
+    await step(run, 'making a fresh worktree', 'git', ['-C', tg.root, 'worktree', 'add', '-b', branch, wt, `origin/${tg.base}`]);
+    made = true;
+    const added = await run(process.execPath, [ADD_ROW, wt, '--title', fields.title, '--done-when', fields.pass, '--module', MODULE, '--owner', 'owner', '--now', now.toISOString(), '--json']);
+    let r;
+    try { r = JSON.parse(added.stdout); } catch { r = null; }
+    if (added.code !== 0 || !r?.ok) throw new Error(`add-row-native refused: ${clip(r?.reason ?? (added.stderr || added.stdout), 300)}`);
+    // add-row-native writes the trigger for a go already given; this row still needs the owner's go.
+    const read = readRow(wt, r.id, fs);
+    if (!read.ok) throw new Error(read.reason);
+    const w = writeRow(wt, { ...read.row, trigger: fields.trigger }, fs);
+    if (!w.ok) throw new Error(`the row ${r.id} can't be rewritten (${w.reason})`);
+    const checked = refresh({ root: wt, now: now.toISOString() });
+    if (!checked.ok) throw new Error(`the Blueprint checks fail with the row: ${checked.problems.join(' ')}`);
+    await step(run, 'staging the row', 'git', ['-C', wt, 'add', '--', ...r.changed.map((f) => resolve(wt, f))]);
+    await step(run, 'committing the row', 'git', ['-C', wt, 'commit', '-q', '-m', `Roadmap: proposed check from lesson ${t.lesson} (needs your go)`, '-m', `No row: proposed check from lesson ${t.lesson}`]);
+    await step(run, 'pushing the branch', 'git', ['-C', wt, 'push', '-q', '-u', 'origin', branch]);
+    const pr = await step(run, 'opening the pull request', 'gh', ['pr', 'create', '--repo', tg.repo, '--base', tg.base, '--head', branch,
+      '--title', `Proposed check from lesson ${t.lesson}: ${clip(fields.title, 70)}`, '--body-file', '-'], { input: prBody(t, { row: r.id, isPublic: tg.isPublic, fields }) });
+    const url = pr.stdout.trim().split('\n').pop();
+    return { ok: true, branch, row: r.id, pr: url };
+  } catch (e) {
+    return { ok: false, reason: String(e?.message ?? e) };
+  } finally {
+    // The worktree goes either way; anything committed stays on the branch.
+    if (made) await run('git', ['-C', tg.root, 'worktree', 'remove', '--force', wt]);
+  }
+}
+
+/**
+ * Proposes every newly ticked lesson. → { code, lines: [plain sentences], proposed, failed }
+ *   to: the checkout (default: settings.proposeTo, else the Bob checkout). dryRun: say only.
+ */
+export async function proposeTicked({ home = homedir(), to = null, dryRun = false, privateWords = [], run = realRun, now = new Date(), refresh, fs, readDir, readFile } = {}) {
+  const lines = [];
+  let record;
+  try { record = readRecord(home, readFile); } catch (e) { return { code: 2, lines: [`propose: ${e.message}`], proposed: [], failed: [] }; }
+  const found = findTicked(outDir(home), { readDir, readFile });
+  for (const s of found.skipped) lines.push(`skipped ${s}`);
+  const todo = newlyTicked(found.ticked, record);
+  if (!todo.length) { lines.push(`no newly ticked lesson to propose (${found.ticked.length} ticked, ${Object.keys(record.proposed).length} proposed before)`); return { code: 0, lines, proposed: [], failed: [] }; }
+  const into = to ?? bobFolder(home);
+  if (!into) return { code: 2, lines: [...lines, 'propose: no checkout to propose into: set "proposeTo" in ~/.bob/lessons.json or pass --to'], proposed: [], failed: [] };
+  if (dryRun) {
+    for (const t of todo) lines.push(`would propose lesson ${t.lesson} (\`${t.class}\`) into ${into}: ${clip(t.group.proposal, 160)}`);
+    return { code: 0, lines, proposed: [], failed: [] };
+  }
+  const tg = await target(into, run);
+  if (!tg.ok) return { code: 2, lines: [...lines, `propose: ${tg.reason}`], proposed: [], failed: [] };
+  const proposed = [];
+  const failed = [];
+  for (const t of todo) {
+    const r = await proposeOne({ t, tg, run, now, privateWords, ...(refresh ? { refresh } : {}), ...(fs ? { fs } : {}) });
+    if (r.ok) {
+      record.proposed[t.class] = { lesson: t.lesson, repo: tg.repo, branch: r.branch, row: r.row, pr: r.pr, at: now.toISOString() };
+      saveRecord(home, record); // after each one, so a later failure can't lose an opened proposal
+      proposed.push({ ...t, ...r });
+      lines.push(`proposed lesson ${t.lesson} (\`${t.class}\`): row ${r.row}, ${r.pr}`);
+    } else {
+      failed.push({ ...t, reason: r.reason });
+      lines.push(`could not propose lesson ${t.lesson} (\`${t.class}\`): ${r.reason}`);
+    }
+  }
+  return { code: failed.length ? 1 : 0, lines, proposed, failed };
+}
+
+export function parseArgs(argv) {
+  const o = { dryRun: false, to: null };
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--dry-run') o.dryRun = true;
+    else if (argv[i] === '--to' && argv[i + 1] && !String(argv[i + 1]).startsWith('--')) { o.to = argv[i + 1]; i += 1; } else throw new Error(`unknown argument ${JSON.stringify(String(argv[i]).slice(0, 40))}\nusage: propose.mjs [--to <checkout>] [--dry-run]`);
+  }
+  return o;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  (async () => {
+    const home = homedir();
+    let o;
+    let cfg;
+    try { o = parseArgs(process.argv.slice(2)); cfg = readConfig(configFile(home)); } catch (e) { console.error(`propose: ${e.message}`); return 2; }
+    const to = o.to ? resolve(o.to) : cfg.proposeTo ? expandHome(cfg.proposeTo, home) : null;
+    const r = await proposeTicked({ home, to, dryRun: o.dryRun, privateWords: cfg.privateWords ?? [] });
+    for (const l of r.lines) console.log(l);
+    return r.code;
+  })().then((c) => { process.exitCode = c; }, (e) => { console.error(`propose: ${e?.message ?? e}`); process.exitCode = 2; });
+}

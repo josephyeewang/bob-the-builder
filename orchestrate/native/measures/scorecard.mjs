@@ -2,12 +2,16 @@
 // The monthly scorecard (design v4 §1.5; targets P5.5 and P6.4): one page per repository and month with the measures
 // that can be counted today, each with how it is counted, and the ones that can't be counted yet marked "not counted:
 // needs <X>", never guessed. It reads GitHub, the repository's git history, its audit-ledger.json and the weekly
-// lessons lists in ~/.bob/lessons; it writes nothing and posts nothing.
+// lessons lists in ~/.bob/lessons, the review findings in ~/.bob/review/findings.jsonl and the owner's local chat
+// records (counts only, touches.mjs); it posts nothing. With --save it keeps the page as
+// ~/.bob/measures/scorecard-<YYYY-MM-DD>.md (and its numbers beside it as .json) and the week counts as
+// touches-<YYYY-Www>.json; every page shows the change against the last saved scorecard of the same repository.
 //
-//   node orchestrate/native/measures/scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM]
-//        [--ledger <audit-ledger.json>] [--lessons <folder>]
+//   node orchestrate/native/measures/scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM|current]
+//        [--ledger <audit-ledger.json>] [--lessons <folder>] [--findings <findings.jsonl>] [--save] [--light]
 //
 // The month defaults to the last full calendar month (this Mac's time zone). The current month reads "to date".
+// --light skips GitHub (no rework rate, no merge wait): the cheap weekly run.
 //
 // The measures (each one's heuristic is printed with it):
 //   Rework rate        merged pull requests that are rework, as a share of the month's merges. Rework (the owner's
@@ -16,7 +20,10 @@
 //                      also changed. Files that a quarter or more of the month's merges changed (at least 4 of them),
 //                      like a changelog, are bookkeeping and left out of the file test; they are listed. The title
 //                      alone, the words alone, and the words or a shared file are printed below it as other readings.
-//   Repeats            the same kind of Material finding within 30 days. From audit-ledger.json: a Tier-1 entry with
+//   Repeats            the same kind of Material finding within 30 days. From the review findings
+//                      (~/.bob/review/findings.jsonl, one line per finding: repo, pr, sha, date, severity, kind) when
+//                      that file exists: a kind of Material finding seen on one pull request and again on another within
+//                      30 days, the later in the month. Without that file, from audit-ledger.json: a Tier-1 entry with
 //                      Material findings whose class of work had another such entry in the 30 days before it (the ledger
 //                      records Material counts by class of work, not each finding's kind, so this is a coarse stand-in).
 //                      From the lessons lists (every list, even one made after the month, since occasions carry their
@@ -27,6 +34,8 @@
 //                      that has a check: the list confirmed an existing check, or a fix commit in --dir names the class
 //                      on a Class: line closed at rung 2 or higher (a check, a fresh review or the mistake made
 //                      impossible). Lines ticked in the lists are counted beside it.
+//   Touches            how often the owner stepped in (touches.mjs): per ISO week, messages typed, pastes, tabs
+//                      typed in per day and messages outside the day's busiest tab (a heuristic, named on the page).
 //
 // Exit: 0 = printed, every source read · 1 = printed, but a source failed or was read in part (it says which) ·
 //       2 = cannot run.
@@ -41,18 +50,22 @@ import { outDir } from '../lessons/config.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 import { fixCommits, logArgs } from '../lessons/fix-commits.mjs';
 import { addDays, dayStart, DAY_MS, duration, localDay, median, parseOptions, percent, repoOf, SEARCH_CAP, searchAll } from './common.mjs';
+import { tickedClasses } from '../lessons/ticks.mjs';
+import { countTouches, HEURISTIC, measuresDir, projectOf, saveWeeks, summary, weekly, weeksBetween, weekStart } from './touches.mjs';
+import { findingRepeats, findingsFile, readFindings } from './findings.mjs';
+import { readSaved, savedBase, saveScorecard, trendLines } from './saved.mjs';
 
-export const USAGE = 'usage: scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM] [--ledger <audit-ledger.json>] [--lessons <folder>]';
+export const USAGE = 'usage: scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM|current] [--ledger <audit-ledger.json>] [--lessons <folder>] [--findings <findings.jsonl>] [--save] [--light]';
 export const REWORK_DAYS = 14;
 export const REPEAT_DAYS = 30;
 export const BOOKKEEPING_SHARE = 0.25;
 export const BOOKKEEPING_MIN = 4;
 export const GH_FILES_CAP = 100;
 export const REWORK_WORDS = /\b(?:(?:bug|hot)?fix(?:e[sd]|ing)?|revert(?:s|ed|ing)?|undo(?:es|ne|ing)?|undid)\b/i;
-const SPEC = { dir: 'one', repo: 'one', month: 'one', ledger: 'one', lessons: 'one' };
+const SPEC = { dir: 'one', repo: 'one', month: 'one', ledger: 'one', lessons: 'one', findings: 'one' };
+const FLAGS = ['--save', '--light'];
 
 export const NOT_COUNTED = Object.freeze([
-  ['Touches per week', 'a record of each time the owner taps, approves or answers; nothing logs these yet'],
   ['Pushes acted on', "each push to the owner tagged decision, flag or information, and a record of whether he acted on it; pushes aren't tagged or logged yet"],
   ['Allowance per finished card', "usage per card; only the account's 5-hour and weekly percentages are saved"],
   ['Time from go to live', "the time of the owner's go on each card; a go isn't recorded with a time yet"],
@@ -62,9 +75,10 @@ export const NOT_COUNTED = Object.freeze([
 export function monthWindow(month, now) {
   let y;
   let m;
+  if (month === 'current') month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   if (month === undefined) { y = now.getFullYear(); m = now.getMonth() - 1; if (m < 0) { m = 11; y -= 1; } } else {
     const r = /^(\d{4})-(\d{2})$/.exec(month);
-    if (!r || Number(r[2]) < 1 || Number(r[2]) > 12) throw new Error(`--month needs a month like 2026-11, not ${JSON.stringify(String(month).slice(0, 20))}`);
+    if (!r || Number(r[2]) < 1 || Number(r[2]) > 12) throw new Error(`--month needs a month like 2026-11 or current, not ${JSON.stringify(String(month).slice(0, 20))}`);
     y = Number(r[1]); m = Number(r[2]) - 1;
   }
   const from = new Date(y, m, 1);
@@ -198,10 +212,8 @@ export function lessonRepeats(bundles, { from, to, days = REPEAT_DAYS }) {
 
 // ---------- lessons made into checks ----------
 
-/** Lines ticked in a lessons list: the class names (the `class` at a ticked line's end). */
-export function tickedClasses(md) {
-  return new Set([...String(md).matchAll(/^\s*\d+\.\s+\[[xX]\].*`([^`]+)`\s*$/gm)].map((m) => m[1]));
-}
+/** Lines ticked in a lessons list: the class names (the `class` at a ticked line's end). One reader: lessons/ticks.mjs. */
+export { tickedClasses };
 
 /**
  * lists: [{ day, bundle, md }] made by the month's end; fixes: fixCommits() of the repository. → { classes: [{ class,
@@ -256,12 +268,13 @@ export function readLessons(folder, untilDay, readDir = (d) => readdirSync(d), r
 
 const clip = (t, n = 60) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
 
-export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes }) {
+export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light = false, found = null, touches = null, trend = null }) {
   const out = [`# Scorecard: ${repo}, ${win.label}`, ''];
   out.push(`From ${localDay(win.from)} to ${localDay(new Date(win.to.getTime() - (win.toDate ? 0 : 1)))}. Each measure says how it is counted.`, '');
 
   out.push('## Rework rate', '');
-  if (!rw) out.push('Not counted: the merged pull requests could not be read (see below).');
+  if (light) out.push('Not counted in this light run (it skips GitHub); the monthly scorecard counts it.');
+  else if (!rw) out.push('Not counted: the merged pull requests could not be read (see below).');
   else if (!rw.merges) out.push('No pull requests were merged in the month.');
   else {
     const rd = rw.readings;
@@ -278,7 +291,15 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   out.push('');
 
   out.push(`## Repeats: the same kind of Material finding within ${REPEAT_DAYS} days`, '');
-  if (ledger.missing) out.push(`Audit ledger: not counted: needs an audit-ledger.json (${ledger.missing}).`);
+  if (found && !found.missing) {
+    const r = found.result;
+    out.push(`Review findings: **${r.repeats.length}** kind${r.repeats.length === 1 ? '' : 's'} of Material finding came back within ${REPEAT_DAYS} days in the month (${r.inMonth} Material finding${r.inMonth === 1 ? '' : 's'} for ${repo} in the month; ${r.kinds} kind${r.kinds === 1 ? '' : 's'} seen in all).${r.repeats.map((x) => ` \`${x.kind}\`: #${x.first.pr} on ${x.first.day}, then #${x.second.pr} on ${x.second.day}.`).join('')}`);
+    out.push(`How it is counted: from ${found.file}, grouped by each finding's kind; one pull request is one occasion of a kind, and a kind counts when a second pull request has it within ${REPEAT_DAYS} days of an earlier one, the later in the month.${found.bad ? ` ${found.bad} line${found.bad === 1 ? '' : 's'} of the file could not be read and ${found.bad === 1 ? 'was' : 'were'} left out.` : ''}`);
+  }
+  const useLedger = !found || found.missing || !found.result.forRepo;
+  if (useLedger && found && !found.missing) out.push(`The findings file holds nothing for ${repo} yet, so the audit ledger is shown as well.`);
+  if (useLedger && found?.missing) out.push(`Review findings: not counted: needs ${found.file} (each review appends its findings there), so this falls back to the audit ledger.`);
+  if (!useLedger) { /* the findings file is the measure; the ledger's coarse stand-in is not shown */ } else if (ledger.missing) out.push(`Audit ledger: not counted: needs an audit-ledger.json (${ledger.missing}).`);
   else {
     const r = ledger.result;
     out.push(`Audit ledger: **${r.repeats.length}** repeat${r.repeats.length === 1 ? '' : 's'} (${r.inMonth} entr${r.inMonth === 1 ? 'y' : 'ies'} in the month, ${r.withMaterial} Tier-1 with Material findings).${r.repeats.map((x) => ` Class of work "${x.entry.class_of_work}": ${x.entry.ran} ("${clip(x.entry.audit)}") after ${x.after.ran} ("${clip(x.after.audit)}").`).join('')}`);
@@ -294,7 +315,8 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   out.push('');
 
   out.push('## Merge wait', '');
-  if (!wait) out.push('Not counted: the merged pull requests could not be read (see below).');
+  if (light) out.push('Not counted in this light run (it skips GitHub); the monthly scorecard counts it.');
+  else if (!wait) out.push('Not counted: the merged pull requests could not be read (see below).');
   else if (!wait.count) out.push('No pull requests were merged in the month.');
   else out.push(`Median **${duration(wait.median)}**, longest **${duration(wait.longest.ms)}** (#${wait.longest.number}), over ${wait.count} merges. Measured from opened (draft time included) to merged.`);
   out.push('');
@@ -311,6 +333,28 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   }
   out.push('');
 
+  out.push('## Touches: how often the owner stepped in', '');
+  if (!touches) out.push('Not counted: the chat records could not be read (see below).');
+  else {
+    const t = touches.month;
+    out.push(`**${t.messages}** message${t.messages === 1 ? '' : 's'} typed by the owner in this project over ${t.activeDays} active day${t.activeDays === 1 ? '' : 's'} (${t.perActiveDay} a day), **${t.outside}** of them outside the front door, and ${t.pastes} paste${t.pastes === 1 ? '' : 's'}.`);
+    out.push('', '| Week | Messages | Pastes | Tabs typed in per day (mean, most) | Outside the front door |', '|---|---|---|---|---|');
+    for (const w of touches.weeks) out.push(`| ${w.week}${w.partial ? ' (part)' : ''} | ${w.messages} | ${w.pastes} | ${w.tabsPerDayMean}, ${w.tabsPerDayMost} | ${w.outside} |`);
+    out.push('', `How it is counted: messages the owner typed in Claude Code tabs whose folder is ${touches.project} (or one of its worktrees), and in Codex sessions run there; tool results, system and hook text, compaction summaries, messages from other sessions or agents, and pasted blocks are left out; pastes are counted on their own. Weeks are ISO weeks; a week the month only partly covers is marked "(part)" and shows the whole week. Outside the front door is a heuristic: ${HEURISTIC}. Only counts are read out; no message text.`);
+  }
+  out.push('');
+
+  if (trend) {
+    out.push('## Change since the last saved scorecard', '');
+    if (!trend.prev) out.push('No earlier saved scorecard of this repository yet, so there is no trend; this one is the first (run with --save to keep it).');
+    else {
+      out.push(`Against the scorecard saved ${trend.prev.made.slice(0, 10)} (${trend.prev.label}${trend.prev.light ? ', a light run' : ''}).${win.toDate || String(trend.prev.label).includes('to date') ? ' One of the two covers part of a month, so its totals are for fewer days; the shares and the per-day figure compare fairly.' : ''}`, '');
+      if (!trend.lines.length) out.push('No measure was counted on both.');
+      for (const l of trend.lines) out.push(`- ${l}`);
+    }
+    out.push('');
+  }
+
   out.push('## Not counted yet', '');
   for (const [m, needs] of NOT_COUNTED) out.push(`- ${m}: not counted: needs ${needs}.`);
   out.push('');
@@ -321,10 +365,25 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
 
 // ---------- the command ----------
 
-export async function run({ argv = [], io = null, now = new Date(), home = homedir(), readFile = (f) => readFileSync(f, 'utf8'), readDir = (d) => readdirSync(d), print = console.log, warn = console.error } = {}) {
+function mergeCell(acc, c) {
+  acc.messages += c.messages; acc.pastes += c.pastes; acc.pasteOnly += c.pasteOnly; acc.outside += c.outside;
+  Object.assign(acc.days, c.days);
+}
+
+/** Whether the whole ISO week `w` ('YYYY-Www') lies inside the window. */
+function wholeWeekIn(w, win) {
+  const [y, n] = w.split('-W').map(Number);
+  const monday = weekStart(new Date(y, 0, 4));
+  monday.setDate(monday.getDate() + 7 * (n - 1));
+  return monday >= win.from && addDays(monday, 7) <= win.to;
+}
+
+export async function run({ argv = [], io = null, now = new Date(), home = homedir(), readFile = (f) => readFileSync(f, 'utf8'), readDir = (d) => readdirSync(d), countTouchesFn = countTouches, print = console.log, warn = console.error } = {}) {
   let o;
   let win;
-  try { o = parseOptions(argv, SPEC, USAGE); win = monthWindow(o.month, now); } catch (e) { warn(`scorecard: ${e.message}`); return 2; }
+  const flags = new Set(argv.filter((a) => FLAGS.includes(a)));
+  try { o = parseOptions(argv.filter((a) => !FLAGS.includes(a)), SPEC, USAGE); win = monthWindow(o.month, now); } catch (e) { warn(`scorecard: ${e.message}`); return 2; }
+  const light = flags.has('--light');
   const theIo = io ?? realIo({ ghPath: 'gh', gitPath: 'git', claudePath: 'claude' });
   const dir = resolve(o.dir ?? '.');
   const top = await theIo.git(['-C', dir, 'rev-parse', '--show-toplevel']);
@@ -339,7 +398,8 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
   // Pull requests: from the rework look-back before the month, a day either side for time zones.
   let rw = null;
   let wait = null;
-  try {
+  if (light) notes.push('merged pull requests: not read (a light run skips GitHub)');
+  else try {
     const fromDay = localDay(addDays(win.from, -REWORK_DAYS - 1));
     const toDay = localDay(addDays(win.to, 1));
     const got = await mergedPrs(theIo, repo, fromDay, toDay);
@@ -384,7 +444,59 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     }
   } catch (e) { failed = true; lessons.missing = `${lessonsDir} could not be read: ${e.message}`; notes.push(`lessons lists: FAILED (${e.message})`); }
 
-  print(render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes }).trimEnd());
+  // Review findings (each review appends them); the ledger above is the fallback when there are none.
+  const fFile = o.findings ? resolve(o.findings) : findingsFile(home);
+  let found;
+  try {
+    const f = readFindings(fFile, readFile);
+    if (f.missing) found = { missing: true, file: fFile };
+    else {
+      found = { file: fFile, bad: f.bad, result: findingRepeats(f.findings, { repo, ...win, days: REPEAT_DAYS }) };
+      notes.push(`${fFile}: ${f.findings.length} findings, ${found.result.forRepo} for ${repo}${f.bad ? `, ${f.bad} unreadable lines left out` : ''}`);
+    }
+  } catch (e) { failed = true; found = { missing: true, file: fFile }; notes.push(`${fFile}: FAILED (${e.message})`); }
+
+  // Touches: the ISO weeks the month touches, for this project's folder (and its worktrees).
+  let touches = null;
+  let counted = null;
+  try {
+    let project = root;
+    try { project = realpathSync(root); } catch { /* as given */ }
+    project = projectOf(project);
+    counted = await countTouchesFn({ home, since: weekStart(win.from) });
+    const turns = counted.turns.filter((t) => t.project === project);
+    const acc = { messages: 0, pastes: 0, pasteOnly: 0, outside: 0, days: {} };
+    for (const w of Object.values(weekly(turns.filter((t) => t.at >= win.from && t.at < win.to)))) for (const c of Object.values(w)) mergeCell(acc, c);
+    const inMonth = summary(acc);
+    const weeks = weeksBetween(win.from, new Date(win.to.getTime() - 1)).map((w) => ({ week: w, partial: !wholeWeekIn(w, win), ...summary(counted.weeks[w]?.[project]) }));
+    touches = { project, weeks, month: { ...inMonth, perActiveDay: inMonth.activeDays ? Math.round((10 * inMonth.messages) / inMonth.activeDays) / 10 : 0 } };
+    for (const n of counted.notes) notes.push(n);
+    if (counted.partial) failed = true;
+  } catch (e) { failed = true; notes.push(`chat records: FAILED (${e.message})`); }
+
+  const measures = {
+    rework: rw && rw.merges ? { part: rw.readings.wordsAndFile, whole: rw.merges } : null,
+    findingRepeats: found && !found.missing ? found.result.repeats.length : null,
+    ledgerRepeats: ledger.result ? ledger.result.repeats.length : null,
+    lessonRepeats: lessons.result ? lessons.result.repeats.length : null,
+    mergeWaitMedianMs: wait?.count ? wait.median : null,
+    intoChecks: intoChecks?.classes?.length ? { part: intoChecks.classes.filter((c) => c.check).length, whole: intoChecks.classes.length } : null,
+    touches: touches ? { messages: touches.month.messages, outside: touches.month.outside, pastes: touches.month.pastes, perActiveDay: touches.month.perActiveDay } : null,
+  };
+  const save = flags.has('--save');
+  const keptDir = measuresDir(home);
+  const base = savedBase(keptDir, repo, localDay(now), readFile);
+  const prev = readSaved(keptDir, repo, save ? base : null, { readDir, readFile });
+  const trend = { prev, lines: prev ? trendLines(prev, measures) : [] };
+  const page = render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light, found, touches, trend }).trimEnd();
+  print(page);
+  if (save) {
+    try {
+      const kept = saveScorecard(keptDir, base, { repo, label: win.label, light, measures, now, page });
+      warn(`scorecard: saved ${kept.md}`);
+      if (counted) for (const f of saveWeeks(home, counted.weeks, { now })) warn(`scorecard: saved ${f}`);
+    } catch (e) { warn(`scorecard: could not save: ${e.message}`); return 2; }
+  }
   return failed ? 1 : 0;
 }
 
