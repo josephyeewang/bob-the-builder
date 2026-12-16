@@ -1,0 +1,14 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-BP-2"
+what: "The page stays short as the project ages"
+module: "BP"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date:
+trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
+done_when: "done and dropped rows older than 30 days collapse to a count linked to history; the page shows its own weight"
+value: "3"
+size: "M"
+status: "building"
+receipts: []

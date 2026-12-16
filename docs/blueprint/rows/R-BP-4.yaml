@@ -1,0 +1,14 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-BP-4"
+what: "Every project's Blueprint is filled and is its only status home"
+module: "BP"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date:
+trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
+done_when: "joe.wang's and the blood-test app's Blueprints are filled from their own status files, which become pointers; InsiderIntent's retire after its Blueprint merges"
+value: "3"
+size: "M"
+status: "building"
+receipts: []

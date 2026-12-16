@@ -1,0 +1,14 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-RG-2"
+what: "Every merge names its roadmap step, and the tick lands though main refuses direct pushes"
+module: "RG"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date:
+trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
+done_when: "merge-pr refuses a change with no Row line unless it says why; the tick lands through a tick-only change"
+value: "5"
+size: "S"
+status: "building"
+receipts: []

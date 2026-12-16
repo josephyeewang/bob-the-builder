@@ -7,9 +7,9 @@ milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date:
-trigger: "the owner approves the build (kept on 16 Dec 2026)"
+trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
 done_when: "rules files, messages to people and first customer launches are flagged by a script from the changed files, as deletions, database and hosting changes already are"
 value: "4"
 size: "M"
-status: "planned"
+status: "building"
 receipts: []
