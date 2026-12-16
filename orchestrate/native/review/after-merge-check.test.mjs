@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CONTEXT, COMMITS_MAX, DEFAULT_TICK_PATHS, FILES_MAX, LOOKUPS, PASSED, STATUS_MAX,
-  check, commitVerdict, issueFor, onlyTickFiles, pushProblem, reviewProblem, tickPathsFrom,
+  check, commitVerdict, issueFor, noMaterialVerdict, onlyTickFiles, pushProblem, reviewProblem, tickPathsFrom,
 } from './after-merge-check.mjs';
 import { STATUS_CONTEXT } from '../../ao/review/stamp.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
@@ -305,6 +305,24 @@ test('R-RG-2: a merged roadmap tick pull request (only the tick paths, one squas
   const red = fakeRun({ commits: [C(TICK)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: TICK_FILES }, statuses: [ST('failure', 'owner', failedDescription(1))] });
   check({ ...ENV, CHECK_SHA: TICK }, { run: red.run });
   assert.match(red.created()[0].body, /carries a Material verdict/);
+  // Nor when the statuses can't all be read, where reviewProblem stops before it looks for a Material verdict:
+  // no reviewer login set, 100 or more statuses (one of them Material), or a list that could not be read.
+  const MAT = ST('failure', 'owner', failedDescription(1));
+  const unread = [
+    [{ REVIEW_LOGINS: '' }, { statuses: [MAT] }, /no reviewer login is set/],
+    [{}, { statuses: [MAT, ...Array.from({ length: 99 }, () => ({ context: 'ci', state: 'success' }))] }, /100 or more statuses/],
+    [{}, { statuses: { message: 'Server Error' } }, /statuses that could not be read/], // a failed call stops the whole check (exit 1)
+  ];
+  for (const [env, o, said] of unread) {
+    const f = fakeRun({ commits: [C(TICK)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: TICK_FILES }, ...o });
+    check({ ...ENV, ...env, CHECK_SHA: TICK }, { run: f.run });
+    assert.equal(f.created().length, 1, String(said));
+    assert.match(f.created()[0].body, said);
+  }
+  assert.equal(noMaterialVerdict([]), true);
+  assert.equal(noMaterialVerdict([MAT]), false);
+  assert.equal(noMaterialVerdict(null), false);
+  assert.equal(noMaterialVerdict(Array.from({ length: 100 }, () => ({ context: 'ci', state: 'success' }))), false);
   // A merge commit (two parents) is not a tick.
   const merged = fakeRun({ commits: [C(TICK, 2)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: TICK_FILES }, statuses: [] });
   check({ ...ENV, CHECK_SHA: TICK }, { run: merged.run });

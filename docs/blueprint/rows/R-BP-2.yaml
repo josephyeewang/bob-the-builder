@@ -5,10 +5,11 @@ module: "BP"
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
-date:
+date: "2026-12-16"
 trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
 done_when: "done and dropped rows older than 30 days collapse to a count linked to history; the page shows its own weight"
 value: "3"
 size: "M"
-status: "building"
-receipts: []
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#745 at 2bd036d283d7"

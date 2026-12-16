@@ -1,15 +1,15 @@
-# One roadmap row = one file (templates/blueprint-roadmap/rows/). Added with native add-row, then edited by hand.
-# value and size: an estimate (ORCHESTRATE tab, 16 Dec 2026), for the owner to confirm in the review.
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
 id: "R-RG-1"
 what: "A script sorts every risky change"
 module: "RG"
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
-date:
+date: "2026-12-16"
 trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
 done_when: "rules files, messages to people and first customer launches are flagged by a script from the changed files, as deletions, database and hosting changes already are"
 value: "4"
 size: "M"
-status: "building"
-receipts: []
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#741 at 87e9dbdd1f84"

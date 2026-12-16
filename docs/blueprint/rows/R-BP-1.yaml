@@ -5,10 +5,11 @@ module: "BP"
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
-date:
+date: "2026-12-16"
 trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
 done_when: "Next splits ready-to-build from needs-your-go; rows waiting on the owner fill Waiting on you; late rows show as late and rank first; the plan doc and handoff point here"
 value: "5"
 size: "S"
-status: "building"
-receipts: []
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#745 at 2bd036d283d7"

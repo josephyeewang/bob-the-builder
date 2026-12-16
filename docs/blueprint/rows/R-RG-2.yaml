@@ -5,10 +5,11 @@ module: "RG"
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
-date:
+date: "2026-12-16"
 trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
 done_when: "merge-pr refuses a change with no Row line unless it says why; the tick lands through a tick-only change"
 value: "5"
 size: "S"
-status: "building"
-receipts: []
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#746 at cda7e7b4244b"
