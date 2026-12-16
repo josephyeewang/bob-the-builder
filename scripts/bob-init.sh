@@ -475,8 +475,10 @@ fi
 # ──────────────────────────────────────────────────────────────────────
 # 3f. The Blueprint & Roadmap (D-029, D-043): Bob's template copied to
 #     docs/blueprint/ (product name filled in; the as-of date waits for the
-#     owner's first fill, see scripts/lib/install-blueprint.mjs), and its two
-#     checks copied into scripts/blueprint/ with a workflow that runs them.
+#     owner's first fill, see scripts/lib/install-blueprint.mjs) with its page
+#     docs/blueprint/BLUEPRINT.md built once, and its four checks (shape, facts
+#     typed twice, freshness, status kept twice) copied into scripts/blueprint/
+#     with a workflow that runs them.
 #     An existing docs/blueprint/ is never touched.
 # ──────────────────────────────────────────────────────────────────────
 if [[ -e docs/blueprint ]]; then
@@ -488,7 +490,7 @@ else
   echo "   ⚠ Node is not installed, so docs/blueprint/ was not written — /bob UPGRADE adds it once Node is installed."
 fi
 mkdir -p scripts/blueprint
-for f in schema-check.mjs fact-twice-check.mjs as-of-check.mjs rules.mjs yaml-lite.mjs; do
+for f in schema-check.mjs fact-twice-check.mjs as-of-check.mjs status-twice-check.mjs rules.mjs yaml-lite.mjs; do
   if [[ ! -f "scripts/blueprint/$f" ]]; then
     cp "$BOB_ROOT/scripts/blueprint/$f" "scripts/blueprint/$f"
   fi
@@ -584,7 +586,9 @@ if [[ ! -f README.md ]]; then
 
 ## Status
 
-Built using the [Bob the Builder](https://github.com/josephyeewang/bob-the-builder) protocol. Current phase: see \`docs/build-manifest.md\`.
+See [the Blueprint](docs/blueprint/BLUEPRINT.md), the one status page.
+
+Built using the [Bob the Builder](https://github.com/josephyeewang/bob-the-builder) protocol.
 EOF
 else
   echo "✓ README.md already exists — leaving it alone."
