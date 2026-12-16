@@ -1574,6 +1574,15 @@ printf '# Our own Claude notes\n' > "$F2/lined/CLAUDE.md"
 expect "AGENTS.md has only the Bob line, CLAUDE.md unlinked: the section is reported missing" 0 "\\[bob-pointer\\]" -- bash -c "cd '$F2/lined' && node '$HERE/bob-upgrade.mjs' --today 2031-05-01 | sed -n '/^Missing/,/^\$/p'"
 (cd "$F2/lined" && node "$HERE/bob-upgrade.mjs" --today 2031-05-01 --apply all >/dev/null 2>&1)
 expect "... and --apply all writes it into CLAUDE.md, not AGENTS.md" 0 "" -- bash -c "grep -q '^## Build protocol' '$F2/lined/CLAUDE.md' && ! grep -q '^## Build protocol' '$F2/lined/AGENTS.md'"
+# An older project keeps its section in CLAUDE.md (before D-025) and its owner has since added @AGENTS.md: Claude
+# loads both, the section is already there, so nothing is appended to AGENTS.md. (Re-review of #752.)
+mkdir -p "$F2/older"; git -C "$F2/older" init -q
+printf '# older\n\nAgent facts.\n' > "$F2/older/AGENTS.md"
+printf '# Older notes\n\n## Build protocol\n\nThis project follows the **Bob the Builder** protocol.\n\n@AGENTS.md\n' > "$F2/older/CLAUDE.md"
+expect "section in CLAUDE.md, which imports AGENTS.md: bob-pointer is present" 0 "" -- bash -c "(cd '$F2/older' && node '$HERE/bob-upgrade.mjs' --today 2031-05-01) | grep -A1 '^Present (' | grep -q bob-pointer"
+cp "$F2/older/CLAUDE.md" "$F2/older-claude.orig"
+(cd "$F2/older" && node "$HERE/bob-upgrade.mjs" --today 2031-05-01 --apply all >/dev/null 2>&1)
+expect "... and --apply all appends no second section anywhere" 0 "" -- bash -c "! grep -q '^## Build protocol' '$F2/older/AGENTS.md' && cmp -s '$F2/older/CLAUDE.md' '$F2/older-claude.orig'"
 expect "both files, CLAUDE.md imports AGENTS.md: the section goes into AGENTS.md, CLAUDE.md untouched" 0 "" -- bash -c "grep -q '^## Build protocol' '$F2/linked/AGENTS.md' && [ \"\$(cat '$F2/linked/CLAUDE.md')\" = \"\$(printf '# Notes\\n@AGENTS.md')\" ]"
 
 echo

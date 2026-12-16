@@ -602,12 +602,18 @@ function statusOf(piece, { runChecks = true } = {}) {
   }
   if (piece.kind === "hand") return handStatus(piece);
   if (piece.kind === "pointer") {
-    // Only the file applyPointer would write counts, and the one-line Bob pointer (agents-pointer's marked block) is
-    // left out: that line names Bob too, but it is not this section, and an unlinked CLAUDE.md still needs the section.
+    // Present when the section is in any file Claude Code loads: CLAUDE.md always, plus AGENTS.md when CLAUDE.md imports
+    // it (with no CLAUDE.md yet, AGENTS.md, which claude-import then makes it import). The one-line Bob pointer
+    // (agents-pointer's marked block) is left out of each: it names Bob too, but it is not this section. Only when the
+    // section is in none of them does applyPointer write it, to pointerTarget().
     const block = byId["agents-pointer"];
-    const own = read(pj(pointerTarget())) || "";
-    const b = blockOf(own, block);
-    const text = b === null ? own : own.replace(b, "");
+    const claude = read(pj("CLAUDE.md"));
+    const loaded = claude === null ? ["AGENTS.md"] : importsAgents(claude) ? ["CLAUDE.md", "AGENTS.md"] : ["CLAUDE.md"];
+    const text = loaded.map((f) => {
+      const own = read(pj(f)) || "";
+      const b = blockOf(own, block);
+      return b === null ? own : own.replace(b, "");
+    }).join("\n");
     if (/build-protocol(-core)?\.md|Bob the Builder|skills\/bob/i.test(text)) return { status: "pointer-present" };
     return { status: DIFFS[piece.id] !== undefined ? "purpose" : "pointer-missing" };
   }
