@@ -13,8 +13,11 @@
 //   docs/blueprint/blueprint.yaml (a file, or every .md under a folder); and every path given with --also.
 // WHAT IT LOOKS FOR: a heading (# to ######) whose text holds one of the phrases above, any case; and a paragraph or
 //   list item that opens with one in bold (**Next steps:** ...). Headings inside ``` or ~~~ code blocks are examples,
-//   not sections, and are skipped, as is frozen history (between <!-- frozen --> and <!-- /frozen -->). A bare
-//   "Status" heading is not looked for: decision records use it for a one-word field.
+//   not sections, and are skipped, as is frozen history (between <!-- frozen --> and <!-- /frozen -->). A label that
+//   starts with the bare word "Status" (a heading, or **Status:** …) counts only when its text runs past a short
+//   field (more than 12 words, or more than one sentence), so a decision record's "Status: accepted" passes. A
+//   lead-in inside a status heading's own section is judged with that section, not again. Linked folders are not
+//   followed.
 // WHAT PASSES:
 //   • a POINTER: the section's body (under a heading, the lines up to the next heading of the same or a higher level;
 //     for a bold lead-in, its paragraph) has at most 3 non-empty lines and 60 words, and links to the Blueprint page
@@ -68,9 +71,21 @@ function parseArgs(argv) {
   return o;
 }
 
-// A status label holds one of the phrases. A bare "Status" is left out on purpose: decision records and specs use it
-// for a one-word field ("Status: accepted"), which is not project status.
+// A status label holds one of the phrases.
 const isStatusLabel = (t) => STATUS_RE.test(t.replace(/[*_`]/g, ''));
+// A label that starts with the bare word "Status" ("Status:", "Project status (…)"). Decision records and specs use it
+// for a short field ("Status: accepted"), which is not project status, so it counts only when its text runs past one:
+// more than FIELD_MAX_WORDS words, or more than one sentence.
+// The word alone, or followed by ":", "(" or a dash; never "Status codes", "Status values" or "status=behind".
+const isBareStatusLabel = (t) => /^(project\s+)?status\s*($|[:(—–-])/i.test(t.replace(/[*_`]/g, '').trim());
+const FIELD_MAX_WORDS = 12;
+function runsPastField(body) {
+  const text = body.join(' ').replace(/\]\([^)]*\)/g, ']').replace(/[*_`]/g, '');
+  const words = text.split(/\s+/).filter(Boolean).length;
+  // A sentence end inside the text: . ! or ? followed by a space and more text (not "e.g. " or "D-041.").
+  const sentences = (text.trim().match(/[.!?](?=\s+\S)/g) || []).length + 1;
+  return words > FIELD_MAX_WORDS || sentences > 1;
+}
 
 // → null when the section passes, else why it doesn't. `body` is its non-empty lines, trimmed, without the escape.
 function judgeSection(body, escapeLine) {
@@ -117,24 +132,33 @@ export function findStatusSections(text) {
     if (h) heads.push({ i, level: h[1].length, text: h[2], frozen: kind[i] === 'frozen' });
   });
   const found = [];
+  const sections = []; // [start, end) line ranges of status headings' sections, so a lead-in inside one is not reported again
   heads.forEach((h, k) => {
-    if (h.frozen || !isStatusLabel(h.text)) return;
+    if (h.frozen) return;
     const next = heads.slice(k + 1).find((n) => n.level <= h.level);
-    const body = lines.slice(h.i + 1, next ? next.i : lines.length).map((l) => l.trim()).filter(Boolean);
+    const end = next ? next.i : lines.length;
+    const body = lines.slice(h.i + 1, end).map((l) => l.trim()).filter(Boolean);
     const escape = body.length && ESCAPE_RE.test(body[0]) ? body[0] : null;
-    const why = judgeSection(escape ? body.slice(1) : body, escape);
+    const text = escape ? body.slice(1) : body;
+    if (!isStatusLabel(h.text) && !(isBareStatusLabel(h.text) && runsPastField(text))) return;
+    sections.push([h.i, end]);
+    const why = judgeSection(text, escape);
     if (why) found.push({ line: h.i + 1, heading: h.text, why });
   });
   // Bold lead-ins: the first line of a paragraph (or list item) opens with **label** or __label__.
+  const LIST = /^\s*[-*+]\s/;
   lines.forEach((raw, i) => {
     if (kind[i] !== 'live' || HEAD.test(raw)) return;
+    if (sections.some(([a, b]) => i > a && i < b)) return; // already judged as part of its status heading's section
     const above = i > 0 ? lines[i - 1].trim() : '';
     const escaped = ESCAPE_RE.test(above);
-    if (above && !escaped && !/^\s*[-*+]\s/.test(raw)) return; // not a paragraph's first line
+    // A paragraph's first line: after a blank line, a heading or the escape; a list item starts anew anywhere.
+    if (above && !escaped && !HEAD.test(lines[i - 1]) && !LIST.test(raw)) return;
     const b = /^\s*(?:[-*+]\s+)?(\*\*|__)(.+?)\1/.exec(raw);
-    if (!b || !isStatusLabel(b[2])) return;
+    if (!b) return;
     const body = [raw.trim()];
-    for (let j = i + 1; j < lines.length && lines[j].trim() && !/^\s*[-*+]\s/.test(lines[j]) && !HEAD.test(lines[j]); j++) body.push(lines[j].trim());
+    for (let j = i + 1; j < lines.length && lines[j].trim() && !LIST.test(lines[j]) && !HEAD.test(lines[j]); j++) body.push(lines[j].trim());
+    if (!isStatusLabel(b[2]) && !(isBareStatusLabel(b[2]) && runsPastField(body))) return;
     const why = judgeSection(body, escaped ? above : null);
     if (why) found.push({ line: i + 1, heading: short(b[2].replace(/\]\([^)]*\)/g, "]").replace(/[:.\s]+$/, "")), why });
   });
@@ -165,6 +189,8 @@ function main() {
     if (abs !== root && !abs.startsWith(root + path.sep)) setupError(`path outside the product: ${rel}`);
     if (!fs.existsSync(abs)) return null;
     if (abs === bpDir || abs.startsWith(bpDir + path.sep)) return 0;
+    // A linked folder is not followed: it can point outside the product, or back into itself.
+    if (fs.lstatSync(abs).isSymbolicLink() && fs.statSync(abs).isDirectory()) return 0;
     if (fs.statSync(abs).isDirectory()) {
       return fs.readdirSync(abs).sort().reduce((n, name) => n + (addPath(path.join(rel, name)) ?? 0), 0);
     }

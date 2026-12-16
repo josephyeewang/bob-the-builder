@@ -110,7 +110,7 @@ function templateSigns(root, bp) {
 }
 
 // GitHub reads %, CR and LF in a note's text as its own codes, so they are escaped there.
-const escapeNote = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+export const escapeNote = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 
 function main() {
   const o = parseArgs(process.argv.slice(2));

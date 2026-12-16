@@ -194,14 +194,14 @@ const PIECES = [
     needs: ["blueprint-yaml-reader"],
     what: "the Blueprint's status check: warns when AGENTS.md, README.md or docs/ keep their own status section instead of a pointer to the Blueprint" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
-    what: "the small file reader the three Blueprint checks use" },
+    what: "the small file reader the four Blueprint checks use" },
   // The shared date, placeholder, value and size rules. Its own piece, needed by each check that reads it, so a project
   // that takes one check (or has an older copy of another) never gets a check that fails to load (D-046).
   { id: "blueprint-rules", kind: "file", path: "scripts/blueprint/rules.mjs", source: "scripts/blueprint/rules.mjs", decisions: ["D-046"], with: "blueprint",
-    what: "the Blueprint's shared rules (dates, placeholders, value and size) the three Blueprint checks read" },
+    what: "the Blueprint's shared rules (dates, placeholders, value and size) the Blueprint checks read" },
   { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-043"], with: "blueprint",
     needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-status-twice-check", "blueprint-rules", "blueprint-yaml-reader"],
-    what: "runs the three Blueprint checks on GitHub on every push" },
+    what: "runs the four Blueprint checks (shape, facts typed twice, freshness and not-filled-in warning, status kept twice) on GitHub on every push" },
 
   { id: "required-checks", kind: "owned", path: ".claude/required-checks.json", template: "templates/required-checks.json", decisions: ["D-018"],
     equiv: "merge-guard", what: "this project's list of checks a merge must pass (starts empty = \"no automatic checks on GitHub yet\")" },

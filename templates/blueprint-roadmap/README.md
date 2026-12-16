@@ -59,12 +59,18 @@ Two checks keep it true. They are copied into the project too; run them from the
   `docs/blueprint/cards/`, it reads only the files `blueprint.yaml` lists under `chapters` and `handwritten`, so list the
   project's real documents there. It warns about a listed path that gives it nothing to read.
 
-A third keeps it fresh, and only warns, so it never holds back an urgent fix:
+Two more only warn, so they never hold back an urgent fix:
 
-- `node scripts/blueprint/as-of-check.mjs .`: warns when `blueprint.yaml`'s `as_of` is more than 7 days older than
-  the newest change on the default branch (skipped while `as_of` is still the placeholder). `--strict` makes it fail.
+- `node scripts/blueprint/as-of-check.mjs .`: keeps it fresh. It warns when `blueprint.yaml`'s `as_of` is more than
+  7 days older than the newest change on the default branch. `--strict` makes that fail. While the Blueprint is
+  still this blank template (`as_of` is the placeholder, or the only row is the example row), it skips the date
+  comparison and warns "Blueprint not filled in yet" instead.
+- `node scripts/blueprint/status-twice-check.mjs .`: keeps it the only status home. It warns when AGENTS.md,
+  CLAUDE.md, README.md, `docs/` or a `handwritten` file keeps its own status section ("Where we are", "Next steps",
+  "Open items", a long **Status:** paragraph and the like) instead of a short pointer to `docs/blueprint/BLUEPRINT.md`.
+  `--strict` makes it fail once the project has turned its copies into pointers.
 
-All three run on GitHub through the project's `.github/workflows/blueprint-check.yml`. The checks' own tests stay in Bob
+All four run on GitHub through the project's `.github/workflows/blueprint-check.yml`. The checks' own tests stay in Bob
 (`<bob>/scripts/blueprint/selftest-blueprint.sh`); `/bob UPGRADE` brings newer versions of the checks.
 
 The page builder stays in Bob. It makes the pages from these files and refuses data that fails the schema check:
