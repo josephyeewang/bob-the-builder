@@ -35,8 +35,9 @@ async function world() {
   const put = (rel, text, mode) => { mkdirSync(dirname(join(seed, rel)), { recursive: true }); writeFileSync(join(seed, rel), text); if (mode) chmodSync(join(seed, rel), mode); };
   const marker = join(root, 'ran-a-repo-script');
   put('README.md', 'outside the folder\n');
-  // The one outside file the copy's code imports (install-check OUTSIDE_FILES, L92 item 4).
+  // The outside files the copy's code imports (install-check OUTSIDE_FILES, L92 item 4).
   put('scripts/blueprint/yaml-lite.mjs', 'export const parseYaml = () => ({});\n');
+  put('scripts/blueprint/rules.mjs', 'export const SIZE_WEIGHT = {};\n');
   put('orchestrate/a.txt', 'one\n');
   put('orchestrate/gone.txt', 'goes later\n');
   put('orchestrate/tools/run.sh', '#!/bin/sh\necho run\n', 0o755);
