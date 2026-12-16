@@ -1538,6 +1538,23 @@ expect "... --apply all and naming it leave the owner's CLAUDE.md as it was" 0 "
 printf '# Our own Claude notes\n@AGENTS.md\n' > "$FD/fd-cl/CLAUDE.md"
 expect "... once it imports AGENTS.md, it is present" 0 "" -- bash -c "(cd '$FD/fd-cl' && GIT_CONFIG_GLOBAL='$FD/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-04-01) | grep -A1 '^Present (' | grep -q claude-import"
 
+# ── 29. Review follow-up for R-TS-1: one instruction home, one differences reader ─
+# An empty project gets its Bob section in AGENTS.md and a CLAUDE.md that only imports it (D-025), never two files that
+# disagree. bob-init reads .bob/differences.md through bob-upgrade.mjs's reader, so the two never disagree either.
+echo "one instruction home, one differences reader (R-TS-1 follow-up)"
+F2="$TMP/followup"; mkdir -p "$F2/empty" "$F2/cmt/.bob"; git -C "$F2/empty" init -q
+(cd "$F2/empty" && node "$HERE/bob-upgrade.mjs" --today 2031-05-01 --apply all >/dev/null)
+expect "empty project, --apply all: CLAUDE.md is only @AGENTS.md" 0 "" -- bash -c "[ \"\$(cat '$F2/empty/CLAUDE.md')\" = '@AGENTS.md' ]"
+expect "... and AGENTS.md holds both the Build protocol section and the Bob line" 0 "" -- bash -c "grep -q '^## Build protocol' '$F2/empty/AGENTS.md' && grep -q '^Build method: Bob' '$F2/empty/AGENTS.md'"
+expect "... and the report asks for no hand edit of CLAUDE.md" 0 "" -- bash -c "! (cd '$F2/empty' && node '$HERE/bob-upgrade.mjs' --today 2031-05-01) | grep -q 'does not import AGENTS.md'"
+printf '# Differences\n- tabs-list: one tab only, kept in the README\n<!-- an example left open\n- standing-grants: inside the unclosed comment\n' > "$F2/cmt/.bob/differences.md"
+expect "--list-differences: an unclosed comment hides what follows it" 0 "^tabs-list$" -- bash -c "cd '$F2/cmt' && node '$HERE/bob-upgrade.mjs' --list-differences"
+expect "... so only the item above it is listed" 0 "" -- bash -c "[ \"\$(cd '$F2/cmt' && node '$HERE/bob-upgrade.mjs' --list-differences | wc -l | tr -d ' ')\" = 1 ]"
+printf '[user]\n\tname = selftest\n\temail = selftest@example.com\n[core]\n\thooksPath = /dev/null\n[commit]\n\tgpgsign = false\n' > "$F2/gitconfig"
+(cd "$F2" && GIT_CONFIG_GLOBAL="$F2/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" cmt > "$F2/cmt.out" 2>&1)
+expect "init reads the same list: tabs.md skipped, grants.md written" 0 "" -- bash -c "[ ! -e '$F2/cmt/.bob/tabs.md' ] && [ -e '$F2/cmt/.bob/grants.md' ]"
+expect "init announces only the front-door file it wrote" 0 "" -- bash -c "grep -q 'Writing .bob/grants.md' '$F2/cmt.out' && ! grep -q 'tabs.md' '$F2/cmt.out'"
+
 echo
 echo "selftest-gate-scripts: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]
