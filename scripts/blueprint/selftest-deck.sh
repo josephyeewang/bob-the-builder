@@ -238,6 +238,31 @@ done_when: "the phone shows when it last synced"
 status: planned
 receipts: []
 EOF
+  cat >"$d/docs/blueprint/rows/R-M2-3.yaml" <<'EOF'
+id: R-M2-3
+what: "Retry a failed sync"
+module: M2
+milestone: B1
+owner: "lead"
+date:
+trigger: "after conflict merge"
+done_when: "a failed sync retries by itself"
+after: [R-M2-1]
+status: building
+receipts: []
+EOF
+  cat >"$d/docs/blueprint/rows/R-M1-0.yaml" <<'EOF'
+id: R-M1-0
+what: "Pick the editor"
+module: M1
+milestone: B1
+owner: "lead"
+date: "2031-01-05"
+trigger:
+done_when: "an editor is chosen"
+status: done
+receipts: []
+EOF
   cat >"$d/docs/blueprint/scoping.yaml" <<'EOF'
 ask: "A notes app that never loses a note taken offline."
 journey:
@@ -325,6 +350,10 @@ if cmp -s "$TMP/full.html" "$TMP/full-cwd.html"; then ok "byte-identical when ru
 if grep -q '&lt;script&gt;alert(1)&lt;/script&gt;' "$TMP/full.html" && ! grep -q '<script>alert' "$TMP/full.html"; then ok "data is escaped: a <script> in a row stays text"
 else bad "a <script> in a row's text was not escaped"; fi
 if grep -q '<mark>late</mark>' "$TMP/full.html"; then ok "a building row past its date is marked late"; else bad "the late row is not marked"; fi
+if grep -q '<span class="big">1</span><span class="small">needs your go' "$TMP/full.html"; then ok "where we are counts the one planned row as needing your go"; else bad "the needs-your-go count is wrong"; fi
+if grep -q 'Held, not ready yet.*Retry a failed sync.*after R-M2-1' "$TMP/full.html"; then ok "a building row waiting on an unfinished row is held, with what it waits on"; else bad "the held row is not shown"; fi
+if grep -q 'Show sync status</b></td><td>M2 · Sync</td><td>Your go to start' "$TMP/full.html"; then ok "waiting on you lists the planned row and asks for your go"; else bad "the planned row is not under waiting on you"; fi
+if grep -q '1 older row, closed more than 30 days' "$TMP/full.html" && ! grep -q 'Pick the editor' "$TMP/full.html"; then ok "a row closed long ago folds into its module's older-rows line"; else bad "the older row is not folded"; fi
 if grep -q '<svg' "$TMP/full.html" && [[ "$(grep -o '<svg' "$TMP/full.html" | wc -l | tr -d ' ')" == 3 ]]; then ok "the journey, structure and loop are SVG diagrams"
 else bad "expected 3 SVG diagrams (journey, structure, loop)"; fi
 
@@ -347,7 +376,7 @@ without "scoping ask still the placeholder: no scoping sheets" $'Journey\nBuild 
 without "the template's own scoping.yaml draws nothing" $'Journey\nBuild from\nFixes and additions\nMistakes to avoid\nStructure\nQuestions for you' "cp '$BOB/templates/blueprint-roadmap/scoping.yaml' scoping.yaml"
 without "an empty scoping list leaves out only its sheet" 'Mistakes to avoid' 'blank scoping.yaml mistakes'
 without "no rows: no status, next or roadmap sheets" $'Where we are\nWhat\x27s next\nRoadmap by module' 'rm rows/*.yaml'
-without "no waiting line and nothing needing a go: no waiting sheet" 'Waiting on you' "sed -i.bak '/^  waiting:/d' blueprint.yaml && rm blueprint.yaml.bak"
+without "no waiting line and nothing needing a go: no waiting sheet" 'Waiting on you' "sed -i.bak '/^  waiting:/d' blueprint.yaml && rm blueprint.yaml.bak && sed -i.bak 's/^status: planned/status: building/' rows/R-M2-2.yaml && rm rows/R-M2-2.yaml.bak"
 without "no competitors: no landscape sheets" $'Competitors\nGap matrix' 'blank blueprint.yaml competitors'
 without "competitors with no coverage stated: no gap matrix" 'Gap matrix' "sed -i.bak -e 's/does: \\[C1\\]/does: []/' -e 's/partly: \\[C2\\]/partly: []/' blueprint.yaml && rm blueprint.yaml.bak"
 without "no research: no research sheet" 'Research and sources' 'blank blueprint.yaml research'

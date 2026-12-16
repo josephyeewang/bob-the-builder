@@ -27,7 +27,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { isPlaceholder } from './rules.mjs';
+import { OLDER_THAN_DAYS, isPlaceholder } from './rules.mjs';
 import {
   loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen,
   sizedText, statusText,
@@ -202,11 +202,15 @@ function layered(parts, label, mid) {
 function sheets(m, data, scoping) {
   const S = [];
   const asOfDay = isDay(m.asOf) ? m.asOf : null;
-  const late = m.open.filter((r) => asOfDay && isDay(r.date) && r.date < asOfDay && str(r.status) !== 'parked').sort(byId);
-  const needsGo = list(m.needsGo);
-  const summaryWaiting = str(data.blueprint.summary?.waiting).trim();
+  // Ready, needs your go, held, waiting on you and late come from the page builder's model, so both pages agree.
+  const late = list(m.late);
+  const lateIds = m.lateIds instanceof Set ? m.lateIds : new Set(late.map((r) => str(r.id)));
+  const goCount = list(m.go?.ranked).length + list(m.go?.unsized).length;
   const modName = new Map(m.modules.map((mod) => [str(mod.id), str(mod.name)]));
   const who = (id) => (modName.has(id) ? `${id} · ${modName.get(id)}` : id);
+  const sized = (r) => /^[1-5]$/.test(str(r.value).trim()) && ['S', 'M', 'L'].includes(str(r.size).trim());
+  const lateTag = (r) => (lateIds.has(str(r.id)) ? '<mark>Late</mark> ' : '');
+  const filledText = (v) => (str(v).trim() && !isPlaceholder(v) ? str(v).trim() : '');
 
   // 1 · cover
   S.push({
@@ -231,36 +235,50 @@ function sheets(m, data, scoping) {
     const B = ['<div class="strip">',
       cell(m.done.length, 'done: rows finished', false),
       cell(building.length, 'building now', false),
-      cell(needsGo.length, 'needs your go', true),
+      cell(goCount, 'needs your go', true),
       cell(late.length, 'late: past their date, not done', false),
       '</div><div class="cols c3">'];
-    B.push(`<div>${lab('Building now')}${ul(building.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)}</span>`)) || '<p class="small">Nothing building.</p>'}</div>`);
+    B.push(`<div>${lab('Building now')}${ul(building.map((r) => `${lateTag(r)}${esc(r.what)} <span class="id">${esc(r.id)}</span>`)) || '<p class="small">Nothing building.</p>'}</div>`);
     B.push(`<div>${lab(late.length ? 'Late' : 'Recently shipped')}${late.length
-      ? ul(late.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)} · ${esc(fmtDay(r.date))}</span>`))
+      ? ul(late.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)} · due ${esc(fmtDay(r.date))}</span>`))
       : ul(m.recentlyShipped.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)}</span>`)) || '<p class="small">No row marked done with a date yet.</p>'}</div>`);
     const lit = (l, n) => (l.cls === 'red' && n ? `<mark>${l.sym} ${l.word}: ${n}</mark>` : `${l.sym} ${l.word}: ${n}`);
     B.push(`<div>${lab('Module lights')}${ul([lit(LIGHTS.green, h.green), lit(LIGHTS.amber, h.amber), lit(LIGHTS.red, h.red), lit(LIGHTS.none, h.none)])}</div></div>`);
     S.push({ section: 'Status', name: 'Where we are', title: 'Where we are', sub: 'Counted from the row files.', body: B.join('') });
   }
 
-  // 3 · what's next
-  if (m.ranked.length || m.unsized.length) {
+  // 3 · what's next: ready to build, ranked (late first), then the rows held back
+  const ready = { ranked: list(m.ready?.ranked), unsized: list(m.ready?.unsized) };
+  const held = list(m.held);
+  if (ready.ranked.length || ready.unsized.length || held.length) {
     const B = [];
-    if (m.ranked.length) {
-      B.push(tbl(['#', 'Ready to build', 'ID', 'Module', 'Value · size', 'When'], m.ranked.map((r, i) => tr([
-        num(String(i + 1)), `<b>${esc(r.what)}</b>`, num(esc(r.id)), esc(who(str(r.module))), num(esc(sizedText(r))), esc(rowWhen(r)),
+    if (ready.ranked.length) {
+      B.push(tbl(['#', 'Ready to build', 'ID', 'Module', 'Value · size', 'When'], ready.ranked.map((r, i) => tr([
+        num(String(i + 1)), `${lateTag(r)}<b>${esc(r.what)}</b>`, num(esc(r.id)), esc(who(str(r.module))), num(esc(sized(r) ? sizedText(r) : 'not yet sized')), esc(rowWhen(r)),
       ]))));
+    } else B.push('<p class="small">Nothing is ready to build.</p>');
+    const side = [];
+    if (ready.unsized.length) side.push(`<div>${lab('Ready, not yet sized')}${ul(ready.unsized.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)}</span>`))}</div>`);
+    if (held.length) {
+      const why = (r) => [list(r.waitsOn).length ? `after ${list(r.waitsOn).join(', ')}` : '', r.ownerAsk ? `waits on you: ${r.ownerAsk}` : ''].filter(Boolean).join('; ');
+      side.push(`<div>${lab('Held, not ready yet')}${ul(held.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)}</span>${why(r) ? ` <span class="small">${esc(why(r))}</span>` : ''}`))}</div>`);
     }
-    if (m.unsized.length) B.push(`<div class="cols c1">${lab('Not yet sized')}${ul(m.unsized.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)}</span>`))}</div>`);
-    S.push({ section: 'Next', name: "What's next", title: "What's next", sub: 'Ranked by value for size: S counts 1, M 2, L 4.', body: B.join('') });
+    if (side.length) B.push(`<div class="cols c${side.length}">${side.join('')}</div>`);
+    S.push({ section: 'Next', name: "What's next", title: "What's next", sub: 'Ready rows by value for size: S counts 1, M 2, L 4. Late first.', body: B.join('') });
   }
 
-  // 4 · waiting on you
-  if (needsGo.length || summaryWaiting) {
+  // 4 · waiting on you: every row not yet approved, and every row that names what you must give
+  const waitingRows = list(m.waitingRows);
+  const live = filledText(m.waiting);
+  if (waitingRows.length || live) {
     const B = [];
-    if (needsGo.length) B.push(tbl(['ID', 'Needs your go', 'Module', 'Why'], needsGo.map((r) => tr([num(esc(r.id)), `<b>${esc(r.what)}</b>`, esc(who(str(r.module))), esc(r.why || r.trigger || '')]))));
-    if (summaryWaiting) B.push(`<p class="note">Live list: ${esc(summaryWaiting)}</p>`);
-    S.push({ section: 'Waiting on you', name: 'Waiting on you', title: 'Waiting on you', sub: needsGo.length ? 'Rows that start only with your go.' : '', body: B.join('') });
+    if (waitingRows.length) {
+      B.push(tbl(['ID', 'Waiting on you', 'Module', 'What you give'], waitingRows.map((r) => tr([
+        num(esc(r.id)), `${lateTag(r)}<b>${esc(r.what)}</b>`, esc(who(str(r.module))), esc(filledText(r.waiting_on_owner) || 'Your go to start'),
+      ]))));
+    }
+    if (live) B.push(`<p class="note">Live list: ${esc(live)}</p>`);
+    S.push({ section: 'Waiting on you', name: 'Waiting on you', title: 'Waiting on you', sub: waitingRows.length ? `${waitingRows.length} row${waitingRows.length === 1 ? '' : 's'}: your go, or something only you can give.` : '', body: B.join('') });
   }
 
   // 5 · scoping
@@ -335,7 +353,9 @@ function sheets(m, data, scoping) {
     S.push({ section: 'Modules', name: 'Modules map', title: 'The modules', sub: 'One card per module, with its light.', body: B.join('') });
   }
 
-  // 8 · roadmap by module
+  // 8 · roadmap by module: the rows the page shows; rows closed long ago fold into one line per module, as there
+  const shown = Array.isArray(m.shown) ? m.shown : m.rows;
+  const older = list(m.older);
   if (m.rows.length) {
     const groups = [...m.modules.map((mod) => ({ id: str(mod.id), label: `${str(mod.id)} · ${str(mod.name)}` }))];
     const known = new Set(groups.map((g) => g.id));
@@ -343,15 +363,17 @@ function sheets(m, data, scoping) {
     for (const id of others) groups.push({ id, label: id });
     const R = [];
     for (const g of groups) {
-      const rs = m.rows.filter((r) => str(r.module) === g.id).sort((a, b) => statusRank(a) - statusRank(b) || byId(a, b));
-      if (!rs.length) continue;
+      const rs = shown.filter((r) => str(r.module) === g.id).sort((a, b) => statusRank(a) - statusRank(b) || byId(a, b));
+      const folded = older.filter((r) => str(r.module) === g.id).length;
+      if (!rs.length && !folded) continue;
       R.push(`<tr class="g"><td colspan="5">${esc(g.label)}</td></tr>`);
       for (const r of rs) {
-        const lateMark = late.includes(r) ? ' <mark>late</mark>' : '';
-        R.push(tr([num(esc(r.id)), `<b>${esc(r.what)}</b>`, `${esc(statusText(r))}${lateMark}`, esc(rowWhen(r)), num(r.value && r.size && !isPlaceholder(r.value) ? esc(sizedText(r)) : '—')]));
+        const lateMark = lateIds.has(str(r.id)) ? ' <mark>late</mark>' : '';
+        R.push(tr([num(esc(r.id)), `<b>${esc(r.what)}</b>`, `${esc(statusText(r))}${lateMark}`, esc(rowWhen(r)), num(sized(r) ? esc(sizedText(r)) : '—')]));
       }
+      if (folded) R.push(`<tr><td></td><td colspan="4" class="small">${folded} older row${folded === 1 ? '' : 's'}, closed more than ${OLDER_THAN_DAYS} days before the as-of day</td></tr>`);
     }
-    S.push({ section: 'Roadmap', name: 'Roadmap by module', title: 'Roadmap by module', sub: `${m.open.length} open, ${m.done.length} done.`, body: tbl(['ID', 'Row', 'Status', 'Date or trigger', 'Value · size'], R, 'map') });
+    S.push({ section: 'Roadmap', name: 'Roadmap by module', title: 'Roadmap by module', sub: `${m.open.length} open, ${m.done.length} done${older.length ? `, ${older.length} older folded` : ''}.`, body: tbl(['ID', 'Row', 'Status', 'Date or trigger', 'Value · size'], R, 'map') });
   }
 
   // 9 · objectives and rules
