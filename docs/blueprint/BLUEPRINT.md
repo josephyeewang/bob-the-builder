@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-15, built from `c72c10386e78`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-15, built from `c4b54c757ad2`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)
 
@@ -118,8 +118,8 @@ flowchart TB
 - `Done Thu 3 Dec 2026:` Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge `R-OR-02`
 - `Dropped:` Usage slow-down (the owner dropped it on 15 Dec 2026, and its code was removed, D-050) `R-OR-04`
 - `Done Thu 3 Dec 2026:` First real use: a personal site's downloads, links and descriptions `R-OR-07`
-- `After that · No date yet:` Approved work starts by itself: a check at session start and after each merge (when: the owner's review; he kept it on 16 Dec, build not yet approved) `R-SK-1`
-- `After that · No date yet:` Pick up after a restart (when: the owner's review; he kept it on 16 Dec, build not yet approved) `R-SK-2`
+- `After that · No date yet:` Approved work starts by itself: a check at session start and after each merge (when: the owner approves the build (kept on 16 Dec 2026)) `R-SK-1`
+- `After that · No date yet:` Pick up after a restart (when: the owner approves the build (kept on 16 Dec 2026)) `R-SK-2`
 
 <details><summary>8 · More detail</summary>
 
@@ -295,7 +295,7 @@ flowchart TB
 
 - **Usable on:** no date yet · **Green on:** no date yet
 - `Done Fri 4 Dec 2026:` Review before every merge `R-OR-03`
-- `After that · No date yet:` A script sorts every risky change (when: the owner's review; he kept it on 16 Dec, build not yet approved) `R-RG-1`
+- `After that · No date yet:` A script sorts every risky change (when: the owner approves the build (kept on 16 Dec 2026)) `R-RG-1`
 
 <details><summary>8 · More detail</summary>
 
@@ -401,7 +401,7 @@ flowchart TB
 
 - **Usable on:** no date yet · **Green on:** no date yet, once `RG` is green
 - `Done Fri 4 Dec 2026:` Lessons become checks: a weekly list of repeated problems `R-OR-06`
-- `After that · No date yet:` Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high (when: the owner's review; he kept it on 16 Dec, build not yet approved) `R-LS-1`
+- `After that · No date yet:` Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high (when: the owner approves the build (kept on 16 Dec 2026)) `R-LS-1`
 
 <details><summary>8 · More detail</summary>
 
@@ -467,18 +467,18 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1` (trigger: the owner's review; he kept it on 16 Dec, build not yet approved), Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on), A script sorts every risky change `R-RG-1` (trigger: the owner's review; he kept it on 16 Dec, build not yet approved), Approved work starts by itself: a check at session start and after each merge `R-SK-1` (trigger: the owner's review; he kept it on 16 Dec, build not yet approved), Pick up after a restart `R-SK-2` (trigger: the owner's review; he kept it on 16 Dec, build not yet approved)
+**Now:** Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1` (trigger: the owner approves the build (kept on 16 Dec 2026)), Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on), A script sorts every risky change `R-RG-1` (trigger: the owner approves the build (kept on 16 Dec 2026)), Approved work starts by itself: a check at session start and after each merge `R-SK-1` (trigger: the owner approves the build (kept on 16 Dec 2026)), Pick up after a restart `R-SK-2` (trigger: the owner approves the build (kept on 16 Dec 2026))
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
 
 Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to the earlier date. Generated from each row's `value` and `size`.
 
-1. Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1` · value 4, size S · when: the owner's review; he kept it on 16 Dec, build not yet approved
-2. Pick up after a restart `R-SK-2` · value 4, size S · when: the owner's review; he kept it on 16 Dec, build not yet approved
+1. Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1` · value 4, size S · when: the owner approves the build (kept on 16 Dec 2026)
+2. Pick up after a restart `R-SK-2` · value 4, size S · when: the owner approves the build (kept on 16 Dec 2026)
 3. Live re-check of shown numbers, per product `R-OR-08` · value 4, size M · when: a product shows numbers people act on
-4. A script sorts every risky change `R-RG-1` · value 4, size M · when: the owner's review; he kept it on 16 Dec, build not yet approved
-5. Approved work starts by itself: a check at session start and after each merge `R-SK-1` · value 4, size M · when: the owner's review; he kept it on 16 Dec, build not yet approved
+4. A script sorts every risky change `R-RG-1` · value 4, size M · when: the owner approves the build (kept on 16 Dec 2026)
+5. Approved work starts by itself: a check at session start and after each merge `R-SK-1` · value 4, size M · when: the owner approves the build (kept on 16 Dec 2026)
 6. Make M8 real: the Blueprint wired into every project `R-OR-09` · value 5, size L · Mon 7 Dec 2026
 
 ### Milestones in sequence
@@ -489,7 +489,7 @@ Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to t
 
 | ID | What | Module | Capability | Owner | Date or trigger | Done when | Status | Receipts |
 |---|---|---|---|---|---|---|---|---|
-| `R-LS-1` | Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high | `LS` | — | ORCHESTRATE lead | when: the owner's review; he kept it on 16 Dec, build not yet approved | a weekly count of the owner's touches (go, answers, pastes, relays) is shown with its trend | planned | — |
+| `R-LS-1` | Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high | `LS` | — | ORCHESTRATE lead | when: the owner approves the build (kept on 16 Dec 2026) | a weekly count of the owner's touches (go, answers, pastes, relays) is shown with its trend | planned | — |
 | `R-OR-01` | Park the heavy setup: the earlier engine and the AO layer, kept and not run | `SK` | — | ORCHESTRATE lead | Tue 1 Dec 2026 | the native tools carry the loop with no separate user or per-product setup | done | — |
 | `R-OR-02` | Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | Bob sizes, plans, splits and merges without being named | done | #709 |
 | `R-OR-03` | Review before every merge | `RG` | — | ORCHESTRATE lead | Fri 4 Dec 2026 | merge-pr refuses a head without a fresh review pass | done | #712, #716, #718, #719, #720 |
@@ -499,9 +499,9 @@ Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to t
 | `R-OR-07` | First real use: a personal site's downloads, links and descriptions | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | a real product change ran the whole loop | done | — |
 | `R-OR-08` | Live re-check of shown numbers, per product | `LC` | — | ORCHESTRATE lead | when: a product shows numbers people act on | a product's shown numbers are re-checked against their live source | planned | — |
 | `R-OR-09` | Make M8 real: the Blueprint wired into every project | `BP` | — | ORCHESTRATE lead | Mon 7 Dec 2026 | every Bob project has a Blueprint its checks keep true, Bob's own first | building | #726, #727, #728 |
-| `R-RG-1` | A script sorts every risky change | `RG` | — | ORCHESTRATE lead | when: the owner's review; he kept it on 16 Dec, build not yet approved | rules files, messages to people and first customer launches are flagged by a script from the changed files, as deletions, database and hosting changes already are | planned | — |
-| `R-SK-1` | Approved work starts by itself: a check at session start and after each merge | `SK` | — | ORCHESTRATE lead | when: the owner's review; he kept it on 16 Dec, build not yet approved | a card the owner said go on starts without another prompt once what it depends on has merged; nothing without a go ever starts | planned | — |
-| `R-SK-2` | Pick up after a restart | `SK` | — | ORCHESTRATE lead | when: the owner's review; he kept it on 16 Dec, build not yet approved | after a Mac restart, the first session lists every unfinished card (open pull requests, work copies with changes, helpers that stopped) and offers to resume each | planned | — |
+| `R-RG-1` | A script sorts every risky change | `RG` | — | ORCHESTRATE lead | when: the owner approves the build (kept on 16 Dec 2026) | rules files, messages to people and first customer launches are flagged by a script from the changed files, as deletions, database and hosting changes already are | planned | — |
+| `R-SK-1` | Approved work starts by itself: a check at session start and after each merge | `SK` | — | ORCHESTRATE lead | when: the owner approves the build (kept on 16 Dec 2026) | a card the owner said go on starts without another prompt once what it depends on has merged; nothing without a go ever starts | planned | — |
+| `R-SK-2` | Pick up after a restart | `SK` | — | ORCHESTRATE lead | when: the owner approves the build (kept on 16 Dec 2026) | after a Mac restart, the first session lists every unfinished card (open pull requests, work copies with changes, helpers that stopped) and offers to resume each | planned | — |
 
 </details>
 
@@ -537,4 +537,4 @@ No research entries yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-15, built from `c72c10386e78`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-15, built from `c4b54c757ad2`. Never deleted: the research library and history keep every entry._

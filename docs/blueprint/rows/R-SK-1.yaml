@@ -1,5 +1,5 @@
-# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
-# value and size: an estimate (ORCHESTRATE tab, 16 Dec), for the owner to confirm in his review.
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Added with native add-row, then edited by hand.
+# value and size: an estimate (ORCHESTRATE tab, 16 Dec 2026), for the owner to confirm in the review.
 id: "R-SK-1"
 what: "Approved work starts by itself: a check at session start and after each merge"
 module: "SK"
@@ -7,9 +7,9 @@ milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date:
-trigger: "the owner's review; he kept it on 16 Dec, build not yet approved"
+trigger: "the owner approves the build (kept on 16 Dec 2026)"
 done_when: "a card the owner said go on starts without another prompt once what it depends on has merged; nothing without a go ever starts"
+value: "4"
+size: "M"
 status: "planned"
 receipts: []
-value: "4"
-size: M

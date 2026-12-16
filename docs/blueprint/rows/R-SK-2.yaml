@@ -1,5 +1,5 @@
-# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
-# value and size: an estimate (ORCHESTRATE tab, 16 Dec), for the owner to confirm in his review.
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Added with native add-row, then edited by hand.
+# value and size: an estimate (ORCHESTRATE tab, 16 Dec 2026), for the owner to confirm in the review.
 id: "R-SK-2"
 what: "Pick up after a restart"
 module: "SK"
@@ -7,9 +7,9 @@ milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date:
-trigger: "the owner's review; he kept it on 16 Dec, build not yet approved"
+trigger: "the owner approves the build (kept on 16 Dec 2026)"
 done_when: "after a Mac restart, the first session lists every unfinished card (open pull requests, work copies with changes, helpers that stopped) and offers to resume each"
+value: "4"
+size: "S"
 status: "planned"
 receipts: []
-value: "4"
-size: S
