@@ -1433,6 +1433,7 @@ fdinit fd-new >/dev/null 2>&1
 N="$FD/fd-new"
 expect "init: .bob/tabs.md names the project and lists the front door first" 0 "" -- bash -c "grep -q '^# Tabs — fd-new' '$N/.bob/tabs.md' && grep -m1 '^| [a-z]' '$N/.bob/tabs.md' | grep -q '^| front door |'"
 expect "init: .bob/tabs.md says the owner never pastes into the tabs" 0 "never pastes into them" -- cat "$N/.bob/tabs.md"
+expect "init: .bob/tabs.md is for restarting long-lived tabs, not the running list, and never lists helpers" 0 "" -- bash -c "! grep -qi 'the one list' '$N/.bob/tabs.md' && grep -q \"AI's own session list\" '$N/.bob/tabs.md' && grep -q 'long-lived' '$N/.bob/tabs.md' && grep -q 'Helpers and swarms .* are never listed' '$N/.bob/tabs.md'"
 expect "init: .bob/grants.md says every tab reads it, and settings still need the owner's paste" 0 "" -- bash -c "grep -q 'Every tab and helper reads this file' '$N/.bob/grants.md' && grep -q \"still needs the owner's own paste\" '$N/.bob/grants.md' && grep -q '^| Owner.s words | Date | Scope | Expires |' '$N/.bob/grants.md'"
 expect "init: AGENTS.md carries the Bob line once, in its marked block" 0 "" -- bash -c "[ \"\$(grep -cxF '$FD_LINE' '$N/AGENTS.md')\" = 1 ] && grep -q '<!-- bob:pointer' '$N/AGENTS.md' && grep -q '<!-- /bob:pointer -->' '$N/AGENTS.md'"
 expect "init: CLAUDE.md is the one line @AGENTS.md" 0 "" -- bash -c "[ \"\$(cat '$N/CLAUDE.md')\" = '@AGENTS.md' ]"

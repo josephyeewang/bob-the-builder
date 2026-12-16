@@ -14,7 +14,7 @@
 #     three guards: block-no-verify, config-protection and merge-guard, copied into .claude/hooks/)
 #   - Adds the one Bob line to AGENTS.md (a marked block, R-TS-1), and .codex/config.toml with a hook that runs the same
 #     merge guard for Codex (an existing .codex/config.toml is never rewritten: the lines to add are printed)
-#   - Writes .bob/tabs.md (the project's tabs, front door first) and .bob/grants.md (the owner's standing grants)
+#   - Writes .bob/tabs.md (how to restart each long-lived tab, front door first) and .bob/grants.md (the owner's standing grants)
 #   - Writes .claude/required-checks.json (the merge guard's one list — empty = "no CI yet" stage)
 #   - Writes docs/audit-ledger.json (Rule 30(d)), .bob-optional-pointers (Rule 23(c)),
 #     scripts/loop-check.mjs + .github/workflows/loop-check.yml (the daily dropped-work check)
@@ -490,8 +490,10 @@ if [[ ! -f .github/workflows/blueprint-check.yml ]]; then
 fi
 
 # ──────────────────────────────────────────────────────────────────────
-# 3g. The front door's two lists (R-TS-1): .bob/tabs.md (every tab, the front
-#     door first, and the line that starts each) and .bob/grants.md (what the
+# 3g. The front door's two lists (R-TS-1): .bob/tabs.md (each long-lived tab's
+#     role, AI, folder and start line, front door first, so a tab that is not
+#     running can be restarted; what IS running comes from the AI's own session
+#     list, and helpers inside the front door's tab are never listed) and .bob/grants.md (what the
 #     owner allowed once; every tab reads it at start). The project's own
 #     from then on: written once, never overwritten.
 # ──────────────────────────────────────────────────────────────────────
@@ -501,7 +503,7 @@ for entry in "tabs-list|.bob/tabs.md|bob-tabs.md" "standing-grants|.bob/grants.m
   if [[ -f "$dest" ]] || bob_listed "$item" "$dest"; then continue; fi
   sed "s/{project-name}/$PROJECT_NAME/" "$BOB_ROOT/templates/$tpl" > "$dest"
 done
-echo "🚪 Front-door lists in .bob/: tabs.md (the project's tabs, front door first) and grants.md (the owner's standing grants)."
+echo "🚪 Front-door lists in .bob/: tabs.md (how to restart each long-lived tab, front door first) and grants.md (the owner's standing grants)."
 
 # ──────────────────────────────────────────────────────────────────────
 # 4. .gitignore

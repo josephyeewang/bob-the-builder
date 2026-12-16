@@ -222,7 +222,7 @@ const PIECES = [
   // ── The front door's files and Bob in every AI (R-TS-1). Each is written once and never overwritten; the two
   // "block" pieces are one marked block inside a file the project otherwise owns, so only that block is ever replaced.
   { id: "tabs-list", kind: "owned", path: ".bob/tabs.md", template: "templates/bob-tabs.md", decisions: ["D-041"],
-    what: "the project's tab list: the front door first, then every tab with its role, AI, folder and start line" },
+    what: "how to restart each long-lived tab (role, AI, folder, start line), front door first; what is running comes from the AI's own session list, and helpers inside the front door's tab are never listed" },
   { id: "standing-grants", kind: "owned", path: ".bob/grants.md", template: "templates/bob-grants.md", decisions: ["D-041"],
     what: "the owner's standing grants, given once in the front door and read by every tab at start" },
   { id: "agents-pointer", kind: "block", path: "AGENTS.md", start: "<!-- bob:pointer", end: "<!-- /bob:pointer -->", decisions: ["D-041"],
