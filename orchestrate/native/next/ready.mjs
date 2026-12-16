@@ -30,9 +30,8 @@ import { pathToFileURL } from 'node:url';
 import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 import { CLOSED, afterOf, isDay, isPlaceholder, sizeOf, valueOf, byValueForSize } from '../../../scripts/blueprint/rules.mjs';
 import { readPr, checksGreen } from '../../ao/gate/github.mjs';
-import { HEX40 } from '../../ao/review/stamp.mjs';
 import { realIo } from '../../ao/review/io.mjs';
-import { ownerLogin, defaultBranch, headCommit } from '../review/pr.mjs';
+import { ownerLogin, defaultBranch } from '../review/pr.mjs';
 import { decideMerge, rowsNamed } from '../review/merge-pr.mjs';
 import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE } from './common.mjs';
 
@@ -126,14 +125,11 @@ export function sortRows(rows, { named, today }) {
 }
 
 /**
- * merge-pr.mjs's own decision (decideMerge, the one mergeOne makes) on a fresh reading of the pull request and its head
- * commit's message, so this list can't call ready what the merge would refuse. → mayMerge's { merge, why?, askFirst? };
- * throws when unread.
+ * merge-pr.mjs's own decision (decideMerge, the one mergeOne makes) on a fresh reading of the pull request, so this list
+ * can't call ready what the merge would refuse. → mayMerge's { merge, why?, askFirst? }; throws when unread.
  */
 export async function mergeDecision(io, repo, n, { login, into, allowNoChecks = false }) {
-  const v = await readPr(io, repo, n);
-  const message = HEX40.test(v.head ?? '') ? (await headCommit(io, repo, v.head))?.message ?? null : null;
-  return decideMerge(io, repo, v, { into, login, message, allowNoChecks });
+  return decideMerge(io, repo, await readPr(io, repo, n), { into, login, allowNoChecks });
 }
 
 /**
