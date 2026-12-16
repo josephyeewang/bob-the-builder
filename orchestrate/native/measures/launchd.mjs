@@ -9,7 +9,7 @@
 //   --weekly: local.bob.scorecard-weekly, every Monday at 8:30, runs
 //            scorecard.mjs --dir <repo> --light --save   (the week just ended, Monday to Sunday, without the merged
 //            pull request reads: the touch count, repeats and lessons; cheap)
-// Each keeps its page as ~/.bob/measures/scorecard-<YYYY-MM-DD>-<full|light>.md (so the two never overwrite each other
+// Each keeps its page as ~/.bob/measures/scorecard-<YYYY-MM>-full.md or scorecard-<YYYY-Www>-light.md (named by the window) (so the two never overwrite each other
 // on a Monday the 1st), with the change against the previous page of its own kind (month against month, week against
 // week), and the week counts of the owner's touches as touches-<YYYY-Www>.json. Log: ~/.bob/measures/scorecard.log.
 // Print it from the main checkout: a job printed from a worktree breaks when the worktree is removed.

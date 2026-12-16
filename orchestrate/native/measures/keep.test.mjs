@@ -231,7 +231,7 @@ test('scorecard: the weekly light run covers the week just ended (Monday to Sund
   assert.match(t1, /- Your own comments on GitHub: not counted: needs a way to tell the comments the owner typed from those AI tabs write .* \(this week: 4 comments under your name on o\/r's pull requests and issues, 3 of them from Bob's tools, 1 with no marker\)\./);
   assert.match(t1, /\| 2026-W49 \| 4 \| 0 \| 2, 2 \| 2 \|\n/);
   assert.match(t1, /No earlier saved light weekly scorecard/);
-  assert.ok(existsSync(join(kept(home), 'scorecard-2026-12-07-light.md')));
+  assert.ok(existsSync(join(kept(home), 'scorecard-2026-W49-light.md')));
   assert.ok(existsSync(join(kept(home), 'touches-2026-W49.json')));
 
   // A week later: W50 (7 to 13 Dec), against W49.
@@ -241,14 +241,14 @@ test('scorecard: the weekly light run covers the week just ended (Monday to Sund
   const t2 = second.lines.join('\n');
   assert.match(t2, /week 2026-W50 \(2026-12-07 to 2026-12-13\)/);
   assert.match(t2, /`missing-test`: #1 on 2026-12-01, then #2 on 2026-12-08\./);
-  assert.match(t2, /## Change since the last light weekly scorecard\n\nAgainst week 2026-W49 \(2026-11-30 to 2026-12-06\) \(saved 2026-12-07\)\./);
+  assert.match(t2, /## Change since the last light weekly scorecard\n\nSaved pages are named by the week they cover \(scorecard-2026-W50-light\)[^\n]*\n\nAgainst week 2026-W49 \(2026-11-30 to 2026-12-06\) \(saved 2026-12-07\)\./);
   assert.match(t2, /- Repeats in review findings: 0 → 1 \(up 1\)\./);
   assert.doesNotMatch(t2, /Repeats in the audit ledger/, 'only the source the page used');
   assert.match(t2, /- Owner messages: 4 → 10 \(up 6\)\./);
   assert.match(t2, /- Owner messages outside the front door: 2 → 5 \(up 3\)\./);
   assert.doesNotMatch(t2, /comments on GitHub: \d+ →/, 'not a touch count, so no trend');
   assert.doesNotMatch(t2, /Rework rate: |Merge wait \(median\)/, 'rework and merge wait trend only month against month');
-  const k = JSON.parse(readFileSync(join(kept(home), 'scorecard-2026-12-14-light.json'), 'utf8'));
+  const k = JSON.parse(readFileSync(join(kept(home), 'scorecard-2026-W50-light.json'), 'utf8'));
   assert.equal(k.measures.findingRepeats, 1);
   assert.equal(k.measures.touches.messages, 10);
   assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light', '--month', '2026-11'], io: fakeGh().io, now: new Date(2026, 11, 14), home, ...capture() }), 2);
@@ -265,9 +265,9 @@ test('scorecard: on a Monday the 1st the monthly and the weekly pages are kept a
   const light = capture();
   assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light', '--save'], io: fakeGh().io, now: new Date(2027, 1, 1, 8, 30), home, countTouchesFn: touchesOf(3, new Date(2027, 0, 26), dir), ...light }), 0);
   const names = readdirSync(kept(home)).filter((n) => n.startsWith('scorecard-')).sort();
-  assert.deepEqual(names, ['scorecard-2027-02-01-full.json', 'scorecard-2027-02-01-full.md', 'scorecard-2027-02-01-light.json', 'scorecard-2027-02-01-light.md']);
-  assert.match(readFileSync(join(kept(home), 'scorecard-2027-02-01-full.md'), 'utf8'), /# Scorecard: o\/r, January 2027\n/);
-  assert.match(readFileSync(join(kept(home), 'scorecard-2027-02-01-full.md'), 'utf8'), /## Rework rate\n\n\*\*50%\*\*/);
+  assert.deepEqual(names, ['scorecard-2027-01-full.json', 'scorecard-2027-01-full.md', 'scorecard-2027-W04-light.json', 'scorecard-2027-W04-light.md']);
+  assert.match(readFileSync(join(kept(home), 'scorecard-2027-01-full.md'), 'utf8'), /# Scorecard: o\/r, January 2027\n/);
+  assert.match(readFileSync(join(kept(home), 'scorecard-2027-01-full.md'), 'utf8'), /## Rework rate\n\n\*\*50%\*\*/);
   assert.match(light.lines.join('\n'), /No earlier saved light weekly scorecard/, 'the full page of the same day is not the light page\'s baseline');
 
   // The next month's full page compares with January's full page, not with the light pages saved since.
@@ -277,7 +277,7 @@ test('scorecard: on a Monday the 1st the monthly and the weekly pages are kept a
   const march = capture();
   assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--save'], io: fakeGh({ prs: [merged2(3, 3, false, 'a.mjs'), merged2(4, 5, false, 'b.mjs'), merged2(5, 9, true, 'a.mjs'), merged2(6, 10, false, 'c.mjs')] }).io, now: new Date(2027, 2, 1, 8, 0), home, countTouchesFn: touchesOf(2, new Date(2027, 1, 2), dir), ...march }), 0);
   const tm = march.lines.join('\n');
-  assert.match(tm, /## Change since the last full monthly scorecard\n\nAgainst January 2027 \(saved 2027-02-01\)\./);
+  assert.match(tm, /## Change since the last full monthly scorecard\n\nSaved pages[^\n]*\n\nAgainst January 2027 \(saved 2027-02-01\)\./);
   assert.match(tm, /- Rework rate: 50% → 25% \(down 25 points\)\./);
   assert.match(tm, /- Merge wait \(median\): 3\.0 hours → 3\.0 hours\./);
 });
@@ -287,21 +287,23 @@ test('saved pages: the baseline is the newest whole window of the same kind and 
   const dir = join(home, 'm');
   mkdirSync(dir);
   const put = (name, o) => writeFileSync(join(dir, `${name}.json`), JSON.stringify({ made: '2026-12-01T08:00:00Z', measures: {}, ...o }));
-  put('scorecard-2026-11-01-full', { repo: 'o/one', light: false, from: new Date(2026, 9, 1).toISOString(), label: 'October 2026', measures: { rework: { part: 1, whole: 10 } } });
-  put('scorecard-2026-12-01-full', { repo: 'o/one', light: false, from: new Date(2026, 10, 1).toISOString(), label: 'November 2026', measures: { rework: { part: 2, whole: 10 } } });
-  put('scorecard-2026-12-10-full', { repo: 'o/one', light: false, from: new Date(2026, 11, 1).toISOString(), toDate: true, label: 'December 2026, to date' });
-  put('scorecard-2026-12-14-light', { repo: 'o/one', light: true, from: new Date(2026, 11, 7).toISOString(), label: 'week 2026-W50' });
-  put('scorecard-2026-12-01-full-o-two', { repo: 'o/two', light: false, from: new Date(2026, 10, 1).toISOString(), label: 'November 2026' });
+  put('scorecard-2026-10-full', { repo: 'o/one', light: false, from: new Date(2026, 9, 1).toISOString(), label: 'October 2026', measures: { rework: { part: 1, whole: 10 } } });
+  put('scorecard-2026-11-full', { repo: 'o/one', light: false, from: new Date(2026, 10, 1).toISOString(), label: 'November 2026', measures: { rework: { part: 2, whole: 10 } } });
+  put('scorecard-2026-12-full', { repo: 'o/one', light: false, from: new Date(2026, 11, 1).toISOString(), toDate: true, label: 'December 2026, to date' });
+  put('scorecard-2026-W50-light', { repo: 'o/one', light: true, from: new Date(2026, 11, 7).toISOString(), label: 'week 2026-W50' });
+  put('scorecard-2026-11-full-o-two', { repo: 'o/two', light: false, from: new Date(2026, 10, 1).toISOString(), label: 'November 2026' });
   const dec = new Date(2026, 11, 1);
   assert.equal(readSaved(dir, 'o/one', { light: false, from: dec }).label, 'November 2026', 'not the to-date page, not the light page');
   assert.equal(readSaved(dir, 'o/one', { light: false, from: new Date(2026, 10, 1) }).label, 'October 2026', 'only a window that started before');
   assert.equal(readSaved(dir, 'o/one', { light: true, from: new Date(2026, 11, 14) }).label, 'week 2026-W50');
   assert.equal(readSaved(dir, 'o/one', { light: true, from: new Date(2026, 11, 7) }), null);
   assert.equal(readSaved(dir, 'o/two', { light: false, from: dec }).label, 'November 2026');
-  assert.equal(readSaved(dir, 'o/one', { light: false, from: dec, exceptBase: 'scorecard-2026-12-01-full' }).label, 'October 2026');
-  assert.equal(savedBase(dir, 'o/one', '2026-12-01', false), 'scorecard-2026-12-01-full');
-  assert.equal(savedBase(dir, 'o/three', '2026-12-01', false), 'scorecard-2026-12-01-full-o-three');
-  assert.equal(savedBase(dir, 'o/three', '2026-12-01', true), 'scorecard-2026-12-01-light');
+  assert.equal(readSaved(dir, 'o/one', { light: false, from: dec, exceptBase: 'scorecard-2026-11-full' }).label, 'October 2026');
+  const nov = { from: new Date(2026, 10, 1) };
+  assert.equal(savedBase(dir, 'o/one', nov, false), 'scorecard-2026-11-full');
+  assert.equal(savedBase(dir, 'o/three', nov, false), 'scorecard-2026-11-full-o-three');
+  assert.equal(savedBase(dir, 'o/three', { from: new Date(2026, 11, 7) }, true), 'scorecard-2026-W50-light-o-three', 'o/one already keeps that week');
+  assert.equal(savedBase(dir, 'o/three', { from: new Date(2026, 11, 14) }, true), 'scorecard-2026-W51-light');
   assert.deepEqual(trendLines(readSaved(dir, 'o/one', { light: false, from: dec }), { rework: { part: 3, whole: 10 } }), ['Rework rate: 20% → 30% (up 10 points).']);
 });
 
@@ -311,7 +313,7 @@ test('scorecard: more than 10 messages outside the front door in a week says "co
   // 24 messages over two tabs, 12 each on one day: the second tab's 12 are outside the front door.
   const out = capture();
   const ghDown = { ...realGit, gh: async () => ({ code: 1, stdout: '', stderr: 'offline' }) };
-  assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light'], io: ghDown, now: new Date(2026, 11, 14, 8), home, countTouchesFn: touchesOf(24, new Date(2026, 11, 9), dir), ...out }), 1);
+  assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light'], io: ghDown, now: new Date(2026, 11, 14, 8), home, countTouchesFn: touchesOf(24, new Date(2026, 11, 9), dir), ...out }), 0, 'a raw figure that could not be read does not fail the job');
   const t = out.lines.join('\n');
   assert.match(t, /\*\*Consider fewer, larger cards:\*\* 2026-W50 had 12 messages outside the front door \(more than 10 in a week\)/);
   assert.match(t, /- Your own comments on GitHub: not counted: .*\(the comments could not be read: your GitHub login could not be read/);
@@ -411,7 +413,7 @@ test('scorecard: a month whose first days\' chat records are gone is counted fro
   assert.match(t2, /\*\*Incomplete:\*\* 2 days \(2026-12-01 to 2026-12-02\) have no saved weekly count and are older than the 30 days Claude Code keeps chat records/);
   assert.match(t2, /\*\*9\*\* messages typed by the owner/);
   assert.match(t2, /\| 2026-W49 \(part\) \(2 days missing\) \| 4 \|/);
-  const kept = JSON.parse(readFileSync(join(bare, '.bob', 'measures', 'scorecard-2027-01-01-full.json'), 'utf8'));
+  const kept = JSON.parse(readFileSync(join(bare, '.bob', 'measures', 'scorecard-2026-12-full.json'), 'utf8'));
   assert.deepEqual([kept.measures.touches.complete, kept.measures.touches.daysMissing], [false, 2]);
 
   // The next month's page compares with it and says its touch lines are incomplete.
@@ -444,6 +446,51 @@ test('github comments: only what the owner typed counts; every kind of comment B
   const r = await githubComments({ io, repo: 'o/r', from: new Date(2026, 11, 1), to: new Date(2026, 11, 14) });
   assert.deepEqual([r.total, r.byBob], [2, bob.length]);
   assert.deepEqual(r.byWeek, { '2026-W49': 1, '2026-W50': 1 });
+});
+
+test('scorecard: pages are kept by the window they cover: a same-day backfill of two months keeps both, each the other\'s baseline', async () => {
+  const dir = repo();
+  const home = tempDir('orch-keep-home-');
+  const day = new Date(2026, 11, 16, 9); // both saved today
+  const pr = (n, m, d, fix, file) => ({ number: n, title: fix ? 'fix it' : 'add it', body: '', createdAt: new Date(2026, m, d, 9).toISOString(), mergedAt: new Date(2026, m, d, 11).toISOString(), files: [{ path: file }] });
+  const none = async () => ({ weeks: {}, turns: [], notes: [], partial: false });
+  const oct = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--month', '2026-10', '--save'], io: fakeGh({ prs: [pr(1, 9, 5, false, 'a.mjs'), pr(2, 9, 8, true, 'a.mjs')] }).io, now: day, home, countTouchesFn: none, ...oct });
+  const nov = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--month', '2026-11', '--save'], io: fakeGh({ prs: [pr(3, 10, 5, false, 'b.mjs'), pr(4, 10, 6, false, 'c.mjs'), pr(5, 10, 9, true, 'b.mjs'), pr(6, 10, 12, false, 'd.mjs')] }).io, now: day, home, countTouchesFn: none, ...nov });
+  const names = readdirSync(kept(home)).filter((n) => n.startsWith('scorecard-')).sort();
+  assert.deepEqual(names, ['scorecard-2026-10-full.json', 'scorecard-2026-10-full.md', 'scorecard-2026-11-full.json', 'scorecard-2026-11-full.md']);
+  assert.match(nov.lines.join('\n'), /Against October 2026 \(saved 2026-12-16\)\.[\s\S]*- Rework rate: 50% → 25% \(down 25 points\)\./);
+  assert.match(nov.lines.join('\n'), /Saved pages are named by the month they cover \(scorecard-2026-11-full\); saving this month again replaces its earlier page\./);
+  // November saved again: it replaces November, keeps October, and October is still its baseline.
+  const again = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--month', '2026-11', '--save'], io: fakeGh({ prs: [pr(3, 10, 5, false, 'b.mjs')] }).io, now: day, home, countTouchesFn: none, ...again });
+  assert.equal(readdirSync(kept(home)).filter((n) => n.startsWith('scorecard-')).length, 4);
+  assert.match(again.lines.join('\n'), /Against October 2026/);
+  // And October, made again, takes nothing later as its baseline.
+  const oct2 = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--month', '2026-10'], io: fakeGh().io, now: day, home, countTouchesFn: none, ...oct2 });
+  assert.match(oct2.lines.join('\n'), /No earlier saved full monthly scorecard/);
+});
+
+test('touches: a tab started in a subfolder, or in a linked worktree elsewhere, belongs to the repository root', () => {
+  const top = realpathSync(tempDir('orch-keep-proj-'));
+  const main = join(top, 'demo-app');
+  mkdirSync(join(main, 'src', 'deep'), { recursive: true });
+  execFileSync('git', ['-C', main, 'init', '-q', '-b', 'main'], { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
+  assert.equal(projectOf(join(main, 'src', 'deep')), main);
+  assert.equal(projectOf(main), main);
+  // A linked worktree outside the checkout: its .git file points back at the main checkout.
+  const linked = join(top, 'demo-app-linked', 'sub');
+  mkdirSync(linked, { recursive: true });
+  mkdirSync(join(main, '.git', 'worktrees', 'linked'), { recursive: true });
+  writeFileSync(join(top, 'demo-app-linked', '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'linked')}\n`);
+  assert.equal(projectOf(linked), main);
+  // A folder holding no repository, or gone, stays itself.
+  const loose = join(top, 'notes');
+  mkdirSync(loose);
+  assert.equal(projectOf(loose), loose);
+  assert.equal(projectOf('/no/such/folder'), '/no/such/folder');
 });
 
 // ---------- the printed jobs ----------

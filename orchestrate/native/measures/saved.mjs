@@ -1,7 +1,9 @@
-// Kept scorecards and their trend. scorecard.mjs --save writes the page to
-// ~/.bob/measures/scorecard-<YYYY-MM-DD>-<full|light>.md and its headline numbers beside it as .json. The kind is in
-// the name, so the monthly full run and the weekly light run never overwrite each other on a Monday the 1st; a second
-// repository's page of the same day and kind gets the repository in its name too.
+// Kept scorecards and their trend. scorecard.mjs --save writes the page to ~/.bob/measures/scorecard-<window>.md and
+// its headline numbers beside it as .json, named by the window it covers: scorecard-<YYYY-MM>-full for a month,
+// scorecard-<YYYY-Www>-light for a week. Two windows never share a file, whatever day they are saved on (a backfill of
+// two months on one day keeps both), and the monthly and weekly pages never share one. Saving the same window again
+// replaces its page, on purpose (a month saved to date and later whole keeps only the whole one). A second
+// repository's page of the same window gets the repository in its name too.
 //
 // The trend compares like with like: a full (monthly) page with the last saved full page of an earlier whole month, a
 // light (weekly) page with the last saved light page of an earlier whole week. A full page never takes a light page as
@@ -9,14 +11,18 @@
 
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { duration, percent } from './common.mjs';
+import { duration, localDay, percent } from './common.mjs';
+import { isoWeek } from './touches.mjs';
 
-const SAVED = /^scorecard-\d{4}-\d{2}-\d{2}-(?:full|light)(?:-[A-Za-z0-9_.-]+)?\.json$/;
+const SAVED = /^scorecard-(?:\d{4}-\d{2}-full|\d{4}-W\d{2}-light)(?:-[A-Za-z0-9_.-]+)?\.json$/;
 export const kindOf = (light) => (light ? 'light' : 'full');
 
-/** The file name (without extension) this repository's page of `day` and kind is kept under in `dir`. */
-export function savedBase(dir, repo, day, light, readFile = (f) => readFileSync(f, 'utf8')) {
-  const plain = `scorecard-${day}-${kindOf(light)}`;
+/** The window a page is kept under: 'YYYY-MM' for a month (full), 'YYYY-Www' for a week (light). */
+export const windowKey = (win, light) => (light ? isoWeek(win.from) : localDay(win.from).slice(0, 7));
+
+/** The file name (without extension) this repository's page of the window `win` and kind is kept under in `dir`. */
+export function savedBase(dir, repo, win, light, readFile = (f) => readFileSync(f, 'utf8')) {
+  const plain = `scorecard-${windowKey(win, light)}-${kindOf(light)}`;
   try {
     const o = JSON.parse(readFile(join(dir, `${plain}.json`)));
     if (o?.repo && o.repo !== repo) return `${plain}-${repo.replace(/[^A-Za-z0-9_.-]+/g, '-')}`;

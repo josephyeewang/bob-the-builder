@@ -5,7 +5,7 @@
 // lessons lists in ~/.bob/lessons, the review findings file ~/.bob/review/findings.jsonl when present (the review does
 // not write it yet), the owner's local chat records (counts only, touches.mjs), the saved weekly touch counts, and the
 // comments under the owner's GitHub name (shown as not counted, with why); it posts nothing. With --save it keeps the page as
-// ~/.bob/measures/scorecard-<YYYY-MM-DD>-<full|light>.md (its numbers beside it as .json) and the week counts as
+// ~/.bob/measures/scorecard-<YYYY-MM>-full.md or scorecard-<YYYY-Www>-light.md (named by the window) (its numbers beside it as .json) and the week counts as
 // touches-<YYYY-Www>.json; every page shows the change against the last saved page of the same kind (saved.mjs).
 //
 //   node orchestrate/native/measures/scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM|current]
@@ -64,7 +64,7 @@ import { addDays, dayStart, DAY_MS, duration, localDay, median, parseOptions, pe
 import { tickedClasses } from '../lessons/ticks.mjs';
 import { CHAT_KEEP_DAYS, countTouches, fromDays, githubComments, HEURISTIC, isoWeek, liveHolds, measuresDir, mondayOf, projectOf, readWeek, saveWeeks, summary, weekly, weekStart } from './touches.mjs';
 import { findingRepeats, findingsFile, readFindings } from './findings.mjs';
-import { readSaved, savedBase, saveScorecard, trendLines } from './saved.mjs';
+import { readSaved, savedBase, saveScorecard, trendLines, windowKey } from './saved.mjs';
 
 export const USAGE = 'usage: scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM|current | --light [--week YYYY-Www]] [--ledger <audit-ledger.json>] [--lessons <folder>] [--findings <findings.jsonl>] [--save]';
 /** More messages than this outside the front door in one week, and the page suggests fewer, larger cards (R-LS-1). */
@@ -389,6 +389,7 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
 
   if (trend) {
     out.push(`## Change since the last ${light ? 'light weekly' : 'full monthly'} scorecard`, '');
+    out.push(`Saved pages are named by the ${unit} they cover (scorecard-${windowKey(win, light)}-${light ? 'light' : 'full'}); saving this ${unit} again replaces its earlier page.`, '');
     if (!trend.prev) out.push(`No earlier saved ${light ? 'light weekly' : 'full monthly'} scorecard of this repository covering a whole ${unit} before this one, so there is no trend yet. A ${light ? 'weekly' : 'monthly'} page is compared only with an earlier ${light ? 'weekly' : 'monthly'} page.`);
     else {
       out.push(`Against ${trend.prev.label} (saved ${trend.prev.made.slice(0, 10)}).${win.toDate ? ` This page covers the ${unit} only to date, so its totals are for fewer days; the shares and the per-day figure compare fairly.` : ''}`, '');
@@ -562,7 +563,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     try {
       github = await githubComments({ io: theIo, repo, from: win.from, to: win.to });
       notes.push(`comments under ${github.login} on ${repo}'s pull requests and issues: ${github.total} counted, ${github.byBob} posted by Bob's tools left out`);
-    } catch (e) { failed = true; github = { error: e.message, byWeek: {} }; notes.push(`your GitHub comments on ${repo}: FAILED (${e.message})`); }
+    } catch (e) { github = { error: e.message, byWeek: {} }; notes.push(`comments under your GitHub name on ${repo}: could not be read (${e.message}); only a raw figure under "Not counted yet", so the run does not fail for it`); }
     touches = { project, weeks, github, coverage, total: { ...total, perActiveDay: total.activeDays ? Math.round((10 * total.messages) / total.activeDays) / 10 : 0 } };
     for (const n of counted.notes) notes.push(n);
     if (counted.partial) failed = true;
@@ -581,7 +582,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
   };
   const save = flags.has('--save');
   const keptDir = measuresDir(home);
-  const base = savedBase(keptDir, repo, localDay(now), light, readFile);
+  const base = savedBase(keptDir, repo, win, light, readFile);
   const prev = readSaved(keptDir, repo, { light, from: win.from, exceptBase: save ? base : null, readDir, readFile });
   const short = (x, when) => (x && x.complete === false ? `${when} left out ${x.daysMissing} day${x.daysMissing === 1 ? '' : 's'}` : null);
   const gaps = prev ? [short(prev.measures?.touches, 'the earlier page'), short(measures.touches, 'this page')].filter(Boolean) : [];

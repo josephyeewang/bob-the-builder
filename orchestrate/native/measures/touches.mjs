@@ -36,7 +36,7 @@
 
 import { createReadStream, existsSync, mkdirSync, openSync, readSync, closeSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { addDays, localDay } from './common.mjs';
@@ -76,7 +76,40 @@ export function isoWeek(date) {
 export const weekStart = (date) => { const d = new Date(date.getFullYear(), date.getMonth(), date.getDate()); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; };
 
 /** A worktree folder belongs to its project: <root>/.claude/worktrees/<name>[/…] → <root>. */
-export const projectOf = (cwd) => { const s = String(cwd ?? ''); const i = s.indexOf('/.claude/worktrees/'); return i >= 0 ? s.slice(0, i) : s; };
+const projectCache = new Map();
+/**
+ * The project a folder belongs to: the repository root holding it. A folder inside .claude/worktrees/<name> belongs to
+ * the checkout above it; otherwise the folder and its parents are searched for .git (not above the home folder): a .git
+ * folder marks the root, a .git file a linked worktree, whose main checkout is the project. A folder that no longer
+ * exists, or holds no repository, is its own project.
+ */
+export function projectOf(cwd) {
+  const s = String(cwd ?? '');
+  const i = s.indexOf('/.claude/worktrees/');
+  const base = i >= 0 ? s.slice(0, i) : s;
+  if (!base.startsWith('/')) return base;
+  if (projectCache.has(base)) return projectCache.get(base);
+  let found = base;
+  const home = homedir();
+  for (let d = base; d !== home; d = dirname(d)) {
+    let st = null;
+    try { st = statSync(join(d, '.git')); } catch { /* none here */ }
+    if (st?.isDirectory()) { found = d; break; }
+    if (st?.isFile()) {
+      found = d;
+      try {
+        const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(d, '.git'), 'utf8'));
+        const gd = m ? resolve(d, m[1].trim()) : '';
+        const k = gd.indexOf('/.git/worktrees/');
+        if (k >= 0) found = gd.slice(0, k);
+      } catch { /* the worktree itself, then */ }
+      break;
+    }
+    if (dirname(d) === d) break;
+  }
+  projectCache.set(base, found);
+  return found;
+}
 
 /** Counts in a text: { typed: has words of its own outside pasted blocks, pastes }. The text is never kept. */
 export function textCounts(text) {
