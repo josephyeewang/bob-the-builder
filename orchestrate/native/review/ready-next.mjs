@@ -11,6 +11,10 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { githubRepoOf, originUrlOf } from './launchd.mjs';
+import { foldKey } from '../../shared/plan-fingerprint.mjs';
+
+/** Two owner/repo names for the same repository (GitHub ignores letter case): compared by the shared fold. */
+const sameRepo = (a, b) => typeof a === 'string' && foldKey(a) !== null && foldKey(a) === foldKey(String(b));
 
 // orchestrate/native/next/ready.mjs, named from this folder (orchestrate/native/review), so an installed copy finds it.
 export const READY_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'next', 'ready.mjs');
@@ -22,7 +26,7 @@ export const READY_TIMEOUT_MS = 60_000;
  */
 export function checkoutHere(repo, startDir = process.cwd(), { has = existsSync, originOf = originUrlOf } = {}) {
   for (let dir = startDir; ; dir = dirname(dir)) {
-    if (has(join(dir, '.git'))) return githubRepoOf(originOf(dir))?.toLowerCase() === String(repo).toLowerCase() ? dir : null;
+    if (has(join(dir, '.git'))) return sameRepo(githubRepoOf(originOf(dir)), repo) ? dir : null;
     if (dirname(dir) === dir) return null;
   }
 }
