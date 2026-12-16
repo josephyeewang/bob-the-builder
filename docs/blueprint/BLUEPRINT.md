@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `2bd036d283d7`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `739ffb72ba90`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -337,7 +337,7 @@ flowchart TB
 **7 · Next**
 
 - **Usable on:** no date yet · **Green on:** no date yet, once `RG` is green
-- `Building · No date:` The review timer covers every Bob project and flags stuck work (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-RT-1`
+- `Building · No date:` The review timer covers every Bob project and flags stuck work (when: the owner said go on 16 Dec 2026: do all 3 waves now. done\_when amended (was: also on the page): the owner's go of 16 Dec covers it; live state stays off the committed page) `R-RT-1`
 
 <details><summary>8 · More detail</summary>
 
@@ -492,7 +492,7 @@ Approved rows (status `building`) with every row in their `after:` list done and
 5. Blueprint checks catch an unfilled template and status kept in a second place `R-BP-3` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
 6. Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
 7. Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check `R-LS-2` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-8. The review timer covers every Bob project and flags stuck work `R-RT-1` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
+8. The review timer covers every Bob project and flags stuck work `R-RT-1` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now. done\_when amended (was: also on the page): the owner's go of 16 Dec covers it; live state stays off the committed page
 9. Pick up after a restart `R-SK-2` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
 10. A script sorts every risky change `R-RG-1` · value 4, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 11. Approved work starts by itself: a check at session start and after each merge `R-SK-1` · value 4, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
@@ -535,7 +535,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-RG-1` | A script sorts every risky change | `RG` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | rules files, messages to people and first customer launches are flagged by a script from the changed files, as deletions, database and hosting changes already are | building | — |
 | `R-RG-2` | Every merge names its roadmap step, and the tick lands though main refuses direct pushes | `RG` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | merge-pr refuses a change with no Row line unless it says why; the tick lands through a tick-only change | building | — |
 | `R-RG-3` | A second reviewer when Claude is unavailable; reviews record each finding's kind | `RG` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | review-pr falls back to Codex read-only, labelled, still needing 0 Material; each review appends its findings' kinds to the audit ledger | building | — |
-| `R-RT-1` | The review timer covers every Bob project and flags stuck work | `RT` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | a change waiting on checks or review over an hour is listed at session start and on the page | building | — |
+| `R-RT-1` | The review timer covers every Bob project and flags stuck work | `RT` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now. done\_when amended (was: also on the page): the owner's go of 16 Dec covers it; live state stays off the committed page | a change waiting on checks or review over an hour is listed at session start by the ready list | building | — |
 | `R-SK-1` | Approved work starts by itself: a check at session start and after each merge | `SK` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | a card the owner said go on starts without another prompt once what it depends on has merged; nothing without a go ever starts | building | — |
 | `R-SK-2` | Pick up after a restart | `SK` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | after a Mac restart, the first session lists every unfinished card (open pull requests, work copies with changes, helpers that stopped) and offers to resume each | building | — |
 | `R-TS-1` | Setup and UPGRADE give every project its tab list, grants file, Bob pointer and Codex merge guard | `TS` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | bob-init and /bob UPGRADE write .bob/tabs.md, .bob/grants.md, an AGENTS.md Bob line and the Codex merge-guard hook | building | — |
@@ -585,6 +585,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `2bd036d283d7`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `739ffb72ba90`. Never deleted: the research library and history keep every entry._
 
 _Page weight: 590 lines, 23 rows shown, 0 collapsed._
