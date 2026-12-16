@@ -516,14 +516,14 @@ addrow "$TMP/q1" R-H1 "2031-04-02" 5 S building; rowline "$TMP/q1" R-H1 'after: 
 addrow "$TMP/q1" R-H2 "2031-04-02" 4 S building; rowline "$TMP/q1" R-H2 'after: [R-D1]'       # ready: R-D1 is done
 addrow "$TMP/q1" R-W1 "2031-04-03" 5 S building; rowline "$TMP/q1" R-W1 'waiting_on_owner: "the payment account login"'
 addrow "$TMP/q1" R-P1 "2031-04-05" 2 M planned                 # needs your go
-addrow "$TMP/q1" R-D1 "2031-02-25" "" "" done                  # done 5 days before: shown, never late
+addrow "$TMP/q1" R-D1 "2031-02-25" "" "" "done"                  # done 5 days before: shown, never late
 addrow "$TMP/q1" R-K1 "2031-02-01" "" "" parked "on hold"      # parked: never late
-addrow "$TMP/q1" R-X1 "2031-04-06" "" "" done; rowline "$TMP/q1" R-X1 'waiting_on_owner: "an old ask"'  # done: never waiting
-addrow "$TMP/q1" R-O1 "2031-01-15" "" "" done                  # 46 days before: folds into older rows
+addrow "$TMP/q1" R-X1 "2031-04-06" "" "" "done"; rowline "$TMP/q1" R-X1 'waiting_on_owner: "an old ask"'  # done: never waiting
+addrow "$TMP/q1" R-O1 "2031-01-15" "" "" "done"                  # 46 days before: folds into older rows
 addrow "$TMP/q1" R-O2 "2031-01-15" "" "" dropped "superseded"  # dropped and old: folds too
-addrow "$TMP/q1" R-O3 "2031-01-15" "" "" done; sed -i.bak 's/^receipts: \[\]/receipts: ["#12 merged 2031-02-27"]/' "$TMP/q1/docs/blueprint/rows/R-O3.yaml"  # a newer receipt date keeps it shown
-addrow "$TMP/q1" R-O4 "2031-01-30" "" "" done                  # exactly 31 days before: folds (more than 30)
-addrow "$TMP/q1" R-O5 "2031-01-31" "" "" done                  # exactly 30 days before: stays
+addrow "$TMP/q1" R-O3 "2031-01-15" "" "" "done"; sed -i.bak 's/^receipts: \[\]/receipts: ["#12 merged 2031-02-27"]/' "$TMP/q1/docs/blueprint/rows/R-O3.yaml"  # a newer receipt date keeps it shown
+addrow "$TMP/q1" R-O4 "2031-01-30" "" "" "done"                  # exactly 31 days before: folds (more than 30)
+addrow "$TMP/q1" R-O5 "2031-01-31" "" "" "done"                  # exactly 30 days before: stays
 rm -f "$TMP"/q1/docs/blueprint/rows/*.bak
 expect "after: and waiting_on_owner pass the schema check" 0 "every fact file has its shape" -- node "$SC" "$TMP/q1"
 render "$TMP/q1" >/dev/null
