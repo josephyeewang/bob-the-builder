@@ -3756,13 +3756,20 @@ function parseBlock(p, indent) {
   return first.text.startsWith('- ') || first.text === '-' ? parseList(p, indent) : parseMap(p, indent);
 }
 
+// The next non-blank line at exactly this indentation, or null when the block has ended (no line, or one less indented).
+function lineAt(p, indent) {
+  skipBlank(p);
+  const line = p.lines[p.i];
+  if (!line || line.indent < indent) return null;
+  if (line.indent > indent) fail(p, line, 'unexpected indentation');
+  return line;
+}
+
 function parseList(p, indent) {
   const out = [];
   for (;;) {
-    skipBlank(p);
-    const line = p.lines[p.i];
-    if (!line || line.indent < indent) return out;
-    if (line.indent > indent) fail(p, line, 'unexpected indentation');
+    const line = lineAt(p, indent);
+    if (!line) return out;
     if (!(line.text.startsWith('- ') || line.text === '-')) fail(p, line, 'expected a list item ("- ")');
     const rest = line.text === '-' ? '' : line.text.slice(2);
     const restTrim = rest.trimStart();
@@ -3789,10 +3796,8 @@ function keyMatch(text) {
 function parseMap(p, indent) {
   const out = {};
   for (;;) {
-    skipBlank(p);
-    const line = p.lines[p.i];
-    if (!line || line.indent < indent) return out;
-    if (line.indent > indent) fail(p, line, 'unexpected indentation');
+    const line = lineAt(p, indent);
+    if (!line) return out;
     if (line.text.startsWith('- ')) return out; // a sibling list item of the parent
     const m = keyMatch(line.text);
     if (!m) fail(p, line, 'expected "key: value"');
