@@ -291,4 +291,93 @@ test('arguments: options before --, the command after it, kept exactly', () => {
   assert.deepEqual(parseArgs(['--keep=3', 'npm', 'test']), { keep: 3, argv: ['npm', 'test'] });
   assert.match(parseArgs(['--keep', 'x', '--', 'a']).error, /whole number/);
   assert.match(parseArgs([]).error, /no test command/);
+  assert.deepEqual(parseArgs(['--cwd', '/some/dir', '--', 'npm', 'test']), { keep: null, cwd: '/some/dir', argv: ['npm', 'test'] });
+  assert.deepEqual(parseArgs(['--cwd=/some/dir', '--keep=2', '--', 'npm', 'test']), { keep: 2, cwd: '/some/dir', argv: ['npm', 'test'] });
+  assert.match(parseArgs(['--cwd']).error, /--cwd needs a folder/);
+});
+
+// ── --cwd and the wrong-folder guard ─────────────────────────────────────────────────────────────
+// A main checkout and a `git worktree add` worktree at DIFFERENT heads, each holding its own copy of the wrapper, the
+// way a helper's worktree holds the project's scripts/ folder.
+function twoTrees(t) {
+  const { root, main } = repo(t);
+  mkdirSync(join(main, 'scripts'));
+  writeFileSync(join(main, 'scripts', 'test-summary.mjs'), readFileSync(WRAPPER));
+  git(main, 'add', '.'); git(main, 'commit', '-q', '-m', 'wrapper');
+  const wt = join(main, '.claude', 'worktrees', 'helper-one');
+  git(main, 'worktree', 'add', '-q', wt, '-b', 'helper-one');
+  writeFileSync(join(wt, 'note.txt'), 'only in the worktree\n');
+  git(wt, 'add', '.'); git(wt, 'commit', '-q', '-m', 'worktree work');
+  const mainHead = git(main, 'rev-parse', 'HEAD'); const wtHead = git(wt, 'rev-parse', 'HEAD');
+  assert.notEqual(mainHead, wtHead);
+  return { root, main, wt, mainHead, wtHead, wtWrapper: join(wt, 'scripts', 'test-summary.mjs'), mainWrapper: join(main, 'scripts', 'test-summary.mjs') };
+}
+function runScript(script, cwd, args) {
+  const r = spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8', env: ENV });
+  const file = (/^test-summary-file: (.+)$/m.exec(r.stderr) || [])[1];
+  return { ...r, file, summary: file && existsSync(file) ? readFileSync(file, 'utf8') : null };
+}
+// The test command prints the folder it ran in, and leaves a marker file there, so "ran" and "ran where" are both seen.
+const PWD_CMD = ['node', '-e', "console.log('PWD=' + process.cwd()); require('fs').writeFileSync('ran.marker', 'x'); console.log('# pass 1'); console.log('# fail 0')"];
+
+test('--cwd: run from the main checkout, the command runs in the worktree, the header names the worktree and its head', (t) => {
+  const { main, wt, wtHead, mainHead, wtWrapper } = twoTrees(t);
+  const r = runScript(wtWrapper, main, ['--cwd', wt, '--', ...PWD_CMD]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, new RegExp(`^PWD=${wt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+  assert.ok(existsSync(join(wt, 'ran.marker')) && !existsSync(join(main, 'ran.marker')), 'the command ran in the worktree, not the main checkout');
+  assert.ok(r.file.startsWith(join(main, SUMMARY_DIR, 'helper-one') + '/'), r.file);
+  assert.ok(r.summary.includes(`Worktree: ${wt}\n`), r.summary);
+  assert.ok(r.summary.includes(`Git head: ${wtHead}`), r.summary);
+  assert.ok(!r.summary.includes(mainHead), 'the main checkout\'s head is not named');
+  assert.ok(!existsSync(join(wt, '.claude')), 'nothing is written inside the worktree itself');
+  // The = form and a relative folder (from the current folder) work the same way.
+  const r2 = runScript(wtWrapper, main, [`--cwd=${join('.claude', 'worktrees', 'helper-one')}`, '--', ...PWD_CMD]);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.ok(r2.summary.includes(`Worktree: ${wt}\n`) && r2.summary.includes(`Git head: ${wtHead}`), r2.summary);
+});
+
+test('wrong-folder guard: a worktree\'s copy run from the main checkout without --cwd refuses and runs nothing', (t) => {
+  const { main, wt, wtWrapper, mainWrapper } = twoTrees(t);
+  const r = runScript(wtWrapper, main, ['--', ...PWD_CMD]);
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr.trim(), `test-summary: this script belongs to ${wt} but you are in ${main}; pass --cwd ${wt} (or cd there).`);
+  assert.equal(r.stdout, '');
+  assert.ok(!existsSync(join(main, 'ran.marker')) && !existsSync(join(wt, 'ran.marker')), 'the command never ran');
+  assert.ok(!existsSync(join(main, SUMMARY_DIR)), 'no summary was written');
+  // The other way round too: the main checkout's copy run from inside the worktree.
+  const r2 = runScript(mainWrapper, join(wt, 'scripts'), ['--', ...PWD_CMD]);
+  assert.equal(r2.status, 2);
+  assert.match(r2.stderr, /^test-summary: this script belongs to .* but you are in .*; pass --cwd .* \(or cd there\)\.\n$/);
+  assert.ok(!existsSync(join(wt, 'scripts', 'ran.marker')) && !existsSync(join(main, SUMMARY_DIR)));
+});
+
+test('wrong-folder guard: any folder in the same tree runs as usual; another repository or no git is never refused', (t) => {
+  const { main, mainHead, mainWrapper } = twoTrees(t);
+  mkdirSync(join(main, 'sub', 'deeper'), { recursive: true });
+  const r = runScript(mainWrapper, join(main, 'sub', 'deeper'), ['--', ...PWD_CMD]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(existsSync(join(main, 'sub', 'deeper', 'ran.marker')));
+  assert.ok(r.summary.includes(`Worktree: ${main}\n`) && r.summary.includes(`Git head: ${mainHead}`), r.summary);
+  // A different repository (a project running another project's copy): not refused, runs where it was started.
+  const other = repo(t).main;
+  const r2 = runScript(mainWrapper, other, ['--', ...PWD_CMD]);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.ok(existsSync(join(other, 'ran.marker')));
+  // Not in git at all: not refused.
+  const plain = tempDir(t);
+  assert.equal(runScript(mainWrapper, plain, ['--', ...PWD_CMD]).status, 0);
+  assert.ok(existsSync(join(plain, 'ran.marker')));
+});
+
+test('--cwd to a missing folder, or to a file, refuses with one line and runs nothing', (t) => {
+  const { main, wt, wtWrapper } = twoTrees(t);
+  for (const bad of [join(main, 'no-such-folder'), join(wt, 'note.txt')]) {
+    const r = runScript(wtWrapper, main, ['--cwd', bad, '--', ...PWD_CMD]);
+    assert.equal(r.status, 2);
+    assert.equal(r.stderr, `test-summary: --cwd ${bad} is not an existing folder; nothing was run.\n`);
+    assert.equal(r.stdout, '');
+  }
+  assert.ok(!existsSync(join(main, 'ran.marker')) && !existsSync(join(wt, 'ran.marker')));
+  assert.ok(!existsSync(join(main, SUMMARY_DIR)), 'no summary was written');
 });

@@ -42,7 +42,7 @@ export const PLANNER_LIMITS = Object.freeze([
 
 // How a worker runs tests and what it does when a check blocks it (D-048): written here, its one home. The wrapper is
 // scripts/test-summary.mjs, which /bob UPGRADE copies into each project; Bob's own copy sits in Bob's scripts/ folder.
-export const WORKER_TESTS = 'Run tests through the test-summary wrapper (`node scripts/test-summary.mjs -- <test command>`; Bob\'s own copy is in Bob\'s scripts/ folder) and Read the summary file it names; never grep raw test logs. If any check BLOCKS a command: stop and report; never point another tool at the same target; a block is never a wrong-tool slip.';
+export const WORKER_TESTS = 'Run tests through the test-summary wrapper (`node <worktree>/scripts/test-summary.mjs --cwd <worktree> -- <test command>`, so the tests run in your worktree even when you may not cd; Bob\'s own copy is in Bob\'s scripts/ folder) and Read the summary file it names; never grep raw test logs. If any check BLOCKS a command: stop and report; never point another tool at the same target; a block is never a wrong-tool slip.';
 
 // The LEAD_WORDING items the planner gets, by their opening words. A missing one is an error, so a reworded source is
 // caught by the test, not silently dropped.
