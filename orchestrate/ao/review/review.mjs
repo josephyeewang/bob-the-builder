@@ -123,6 +123,21 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
   }
 }
 
+/**
+ * Every comment Bob's own tools post on a pull request or issue, as it can be told from its text. They post under the
+ * owner's GitHub name, so anything counting the owner's own comments (native/measures/touches.mjs) leaves these out. One
+ * list: a tool that starts posting a new kind of comment adds its marker here (or a hidden <!-- bob:<name> --> line).
+ */
+export const BOB_COMMENT_MARKERS = Object.freeze([
+  { by: 'review or audit findings (findingsComment, here)', test: /^\s*\*\*Bob (?:review|audit): / },
+  { by: 'the owner approval record (native/review/merge-pr.mjs approvalComment)', test: /^\s*\*\*Owner approval recorded for an ask-first change\*\*/ },
+  { by: 'a gate alert (ao/gate/alert.mjs)', test: /<sub>key: [^\n]* sent at most once a day per key<\/sub>\s*$/ },
+  { by: 'an outside-check notice (modules/M13-ledger/outside-check/notify.mjs)', test: /^\s*(?:Still failing since |Cleared: the check passes again\.)/ },
+  { by: 'any Bob tool comment with a hidden marker', test: /<!-- bob:[a-z0-9-]+ -->/ },
+]);
+/** Whether a comment's text is one Bob's tools posted. */
+export const isBobComment = (body) => BOB_COMMENT_MARKERS.some((m) => m.test.test(String(body ?? '')));
+
 export function findingsComment({ head, role, material, notes, scoped = true }) {
   const head7 = short(head);
   const lines = [`**Bob ${role === 'auditor' ? 'audit' : 'review'}: ${material} Material finding(s) on \`${head7}\`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.`, ''];

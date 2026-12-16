@@ -1,10 +1,13 @@
 // Settings for "lessons become checks" (roadmap step 6). Nothing needs a config file. The optional ~/.bob/lessons.json
 // holds what to read and which model groups it:
-//   { "repos": ["owner/repo"], "repoDirs": ["~/code/app"], "extra": ["~/notes/*.md"], "model": "opus", "effort": "high" }
+//   { "repos": ["owner/repo"], "repoDirs": ["~/code/app"], "extra": ["~/notes/*.md"], "model": "opus", "effort": "high",
+//     "proposeTo": "~/code/bob", "privateWords": ["a name never to publish"] }
 // Every command-line option overrides the file: a --repo, --dir or --extra replaces that whole list.
+// proposeTo is the checkout a ticked lesson's proposed check is opened against (propose.mjs; default: the Bob checkout
+// ~/.claude/skills/bob points into). privateWords: words a proposal opened on a PUBLIC repository must not contain.
 //
-//   settings({ argv, home, readFile, now }) → { since, repos, repoDirs, extra, skip, model, effort, home }; throws a plain
-//   reason when an option or the file is off.
+//   settings({ argv, home, readFile, now }) → { since, repos, repoDirs, extra, skip, model, effort, home, proposeTo,
+//   privateWords, dryRun, propose }; throws a plain reason when an option or the file is off.
 
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -19,9 +22,9 @@ export const configFile = (home) => join(home, '.bob', 'lessons.json');
 /** Where the weekly list, its bundle and the job's log go: the owner's own folder, never a repository. */
 export const outDir = (home) => join(home, '.bob', 'lessons');
 const MODEL = /^[A-Za-z0-9._\-[\]]{1,80}$/;
-const KEYS = ['repos', 'repoDirs', 'extra', 'model', 'effort'];
+const KEYS = ['repos', 'repoDirs', 'extra', 'model', 'effort', 'proposeTo', 'privateWords'];
 
-export const USAGE = 'usage: lessons.mjs [--since YYYY-MM-DD | --since 30d] [--repo owner/repo]... [--dir <repo folder>]... [--extra <file or glob>]... [--skip memory|github|commits|extra]... [--model <name>] [--effort <level>]';
+export const USAGE = 'usage: lessons.mjs [--since YYYY-MM-DD | --since 30d] [--repo owner/repo]... [--dir <repo folder>]... [--extra <file or glob>]... [--skip memory|github|commits|extra]... [--model <name>] [--effort <level>] [--dry-run] [--no-propose]';
 
 const no = (why) => { throw new Error(why); };
 /** The owner's own calendar day (this Mac's time zone), as YYYY-MM-DD: the window and the list's file name use it. */
@@ -54,7 +57,8 @@ export function readConfig(file, readFile = (f) => readFileSync(f, 'utf8')) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) no(`${file}: must hold one JSON object`);
   const extra = Object.keys(o).filter((k) => !KEYS.includes(k));
   if (extra.length) no(`${file}: may set only ${KEYS.join(', ')}, not ${extra.map((k) => JSON.stringify(k)).join(', ')}`);
-  for (const k of ['repos', 'repoDirs', 'extra']) {
+  if (o.proposeTo !== undefined && !(typeof o.proposeTo === 'string' && o.proposeTo.trim())) no(`${file}: "proposeTo" must be a folder`);
+  for (const k of ['repos', 'repoDirs', 'extra', 'privateWords']) {
     if (o[k] !== undefined && !(Array.isArray(o[k]) && o[k].every((x) => typeof x === 'string' && x.trim()))) no(`${file}: "${k}" must be a list of text`);
   }
   return o;
@@ -66,7 +70,7 @@ export function parseArgs(argv) {
   const list = (k, v) => { (o[k] ??= []).push(v); };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === '--since') { o.since = take(i, a); i += 1; } else if (a === '--repo') { list('repos', take(i, a)); i += 1; } else if (a === '--dir') { list('repoDirs', take(i, a)); i += 1; } else if (a === '--extra') { list('extra', take(i, a)); i += 1; } else if (a === '--skip') { list('skip', take(i, a)); i += 1; } else if (a === '--model') { o.model = take(i, a); i += 1; } else if (a === '--effort') { o.effort = take(i, a); i += 1; } else no(`unknown argument ${JSON.stringify(String(a).slice(0, 40))}\n${USAGE}`);
+    if (a === '--since') { o.since = take(i, a); i += 1; } else if (a === '--repo') { list('repos', take(i, a)); i += 1; } else if (a === '--dir') { list('repoDirs', take(i, a)); i += 1; } else if (a === '--extra') { list('extra', take(i, a)); i += 1; } else if (a === '--skip') { list('skip', take(i, a)); i += 1; } else if (a === '--model') { o.model = take(i, a); i += 1; } else if (a === '--effort') { o.effort = take(i, a); i += 1; } else if (a === '--dry-run') o.dryRun = true; else if (a === '--no-propose') o.propose = false; else no(`unknown argument ${JSON.stringify(String(a).slice(0, 40))}\n${USAGE}`);
   }
   return o;
 }
@@ -83,6 +87,10 @@ export function settings({ argv = [], home = homedir(), readFile, now = new Date
     skip: args.skip ?? [],
     model: args.model ?? file.model ?? DEFAULTS.model,
     effort: args.effort ?? file.effort ?? DEFAULTS.effort,
+    proposeTo: file.proposeTo ? expandHome(file.proposeTo, home) : null,
+    privateWords: file.privateWords ?? [],
+    dryRun: args.dryRun === true,
+    propose: args.propose !== false,
   };
   const badRepo = s.repos.find((r) => !REPO.test(r));
   if (badRepo !== undefined) no(`"${String(badRepo).slice(0, 80)}" is not a repository written owner/repo`);
