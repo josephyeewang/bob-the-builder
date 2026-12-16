@@ -203,13 +203,13 @@ function sheets(m, data, scoping) {
   const S = [];
   // Ready, needs your go, held, waiting on you and late come from the page builder's model, so both pages agree.
   const late = list(m.late);
-  const lateIds = m.lateIds instanceof Set ? m.lateIds : new Set(late.map((r) => str(r.id)));
+  const lateIds = new Set(late.map((r) => str(r.id)));
   const goCount = [...list(m.go?.ranked), ...list(m.go?.unsized)].filter((r) => filled(r.what)).length;
   const modName = new Map(m.modules.map((mod) => [str(mod.id), str(mod.name)]));
   const who = (id) => (modName.has(id) ? `${id} · ${modName.get(id)}` : id);
   // Template text still in angle brackets is not data yet: a fresh project's deck draws none of it.
   const real = (xs, key) => list(xs).filter((x) => x && typeof x === 'object' && filled(x[key]));
-  const rows = real(m.rows, 'what');
+  const rows = real(data.rows, 'what');
   const steps = real(m.loop, 'name');
   const modules = real(m.modules, 'name');
   const lateTag = (r) => (lateIds.has(str(r.id)) ? '<mark>Late</mark> ' : '');
@@ -358,7 +358,7 @@ function sheets(m, data, scoping) {
   }
 
   // 8 · roadmap by module: the rows the page shows; rows closed long ago fold into one line per module, as there
-  const shown = real(Array.isArray(m.shown) ? m.shown : m.rows, 'what');
+  const shown = real(m.shown, 'what');
   const older = real(m.older, 'what');
   if (rows.length) {
     const groups = [...modules.map((mod) => ({ id: str(mod.id), label: `${str(mod.id)} · ${str(mod.name)}` }))];
@@ -555,12 +555,18 @@ ${all.map((s) => sheetHtml(s, all.length, m, all)).join('\n\n')}
 `;
 }
 
+const MODEL_FIELDS = ['title', 'asOf', 'goal', 'forWhom', 'risk', 'read', 'waiting', 'objectives', 'notDoing', 'modules', 'planes', 'capabilities', 'open', 'done', 'loop', 'milestones', 'research', 'recentlyShipped', 'ready', 'go', 'held', 'waitingRows', 'late', 'shown', 'older'];
+
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (!fs.existsSync(path.join(opts.root, 'docs', 'blueprint'))) setupError(`no docs/blueprint/ under ${opts.root}`);
   const data = loadData(opts.root);
   // No clock and no commit: the deck is byte-identical for the same fact files, so it can be saved in the repo.
   const model = buildModel(data, { root: opts.root, commit: 'none', now: null, builtAt: null });
+  // The deck reads these from the page builder's model. If one is renamed or removed there, stop loudly: a missing
+  // list would otherwise read as empty, and whole sheets would vanish without a word.
+  const missing = MODEL_FIELDS.filter((k) => model[k] === undefined);
+  if (missing.length) setupError(`render-blueprint.mjs's model no longer has ${missing.join(', ')}; update render-deck.mjs to match`);
   const scoping = loadScoping(opts.root);
   const html = renderDeck(model, data, scoping);
   fs.mkdirSync(path.dirname(opts.out), { recursive: true });
