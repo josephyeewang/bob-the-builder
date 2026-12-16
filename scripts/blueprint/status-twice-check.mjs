@@ -26,6 +26,8 @@
 //     the line right above its paragraph), for a section that is not project status (a template's example, a how-to
 //     that only uses the words). The reason is required.
 // WHAT IT REPORTS: every other such section, as path:line and its heading.
+// ALSO WARNS (never fails, even with --strict) when a file it read links to docs/blueprint/BLUEPRINT.md and that page
+//   does not exist: the pointer would be a broken link.
 // WARNS BY DEFAULT (exit 0; on GitHub Actions also a warning note per section), so a project that just took the check
 //   is shown its copies without being blocked. --strict exits 1 on any finding, for a project that has cleaned up.
 // Needs yaml-lite.mjs (to read the handwritten: list) and rules.mjs (the note escape) beside it. With no blueprint.yaml it still reads
@@ -80,12 +82,14 @@ const isStatusLabel = (t) => STATUS_RE.test(t.replace(/[*_`]/g, ''));
 // The word alone, or followed by ":", "(" or a dash; never "Status codes", "Status values" or "status=behind".
 const isBareStatusLabel = (t) => /^(project\s+)?status\s*($|[:(—–-])/i.test(t.replace(/[*_`]/g, '').trim());
 const FIELD_MAX_WORDS = 12;
+// A section's text as read: its lines joined, link targets and *_` marks dropped. Both word limits count with it.
+const plainText = (body) => body.join(' ').replace(/\]\([^)]*\)/g, ']').replace(/[*_`]/g, '');
+const wordCount = (body) => plainText(body).split(/\s+/).filter(Boolean).length;
 function runsPastField(body) {
-  const text = body.join(' ').replace(/\]\([^)]*\)/g, ']').replace(/[*_`]/g, '');
-  const words = text.split(/\s+/).filter(Boolean).length;
-  // A sentence end inside the text: . ! or ? followed by a space and more text (not "e.g. " or "D-041.").
-  const sentences = (text.trim().match(/[.!?](?=\s+\S)/g) || []).length + 1;
-  return words > FIELD_MAX_WORDS || sentences > 1;
+  // A sentence end inside the text: . ! or ? followed by a space and more text. An abbreviation ("e.g. ") counts as
+  // one too; a short field rarely holds one.
+  const sentences = (plainText(body).trim().match(/[.!?](?=\s+\S)/g) || []).length + 1;
+  return wordCount(body) > FIELD_MAX_WORDS || sentences > 1;
 }
 
 // → null when the section passes, else why it doesn't. `body` is its non-empty lines, trimmed, without the escape.
@@ -93,7 +97,7 @@ function judgeSection(body, escapeLine) {
   const esc = escapeLine ? ESCAPE_RE.exec(escapeLine) : null;
   if (esc) return esc[1] ? null : 'its status-twice escape gives no reason; write one after "ok"';
   const links = body.some((l) => l.includes(POINTER_LINK));
-  const words = body.join(" ").replace(/\]\([^)]*\)/g, "]").split(/\s+/).filter(Boolean).length;
+  const words = wordCount(body);
   if (!links) return `it does not link to ${POINTER_LINK}`;
   if (body.length > POINTER_MAX_LINES) return `it links to ${POINTER_LINK} but has ${body.length} lines (a pointer has at most ${POINTER_MAX_LINES})`;
   if (words > POINTER_MAX_WORDS) return `it links to ${POINTER_LINK} but runs to ${words} words (a pointer has at most ${POINTER_MAX_WORDS})`;
@@ -208,9 +212,12 @@ function main() {
   }
 
   const findings = [];
+  const linking = []; // files that point at the Blueprint page, so a missing page is named once, with them
   for (const file of [...targets].sort()) {
     const rel = path.relative(root, file);
-    for (const s of findStatusSections(fs.readFileSync(file, 'utf8'))) findings.push({ rel, ...s });
+    const text = fs.readFileSync(file, 'utf8');
+    if (text.includes(POINTER_LINK)) linking.push(rel);
+    for (const s of findStatusSections(text)) findings.push({ rel, ...s });
   }
 
   // A note property (file=…) also reads , and : as its own codes, so they are escaped there too.
@@ -222,6 +229,12 @@ function main() {
   for (const note of notes) {
     console.log(`status-twice-check: warning (does not block) — ${note}`);
     if (onGitHub) console.log(`::warning title=Status documents not checked::${escapeNote(note)}`);
+  }
+  // A pointer is only as good as its target: a page that was never built is a broken link on every pointer.
+  if (linking.length && !fs.existsSync(path.join(bpDir, 'BLUEPRINT.md'))) {
+    const note = `${linking.join(', ')} link${linking.length === 1 ? 's' : ''} to docs/blueprint/BLUEPRINT.md, which does not exist yet. Build it with node <bob>/scripts/blueprint/render-blueprint.mjs . and commit it.`;
+    console.log(`status-twice-check: warning (does not block) — ${note}`);
+    if (onGitHub) console.log(`::warning title=Blueprint page missing::${escapeNote(note)}`);
   }
   if (!findings.length) {
     console.log(`status-twice-check: no status section outside the Blueprint (${targets.size} hand-written file(s) read)`);

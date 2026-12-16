@@ -475,8 +475,10 @@ fi
 # ──────────────────────────────────────────────────────────────────────
 # 3f. The Blueprint & Roadmap (D-029, D-043): Bob's template copied to
 #     docs/blueprint/ (product name filled in; the as-of date waits for the
-#     owner's first fill, see scripts/lib/install-blueprint.mjs), and its two
-#     checks copied into scripts/blueprint/ with a workflow that runs them.
+#     owner's first fill, see scripts/lib/install-blueprint.mjs) with its page
+#     docs/blueprint/BLUEPRINT.md built once, and its four checks (shape, facts
+#     typed twice, freshness, status kept twice) copied into scripts/blueprint/
+#     with a workflow that runs them.
 #     An existing docs/blueprint/ is never touched.
 # ──────────────────────────────────────────────────────────────────────
 if [[ -e docs/blueprint ]]; then

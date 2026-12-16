@@ -15,21 +15,42 @@
 // The copy is filled in a temporary folder next to the target and moved into place in one step, so a failure
 // leaves no half-filled docs/blueprint/.
 //
+// THE PAGE IS BUILT ONCE, RIGHT AWAY. The project's README and AGENTS.md point at docs/blueprint/BLUEPRINT.md as the
+// one status page, so a fresh copy runs Bob's page builder (render-blueprint.mjs) once. Otherwise that link would
+// lead nowhere on day one. The rich pages go to a temporary folder and are thrown away; only BLUEPRINT.md stays. A
+// build that fails never undoes the copy: it is reported, and the owner's first rebuild makes the page.
+//
 // Usage:  node scripts/lib/install-blueprint.mjs <project-root> --product <name>
 // Exit:   0 = created, or already there (left alone; says so) · 2 = setup error
 
+import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const BOB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const TEMPLATE = join(BOB_ROOT, 'templates', 'blueprint-roadmap');
+const RENDER = join(BOB_ROOT, 'scripts', 'blueprint', 'render-blueprint.mjs');
+
+// → { rendered: true } or { rendered: false, why } — builds docs/blueprint/BLUEPRINT.md once for a fresh copy.
+export function renderOnce(root, now = new Date().toISOString()) {
+  const out = mkdtempSync(join(tmpdir(), 'blueprint-pages-'));
+  try {
+    const r = spawnSync(process.execPath, [RENDER, resolve(root), '--now', now, '--out', out], { encoding: 'utf8' });
+    if (r.status === 0 && existsSync(join(resolve(root), 'docs', 'blueprint', 'BLUEPRINT.md'))) return { rendered: true };
+    return { rendered: false, why: (r.stderr || r.stdout || `exit ${r.status}`).trim().split('\n')[0] };
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
 
 // The product name goes inside double quotes in YAML; the small reader Bob uses has no escapes, so a quote or a
 // backslash in a folder name is dropped rather than half-read.
 const quoted = (s) => `"${String(s).replace(/["\\\n\r]/g, '').trim()}"`;
 
-// → { created: true|false, dir } — created false means docs/blueprint/ was already there and nothing was written.
+// → { created: true|false, dir, render } — created false means docs/blueprint/ was already there and nothing was
+// written; render is renderOnce's answer for a fresh copy.
 export function installBlueprint(root, { product } = {}) {
   if (!product || !String(product).trim()) throw new Error('installBlueprint: a product name is needed');
   const docs = join(resolve(root), 'docs');
@@ -49,7 +70,7 @@ export function installBlueprint(root, { product } = {}) {
     writeFileSync(file, filled);
     if (existsSync(dir)) return { created: false, dir }; // made by someone else meanwhile: theirs stays
     renameSync(staged, dir);
-    return { created: true, dir };
+    return { created: true, dir, render: renderOnce(root) };
   } finally {
     rmSync(box, { recursive: true, force: true });
   }
@@ -68,6 +89,11 @@ function main() {
     console.log(r.created
       ? '🧭 Wrote docs/blueprint/ (the Blueprint & Roadmap fact files, from Bob\'s template, with the product name filled in; the as-of date is set when they are first filled).'
       : '✓ docs/blueprint/ already exists — leaving it alone.');
+    if (r.created) {
+      console.log(r.render.rendered
+        ? '🧭 Built docs/blueprint/BLUEPRINT.md, the status page the README points to.'
+        : `   ⚠ Could not build docs/blueprint/BLUEPRINT.md yet (${r.render.why}); run node <bob>/scripts/blueprint/render-blueprint.mjs . to make it.`);
+    }
   } catch (e) {
     console.error(`install-blueprint: ${e.message}`);
     process.exit(2);

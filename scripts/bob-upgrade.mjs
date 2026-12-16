@@ -714,7 +714,8 @@ function applyBlueprint() {
   if (!r.created) return "already present — left alone (Bob never overwrites a Blueprint)";
   if (!changedFiles.includes("docs/blueprint/")) changedFiles.push("docs/blueprint/");
   blueprintNote = [roadmapDocsNote("  "), FIRST_DATE_NOTE("  ")].filter(Boolean).join("\n");
-  return "created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)";
+  const page = r.render?.rendered ? "; built its page, docs/blueprint/BLUEPRINT.md" : `; its page is not built yet (${r.render?.why ?? "no answer"}): run render-blueprint.mjs`;
+  return `created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)${page}`;
 }
 let blueprintNote = null;
 // The Bob section goes in AGENTS.md, the file every AI reads (D-025), whenever AGENTS.md exists or neither file does;

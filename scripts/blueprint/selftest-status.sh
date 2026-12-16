@@ -142,6 +142,12 @@ mkdir -p "$TMP/s11/extra"; printf '## Open items\none\ntwo\nthree\nfour\n' > "$T
 refuse "a folder outside the fixed list is not read unless named" "extra/plan" -- node "$ST" "$TMP/s11"
 expect "... --also names it" 1 "extra/plan\.md:1: \"Open items\"" -- node "$ST" "$TMP/s11" --also extra --strict
 
+clean "$TMP/s17"; rm "$TMP/s17/docs/blueprint/BLUEPRINT.md"
+expect "a pointer to a Blueprint page that was never built → a warning naming the file, exit 0" 0 "warning \(does not block\) — AGENTS\.md links to docs/blueprint/BLUEPRINT\.md, which does not exist yet" -- node "$ST" "$TMP/s17"
+expect "... still exit 0 with --strict (a missing page is not a status copy)" 0 "does not exist yet" -- node "$ST" "$TMP/s17" --strict
+expect "... and on GitHub Actions, a warning note" 0 "^::warning title=Blueprint page missing::AGENTS\.md links" -- env GITHUB_ACTIONS=true node "$ST" "$TMP/s17"
+refuse "with the page built, no missing-page warning" "does not exist yet" -- node "$ST" "$TMP/s0"
+
 mkdir -p "$TMP/s12"
 expect "no document at all → a warning that it proves nothing, exit 0" 0 "no hand-written file was read" -- node "$ST" "$TMP/s12"
 expect "an unknown option is a setup error" 2 "unknown option --nope" -- node "$ST" "$TMP/s0" --nope
