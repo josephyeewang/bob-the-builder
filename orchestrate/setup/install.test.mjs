@@ -75,6 +75,7 @@ async function origin(root) {
   writeFileSync(join(seed, 'orchestrate', 'modules/M4-workshop/hooks/guard.test.mjs'), '// its test, which the hook folder does not carry\n');
   mkdirSync(join(seed, 'scripts/blueprint'), { recursive: true });
   writeFileSync(join(seed, 'scripts/blueprint/yaml-lite.mjs'), '// the file outside orchestrate/ the copy imports\n');
+  writeFileSync(join(seed, 'scripts/blueprint/rules.mjs'), '// the other file outside orchestrate/ the copy imports\n');
   await gitOk(['add', '-A'], sg); await gitOk(['commit', '-q', '-m', 'first'], sg);
   await gitOk(['push', '-q', '-f', bare, 'HEAD:refs/heads/main'], sg);
   return bare;
