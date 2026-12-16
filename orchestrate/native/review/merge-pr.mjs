@@ -60,6 +60,7 @@ import { HEX40 } from '../../ao/review/stamp.mjs';
 import { nativeConfig, TIER1_LABELS } from './config.mjs';
 import { takeBase, materialCommentOn, changeComments, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy, passAsk, prBody } from './pr.mjs';
 import { askReasons } from '../../ao/review/ask-reasons.mjs';
+import { withRisk } from './risk.mjs';
 import { DEFAULT_ASK_TYPES } from '../../ao/review/config.mjs';
 import { actionsExpected, noActionsWhy } from './workflows.mjs';
 import { landRoadmap } from '../../ao/blueprint/land-roadmap.mjs';
@@ -230,7 +231,8 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
     const sameRepo = String(v.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
     const actions = hex && v.base === into && actionsToRead(v) ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo, headRepo: v.headRepo }) : null;
     const comments = await changeComments(io, repo, v);
-    const ask = hex && review ? await askFirstOf(io, repo, v, review) : null;
+    // R-RG-1: the risk script's kinds, read from the changed files, unioned by name with the reviewer's (risk.mjs withRisk).
+    const ask = hex && review ? await withRisk(io, repo, v.number, await askFirstOf(io, repo, v, review)) : null;
     return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved });
   };
   try {
