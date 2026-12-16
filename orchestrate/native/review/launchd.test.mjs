@@ -2,10 +2,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../../shared/test-tmp.mjs';
-import { LABEL, claudeNote, findClaude, parseArgs, plist } from './launchd.mjs';
+import { repoFromUrl } from './config.mjs';
+import { LABEL, claudeNote, discover, findClaude, gitConfigDir, originUrlIn, originUrlOf, parseArgs, plist, reposText, run } from './launchd.mjs';
+import { checkoutHere } from './ready-next.mjs';
+import { parseRepos } from './config.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const claudeDir = (o) => findClaude(o).dir;
@@ -76,4 +80,72 @@ test('#720 review: run directly, it prints the job and says no claude was found 
     assert.equal(bad.stdout, '');
     assert.match(bad.stderr, /owner\/repo/);
   }
+});
+
+// ── R-RT-1: the timer for every Bob project ───────────────────────────────────────────────────────────────────────────
+test('R-RT-1: with no repository named, the job reads ~/.bob/review/repos.txt on every run; named ones still work', () => {
+  const p = plist({ repos: [], reposList: '/Users/someone/.bob/review/repos.txt', home: '/Users/someone', node: 'n', claude: '/c' });
+  assert.match(p, /review-pr\.mjs<\/string>\n {4}<string>--open<\/string>\n {4}<string>--repos-file<\/string>\n {4}<string>\/Users\/someone\/\.bob\/review\/repos\.txt<\/string>/);
+  assert.throws(() => plist({ repos: ['a/b'], reposList: '/f', home: '/h', node: 'n', claude: '/c' }), /not both/);
+  const home = tempDir('orch-launchd-home-');
+  mkdirSync(join(home, '.bob', 'review'), { recursive: true });
+  const found = { dir: '/c', onPath: true, versioned: false };
+  assert.throws(() => run([], { home, claudeFound: found }), /repos\.txt does not exist: print one with "node orchestrate\/native\/review\/launchd\.mjs --discover"/);
+  writeFileSync(join(home, '.bob', 'review', 'repos.txt'), '# list\nacme/app\nacme/site  # the site\n');
+  const r = run(['--every', '900'], { home, claudeFound: found });
+  assert.match(r.out, new RegExp(`<string>--repos-file</string>\\n {4}<string>${home}/\\.bob/review/repos\\.txt</string>`));
+  assert.match(r.out, /<integer>900<\/integer>/);
+  assert.match(r.note, /reads .*repos\.txt on every run \(2 repositories now: acme\/app, acme\/site\)/);
+  // Named on the line: fixed in the job, as before; the file is not read.
+  const named = run(['acme/other'], { home, claudeFound: found });
+  assert.match(named.out, /<string>--open<\/string>\n {4}<string>acme\/other<\/string>/);
+  assert.ok(!named.out.includes('--repos-file'));
+});
+
+test('R-RT-1: --discover lists the Bob projects in ~/Desktop with a GitHub remote, as a repos.txt to check and save', () => {
+  assert.equal(repoFromUrl('git@github.com:acme/app.git'), 'acme/app');
+  assert.equal(repoFromUrl('https://github.com/acme/site'), 'acme/site');
+  assert.equal(repoFromUrl('ssh://git@github.com/acme/tool.git/'), 'acme/tool');
+  assert.equal(repoFromUrl('https://gitlab.com/acme/app.git'), null);
+  assert.equal(repoFromUrl(null), null);
+  const dirs = new Set(['/h/Desktop/app', '/h/Desktop/app/docs/blueprint', '/h/Desktop/site', '/h/Desktop/site/.bob', '/h/Desktop/plain', '/h/Desktop/local', '/h/Desktop/local/.bob', '/h/Desktop/copy', '/h/Desktop/copy/.bob']);
+  const remotes = { '/h/Desktop/app': 'git@github.com:acme/app.git', '/h/Desktop/site': 'https://github.com/acme/site.git', '/h/Desktop/plain': 'git@github.com:acme/plain.git', '/h/Desktop/copy': 'git@github.com:acme/app.git' };
+  const d = discover({ desktop: '/h/Desktop', list: () => ['site', 'app', 'plain', 'local', 'copy', '.hidden', 'notes.txt'], dirExists: (p) => dirs.has(p), remote: (dir) => remotes[dir] ?? null });
+  assert.deepEqual(d.found, [{ dir: '/h/Desktop/app', repo: 'acme/app' }, { dir: '/h/Desktop/site', repo: 'acme/site' }]);
+  assert.deepEqual(d.skipped, [{ dir: '/h/Desktop/copy', why: 'acme/app is listed already' }, { dir: '/h/Desktop/local', why: 'it has no origin remote' }]);
+  const text = reposText(d, { home: '/h', today: '2026-12-16' });
+  assert.match(text, /^# The repositories the Bob review timer reviews/);
+  assert.match(text, /\nacme\/app {2}# ~\/Desktop\/app\nacme\/site {2}# ~\/Desktop\/site\n/);
+  assert.match(text, /# {3}~\/Desktop\/local: it has no origin remote/);
+  assert.deepEqual(parseRepos(text), { repos: ['acme/app', 'acme/site'], bad: [] }, 'what it prints reads back as the list');
+  const home = tempDir('orch-launchd-disc-');
+  const r = run(['--discover'], { home, claudeFound: { dir: '/c', onPath: true, versioned: false }, discoverOpts: { list: () => ['app'], dirExists: (p) => p.endsWith('/app') || p.endsWith('/app/.bob'), remote: () => 'git@github.com:acme/app.git' } });
+  assert.match(r.out, /\nacme\/app {2}# ~\/Desktop\/app\n/);
+  assert.match(r.note, /^found 1 repository\. Check the list, then save it as .*\.bob\/review\/repos\.txt\.$/);
+  assert.throws(() => run(['--discover', 'acme/app'], { home }), /--discover takes nothing else/);
+});
+
+test('a checkout\'s origin is read from its git config file, in a plain checkout and in a worktree, with no git started', () => {
+  assert.equal(originUrlIn('[core]\n\tbare = false\n[remote "upstream"]\n\turl = git@github.com:other/x.git\n[remote "origin"]\n\turl = git@github.com:acme/app.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n'), 'git@github.com:acme/app.git');
+  assert.equal(originUrlIn('[remote "upstream"]\n\turl = x\n'), null);
+  const root = tempDir('orch-origin-');
+  const plain = join(root, 'app');
+  mkdirSync(join(plain, '.git'), { recursive: true });
+  writeFileSync(join(plain, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/app.git\n');
+  assert.equal(gitConfigDir(plain), join(plain, '.git'));
+  assert.equal(originUrlOf(plain), 'https://github.com/acme/app.git');
+  // A worktree: .git is a file naming its own git folder, whose commondir names the shared one.
+  const wt = join(root, 'wt');
+  mkdirSync(join(plain, '.git', 'worktrees', 'wt'), { recursive: true });
+  writeFileSync(join(plain, '.git', 'worktrees', 'wt', 'commondir'), '../..\n');
+  mkdirSync(wt);
+  writeFileSync(join(wt, '.git'), `gitdir: ${join(plain, '.git', 'worktrees', 'wt')}\n`);
+  assert.equal(gitConfigDir(wt), join(plain, '.git'));
+  assert.equal(originUrlOf(wt), 'https://github.com/acme/app.git');
+  assert.equal(originUrlOf(join(root, 'none')), null);
+  // The checkout this runs in: the nearest folder with .git, when its origin is the repository named.
+  assert.equal(checkoutHere('acme/app', join(plain, 'src', 'deep')), plain);
+  assert.equal(checkoutHere('ACME/App', wt), wt);
+  assert.equal(checkoutHere('acme/other', plain), null);
+  assert.equal(checkoutHere('acme/app', '/', { has: () => false }), null);
 });

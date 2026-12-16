@@ -39,7 +39,7 @@ export const SOURCE = 'orchestrate';
 // when any of them loads a file outside the copy, or names one in a way that only runs later (a dynamic import of a
 // name made at run time, a path leading out of SOURCE) that is not listed here (L106 M-1). Copying one into orchestrate/
 // instead would make two sources of it.
-export const OUTSIDE_FILES = Object.freeze(['scripts/blueprint/yaml-lite.mjs']);
+export const OUTSIDE_FILES = Object.freeze(['scripts/blueprint/yaml-lite.mjs', 'scripts/blueprint/rules.mjs']);
 
 export const NODE = 'bin/node';
 // The copy's hooks folder (L1354): one of the copy's own items, at the top of the copy, holding the hook scripts every

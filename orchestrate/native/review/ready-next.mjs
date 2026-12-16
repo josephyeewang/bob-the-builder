@@ -1,0 +1,56 @@
+// After a merge, what is ready to start next: when Bob has orchestrate/native/next/ready.mjs, merge-pr.mjs runs
+// `node <bob>/orchestrate/native/next/ready.mjs <repo-path>` and prints its output under the heading "Ready next".
+// No such file: nothing is printed. The product's checkout is --path when given, else the folder merge-pr.mjs runs in
+// when its origin remote is that repository; neither: one line says so.
+//
+//   readyNext({ repo, path, print, script, exists, run, here }) → { ran: bool, why? }
+//   run(checkoutDir) → { code, stdout, stderr }: runs READY_SCRIPT, and only it, on that folder (tests pass their own).
+
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { originUrlOf } from './launchd.mjs';
+import { repoFromUrl } from './config.mjs';
+import { foldKey } from '../../shared/plan-fingerprint.mjs';
+
+/** Two owner/repo names for the same repository (GitHub ignores letter case): compared by the shared fold. */
+const sameRepo = (a, b) => typeof a === 'string' && foldKey(a) !== null && foldKey(a) === foldKey(String(b));
+
+// orchestrate/native/next/ready.mjs, named from this folder (orchestrate/native/review), so an installed copy finds it.
+export const READY_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'next', 'ready.mjs');
+export const READY_TIMEOUT_MS = 60_000;
+
+/**
+ * The checkout of `repo` this process runs in → its top folder, or null: the nearest folder at or above `startDir`
+ * holding `.git`, when its origin remote is that repository. It reads files and starts no git.
+ */
+export function checkoutHere(repo, startDir = process.cwd(), { has = existsSync, originOf = originUrlOf } = {}) {
+  for (let dir = startDir; ; dir = dirname(dir)) {
+    if (has(join(dir, '.git'))) return sameRepo(repoFromUrl(originOf(dir)), repo) ? dir : null;
+    if (dirname(dir) === dir) return null;
+  }
+}
+
+const readyScriptPath = READY_SCRIPT;
+/** Runs ready.mjs on the checkout. env: the child's environment (tests give it a throwaway HOME). */
+export const runReady = (checkoutDir, { env = process.env } = {}) => new Promise((resolve) => {
+  execFile(process.execPath, [readyScriptPath, checkoutDir], { encoding: 'utf8', timeout: READY_TIMEOUT_MS, maxBuffer: 1024 * 1024, env }, (e, stdout, stderr) => {
+    resolve({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, stdout: String(stdout ?? ''), stderr: String(stderr ?? e?.message ?? '') });
+  });
+});
+
+export async function readyNext({ repo, path = null, print, script = READY_SCRIPT, exists = existsSync, run = runReady, here = checkoutHere }) {
+  if (!exists(script)) return { ran: false, why: 'absent' };
+  const dir = path ?? here(repo);
+  if (!dir) {
+    print(`Ready next: not read, since no checkout of ${repo} is known here (run merge-pr.mjs from that checkout, or pass --path <folder>).`);
+    return { ran: false, why: 'no-checkout' };
+  }
+  const r = await run(dir);
+  print('Ready next');
+  const out = r.stdout.trim();
+  print(out || '(ready.mjs printed nothing)');
+  if (r.code !== 0) print(`(ready.mjs ended ${r.code}${r.stderr.trim() ? `: ${r.stderr.trim().slice(0, 300)}` : ''})`);
+  return { ran: true };
+}

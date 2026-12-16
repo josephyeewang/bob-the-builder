@@ -12,6 +12,9 @@
 #     and a CLAUDE.md that only imports it ('@AGENTS.md')
 #   - Writes .claude/settings.json with the default hook set (format + green-gate +
 #     three guards: block-no-verify, config-protection and merge-guard, copied into .claude/hooks/)
+#   - Adds the one Bob line to AGENTS.md (a marked block, R-TS-1), and .codex/config.toml with a hook that runs the same
+#     merge guard for Codex (an existing .codex/config.toml is never rewritten: the lines to add are printed)
+#   - Writes .bob/tabs.md (how to restart each long-lived tab, front door first) and .bob/grants.md (the owner's standing grants)
 #   - Writes .claude/required-checks.json (the merge guard's one list — empty = "no CI yet" stage)
 #   - Writes docs/audit-ledger.json (Rule 30(d)), .bob-optional-pointers (Rule 23(c)),
 #     scripts/loop-check.mjs + .github/workflows/loop-check.yml (the daily dropped-work check)
@@ -59,6 +62,33 @@ else
   BOB_PATH_DISPLAY="$BOB_ROOT"
 fi
 
+# The Bob pointer line in the project's AGENTS.md (R-TS-1), so an AI that reads only the project's own file finds Bob.
+# It names Bob through the skill link (~/.claude/skills/bob/..), the machine-independent form the rules use, so every
+# machine writes the same text and the line never flips between machines. One marked block; bob-upgrade.mjs reads it
+# from a reference copy of this script's output.
+BOB_POINTER_BLOCK="<!-- bob:pointer (written by Bob; /bob UPGRADE keeps it current) -->
+Build method: Bob (Rule 34, front door and helpers) — ~/.claude/skills/bob/../rules.md
+<!-- /bob:pointer -->"
+
+# Is <item> listed in the project's .bob/differences.md? Then this script leaves it alone, as /bob UPGRADE does
+# (D-019). The file has ONE reader, bob-upgrade.mjs's (--list-differences prints the item names it finds, a file path
+# read as its item), so setup and UPGRADE can never disagree about what is listed. Read once, on first need. A file that
+# exists but cannot be read stops setup rather than overwrite something the owner kept on purpose.
+BOB_DIFFS=""; BOB_DIFFS_READ=""
+bob_listed() {
+  [[ -f .bob/differences.md ]] || return 1
+  if [[ -z "$BOB_DIFFS_READ" ]]; then
+    if ! command -v node >/dev/null 2>&1; then
+      echo "bob-init: .bob/differences.md is here but Node is not installed, so it cannot be read. Install Node 18 or newer and re-run." >&2
+      exit 1
+    fi
+    BOB_DIFFS="$(node "$BOB_ROOT/scripts/bob-upgrade.mjs" --list-differences --project "$PWD")" \
+      || { echo "bob-init: could not read .bob/differences.md (see the message above)." >&2; exit 1; }
+    BOB_DIFFS_READ=1
+  fi
+  grep -qxF "$1" <<<"$BOB_DIFFS"
+}
+
 PROJECT_DIR="$PWD/$PROJECT_NAME"
 
 if [[ -d "$PROJECT_DIR" ]]; then
@@ -84,7 +114,7 @@ mkdir -p docs/domains docs/reference contracts evals scripts tests src .github/w
 # (2026-10-28, D-025 — before this, CLAUDE.md held them and AGENTS.md pointed to it.)
 # ──────────────────────────────────────────────────────────────────────
 if [[ -f CLAUDE.md && ! -f AGENTS.md ]]; then
-  echo "✓ CLAUDE.md already exists (and no AGENTS.md) — leaving the project's instruction file alone."
+  echo "✓ CLAUDE.md already exists (and no AGENTS.md) — leaving the project's instruction file alone (AGENTS.md gets only the Bob line, below)."
 elif [[ ! -f AGENTS.md ]]; then
   echo "📝 Writing AGENTS.md (with Bob protocol reference)..."
   cat > AGENTS.md <<EOF
@@ -98,6 +128,8 @@ This project uses the **Bob the Builder** protocol.
 - **Compact reference:** \`$BOB_PATH_DISPLAY/build-protocol-core.md\` (load this at session start)
 - **Current state:** \`docs/build-manifest.md\`
 - **Session start:** read this file → read \`build-protocol-core.md\` → read \`docs/build-manifest.md\` → resume.
+
+$BOB_POINTER_BLOCK
 
 Narrator Mode is on by default. Say "terse mode" to switch.
 
@@ -147,8 +179,19 @@ When compacting, always preserve: current build phase, list of modified files, p
 - Read \`docs/breadboard.md\` for the user-flow sketch (Shape Up breadboard from Step 4a-pre).
 - Read \`docs/domains/<subsystem>.md\` before working on a specific subsystem.
 EOF
+elif grep -q '<!-- bob:pointer' AGENTS.md; then
+  echo "✓ AGENTS.md already exists and has the Bob line — leaving it alone."
+elif bob_listed agents-pointer; then
+  echo "✓ AGENTS.md already exists; its Bob line is listed in .bob/differences.md — leaving it alone."
 else
-  echo "✓ AGENTS.md already exists — leaving it alone."
+  echo "📝 AGENTS.md already exists — adding the one Bob line (a marked block at its end; nothing else changes)."
+  printf '\n%s\n' "$BOB_POINTER_BLOCK" >> AGENTS.md
+fi
+# A project that keeps its instructions only in CLAUDE.md still gets an AGENTS.md holding the Bob line, because
+# Codex, Cursor and other AIs read AGENTS.md and never CLAUDE.md. Its CLAUDE.md is left alone.
+if [[ ! -f AGENTS.md ]] && ! bob_listed agents-pointer; then
+  echo "📝 Writing AGENTS.md with only the Bob line (CLAUDE.md is left alone)..."
+  printf '# %s\n\n%s\n' "$PROJECT_NAME" "$BOB_POINTER_BLOCK" > AGENTS.md
 fi
 
 # ──────────────────────────────────────────────────────────────────────
@@ -373,6 +416,35 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 # ──────────────────────────────────────────────────────────────────────
+# 3d-2. The same merge guard for Codex (R-TS-1): a project-level hook in
+#     .codex/config.toml (templates/codex-merge-guard.toml, one marked block)
+#     that runs .claude/hooks/merge-guard.mjs before every shell command, so
+#     Codex cannot run gh pr merge unguarded. An existing file is never
+#     rewritten here: if it lacks the guard, the lines to add are printed
+#     (/bob UPGRADE adds them itself when nothing in the file could clash).
+# ──────────────────────────────────────────────────────────────────────
+if bob_listed codex-merge-guard; then
+  echo "✓ The Codex merge guard is listed in .bob/differences.md — leaving .codex/ alone."
+elif [[ -f .codex/config.toml ]] && grep -q 'merge-guard' .codex/config.toml; then
+  echo "✓ .codex/config.toml already runs the merge guard — leaving it alone."
+elif [[ -f .codex/hooks.json ]] && grep -q 'merge-guard' .codex/hooks.json; then
+  echo "✓ .codex/hooks.json already runs the merge guard — leaving it alone."
+elif [[ -f .codex/hooks.json ]]; then
+  echo "🛡  This project keeps its Codex hooks in .codex/hooks.json, which Bob does not edit (hooks in both files make Codex warn)."
+  echo "   To guard merges in Codex too, add the entry /bob UPGRADE prints for item codex-merge-guard."
+elif [[ ! -f .codex/config.toml ]]; then
+  mkdir -p .codex
+  cp "$BOB_ROOT/templates/codex-merge-guard.toml" .codex/config.toml
+  echo "🛡  Codex merge guard in .codex/config.toml: Codex runs it once you approve it (type /hooks in Codex)."
+else
+  echo "🛡  .codex/config.toml already exists, so Bob does not rewrite it. To guard merges in Codex too, add these lines at its end"
+  echo "   (or run /bob UPGRADE, which adds them itself when nothing in the file could clash):"
+  echo "─────────────────────────────────────────────────────────────────"
+  cat "$BOB_ROOT/templates/codex-merge-guard.toml"
+  echo "─────────────────────────────────────────────────────────────────"
+fi
+
+# ──────────────────────────────────────────────────────────────────────
 # 3e. Process records (D-018): the audit ledger (Rule 30(d)), the optional-
 #     pointer list (Rule 23(c)), and the daily dropped-work check.
 # ──────────────────────────────────────────────────────────────────────
@@ -403,8 +475,10 @@ fi
 # ──────────────────────────────────────────────────────────────────────
 # 3f. The Blueprint & Roadmap (D-029, D-043): Bob's template copied to
 #     docs/blueprint/ (product name filled in; the as-of date waits for the
-#     owner's first fill, see scripts/lib/install-blueprint.mjs), and its two
-#     checks copied into scripts/blueprint/ with a workflow that runs them.
+#     owner's first fill, see scripts/lib/install-blueprint.mjs) with its page
+#     docs/blueprint/BLUEPRINT.md built once, and its four checks (shape, facts
+#     typed twice, freshness, status kept twice) copied into scripts/blueprint/
+#     with a workflow that runs them.
 #     An existing docs/blueprint/ is never touched.
 # ──────────────────────────────────────────────────────────────────────
 if [[ -e docs/blueprint ]]; then
@@ -416,7 +490,7 @@ else
   echo "   ⚠ Node is not installed, so docs/blueprint/ was not written — /bob UPGRADE adds it once Node is installed."
 fi
 mkdir -p scripts/blueprint
-for f in schema-check.mjs fact-twice-check.mjs as-of-check.mjs rules.mjs yaml-lite.mjs; do
+for f in schema-check.mjs fact-twice-check.mjs as-of-check.mjs status-twice-check.mjs rules.mjs yaml-lite.mjs; do
   if [[ ! -f "scripts/blueprint/$f" ]]; then
     cp "$BOB_ROOT/scripts/blueprint/$f" "scripts/blueprint/$f"
   fi
@@ -425,6 +499,23 @@ if [[ ! -f .github/workflows/blueprint-check.yml ]]; then
   echo "🧭 Writing .github/workflows/blueprint-check.yml (the Blueprint's checks, on pull requests and pushes to the default branch once the repo is on GitHub)..."
   cp "$BOB_ROOT/templates/blueprint-check.yml" .github/workflows/blueprint-check.yml
 fi
+
+# ──────────────────────────────────────────────────────────────────────
+# 3g. The front door's two lists (R-TS-1): .bob/tabs.md (each long-lived tab's
+#     role, AI, folder and start line, front door first, so a tab that is not
+#     running can be restarted; what IS running comes from the AI's own session
+#     list, and helpers inside the front door's tab are never listed) and .bob/grants.md (what the
+#     owner allowed once; every tab reads it at start). The project's own
+#     from then on: written once, never overwritten.
+# ──────────────────────────────────────────────────────────────────────
+mkdir -p .bob
+for entry in "tabs-list|.bob/tabs.md|bob-tabs.md|how to restart each long-lived tab, front door first" \
+             "standing-grants|.bob/grants.md|bob-grants.md|the owner's standing grants"; do
+  IFS='|' read -r item dest tpl about <<<"$entry"
+  if [[ -f "$dest" ]] || bob_listed "$item"; then continue; fi
+  sed "s/{project-name}/$PROJECT_NAME/" "$BOB_ROOT/templates/$tpl" > "$dest"
+  echo "🚪 Writing $dest ($about)."
+done
 
 # ──────────────────────────────────────────────────────────────────────
 # 4. .gitignore
@@ -495,7 +586,9 @@ if [[ ! -f README.md ]]; then
 
 ## Status
 
-Built using the [Bob the Builder](https://github.com/josephyeewang/bob-the-builder) protocol. Current phase: see \`docs/build-manifest.md\`.
+See [the Blueprint](docs/blueprint/BLUEPRINT.md), the one status page.
+
+Built using the [Bob the Builder](https://github.com/josephyeewang/bob-the-builder) protocol.
 EOF
 else
   echo "✓ README.md already exists — leaving it alone."

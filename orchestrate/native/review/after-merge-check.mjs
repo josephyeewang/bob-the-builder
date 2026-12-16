@@ -8,6 +8,10 @@
 //     retargeted here, which merged all of feat-a, is flagged);
 //   - a commit no pull request made passes only when it is not a merge commit and changes nothing but the roadmap files
 //     tick-row-native.mjs writes after a merge (TICK_PATHS);
+//   - so does a merged pull request with no review pass when it is a roadmap tick: its head branch is this
+//     repository's own `bob/tick-…` (TICK_BRANCH_PREFIX), it carries no Material verdict, and its merge commit is the
+//     push's only commit from it, is not a merge commit and changes nothing but TICK_PATHS (merge-pr.mjs opens such a
+//     tick pull request when the branch refuses direct pushes). It is no riskier than the direct tick it stands in for;
 //   - anything else is flagged. So is a forced push, a push with no earlier commit to compare with, and any list longer
 //     than one reading shows (commits, files or statuses): what can't be read in full is flagged, never passed.
 // One issue names every offending commit. It undoes nothing.
@@ -45,6 +49,8 @@ const MATERIAL = /^\d+ Material finding\(s\); see the comment$/;
 export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})(?: ask=([a-z0-9,-]{1,120}))?$/;
 export const DEFAULT_TIER1_LABELS = 'tier-1';
 export const DEFAULT_TICK_PATHS = 'docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md';
+// The head branch a roadmap tick pull request comes from (merge-pr.mjs / tick-pr.mjs make it), in this repository.
+export const TICK_BRANCH_PREFIX = 'bob/tick-';
 export const LOOKUPS = 3;
 // The most one reading shows: a compare's commits, a commit's files, a page of statuses.
 export const COMMITS_MAX = 250;
@@ -144,6 +150,24 @@ export function issueFor(offenders, { repo, branch = DEFAULT_BRANCH, before, sha
 const readJson = (run, args) => JSON.parse(run('gh', args) || 'null');
 
 /**
+ * A merged pull request that is a roadmap tick: it comes from this repository's own bob/tick-… branch (not a fork, not
+ * another branch), its merge commit is the only commit of the push that came from it, has one parent (a squash, not a
+ * merge) and changes nothing but the tick paths, read whole. → bool
+ */
+export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths }) {
+  if (!String(pr.head?.ref ?? '').startsWith(TICK_BRANCH_PREFIX)) return false;
+  if (String(pr.head?.repo?.full_name ?? '').toLowerCase() !== String(repo).toLowerCase()) return false;
+  const mine = commits.filter((c) => found.get(c.sha)?.pr?.number === pr.number);
+  if (mine.length !== 1 || mine[0].sha !== pr.merge_commit_sha) return false;
+  if ((byMerge.get(pr.merge_commit_sha)?.parents ?? []).length !== 1) return false;
+  const files = readJson(run, ['api', `repos/${repo}/commits/${pr.merge_commit_sha}`])?.files ?? [];
+  // As merge-pr --tick (tickFilesProblem): no file removed, and none renamed in from outside the tick paths, whose old
+  // place changes too.
+  if (files.some((f) => f?.status === 'removed' || (f?.previous_filename && !onlyTickFiles([f.previous_filename], tickPaths)))) return false;
+  return files.length < FILES_MAX && onlyTickFiles(files.map((f) => f?.filename), tickPaths);
+}
+
+/**
  * The whole run, with gh given as `run(cmd, args)` so the tests can watch it, and `wait(ms)` between lookups: GitHub
  * can take a few seconds to link a fresh merge commit to its pull request, so the commits still with none are looked
  * up again, all together, after one wait: LOOKUPS rounds at most, so a long push waits no longer than a short one.
@@ -210,6 +234,11 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
               const st = SHA.test(String(landedOn ?? '')) ? String(readJson(run, ['api', `repos/${repo}/compare/${from}...${landedOn}`])?.status ?? '') : '';
               if (st !== 'ahead' && st !== 'identical') why = `was passed on its diff from ${from.slice(0, 7)}, which is not in the ${branch} it merged onto`;
             }
+          }
+          // A Material verdict is never waved through as a tick.
+          if (why && !/Material verdict/.test(why) && tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })) {
+            log(`after-merge check: #${pr.number} is a roadmap tick (it changes only ${tickPaths}), so it needs no review`);
+            why = null;
           }
           if (why) offenders.push({ sha: pr.merge_commit_sha, pr: pr.number, why: `merged with its head ${short(head)}, which ${why}` });
         }
