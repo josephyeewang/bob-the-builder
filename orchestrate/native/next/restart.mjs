@@ -16,7 +16,8 @@
 //     They are never counted as work in flight: every project's file lists at least its front door;
 //   - with --handoff <file>, that saved handoff note's first heading block (at most 20 lines). Bob names no default
 //     handoff location: where a note lives is the project's own choice.
-// It ends "Nothing in flight." when there is no open pull request and no worktree at risk. GitHub that can't be read is
+// It ends "Nothing in flight." when there is no open pull request and no worktree at risk, and "Couldn't check
+// everything: <why>" instead when GitHub or the worktree list could not be read. GitHub that can't be read is
 // said plainly, and the local parts still stand. Exit 0 with a report; 1 for a wrong argument.
 
 import { realpathSync } from 'node:fs';
@@ -142,7 +143,9 @@ export async function restart({ root, io, fs = realFs, handoff = null }) {
   // Only open pull requests and worktrees at risk are work in flight. tabs.md always lists at least the front door
   // (the template's first row), so its tabs are ones you may want to reopen, never work in flight.
   const nothing = !github.prs.length && !worktrees.atRisk.length;
-  return { repo: github.repo, github, worktrees, native: NATIVE_RESTART, tabs, tabsWhy, handoff: note, nothing };
+  // What could not be read: then finding nothing is not "nothing in flight".
+  const unchecked = [github.reachable ? null : `GitHub (${github.why ?? 'not reachable'})`, worktrees.why ? `worktrees (${worktrees.why})` : null].filter(Boolean);
+  return { repo: github.repo, github, worktrees, native: NATIVE_RESTART, tabs, tabsWhy, handoff: note, nothing, unchecked };
 }
 
 /** The report in plain lines. */
@@ -180,7 +183,8 @@ export function render(r) {
     L.push('');
   }
 
-  if (r.nothing) L.push(r.github.reachable ? 'Nothing in flight.' : 'Nothing in flight on this Mac; GitHub could not be read, so open pull requests are unknown.');
+  if (r.unchecked.length) L.push(`Couldn't check everything: ${r.unchecked.join('; ')}.`);
+  else if (r.nothing) L.push('Nothing in flight.');
   return L;
 }
 
