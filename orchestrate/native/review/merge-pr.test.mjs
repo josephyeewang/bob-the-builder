@@ -441,7 +441,7 @@ test('Card S review Material: a change that removes a file, or adds a migration,
   const unread = world({}, { review: [['success', PASS_ASK([])]] });
   const io = { gh: async (args, o) => (/\/pulls\/\d+\/files/.test(args[2] ?? '') ? { code: 1, stdout: '', stderr: 'HTTP 502' } : unread.n.gh(args, o)) };
   assert.equal(await mergeOne({ io, repo: REPO, n: 1, print: unread.print }), 1);
-  assert.match(unread.out[0], /unknown \(the list of changed files could not be read\)/);
+  assert.match(unread.out[0], /unknown \(the list of changed files could not be read: files of acme\/app#1: gh failed \(1\)\)/);
 });
 
 test('Card S: the owner\'s yes that cannot be recorded stops the merge', async () => {

@@ -5,9 +5,9 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `40e5cec97d37`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `2bd036d283d7`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
-[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)
+[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
 <a id="s-1"></a>
 ## 1 · Executive summary
@@ -16,7 +16,8 @@
 - **Overall health (counts per light):** ● Green 3 · ◐ Amber 6 · ○ Red 0 · ◌ Not scored 1
 - **Target dates for "done":** no milestones yet
 - **Recently shipped:** Lessons become checks: a weekly list of repeated problems `R-OR-06` · Review before every merge `R-OR-03` · First real use: a personal site's downloads, links and descriptions `R-OR-07`
-- **Waiting on you:** as of 2026-12-16; live list: kept privately by the owner, outside this public repo
+- **Late:** Make M8 real: the Blueprint wired into every project `R-OR-09`, due Mon 7 Dec 2026
+- **Waiting on you:** 1, listed in [5d](#s-5d); live list: kept privately by the owner, outside this public repo
 - **As of 2026-12-16;** newer changes are written down in the row files and the changelog
 - **Biggest risk:** Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user.
 - **The one-line read:** ORCHESTRATE runs as Bob always on, with a review before every merge; three waves are being built: one status home, one front door per project, the same method in any AI, work that keeps going, and learning that runs on a schedule.
@@ -118,8 +119,8 @@ flowchart TB
 - `Done Thu 3 Dec 2026:` Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge `R-OR-02`
 - `Dropped:` Usage slow-down (the owner dropped it on 15 Dec 2026, and its code was removed, D-050) `R-OR-04`
 - `Done Thu 3 Dec 2026:` First real use: a personal site's downloads, links and descriptions `R-OR-07`
-- `After that · No date yet:` Approved work starts by itself: a check at session start and after each merge (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-SK-1`
-- `After that · No date yet:` Pick up after a restart (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-SK-2`
+- `Building · No date:` Approved work starts by itself: a check at session start and after each merge (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-SK-1`
+- `Building · No date:` Pick up after a restart (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-SK-2`
 
 <details><summary>8 · More detail</summary>
 
@@ -154,7 +155,7 @@ flowchart TB
 **7 · Next**
 
 - **Usable on:** no date yet · **Green on:** no date yet
-- `After that · No date yet:` One front door per project, and Bob works the same in any AI (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-MT-1`
+- `Building · No date:` One front door per project, and Bob works the same in any AI (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-MT-1`
 
 <details><summary>8 · More detail</summary>
 
@@ -222,7 +223,7 @@ flowchart TB
 **7 · Next**
 
 - **Usable on:** no date yet · **Green on:** no date yet
-- `After that · No date yet:` Setup and UPGRADE give every project its tab list, grants file, Bob pointer and Codex merge guard (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-TS-1`
+- `Building · No date:` Setup and UPGRADE give every project its tab list, grants file, Bob pointer and Codex merge guard (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-TS-1`
 
 <details><summary>8 · More detail</summary>
 
@@ -259,10 +260,10 @@ flowchart TB
 
 - **Usable on:** no date yet · **Green on:** no date yet, once `RG` is green
 - `Mon 7 Dec 2026:` Make M8 real: the Blueprint wired into every project `R-OR-09`
-- `After that · No date yet:` One status home: the page alone answers what's next and what waits on the owner (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-1`
-- `After that · No date yet:` The page stays short as the project ages (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-2`
-- `After that · No date yet:` Blueprint checks catch an unfilled template and status kept in a second place (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-3`
-- `After that · No date yet:` Every project's Blueprint is filled and is its only status home (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-4`
+- `Building · No date:` One status home: the page alone answers what's next and what waits on the owner (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-1`
+- `Building · No date:` The page stays short as the project ages (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-2`
+- `Building · No date:` Blueprint checks catch an unfilled template and status kept in a second place (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-3`
+- `Building · No date:` Every project's Blueprint is filled and is its only status home (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-4`
 
 <details><summary>8 · More detail</summary>
 
@@ -299,9 +300,9 @@ flowchart TB
 
 - **Usable on:** no date yet · **Green on:** no date yet
 - `Done Fri 4 Dec 2026:` Review before every merge `R-OR-03`
-- `After that · No date yet:` A script sorts every risky change (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-RG-1`
-- `After that · No date yet:` Every merge names its roadmap step, and the tick lands though main refuses direct pushes (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-RG-2`
-- `After that · No date yet:` A second reviewer when Claude is unavailable; reviews record each finding's kind (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-RG-3`
+- `Building · No date:` A script sorts every risky change (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-RG-1`
+- `Building · No date:` Every merge names its roadmap step, and the tick lands though main refuses direct pushes (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-RG-2`
+- `Building · No date:` A second reviewer when Claude is unavailable; reviews record each finding's kind (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-RG-3`
 
 <details><summary>8 · More detail</summary>
 
@@ -336,7 +337,7 @@ flowchart TB
 **7 · Next**
 
 - **Usable on:** no date yet · **Green on:** no date yet, once `RG` is green
-- `After that · No date yet:` The review timer covers every Bob project and flags stuck work (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-RT-1`
+- `Building · No date:` The review timer covers every Bob project and flags stuck work (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-RT-1`
 
 <details><summary>8 · More detail</summary>
 
@@ -407,8 +408,8 @@ flowchart TB
 
 - **Usable on:** no date yet · **Green on:** no date yet, once `RG` is green
 - `Done Fri 4 Dec 2026:` Lessons become checks: a weekly list of repeated problems `R-OR-06`
-- `After that · No date yet:` Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-LS-1`
-- `After that · No date yet:` Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-LS-2`
+- `Building · No date:` Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-LS-1`
+- `Building · No date:` Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-LS-2`
 
 <details><summary>8 · More detail</summary>
 
@@ -474,29 +475,38 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** One status home: the page alone answers what's next and what waits on the owner `R-BP-1`, The page stays short as the project ages `R-BP-2`, Blueprint checks catch an unfilled template and status kept in a second place `R-BP-3`, Every project's Blueprint is filled and is its only status home `R-BP-4`, Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1`, Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check `R-LS-2`, One front door per project, and Bob works the same in any AI `R-MT-1`, Make M8 real: the Blueprint wired into every project `R-OR-09`, A script sorts every risky change `R-RG-1`, Every merge names its roadmap step, and the tick lands though main refuses direct pushes `R-RG-2`, A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3`, The review timer covers every Bob project and flags stuck work `R-RT-1`, Approved work starts by itself: a check at session start and after each merge `R-SK-1`, Pick up after a restart `R-SK-2`, Setup and UPGRADE give every project its tab list, grants file, Bob pointer and Codex merge guard `R-TS-1` · **Next:** nothing · **Later:** One status home: the page alone answers what's next and what waits on the owner `R-BP-1` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), The page stays short as the project ages `R-BP-2` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), Blueprint checks catch an unfilled template and status kept in a second place `R-BP-3` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), Every project's Blueprint is filled and is its only status home `R-BP-4` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check `R-LS-2` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), One front door per project, and Bob works the same in any AI `R-MT-1` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on), A script sorts every risky change `R-RG-1` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), Every merge names its roadmap step, and the tick lands though main refuses direct pushes `R-RG-2` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), The review timer covers every Bob project and flags stuck work `R-RT-1` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), Approved work starts by itself: a check at session start and after each merge `R-SK-1` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), Pick up after a restart `R-SK-2` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now), Setup and UPGRADE give every project its tab list, grants file, Bob pointer and Codex merge guard `R-TS-1` (trigger: the owner said go on 16 Dec 2026: do all 3 waves now)
+**Now:** One status home: the page alone answers what's next and what waits on the owner `R-BP-1`, The page stays short as the project ages `R-BP-2`, Blueprint checks catch an unfilled template and status kept in a second place `R-BP-3`, Every project's Blueprint is filled and is its only status home `R-BP-4`, Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1`, Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check `R-LS-2`, One front door per project, and Bob works the same in any AI `R-MT-1`, Make M8 real: the Blueprint wired into every project `R-OR-09`, A script sorts every risky change `R-RG-1`, Every merge names its roadmap step, and the tick lands though main refuses direct pushes `R-RG-2`, A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3`, The review timer covers every Bob project and flags stuck work `R-RT-1`, Approved work starts by itself: a check at session start and after each merge `R-SK-1`, Pick up after a restart `R-SK-2`, Setup and UPGRADE give every project its tab list, grants file, Bob pointer and Codex merge guard `R-TS-1` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
 
-Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to the earlier date. Generated from each row's `value` and `size`.
+<a id="s-5c-ready"></a>
+#### Ready to build
 
-1. One status home: the page alone answers what's next and what waits on the owner `R-BP-1` · value 5, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-2. One front door per project, and Bob works the same in any AI `R-MT-1` · value 5, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-3. Every merge names its roadmap step, and the tick lands though main refuses direct pushes `R-RG-2` · value 5, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-4. Blueprint checks catch an unfilled template and status kept in a second place `R-BP-3` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-5. Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-6. Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check `R-LS-2` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-7. The review timer covers every Bob project and flags stuck work `R-RT-1` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-8. Pick up after a restart `R-SK-2` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-9. Live re-check of shown numbers, per product `R-OR-08` · value 4, size M · when: a product shows numbers people act on
+Approved rows (status `building`) with every row in their `after:` list done and nothing asked of you, ranked by value (1 to 5) for size (S counts 1, M 2, L 4). Late rows come first; ties go to the earlier date.
+
+1. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · value 5, size L · Mon 7 Dec 2026
+2. One status home: the page alone answers what's next and what waits on the owner `R-BP-1` · value 5, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
+3. One front door per project, and Bob works the same in any AI `R-MT-1` · value 5, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
+4. Every merge names its roadmap step, and the tick lands though main refuses direct pushes `R-RG-2` · value 5, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
+5. Blueprint checks catch an unfilled template and status kept in a second place `R-BP-3` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
+6. Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
+7. Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check `R-LS-2` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
+8. The review timer covers every Bob project and flags stuck work `R-RT-1` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
+9. Pick up after a restart `R-SK-2` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
 10. A script sorts every risky change `R-RG-1` · value 4, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 11. Approved work starts by itself: a check at session start and after each merge `R-SK-1` · value 4, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 12. Setup and UPGRADE give every project its tab list, grants file, Bob pointer and Codex merge guard `R-TS-1` · value 4, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 13. The page stays short as the project ages `R-BP-2` · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 14. Every project's Blueprint is filled and is its only status home `R-BP-4` · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 15. A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3` · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
-16. Make M8 real: the Blueprint wired into every project `R-OR-09` · value 5, size L · Mon 7 Dec 2026
+
+<a id="s-5c-go"></a>
+#### Needs your go
+
+Rows not yet approved (status `planned`), in the same order. Your go moves a row to `building`.
+
+1. Live re-check of shown numbers, per product `R-OR-08` · value 4, size M · when: a product shows numbers people act on
 
 ### Milestones in sequence
 
@@ -550,7 +560,11 @@ No dated milestones yet.
 <a id="s-5d"></a>
 ## 5d · Waiting on you
 
-As of 2026-12-16; live list: kept privately by the owner, outside this public repo. (This view can't read the live task list.)
+As of 2026-12-16. Generated from the row files: every row not yet approved (status `planned`), every row that names what you must give (`waiting_on_owner`), and every row waiting on a row that was dropped, parked or not done. Late rows first.
+
+- Live re-check of shown numbers, per product `R-OR-08` · needs your go to start (planned, not yet approved)
+
+Asks that are not roadmap rows: kept privately by the owner, outside this public repo.
 
 <a id="s-5e"></a>
 ## 5e · Per module
@@ -562,6 +576,15 @@ As of 2026-12-16; live list: kept privately by the owner, outside this public re
 
 No research entries yet.
 
+<a id="s-older"></a>
+## Older rows
+
+Rows done or dropped more than 30 days before the as-of day (2026-12-16), by their newest date: the row's date or a date in a receipt. They stay in the row files; here they are folded, so the page stays short.
+
+Older rows: none yet.
+
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `40e5cec97d37`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `2bd036d283d7`. Never deleted: the research library and history keep every entry._
+
+_Page weight: 590 lines, 23 rows shown, 0 collapsed._

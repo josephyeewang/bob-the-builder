@@ -3,7 +3,7 @@
 //
 //   openPrs(io, repo)          → [{ number, head, branch, base, draft, title, labels, checks }]
 //   readPr(io, repo, n)        → { number, state, head, branch, headOwner, headRepo, base, draft, title, labels, checks, mergeable, comments }
-//   removedAndPaths(io, repo, n) → { paths: [..], removed: [..] }
+//   removedAndPaths(io, repo, n) → { paths: [..], removed: [..], files: [{ path, status, previous_path, changes, patch }] }
 //   checksGreen(checks, { allowNoChecks }) → { green, why }
 //   checkState(check) → 'ok' | 'running' | 'failed'
 //   postStatus(io, repo, sha, state, description)
@@ -47,10 +47,12 @@ export async function readPr(io, repo, n) {
 
 /** Every file the pull request touches, and the ones it removes (GitHub lists up to 3000). */
 export async function removedAndPaths(io, repo, n) {
-  const r = await io.gh(['api', '--paginate', `repos/${repo}/pulls/${n}/files?per_page=100`, '--jq', '.[] | {status, filename}']);
+  // The diffs come too, so native/review/risk.mjs reads this one list rather than fetching it again.
+  const r = await io.gh(['api', '--paginate', `repos/${repo}/pulls/${n}/files?per_page=100`, '--jq', '.[] | {status, filename, previous_filename, changes, patch}']);
   if (r.code !== 0) throw new Error(`files of ${repo}#${n}: gh failed (${r.code})`);
   const rows = String(r.stdout).split('\n').filter(Boolean).map((l) => JSON.parse(l));
-  return { paths: rows.map((x) => x.filename), removed: rows.filter((x) => x.status === 'removed').map((x) => x.filename) };
+  const files = rows.map((x) => ({ path: x.filename, status: x.status, previous_path: x.previous_filename ?? undefined, changes: x.changes ?? undefined, patch: x.patch ?? undefined }));
+  return { paths: rows.map((x) => x.filename), removed: rows.filter((x) => x.status === 'removed').map((x) => x.filename), files };
 }
 
 const OK_RUN = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);

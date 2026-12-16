@@ -4,7 +4,7 @@
 // two can't disagree on what is ask-first.
 //
 //   globMatch(pattern, path)   a path pattern: `*` within one folder, `**` across folders, `?` one character
-//   askReasons({ cfg, io, repo, view, stamp }) → [reason]   [] when routine. cfg.askTypes; view.labels and
+//   askReasons({ cfg, io, repo, view, stamp, files? }) → [reason]   [] when routine. cfg.askTypes; view.labels and
 //                              view.number; stamp.ask the reviewer's kind names, or null when it did not say.
 
 import { removedAndPaths } from '../gate/github.mjs';
@@ -24,13 +24,14 @@ export function globMatch(pattern, path) {
 }
 
 /** Why this pull request must wait for the owner's yes: [] when it is routine. */
-export async function askReasons({ cfg, io, repo, view, stamp }) {
+// files: removedAndPaths's answer when the caller already read it (null: it could not be read); not given, it is read here.
+export async function askReasons({ cfg, io, repo, view, stamp, files: given }) {
   const why = new Map();
   const add = (name, how) => { if (!why.has(name)) why.set(name, `${name} (${how})`); };
   for (const t of cfg.askTypes) for (const l of t.labels) if (view.labels.includes(l)) add(t.name, `label ${l}`);
   if (cfg.askTypes.some((t) => t.paths.length || t.removedFiles)) {
-    let files;
-    try { files = await removedAndPaths(io, repo, view.number); } catch { files = null; }
+    let files = given;
+    if (files === undefined) try { files = await removedAndPaths(io, repo, view.number); } catch { files = null; }
     if (!files) add('unknown', 'the list of changed files could not be read');
     else for (const t of cfg.askTypes) {
       const hit = files.paths.find((p) => t.paths.some((g) => globMatch(g, p)));

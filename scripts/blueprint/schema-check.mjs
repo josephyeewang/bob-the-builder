@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, NO_DATE, SIZE_WEIGHT, VALUE, isPlaceholder } from './rules.mjs';
+import { ISO, NO_DATE, SIZE_WEIGHT, VALUE, afterOf, isPlaceholder } from './rules.mjs';
 
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required).
@@ -50,8 +50,9 @@ export const SCHEMA = {
     handwritten: 'o',
   },
   // value (1-5) and size (S, M, L) are optional: the page ranks the open rows by value for size and lists the rest
-  // as "not yet sized". why: the reason a parked row is parked (required when status is parked).
-  row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', value: 'o', size: 'o', status: 'r', why: 'o', receipts: 'k' },
+  // as "not yet sized". why: the reason a parked row is parked (required when status is parked). after: the row ids
+  // this row waits on (a list; it is ready only when all are done). waiting_on_owner: what the owner must give.
+  row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', value: 'o', size: 'o', after: 'o', waiting_on_owner: 'o', status: 'r', why: 'o', receipts: 'k' },
 };
 const STATUS = new Set(['planned', 'building', 'done', 'not done', 'dropped', 'parked']);
 // The date, placeholder, "no date", value and size rules live in rules.mjs (shared with the page builder and the
@@ -122,17 +123,36 @@ function main() {
   }
   const rowsDir = path.join(bp, 'rows');
   const rowFiles = fs.existsSync(rowsDir) ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')).sort() : [];
+  const rowIds = new Set(rowFiles.map((n) => n.slice(0, -'.yaml'.length)));
+  const statusOf = new Map();
+  const warnings = [];
   for (const n of rowFiles) {
     const where = `docs/blueprint/rows/${n}`;
     const row = read(path.join(rowsDir, n));
     checkShape(row, SCHEMA.row, where, out);
+    if (row && typeof row === 'object') statusOf.set(String(row.id), { where, row });
     if (row && typeof row.id === 'string' && `${row.id}.yaml` !== n) out.push(`${where}: its id "${row.id}" must match its file name`);
     if (row && typeof row.status === 'string' && !STATUS.has(row.status)) out.push(`${where}: status "${row.status}" is not one of ${[...STATUS].join(', ')}`);
     if (row && empty(row.date) && empty(row.trigger)) out.push(`${where}: needs a date or a named trigger`);
     if (row && !empty(row.value) && !isPlaceholder(row.value) && !VALUE.test(String(row.value).trim())) out.push(`${where}: value "${row.value}" is not a whole number from 1 to 5`);
     if (row && !empty(row.size) && !isPlaceholder(row.size) && !SIZES.has(String(row.size).trim())) out.push(`${where}: size "${row.size}" is not one of S, M, L`);
     if (row && row.status === 'parked' && (empty(row.why) || isPlaceholder(row.why))) out.push(`${where}: a parked row needs a "why" (the page shows "Parked: <why>")`);
+    if (row && !empty(row.after) && !Array.isArray(row.after)) out.push(`${where}: "after" must be a list of row ids, like after: [R-M1-1]`);
+    for (const id of afterOf(row)) {
+      if (id === row.id) out.push(`${where}: "after" names the row itself`);
+      else if (!rowIds.has(id)) out.push(`${where}: "after" names ${id}, which has no row file`);
+    }
+    if (row && !empty(row.waiting_on_owner) && typeof row.waiting_on_owner !== 'string') out.push(`${where}: "waiting_on_owner" must be a short text`);
   }
+  // A warning, not a finding: a row waiting on a row that will never be done is held until the owner decides.
+  for (const { where, row } of statusOf.values()) {
+    if (['done', 'dropped', 'not done'].includes(row.status)) continue;
+    for (const id of afterOf(row)) {
+      const st = statusOf.get(id)?.row.status;
+      if (['dropped', 'parked', 'not done'].includes(st)) warnings.push(`${where}: "after" names ${id}, which is ${st}; the row waits forever until you decide (the page lists it under Waiting on you)`);
+    }
+  }
+  for (const w of warnings) console.log(`schema-check: warning: ${w}`);
   if (out.length) {
     console.log(`schema-check: ${out.length} problem(s):`);
     for (const f of out) console.log(`  ${f}`);
