@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS } from './generate.mjs';
+import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS, WORKER_START } from './generate.mjs';
 import { WORKER_JOB, WORKER_RULES, WORKER_COMMITS, WORKER_REPORT } from '../../modules/M5-review-audit/worker-prompt.mjs';
 import { LEAD_WORDING, PLAN_FORMAT, HANDOFF_WORDING } from '../../modules/M3-lead/lead-wording.mjs';
 
@@ -25,6 +25,14 @@ test('worker rules: run tests through the test-summary wrapper, read its file, a
   assert.ok(WORKER_TESTS.includes('If any check BLOCKS a command: stop and report; never point another tool at the same target; a block is never a wrong-tool slip.'));
   // The wrapper the rule names exists in Bob's scripts/ folder.
   assert.ok(existsSync(new URL('../../../scripts/test-summary.mjs', import.meta.url)));
+});
+
+test('worker rules: read the owner\'s grants first and carry the card\'s Row line (Rule 35)', () => {
+  const t = workerRules();
+  assert.ok(t.includes(WORKER_START));
+  assert.match(WORKER_START, /\.bob\/grants\.md/);
+  assert.match(WORKER_START, /never widen these hard limits/);
+  assert.match(WORKER_START, /`Row: R-…` line, or a `No row: <reason>` line/);
 });
 
 test('planner rules: cards only from the approved plan, and the Lead\'s wording without the engine\'s file formats', () => {
