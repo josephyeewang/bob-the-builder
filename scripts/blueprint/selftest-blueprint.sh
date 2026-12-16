@@ -240,6 +240,15 @@ expect "dates inside a planted generated block still fail" 1 'date "2031-03-20"'
 # A date inside the banner line must NOT fail, even when it equals an owned date (the brief's "must not fail" case).
 expect "planted banner date does not fail"   0 "no owned fact typed twice" -- node "$CHECK" "$(plant banner docs/market.md '> **Chapter of the Blueprint** (B1 due 2031-03-20)')"
 expect "unquoted banner date does not fail"  0 "no owned fact typed twice" -- node "$CHECK" "$(plant banner2 docs/market.md 'Chapter of the Blueprint, checked 2031-03-20.')"
+# A listed path that doesn't exist: nothing is read there, so the check must say so (a warning; it still passes).
+expect "clean product: no missing-path warning" 0 "" -- bash -c '! node "$1" "$2" | grep -q "warning"' _ "$CHECK" "$TMP/clean"
+product "$TMP/nochap"; rm "$TMP/nochap/docs/market.md"
+expect "planted missing chapter is named in a warning, and passes" 0 "warning \(does not block\).* 1 path.*docs/market\.md \(chapters\)" -- node "$CHECK" "$TMP/nochap"
+expect "... and on GitHub it is a warning note on the run" 0 "^::warning title=Blueprint files not found::.*docs/market\.md" -- env GITHUB_ACTIONS=true node "$CHECK" "$TMP/nochap"
+product "$TMP/nohand"; sed -i.bak 's|^handwritten: .*|handwritten: [docs/gone.md]|' "$TMP/nohand/docs/blueprint/blueprint.yaml"
+expect "planted missing handwritten file is named in a warning" 0 "warning \(does not block\).*docs/gone\.md \(handwritten\)" -- node "$CHECK" "$TMP/nohand"
+printf '%s\n' 'We ship on 2031-03-20.' >> "$TMP/nochap/docs/product-spec.md"
+expect "a missing chapter doesn't hide a finding in another one" 1 'date "2031-03-20"' -- node "$CHECK" "$TMP/nochap"
 mkdir -p "$TMP/nodata"
 expect "no fact files is a setup error"      2 "missing docs/blueprint/blueprint.yaml" -- node "$CHECK" "$TMP/nodata"
 product "$TMP/badyaml"; printf 'extra: &anchor x\n' >> "$TMP/badyaml/docs/blueprint/blueprint.yaml"

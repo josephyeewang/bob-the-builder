@@ -1342,7 +1342,12 @@ printf '// an older schema check, kept by the project\nconsole.log("schema-check
 expect "pre-D-046 project: --apply blueprint-as-of-check brings the rules file it needs" 0 "\[blueprint-rules\]: .*needed by blueprint-as-of-check" -- bpup preasof --apply blueprint-as-of-check
 expect "... and the as-of check loads and runs (no crash on a missing import)" 0 "^as-of-check: " -- bash -c "cd '$BP/preasof' && node scripts/blueprint/as-of-check.mjs ."
 expect "... and the project's older schema check is left as it was" 0 "old copy" -- cat "$BP/preasof/scripts/blueprint/schema-check.mjs"
-for bpid in blueprint-schema-check blueprint-as-of-check blueprint-check-workflow; do
+# The same for the fact-twice check, which reads the rules file since v2.91: an existing project that takes only it.
+bpinit prefact
+rm "$BP/prefact/scripts/blueprint/fact-twice-check.mjs" "$BP/prefact/scripts/blueprint/rules.mjs"
+expect "project with no rules file: --apply blueprint-fact-twice-check brings it" 0 "\[blueprint-rules\]: .*needed by blueprint-fact-twice-check" -- bpup prefact --apply blueprint-fact-twice-check
+expect "... and the fact-twice check loads and runs" 0 "no owned fact typed twice" -- bash -c "cd '$BP/prefact' && node scripts/blueprint/fact-twice-check.mjs ."
+for bpid in blueprint-schema-check blueprint-fact-twice-check blueprint-as-of-check blueprint-check-workflow; do
   expect "$bpid declares the shared rules file as a need" 0 '"blueprint-rules"' -- awk -v id="id: \"$bpid\"" 'index($0, id) { getline; print }' "$HERE/bob-upgrade.mjs"
 done
 # The installer itself: refuses to write into an existing folder, and refuses a bad date.

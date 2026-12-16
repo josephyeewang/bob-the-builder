@@ -185,7 +185,7 @@ const PIECES = [
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
     what: "the Blueprint's first check: every fact file in docs/blueprint/ has its fields" },
   { id: "blueprint-fact-twice-check", kind: "file", path: "scripts/blueprint/fact-twice-check.mjs", source: "scripts/blueprint/fact-twice-check.mjs", decisions: ["D-029", "D-043"], with: "blueprint",
-    needs: ["blueprint-yaml-reader"],
+    needs: ["blueprint-rules", "blueprint-yaml-reader"],
     what: "the Blueprint's second check: no date, target, rule or capability is typed twice" },
   { id: "blueprint-as-of-check", kind: "file", path: "scripts/blueprint/as-of-check.mjs", source: "scripts/blueprint/as-of-check.mjs", decisions: ["D-046"], with: "blueprint",
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
@@ -195,7 +195,7 @@ const PIECES = [
   // The shared date, placeholder, value and size rules. Its own piece, needed by each check that reads it, so a project
   // that takes one check (or has an older copy of another) never gets a check that fails to load (D-046).
   { id: "blueprint-rules", kind: "file", path: "scripts/blueprint/rules.mjs", source: "scripts/blueprint/rules.mjs", decisions: ["D-046"], with: "blueprint",
-    what: "the Blueprint's shared rules (dates, placeholders, value and size) the schema and as-of checks read" },
+    what: "the Blueprint's shared rules (dates, placeholders, value and size) the three Blueprint checks read" },
   { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-043"], with: "blueprint",
     needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-rules", "blueprint-yaml-reader"],
     what: "runs the three Blueprint checks on GitHub on every push" },

@@ -8,7 +8,7 @@ summary:                 # the judgment fields of the executive summary, written
   risk: "<the biggest risk, one line>"
   read: "<the one-line read: what this all means>"
   # waiting: "<where the live list of things waiting on the owner is>"   optional; default: the project's digest or status page
-chapters:
+chapters:                # point each at a file this project has and remove the rest; the fact-twice check warns about a missing one
   - name: Product
     path: docs/product-spec.md
   - name: Market
