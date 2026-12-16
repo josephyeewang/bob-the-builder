@@ -9,7 +9,8 @@
 //   - a commit no pull request made passes only when it is not a merge commit and changes nothing but the roadmap files
 //     tick-row-native.mjs writes after a merge (TICK_PATHS);
 //   - so does a merged pull request with no review pass when it is a roadmap tick: its head branch is this
-//     repository's own `bob/tick-…` (TICK_BRANCH_PREFIX), it carries no Material verdict, and its merge commit is the
+//     repository's own `bob/tick-…` (TICK_BRANCH_PREFIX), its head's statuses were read in full (a list, fewer than
+//     STATUS_MAX) with no Material verdict among them (noMaterialVerdict), and its merge commit is the
 //     push's only commit from it, is not a merge commit and changes nothing but TICK_PATHS (merge-pr.mjs opens such a
 //     tick pull request when the branch refuses direct pushes). It is no riskier than the direct tick it stands in for;
 //   - anything else is flagged. So is a forced push, a push with no earlier commit to compare with, and any list longer
@@ -96,7 +97,7 @@ export function reviewProblem(statuses, logins, { base = DEFAULT_BRANCH, tier1 =
   if (statuses.length >= STATUS_MAX) return `has ${STATUS_MAX} or more statuses, more than one reading shows, so its review can't be told`;
   const ours = statuses.filter((s) => s?.context === CONTEXT);
   if (!ours.length) return 'is not reviewed (bob/review: none)';
-  if (ours.some((s) => s.state === 'failure' && MATERIAL.test(String(s.description ?? '')))) return 'carries a Material verdict';
+  if (ours.some(isMaterial)) return 'carries a Material verdict';
   const [newest] = ours;
   if (newest.state !== 'success') return `is not passed by the review (bob/review: ${newest.state})`;
   const m = PASSED.exec(String(newest.description ?? ''));
@@ -108,13 +109,16 @@ export function reviewProblem(statuses, logins, { base = DEFAULT_BRANCH, tier1 =
   return null;
 }
 
+/** Whether one status is a bob/review Material verdict. The one test: reviewProblem and noMaterialVerdict both use it. */
+export const isMaterial = (s) => s?.context === CONTEXT && s.state === 'failure' && MATERIAL.test(String(s.description ?? ''));
+
 /**
  * Whether a head's statuses were read in full and none is a Material verdict: the one condition a roadmap tick needs
  * from them. reviewProblem's reason can't tell this, since it returns an unread list, a full page or no reviewer login
  * before it looks for a Material verdict. → bool (false when unreadable)
  */
 export const noMaterialVerdict = (statuses) => Array.isArray(statuses) && statuses.length < STATUS_MAX
-  && !statuses.some((s) => s?.context === CONTEXT && s.state === 'failure' && MATERIAL.test(String(s.description ?? '')));
+  && !statuses.some(isMaterial);
 
 /** The merge base (12 hex) the newest bob/review pass names, once reviewProblem said null. */
 export const passedFrom = (statuses) => PASSED.exec(String(statuses.find((s) => s?.context === CONTEXT).description))[3];

@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CONTEXT, COMMITS_MAX, DEFAULT_TICK_PATHS, FILES_MAX, LOOKUPS, PASSED, STATUS_MAX,
-  check, commitVerdict, issueFor, noMaterialVerdict, onlyTickFiles, pushProblem, reviewProblem, tickPathsFrom,
+  check, commitVerdict, issueFor, isMaterial, noMaterialVerdict, onlyTickFiles, pushProblem, reviewProblem, tickPathsFrom,
 } from './after-merge-check.mjs';
 import { STATUS_CONTEXT } from '../../ao/review/stamp.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
@@ -322,6 +322,9 @@ test('R-RG-2: a merged roadmap tick pull request (only the tick paths, one squas
   assert.equal(noMaterialVerdict([]), true);
   assert.equal(noMaterialVerdict([MAT]), false);
   assert.equal(noMaterialVerdict(null), false);
+  assert.equal(isMaterial(MAT), true);
+  assert.equal(isMaterial({ ...MAT, context: 'ci' }), false, 'only bob/review');
+  assert.equal(isMaterial(ST('failure', 'owner', 'review could not finish')), false, 'a failure that is not a verdict');
   assert.equal(noMaterialVerdict(Array.from({ length: 100 }, () => ({ context: 'ci', state: 'success' }))), false);
   // A merge commit (two parents) is not a tick.
   const merged = fakeRun({ commits: [C(TICK, 2)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: TICK_FILES }, statuses: [] });

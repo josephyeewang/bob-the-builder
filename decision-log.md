@@ -817,3 +817,17 @@ Owner's words (2026-12-07, Bob main session): Joe chose "Prune old rules" and "S
 **What would change it:** the owner asks for usage to pace work, or for alerts, again.
 
 **Two fixes in the same change set, found while putting the Blueprint into the owner's projects (D-043):** (1) `/bob UPGRADE` named the product, and filled `{project-name}`, from the folder it ran in, so a helper running it from `.claude/worktrees/<card>` wrote the card's name as the product. It now uses the main checkout's folder name (git's shared folder), falling back to the folder's own name outside git; a self-test runs it from a worktree. (2) The Blueprint checks workflow had a bare `push:` trigger beside `pull_request:`, so every pull request commit ran it twice, and CI minutes are billed. It now runs on pull requests and on pushes to `main` or `master` only; the default branch's pushes keep the freshness warning. A project that wants it to run only when Blueprint files change adds a paths list (the template's comment says how) and records that in `.bob/differences.md`.
+
+### D-051: One front door (Rule 35), and ORCHESTRATE's core is five promises
+
+**Date:** 2026-12-16
+
+**Decision:** The owner named the five things ORCHESTRATE must do, on 16 Dec 2026: work on any AI with the skill loaded automatically; one front door per project that coordinates every other tab or helper, so the owner never pastes into or checks another tab; one live Blueprint that stays organised and answers "what's next"; keep going without intervention; and learning, the maximizer and the minimizer working properly. On safety and quality they said: "we should probably include [them]... but we just don't need to overdo it." Their go for the work: "Do all 3 waves now." So:
+
+- **Rule 35, one front door.** The owner talks to one tab. It decides whether work stays in that tab, goes to background helpers (the default), or needs another long-lived tab, and it does any hand-over itself. Standing permissions are written once to `.bob/grants.md`. "What's next" is the Blueprint page's "Ready to build" list. Session start runs the ready list, the stuck-work list and the restart list. The rule holds on any AI; only the tools differ, and the Claude-only ones are named.
+- **Rule 34 additions.** Helpers get cards only when the cards' file lists don't overlap; overlapping cards run in order. Claude's native `/autofix-pr` is used for failing checks and review comments, and it never merges.
+- **Every roadmap row serves one of the five promises**, or light safety and quality: review before merge, a yes before production, deletes or messages, and a live re-check of shown numbers. A row that serves none is a side quest and needs the owner's explicit yes.
+
+**Why:** a project with five tabs had the owner pasting the same standing line into four of them. A Codex session split and reviewed work its own way, never running Bob's review or merge. And 0 of 9 merges in a row named a roadmap row. The owner also judged that two months went on side quests rather than these five things; naming them is how future work gets checked against them.
+
+**What would change it:** the owner names a sixth core promise, or drops one.
