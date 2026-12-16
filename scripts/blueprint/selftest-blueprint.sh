@@ -469,6 +469,10 @@ expect "a parked row shows Parked: <why> on its module card" 0 '^- `Parked:` Row
 expect "a parked row shows Parked: <why> in its status column" 0 '\| Parked: the owner paused it \|' -- cat "$TMP/p1/docs/blueprint/BLUEPRINT.md"
 expect "a parked row's past date never shows as due" 0 "" -- bash -c '! grep -q "Sat 1 Feb 2031" "$1"' _ "$TMP/p1/docs/blueprint/BLUEPRINT.md"
 expect "a parked row is not in the Now/Next/Later strip or the ranked list" 0 "" -- bash -c '! grep -E "^\*\*Now:\*\*|^\*\*Not yet sized:\*\*" "$1" | grep -q "R-P"' _ "$TMP/p1/docs/blueprint/BLUEPRINT.md"
+product "$TMP/d1"; addrow "$TMP/d1" R-D "2031-02-01" "" "" dropped "the owner dropped it"
+render "$TMP/d1" >/dev/null
+expect "a dropped row shows Dropped: <why> on its module card, not as a dated step (D-050)" 0 '^- `Dropped:` Row R-D \(the owner dropped it\) `R-D`$' -- cat "$TMP/d1/docs/blueprint/BLUEPRINT.md"
+expect "a dropped row's date never shows as a step on its card" 0 "" -- bash -c '! grep -q "^- \`Sat 1 Feb 2031:\` Row R-D" "$1"' _ "$TMP/d1/docs/blueprint/BLUEPRINT.md"
 product "$TMP/p2"; addrow "$TMP/p2" R-P "2031-02-01" "" "" parked
 expect "planted parked row with no why → schema check fails" 1 'a parked row needs a "why"' -- node "$SC" "$TMP/p2"
 product "$TMP/n1"; sed -i.bak 's/^    estimate: "2031-03-20"/    estimate: none/' "$TMP/n1/docs/blueprint/blueprint.yaml"

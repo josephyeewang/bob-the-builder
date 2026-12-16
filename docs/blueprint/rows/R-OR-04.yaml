@@ -2,15 +2,15 @@
 # value and size: an estimate (helper session, 2026-12-07), not yet the owner's ranking; the owner may change them.
 id: R-OR-04
 what: "Usage slow-down"
-module: US
+module: SK
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date: "2026-12-03"
-trigger: "the owner asks for usage to pace work again"
+trigger:
 done_when: "usage bands pace new helpers"
 value: "2"
 size: M
-status: parked
-why: "the owner said not to factor in usage limits"
+status: dropped
+why: "the owner dropped it on 15 Dec 2026, and its code was removed, D-050"
 receipts: ["#711"]

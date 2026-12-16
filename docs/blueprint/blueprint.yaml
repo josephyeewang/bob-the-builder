@@ -2,10 +2,10 @@
 # capabilities, competitors, research, chapter paths and the as-of date. Changed by the daily roadmap change.
 # Dates are written once, here or in a row file; hand-written text links to them instead of re-typing them.
 product: Bob
-as_of: "2026-12-07"
+as_of: "2026-12-15"
 summary:
   risk: "Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user."
-  read: "ORCHESTRATE now runs as Bob always on, with a review before every merge; the open step is wiring the Blueprint into every project."
+  read: "ORCHESTRATE now runs as Bob always on, with a review before every merge; the Blueprint is going into every Bob project, and the usage slow-down and alerts are dropped."
   waiting: "kept privately by the owner, outside this public repo"
 # The depth stays in Bob's existing documents; they are linked here, never copied.
 chapters:
@@ -187,16 +187,6 @@ modules:
       usable_on:
       green_on:
       reads_from: [RG]
-      done_test: "yes"
-  - id: US
-    name: Usage slow-down
-    plane: ORCHESTRATE
-    role: "Built and parked: would slow work before the usage limit"
-    parts: []
-    stage:
-      usable_on:
-      green_on:
-      reads_from: []
       done_test: "yes"
   - id: LC
     name: Live re-check
