@@ -1,0 +1,385 @@
+#!/usr/bin/env bash
+# selftest-deck.sh — proves render-deck.mjs draws each sheet only when its data exists, numbers the sheets without a
+# gap, keeps the mono font out of the main text, escapes the data, and gives byte-identical output for the same input
+# (Rule 28's discipline, as in selftest-blueprint.sh). Everything runs on a made-up product in a temp folder. The last
+# section rebuilds Bob's own deck (Rule 33) into the temp folder and fails if docs/blueprint/BLUEPRINT-deck.html
+# differs: the saved deck is generated, never edited by hand.
+#
+# Usage:  bash scripts/blueprint/selftest-deck.sh      (exit 0 = all pass)
+# Needs:  bash, node >= 18.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BOB="$(cd "$HERE/../.." && pwd)"
+DECK="$HERE/render-deck.mjs"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/bob-deck-selftest.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+PASS=0; FAIL=0
+
+ok()  { echo "  PASS  $1"; PASS=$((PASS + 1)); }
+# shellcheck disable=SC2001
+bad() { echo "  FAIL  $1"; [[ -n "${2:-}" ]] && sed 's/^/        | /' <<<"$2"; FAIL=$((FAIL + 1)); }
+
+# expect <name> <wanted-exit> <grep-pattern-or-empty> -- <command...>
+expect() {
+  local name="$1" want="$2" pattern="$3"; shift 4
+  local out code
+  set +e; out="$("$@" 2>&1)"; code=$?; set -e
+  if [[ "$code" == "$want" ]] && { [[ -z "$pattern" ]] || grep -qE -- "$pattern" <<<"$out"; }; then ok "$name"
+  else bad "$name (exit $code, wanted $want; pattern: ${pattern:-none})" "$out"; fi
+}
+
+# The deck checker: prints the sheet names in order, then fails (exit 1) on a numbering gap, a mono font outside the
+# header row and title block, or a tag browsers draw in mono.
+cat >"$TMP/check.mjs" <<'EOF'
+import fs from 'node:fs';
+const html = fs.readFileSync(process.argv[2], 'utf8');
+const problems = [];
+const ids = [...html.matchAll(/<section class="sheet" id="p-(\d+)">/g)].map((x) => Number(x[1]));
+const hdr = [...html.matchAll(/<span>P\. (\d+)<\/span>/g)].map((x) => Number(x[1]));
+const sec = [...html.matchAll(/<span>§ (\d+) — [^<]*<\/span>/g)].map((x) => Number(x[1]));
+const tb = [...html.matchAll(/<p>No\.<\/p>(\d+) \/ (\d+)<\/div>/g)].map((x) => [Number(x[1]), Number(x[2])]);
+const names = [...html.matchAll(/<div><p>Sheet<\/p>([^<]*)<\/div>/g)].map((x) => x[1].replace(/&#39;/g, "'").replace(/&amp;/g, '&'));
+const n = ids.length;
+const want = Array.from({ length: n }, (_, i) => i + 1).join(',');
+if (!n) problems.push('no sheets');
+for (const [label, got] of [['section ids', ids], ['P. numbers', hdr], ['§ numbers', sec], ['title-block numbers', tb.map((x) => x[0])]]) {
+  if (got.join(',') !== want) problems.push(`${label} are not 1..${n} in order: ${got.join(',')}`);
+}
+if (tb.some((x) => x[1] !== n)) problems.push(`a title block's total is not ${n}`);
+if (names.length !== n) problems.push(`${names.length} title blocks name a sheet, for ${n} sheets`);
+// Mono only in .hdr and .titleblock: every CSS rule that names a mono font must be one of theirs.
+const css = (html.match(/<style>([\s\S]*?)<\/style>/) || [])[1] || '';
+const MONO = /monospace|JetBrains|Menlo|Consolas|Courier/i;
+let monoRules = 0;
+for (const r of css.replace(/@import[^;]*;/g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  if (!MONO.test(r[2])) continue;
+  monoRules++;
+  const sels = r[1].trim().replace(/^@media[^{]*/, '').split(',').map((s) => s.trim());
+  if (!sels.every((s) => /^\.(hdr|titleblock)(\b|$)/.test(s))) problems.push(`mono font in main text: ${r[1].trim()}`);
+}
+if (monoRules !== 2) problems.push(`expected mono in exactly 2 rules (.hdr, .titleblock), found ${monoRules}`);
+const body = html.slice(html.indexOf('</style>'));
+if (/<(code|pre|kbd|samp|tt)[\s>]/i.test(body)) problems.push('a tag browsers draw in mono (code, pre, kbd, samp, tt) is in the page');
+if (/style="[^"]*font-family/i.test(body) || /font-family="[^"]*mono/i.test(body) || /class="m"/.test(body)) problems.push('an inline mono font is in the page');
+if (/<script/i.test(html)) problems.push('the deck has a script');
+console.log(names.join('\n'));
+if (problems.length) { console.log(problems.map((p) => `PROBLEM: ${p}`).join('\n')); process.exit(1); }
+EOF
+
+# blank <file> <key>: empty one top-level list in a fact file (everything up to the next top-level key).
+cat >"$TMP/blank.mjs" <<'EOF'
+import fs from 'node:fs';
+const [file, key] = process.argv.slice(2);
+const lines = fs.readFileSync(file, 'utf8').split('\n');
+const at = lines.findIndex((l) => l.startsWith(`${key}:`));
+if (at < 0) { console.error(`no ${key}: in ${file}`); process.exit(2); }
+let end = at + 1;
+while (end < lines.length && (lines[end] === '' || /^[ #]/.test(lines[end]))) end++;
+lines.splice(at, end - at, `${key}: []`);
+fs.writeFileSync(file, lines.join('\n'));
+EOF
+blank() { node "$TMP/blank.mjs" "$@"; }
+
+# A made-up product with every kind of data, so every sheet is drawn.
+full() {
+  local d="$1"
+  mkdir -p "$d/docs/blueprint/rows"
+  cat >"$d/docs/blueprint/decided.yaml" <<'EOF'
+goal: "Help a field researcher keep tidy notes offline."
+for_whom: "Researchers who work without a signal."
+objectives:
+  - id: O1
+    name: Sync
+    promise: "Notes reach the server within a day of signal."
+    target: "99%"
+    measured_by: "sync log"
+not_doing:
+  - what: "A web editor"
+    why: "the phone is where notes are taken"
+    revisit_if: "users ask for it twice"
+rules:
+  - id: RU1
+    name: Offline first
+    text: "Every feature works with no signal."
+capabilities_adopted: []
+EOF
+  cat >"$d/docs/blueprint/exit-tests.yaml" <<'EOF'
+exit_tests:
+  - milestone: B1
+    test: tests/exit/b1.sh
+    passes_when: "a note taken offline reaches the server"
+EOF
+  cat >"$d/docs/blueprint/blueprint.yaml" <<'EOF'
+product: Tidepool
+as_of: "2031-03-10"
+summary:
+  risk: "Sync conflicts lose a note."
+  read: "Capture works; sync is next."
+  waiting: "the project's status page"
+chapters:
+  - name: Product
+    path: docs/product-spec.md
+milestones:
+  - id: B1
+    name: "Offline sync"
+    estimate: "2031-04-01"
+    condition: "the sync service is up"
+    slips: []
+steps:
+  - n: "1"
+    name: Capture a note
+    owner: M1
+    supports: []
+  - n: "2"
+    name: Sync it
+    owner: M2
+    supports: [M1]
+modules:
+  - id: M1
+    name: Capture
+    plane: Phone
+    role: "Takes notes offline"
+    parts:
+      - name: Editor
+        light: green
+        line: "works offline"
+    stage:
+      usable_on:
+      green_on:
+      reads_from: []
+      done_test: "yes"
+  - id: M2
+    name: Sync
+    plane: Server
+    role: "Moves notes to the server"
+    parts:
+      - name: Conflict merge
+        light: red
+        line: "loses a note on conflict"
+    stage:
+      usable_on:
+      green_on:
+      reads_from: [M1]
+      done_test: "no"
+capabilities:
+  - id: C1
+    name: "Offline capture"
+    module: M1
+    maturity: proposed
+    row: R-M1-1
+  - id: C2
+    name: "Conflict-free sync"
+    module: M2
+    maturity: proposed
+    row: R-M2-1
+competitors:
+  - id: K1
+    name: "Paper Notes"
+    group: "Note apps"
+    one_liner: "A general notes app"
+    last_checked: "2031-03-01"
+    recheck_by: "2031-06-01"
+    does: [C1]
+    partly: []
+  - id: K2
+    name: "Field Kit"
+    group: "Field tools"
+    one_liner: "A data-collection kit"
+    last_checked: "2031-03-01"
+    recheck_by: "2031-06-01"
+    does: []
+    partly: [C2]
+research:
+  - date: "2031-02-01"
+    finding: "Most conflicts come from two phones editing one note"
+    informs: M2
+    path: docs/research/conflicts.md
+handwritten: []
+EOF
+  cat >"$d/docs/blueprint/rows/R-M1-1.yaml" <<'EOF'
+id: R-M1-1
+what: "Capture notes offline"
+module: M1
+milestone: B1
+capability: C1
+owner: "lead"
+date: "2031-02-20"
+trigger:
+done_when: "a note saves with no signal"
+value: "5"
+size: "S"
+status: done
+receipts: []
+EOF
+  cat >"$d/docs/blueprint/rows/R-M2-1.yaml" <<'EOF'
+id: R-M2-1
+what: "Merge conflicting edits <script>alert(1)</script>"
+module: M2
+milestone: B1
+capability: C2
+owner: "lead"
+date: "2031-03-01"
+trigger:
+done_when: "two edits to one note both survive"
+value: "4"
+size: "M"
+status: building
+receipts: []
+EOF
+  cat >"$d/docs/blueprint/rows/R-M2-2.yaml" <<'EOF'
+id: R-M2-2
+what: "Show sync status"
+module: M2
+milestone: B1
+owner: "lead"
+date:
+trigger: "after conflict merge"
+done_when: "the phone shows when it last synced"
+status: planned
+receipts: []
+EOF
+  cat >"$d/docs/blueprint/scoping.yaml" <<'EOF'
+ask: "A notes app that never loses a note taken offline."
+journey:
+  - n: "1"
+    name: Take a note
+    you_do: "Type or dictate"
+    leaves: "A note on the phone"
+    stops_if: "Storage is full"
+  - n: "2"
+    name: Get signal
+    you_do: "Nothing"
+    leaves: "A synced note"
+    stops_if: "Two edits conflict"
+build_from:
+  - name: "An open notes editor"
+    takes: "The editor and its file format"
+    license: MIT
+    lacks: "Sync"
+fixes:
+  - what: "Keep both sides of a conflict"
+    kind: fix
+    why: "the editor keeps only the last"
+  - what: "A sync status line"
+    kind: add
+mistakes:
+  - what: "Last write wins silently"
+    source: "two editors reviewed"
+    harm: "A note is lost"
+    guard: "A two-phone conflict test"
+structure:
+  - id: P1
+    name: Phone store
+    line: "Notes on the phone"
+    feeds: [P2]
+  - id: P2
+    name: Sync queue
+    line: "Waits for signal"
+    feeds: [P3]
+  - id: P3
+    name: Server
+    line: "The copy of record"
+    feeds: []
+questions:
+  - id: Q1
+    question: "Keep both versions of a conflict?"
+    pick: "Yes"
+    why: "losing a note is the worst outcome"
+EOF
+}
+
+FULL_SHEETS="Cover
+Where we are
+What's next
+Waiting on you
+Journey
+Build from
+Fixes and additions
+Mistakes to avoid
+Structure
+Questions for you
+The loop
+Modules map
+Roadmap by module
+Objectives and rules
+Not doing
+Competitors
+Gap matrix
+Research and sources
+Exit tests"
+
+render() { node "$DECK" "$1" --out "$2" >/dev/null; }
+sheets_of() { node "$TMP/check.mjs" "$1"; }
+
+echo "render-deck.mjs: every sheet is drawn when its data exists"
+full "$TMP/full"
+expect "renders the full made-up product" 0 "19 sheets" -- node "$DECK" "$TMP/full" --out "$TMP/full.html"
+set +e; got="$(sheets_of "$TMP/full.html" 2>&1)"; code=$?; set -e
+if [[ "$code" == 0 && "$got" == "$FULL_SHEETS" ]]; then ok "all 19 sheets, in order, numbered 1 to 19 with no gap, mono only in the header row and title block"
+else bad "full deck's sheets or checks" "$got"; fi
+expect "the default output path is docs/blueprint/BLUEPRINT-deck.html" 0 "BLUEPRINT-deck.html" -- node "$DECK" "$TMP/full"
+if cmp -s "$TMP/full.html" "$TMP/full/docs/blueprint/BLUEPRINT-deck.html"; then ok "same input, byte-identical output (two runs, two paths)"
+else bad "two runs on the same input differ"; fi
+(cd "$TMP" && node "$DECK" full --out "$TMP/full-cwd.html" >/dev/null)
+if cmp -s "$TMP/full.html" "$TMP/full-cwd.html"; then ok "byte-identical when run from another folder"; else bad "output depends on the folder it runs from"; fi
+if grep -q '&lt;script&gt;alert(1)&lt;/script&gt;' "$TMP/full.html" && ! grep -q '<script>alert' "$TMP/full.html"; then ok "data is escaped: a <script> in a row stays text"
+else bad "a <script> in a row's text was not escaped"; fi
+if grep -q '<mark>late</mark>' "$TMP/full.html"; then ok "a building row past its date is marked late"; else bad "the late row is not marked"; fi
+if grep -q '<svg' "$TMP/full.html" && [[ "$(grep -o '<svg' "$TMP/full.html" | wc -l | tr -d ' ')" == 3 ]]; then ok "the journey, structure and loop are SVG diagrams"
+else bad "expected 3 SVG diagrams (journey, structure, loop)"; fi
+
+echo "render-deck.mjs: a sheet with no data is left out"
+# Each case copies the full product, removes one kind of data, and lists the sheets that must disappear.
+without() {
+  local name="$1" gone="$2" edit="$3"
+  local d="$TMP/case-$RANDOM$RANDOM"
+  cp -R "$TMP/full" "$d"
+  (cd "$d/docs/blueprint" && eval "$edit")
+  local out
+  set +e; render "$d" "$d.html"; out="$(sheets_of "$d.html" 2>&1)"; local code=$?; set -e
+  local expect_list
+  expect_list="$(grep -vxF -f <(printf '%s\n' "$gone") <<<"$FULL_SHEETS")"
+  if [[ "$code" == 0 && "$out" == "$expect_list" ]]; then ok "$name"
+  else bad "$name" "$out"; fi
+}
+without "no scoping.yaml: no scoping sheets" $'Journey\nBuild from\nFixes and additions\nMistakes to avoid\nStructure\nQuestions for you' 'rm scoping.yaml'
+without "scoping ask still the placeholder: no scoping sheets" $'Journey\nBuild from\nFixes and additions\nMistakes to avoid\nStructure\nQuestions for you' "sed -i.bak 's/^ask: .*/ask: \"<the ask in one line>\"/' scoping.yaml && rm scoping.yaml.bak"
+without "the template's own scoping.yaml draws nothing" $'Journey\nBuild from\nFixes and additions\nMistakes to avoid\nStructure\nQuestions for you' "cp '$BOB/templates/blueprint-roadmap/scoping.yaml' scoping.yaml"
+without "an empty scoping list leaves out only its sheet" 'Mistakes to avoid' 'blank scoping.yaml mistakes'
+without "no rows: no status, next or roadmap sheets" $'Where we are\nWhat\x27s next\nRoadmap by module' 'rm rows/*.yaml'
+without "no waiting line and nothing needing a go: no waiting sheet" 'Waiting on you' "sed -i.bak '/^  waiting:/d' blueprint.yaml && rm blueprint.yaml.bak"
+without "no competitors: no landscape sheets" $'Competitors\nGap matrix' 'blank blueprint.yaml competitors'
+without "competitors with no coverage stated: no gap matrix" 'Gap matrix' "sed -i.bak -e 's/does: \\[C1\\]/does: []/' -e 's/partly: \\[C2\\]/partly: []/' blueprint.yaml && rm blueprint.yaml.bak"
+without "no research: no research sheet" 'Research and sources' 'blank blueprint.yaml research'
+without "no exit tests: no exit-test sheet" 'Exit tests' "printf 'exit_tests: []\\n' > exit-tests.yaml"
+without "no steps: no loop sheet" 'The loop' 'blank blueprint.yaml steps'
+without "no rules and no objectives: no objectives sheet" 'Objectives and rules' 'blank decided.yaml objectives && blank decided.yaml rules'
+without "nothing ruled out: no not-doing sheet" 'Not doing' 'blank decided.yaml not_doing'
+
+echo "the checker itself catches what it is for"
+sed 's|</style>|.lab{font-family:"JetBrains Mono",monospace}</style>|' "$TMP/full.html" >"$TMP/planted-mono.html"
+expect "a planted mono font in the main text fails" 1 "mono font in main text: \.lab" -- node "$TMP/check.mjs" "$TMP/planted-mono.html"
+sed 's|<span>P\. 03</span>|<span>P. 04</span>|' "$TMP/full.html" >"$TMP/planted-gap.html"
+expect "a planted numbering gap fails" 1 "P\. numbers are not 1\.\." -- node "$TMP/check.mjs" "$TMP/planted-gap.html"
+sed 's|<b>Capture notes offline</b>|<code>Capture notes offline</code>|' "$TMP/full.html" >"$TMP/planted-code.html"
+expect "a planted <code> tag fails" 1 "tag browsers draw in mono" -- node "$TMP/check.mjs" "$TMP/planted-code.html"
+
+echo "the schema check reads the optional scoping file"
+cp -R "$TMP/full" "$TMP/badscope"
+sed -i.bak 's/kind: add/kind: maybe/' "$TMP/badscope/docs/blueprint/scoping.yaml"
+expect "a fix whose kind is not fix or add fails" 1 'kind "maybe" is not fix or add' -- node "$HERE/schema-check.mjs" "$TMP/badscope"
+expect "the deck refuses data that fails the schema check" 2 "fail schema-check" -- node "$DECK" "$TMP/badscope" --out "$TMP/badscope.html"
+cp -R "$TMP/full" "$TMP/oddscope"
+printf 'extra: "x"\n' >>"$TMP/oddscope/docs/blueprint/scoping.yaml"
+expect "an unknown field in scoping.yaml fails" 1 'unknown field "extra"' -- node "$HERE/schema-check.mjs" "$TMP/oddscope"
+expect "the full made-up product passes the schema check" 0 "every fact file has its shape" -- node "$HERE/schema-check.mjs" "$TMP/full"
+
+echo "Bob's own deck (Rule 33)"
+expect "Bob's Blueprint renders as a deck" 0 "sheets" -- node "$DECK" "$BOB" --out "$TMP/bob.html"
+expect "Bob's deck passes the deck checks" 0 "" -- node "$TMP/check.mjs" "$TMP/bob.html"
+if cmp -s "$TMP/bob.html" "$BOB/docs/blueprint/BLUEPRINT-deck.html"; then ok "docs/blueprint/BLUEPRINT-deck.html is current: rebuilt, it is byte-identical"
+else bad "docs/blueprint/BLUEPRINT-deck.html is stale or hand-edited: run node scripts/blueprint/render-deck.mjs ."; fi
+
+echo
+echo "selftest-deck: $PASS passed, $FAIL failed"
+[[ "$FAIL" == 0 ]]

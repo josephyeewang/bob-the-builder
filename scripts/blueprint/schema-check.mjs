@@ -45,9 +45,20 @@ export const SCHEMA = {
       stage: map({ usable_on: 'o', green_on: 'o', reads_from: 'k', done_test: 'o' }),
     },
     capabilities: { id: 'r', name: 'r', module: 'r', maturity: 'r', row: 'o' },
-    competitors: { id: 'r', name: 'r', group: 'r', one_liner: 'r', last_checked: 'r', recheck_by: 'r' },
+    // does / partly: capability IDs the competitor covers fully or in part; the deck's gap matrix reads them.
+    competitors: { id: 'r', name: 'r', group: 'r', one_liner: 'r', last_checked: 'r', recheck_by: 'r', does: 'o', partly: 'o' },
     research: 'k',
     handwritten: 'o',
+  },
+  // Optional: a project's scoping, drawn as sheets by render-deck.mjs. Checked only when the file is there.
+  'scoping.yaml': {
+    ask: 'r',
+    journey: { n: 'r', name: 'r', you_do: 'o', leaves: 'o', stops_if: 'o' },
+    build_from: { name: 'r', takes: 'r', license: 'r', lacks: 'o' },
+    fixes: { what: 'r', kind: 'r', why: 'o' },
+    mistakes: { what: 'r', source: 'r', harm: 'o', guard: 'r' },
+    structure: { id: 'r', name: 'r', line: 'o', feeds: 'k' },
+    questions: { id: 'r', question: 'r', pick: 'o', why: 'o' },
   },
   // value (1-5) and size (S, M, L) are optional: the page ranks the open rows by value for size and lists the rest
   // as "not yet sized". why: the reason a parked row is parked (required when status is parked). after: the row ids
@@ -120,6 +131,14 @@ function main() {
         }
       });
     }
+  }
+  const scoping = path.join(bp, 'scoping.yaml');
+  if (fs.existsSync(scoping)) {
+    const data = read(scoping);
+    checkShape(data, SCHEMA['scoping.yaml'], 'docs/blueprint/scoping.yaml', out);
+    (Array.isArray(data?.fixes) ? data.fixes : []).forEach((f, i) => {
+      if (f && typeof f.kind === 'string' && !isPlaceholder(f.kind) && !['fix', 'add'].includes(f.kind.trim())) out.push(`docs/blueprint/scoping.yaml fixes[${i}]: kind "${f.kind}" is not fix or add`);
+    });
   }
   const rowsDir = path.join(bp, 'rows');
   const rowFiles = fs.existsSync(rowsDir) ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')).sort() : [];

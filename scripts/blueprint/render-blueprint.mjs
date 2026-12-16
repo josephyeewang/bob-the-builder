@@ -866,3 +866,6 @@ function main() {
 // Compared as real paths: run through a linked folder (macOS temp folders are), the two differ otherwise, and the
 // builder would silently write nothing.
 if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]))) main();
+
+// Read by render-deck.mjs, which draws the same model as a numbered slide deck; it imports these, never copies them.
+export { loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, worstPart, healthCounts, researchFields, rowWhen, sizedText, statusText, isParked };

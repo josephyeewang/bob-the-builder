@@ -673,6 +673,7 @@ Never just power through. Disengagement compounds — a user who said "sounds go
 | Capabilities | Step 1a | `docs/blueprint/blueprint.yaml` `capabilities` |
 | Modules (subsystems) | Step 4a | `blueprint.yaml` `modules` |
 | Milestones and the roadmap | Steps 1a and 5a | `blueprint.yaml` `milestones`, and one file per roadmap row in `docs/blueprint/rows/` |
+| The scoping (the ask, journey, build-from sources, fixes, known mistakes, structure, questions for the owner) | Steps 0 to 1a | `docs/blueprint/scoping.yaml`; `scripts/blueprint/render-deck.mjs` draws it as the deck's scoping sheets |
 
 The Product Spec, domain specs and Build Manifest hold depth and link to these facts; they never re-type them. Changes to `decided.yaml` need the owner's approval and a decision-log entry in the same change (the template's README gives the one-line format). The project's copies of `scripts/blueprint/schema-check.mjs` and `fact-twice-check.mjs` check both, in its tests and on GitHub. If Step 1 starts before `bob-init` has run, make the folder first with `node "$(realpath ~/.claude/skills/bob/..)/scripts/lib/install-blueprint.mjs" . --product <name>`. *(D-030 planned to move this mode to `modes/new.md` once the Blueprint landed; that move is still to come, as its own change.)*
 

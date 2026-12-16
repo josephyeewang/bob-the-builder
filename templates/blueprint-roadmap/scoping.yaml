@@ -1,0 +1,35 @@
+# Optional: the project's scoping, written during NEW mode's scoping (Steps 0 to 1a) and drawn as numbered sheets by
+# <bob>/scripts/blueprint/render-deck.mjs. Delete this file if the project has no scoping to show. While "ask" is
+# still the placeholder below, the deck leaves every scoping sheet out. A list with nothing in it yet stays "[]",
+# and its sheet is left out. Keep each line short: the sheets show it as written, 12 words or fewer reads best.
+ask: "<the ask in one line: what the owner wants built>"
+journey:                 # the steps a user takes, start to finish
+  - n: "1"
+    name: "<step name>"
+    you_do: "<what the user does at this step>"
+    leaves: "<what the step leaves behind>"
+    stops_if: "<what stops the journey here>"
+build_from:              # existing code or designs we start from
+  - name: "<project or source>"
+    takes: "<what we take from it>"
+    license: "<its license, e.g. MIT>"
+    lacks: "<what it lacks, optional>"
+fixes:                   # logic we fix in what we take, or add because nothing has it
+  - what: "<the fix or addition, one line>"
+    kind: "<fix or add>"
+    why: "<why, optional>"
+mistakes:                # known mistakes in other tools we will not repeat
+  - what: "<the mistake>"
+    source: "<where it was seen>"
+    harm: "<what it costs, optional>"
+    guard: "<the test or hard stop that keeps it out>"
+structure:               # the main parts and what each feeds, drawn as a diagram
+  - id: P1
+    name: "<part name>"
+    line: "<what it does, one line>"
+    feeds: []            # IDs of the parts this one hands its output to
+questions:               # what we need the owner to decide
+  - id: Q1
+    question: "<the decision, as a question>"
+    pick: "<our recommended answer>"
+    why: "<why, one line>"
