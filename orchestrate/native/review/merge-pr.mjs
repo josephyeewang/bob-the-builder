@@ -220,25 +220,32 @@ export async function tickAfterMerge({ io, repo, n, into, print, tick = {} }) {
   return { ticked: true, id };
 }
 
+/**
+ * One decision on one reading of the pull request (a readPr view): its head's review, drift, checks and expected
+ * Actions run, read here, then mayMerge on them. `into` is the branch it must target, `login` the owner, `message` the
+ * head commit's message. mergeOne decides with it, and next/ready.mjs too, so "ready to merge" is the merge's own call.
+ * → mayMerge's answer; throws when unread.
+ */
+export async function decideMerge(io, repo, v, { into, login, message, allowNoChecks = false, ownerApproved = null }) {
+  const hex = HEX40.test(v.head ?? '');
+  const review = hex ? await latestReview(io, repo, v.head) : null;
+  const noChecks = !v.checks.some((c) => !isStampStatus(c));
+  const ci = allowNoChecks && noChecks && hex ? await ciPresent(io, repo, { head: v.head, base: v.base }) : null;
+  const drift = v.base === into && review && !passProblem(review, { login, base: v.base }) ? await baseDrift(io, repo, { review, base: v.base, head: v.head }) : null;
+  const sameRepo = String(v.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
+  const actions = hex && v.base === into && actionsToRead(v) ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo, headRepo: v.headRepo }) : null;
+  const comments = await changeComments(io, repo, v);
+  const ask = hex && review ? await askFirstOf(io, repo, v, review) : null;
+  return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved });
+}
+
 export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null, ownerApproved = null, print, tick = {} }) {
   let d;
   let view;
   let into;
   let login;
   let message;
-  // One decision on one reading of the pull request: its head's review, drift, checks and expected Actions run.
-  const decide = async (v) => {
-    const hex = HEX40.test(v.head ?? '');
-    const review = hex ? await latestReview(io, repo, v.head) : null;
-    const noChecks = !v.checks.some((c) => !isStampStatus(c));
-    const ci = allowNoChecks && noChecks && hex ? await ciPresent(io, repo, { head: v.head, base: v.base }) : null;
-    const drift = v.base === into && review && !passProblem(review, { login, base: v.base }) ? await baseDrift(io, repo, { review, base: v.base, head: v.head }) : null;
-    const sameRepo = String(v.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
-    const actions = hex && v.base === into && actionsToRead(v) ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo, headRepo: v.headRepo }) : null;
-    const comments = await changeComments(io, repo, v);
-    const ask = hex && review ? await askFirstOf(io, repo, v, review) : null;
-    return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved });
-  };
+  const decide = (v) => decideMerge(io, repo, v, { into, login, message, allowNoChecks, ownerApproved });
   try {
     view = await readPr(io, repo, n);
     const hex = HEX40.test(view.head ?? '');
