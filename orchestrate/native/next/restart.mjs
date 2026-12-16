@@ -1,27 +1,24 @@
 #!/usr/bin/env node
 // What was in flight, and how to pick it up (R-SK-2). Run at session start, above all after a Mac restart, which closes
-// every tab. It reads and reports; it restarts nothing itself. The front door uses the report to resume the work
-// (Rule 34) instead of handing the owner a paste block per tab.
+// every tab. It reads and reports; it restarts nothing itself. It is thin on purpose: Claude Code already brings its
+// own sessions back (its agent view lists each as failed or needing input, and `claude respawn` or `claude attach`
+// restarts it), so this keeps no record of sessions and reads none of Claude's files. It lists only what Claude doesn't:
 //
-//   node orchestrate/native/next/restart.mjs <repo-path> [--json] [--handoff <file>] [--jobs <folder>] [--days <n>]
+//   node orchestrate/native/next/restart.mjs <repo-path> [--json] [--handoff <file>]
 //
-// It lists:
 //   - your open pull requests in the checkout's GitHub repository (authored by the login gh runs as), each with its
 //     checks (green, running or failed) and its bob/review result as GitHub shows it on the head;
 //   - worktrees under <repo>/.claude/worktrees with uncommitted changes, or with commits on no remote branch: work a
 //     cleanup could lose;
-//   - background Claude jobs (~/.claude/jobs/<id>/state.json, or --jobs) working in this checkout that are blocked on a
-//     prompt nobody can see, or stopped or failed, updated in the last --days days (7 by default). Only the state
-//     fields are read (state, tempo, detail, name, cwd, updatedAt, resumeSessionId), never the transcript;
-//   - the tabs in <repo>/.bob/tabs.md (a markdown table with name, role, AI, folder and start-line columns), each with
-//     its start line, so the front door can start them again;
+//   - one line telling the front door to run Claude's own restart (`claude agents`, then respawn or attach);
+//   - the long-lived tabs in <repo>/.bob/tabs.md (a markdown table with name, role, AI, folder and start-line columns),
+//     each with its role and start line, for a tab that is not among Claude's running sessions;
 //   - with --handoff <file>, that saved handoff note's first heading block (at most 20 lines). Bob names no default
 //     handoff location: where a note lives is the project's own choice.
-// It ends "Nothing in flight." when there is nothing to pick up. GitHub that can't be read is said plainly, and the
-// local parts still stand. Exit 0 with a report; 1 for a wrong argument.
+// It ends "Nothing in flight." when there is no pull request, worktree or tab to pick up. GitHub that can't be read is
+// said plainly, and the local parts still stand. Exit 0 with a report; 1 for a wrong argument.
 
 import { realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { checksGreen, json } from '../../ao/gate/github.mjs';
@@ -29,9 +26,8 @@ import { realIo } from '../../ao/review/io.mjs';
 import { ownerLogin, reviewState } from '../review/pr.mjs';
 import { parseArgs, githubRepo, reason, realFs, GH_GIT } from './common.mjs';
 
-const USAGE = 'usage: node orchestrate/native/next/restart.mjs <repo-path> [--json] [--handoff <file>] [--jobs <folder>] [--days <n>]';
+const USAGE = 'usage: node orchestrate/native/next/restart.mjs <repo-path> [--json] [--handoff <file>]';
 const str = (v) => (v === null || v === undefined ? '' : String(v));
-const DAY_MS = 86_400_000;
 export const HANDOFF_LINES = 20;
 const inside = (child, parent) => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep);
 
@@ -95,37 +91,9 @@ export async function riskyWorktrees(io, root, fs = realFs) {
   return out;
 }
 
-const STOPPED = new Set(['stopped', 'failed', 'blocked', 'killed', 'error']);
-/**
- * Background Claude jobs in this checkout that are blocked or stopped. Reads only each state.json's state fields.
- * → { jobs: [{ id, name, state, blocked, detail, cwd, updatedAt, resume }], older: n, unread: n }
- */
-export function stoppedJobs(jobsDir, root, { now, days = 7, fs = realFs }) {
-  const out = { jobs: [], older: 0, unread: 0 };
-  if (!fs.isDir(jobsDir)) return out;
-  const realRoot = fs.real(root);
-  for (const id of fs.list(jobsDir).sort()) {
-    const file = join(jobsDir, id, 'state.json');
-    if (!fs.exists(file)) continue;
-    let s;
-    try { s = JSON.parse(fs.read(file)); } catch { out.unread += 1; continue; }
-    if (!s || typeof s !== 'object') { out.unread += 1; continue; }
-    const cwd = str(s.cwd);
-    if (!cwd || !(inside(fs.real(cwd), realRoot) || inside(cwd, root))) continue;
-    const state = str(s.state);
-    const blocked = state === 'blocked' || str(s.tempo) === 'blocked';
-    if (!blocked && !STOPPED.has(state)) continue;
-    const at = Date.parse(str(s.updatedAt));
-    if (Number.isFinite(at) && now.getTime() - at > days * DAY_MS) { out.older += 1; continue; }
-    const name = str(s.name) || id;
-    const session = str(s.resumeSessionId || s.sessionId);
-    out.jobs.push({
-      id, name, state, blocked, detail: str(s.detail).slice(0, 200), cwd, updatedAt: str(s.updatedAt) || null,
-      resume: blocked ? `claude attach ${JSON.stringify(name)}` : session ? `claude --resume ${session}` : null,
-    });
-  }
-  return out;
-}
+// Claude Code's own restart for its sessions (checked against `claude --help` on 2.1: `agents` lists them, `respawn
+// <id>|--all` restarts one or all, `attach <id|name>` opens one that waits on a prompt). Bob keeps no list of its own.
+export const NATIVE_RESTART = 'Claude sessions: run `claude agents` to see them; restart a failed one with `claude respawn <id>` (or `claude respawn --all`), and open one that needs input with `claude attach <id|name>`.';
 
 const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim().replace(/^`(.*)`$/, '$1'));
 /** The tabs table in .bob/tabs.md → [{ name, role, ai, folder, start }]; columns found by their header words. */
@@ -156,11 +124,9 @@ export function firstHeadingBlock(text) {
 }
 
 /** The whole report. io: { gh, git, now }. → report object (render() words it). */
-export async function restart({ root, io, fs = realFs, handoff = null, jobsDir = join(homedir(), '.claude', 'jobs'), days = 7 }) {
-  const now = io.now();
+export async function restart({ root, io, fs = realFs, handoff = null }) {
   const github = await myPrs(io, root);
   const worktrees = await riskyWorktrees(io, root, fs);
-  const jobs = stoppedJobs(jobsDir, root, { now, days, fs });
   const tabsFile = join(root, '.bob', 'tabs.md');
   let tabs = [];
   let tabsWhy = null;
@@ -170,8 +136,8 @@ export async function restart({ root, io, fs = realFs, handoff = null, jobsDir =
     if (!fs.exists(handoff)) note = { path: handoff, text: null, why: 'no file there' };
     else { try { note = { path: handoff, text: firstHeadingBlock(fs.read(handoff)) }; } catch (e) { note = { path: handoff, text: null, why: reason(e) }; } }
   }
-  const nothing = !github.prs.length && !worktrees.atRisk.length && !jobs.jobs.length && !tabs.length;
-  return { repo: github.repo, github, worktrees, jobs, tabs, tabsWhy, handoff: note, nothing };
+  const nothing = !github.prs.length && !worktrees.atRisk.length && !tabs.length;
+  return { repo: github.repo, github, worktrees, native: NATIVE_RESTART, tabs, tabsWhy, handoff: note, nothing };
 }
 
 /** The report in plain lines. */
@@ -193,18 +159,10 @@ export function render(r) {
   if (r.worktrees.safe) L.push(`  (${r.worktrees.safe} other worktree(s) are committed and pushed)`);
   L.push('');
 
-  L.push('BACKGROUND JOBS STOPPED OR BLOCKED');
-  if (!r.jobs.jobs.length) L.push('  none');
-  for (const j of r.jobs.jobs) {
-    const what = j.blocked ? 'blocked on a prompt nobody can see' : `${j.state}`;
-    L.push(`  ${j.name}: ${what}${j.detail ? ` (last said: ${j.detail})` : ''}${j.resume ? ` · resume: ${j.resume}` : ''}`);
-  }
-  if (r.jobs.older) L.push(`  (${r.jobs.older} older stopped job(s) not shown)`);
-  if (r.jobs.unread) L.push(`  (${r.jobs.unread} job state file(s) could not be read)`);
-  L.push('');
+  L.push('CLAUDE SESSIONS', `  ${r.native}`, '');
 
   if (r.tabs.length || r.tabsWhy) {
-    L.push('TABS TO START AGAIN (.bob/tabs.md)');
+    L.push('LONG-LIVED TABS (.bob/tabs.md): start any that `claude agents` does not list');
     if (r.tabsWhy) L.push(`  .bob/tabs.md could not be read (${r.tabsWhy})`);
     for (const t of r.tabs) L.push(`  ${t.name}${t.role ? ` (${t.role}${t.ai ? `, ${t.ai}` : ''})` : ''}${t.folder ? ` in ${t.folder}` : ''}: ${t.start || 'no start line'}`);
     L.push('');
@@ -221,14 +179,12 @@ export function render(r) {
   return L;
 }
 
-export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l), jobsDir } = {}) {
-  const o = parseArgs(argv, USAGE, { values: ['--handoff', '--jobs', '--days'] });
+export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l) } = {}) {
+  const o = parseArgs(argv, USAGE, { values: ['--handoff'] });
   if (o.error) { print(o.error); return 1; }
   if (!fs.isDir(o.root)) { print(`restart: ${o.root} is not a folder\n${USAGE}`); return 1; }
-  const days = o.values['--days'] === undefined ? 7 : Number(o.values['--days']);
-  if (!Number.isFinite(days) || days <= 0) { print(`restart: --days takes a number of days above 0\n${USAGE}`); return 1; }
   if (!io) io = realIo(GH_GIT);
-  const report = await restart({ root: o.root, io, fs, handoff: o.values['--handoff'] ?? null, jobsDir: o.values['--jobs'] ?? jobsDir ?? join(homedir(), '.claude', 'jobs'), days });
+  const report = await restart({ root: o.root, io, fs, handoff: o.values['--handoff'] ?? null });
   if (o.json) print(JSON.stringify(report, null, 2));
   else render(report).forEach((l) => print(l));
   return 0;

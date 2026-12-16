@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { afterOf, rankRows, sortRows, ready, render, main } from './ready.mjs';
+import { afterOf, afterCheck, rankRows, sortRows, ready, render, main } from './ready.mjs';
 import { fakeIo, tempCheckout, row, SHA, pass, RUNNING } from './fake.test-helper.mjs';
 
 const TODAY = '2026-12-16';
@@ -41,10 +41,30 @@ test('sortRows: building rows start, wait on after: rows, or are in a pull reque
   ];
   const s = sortRows(rows, { named: new Map([['R-IN-PR', [12]]]), today: TODAY });
   assert.deepEqual(ids(s.start), ['R-FREE', 'R-AFTER-DONE']);
-  assert.deepEqual(s.waiting.map((w) => [w.id, w.waitsOn]), [['R-WAITS', ['R-OPEN (planned)', 'R-GONE (no such row)']]]);
+  // A missing row it waits on can't be waited out: the owner decides (M9 depsCheck's rule).
+  assert.deepEqual(s.waiting, []);
+  assert.deepEqual(s.stuck.map((w) => [w.id, w.waitsOn]), [['R-WAITS', ['R-GONE (no such row)', 'R-OPEN (planned)']]]);
   assert.deepEqual(s.inPr.map((w) => [w.id, w.prs]), [['R-IN-PR', [12]]]);
   assert.deepEqual(ids(s.needsGo), ['R-PLAN-LATE', 'R-OPEN']);
   assert.equal(s.needsGo[0].late, true);
+});
+
+test('afterCheck: an open row is a wait, a dropped one or a loop goes to the owner, done rows pass', () => {
+  const rows = [
+    R('R-1', { after: ['R-2'] }), R('R-2', { status: 'planned' }),
+    R('R-3', { after: 'R-4' }), R('R-4', { status: 'dropped' }),
+    R('R-5', { after: 'R-6' }), R('R-6', { after: 'R-5' }),
+    R('R-7', { after: ['R-8'] }), R('R-8', { status: 'done' }),
+  ];
+  const by = new Map(rows.map((r) => [r.id, r]));
+  assert.deepEqual(afterCheck(by.get('R-1'), by), { ok: false, waiting: true, why: ['R-2 (planned)'] });
+  assert.deepEqual(afterCheck(by.get('R-3'), by), { ok: false, waiting: false, why: ['R-4 (dropped)'] });
+  assert.match(afterCheck(by.get('R-5'), by).why[0], /loop back to R-5/);
+  assert.deepEqual(afterCheck(by.get('R-7'), by), { ok: true });
+  const s = sortRows(rows, { named: new Map(), today: TODAY });
+  assert.deepEqual(s.waiting.map((x) => x.id), ['R-1']);
+  assert.deepEqual(s.stuck.map((x) => x.id).sort(), ['R-3', 'R-5', 'R-6']);
+  assert.match(render({ repo: 'a/b', today: TODAY, blueprint: true, rowProblems: [], github: { reachable: false }, prsKnown: true, start: [], waiting: [], stuck: s.stuck, inPr: [], needsGo: [], merge: [], yes: [], notYet: [] }).join('\n'), /NEEDS YOUR GO\n.*R-3 can't start: it waits on R-4 \(dropped\)/);
 });
 
 function world(over = {}) {

@@ -8,13 +8,15 @@
 // Three lists:
 //   READY TO START   Blueprint rows with status `building` that no open pull request names on a `Row: R-…` line, and
 //                    whose optional `after:` rows (the rows it waits on: a list of row ids, or one string of ids split
-//                    by commas or spaces; absent means none) are all done. A row it waits on that has no file counts
-//                    as not done.
+//                    by commas or spaces; absent means none) are all done. The dependency rule is the parked engine's
+//                    (modules/M9-record/ready.mjs depsCheck): a row waiting on a planned or building row just waits; one
+//                    waiting on a missing, dropped, not-done or parked row, or on a loop, goes to the owner.
 //   READY TO MERGE   Open pull requests, not drafts, whose checks are all green, whose head carries a `bob/review`
 //                    pass posted by your own gh login that still covers what would merge (review/pr.mjs passProblem and
 //                    baseDrift, as merge-pr.mjs reads them), and that do not need your yes first (merge-pr.mjs
 //                    askFirstOf). merge-pr.mjs checks everything again before it merges.
-//   NEEDS YOUR GO    Rows with status `planned`, and passed pull requests that wait for your yes.
+//   NEEDS YOUR GO    Rows with status `planned`, building rows stuck on an `after:` row only the owner can settle, and
+//                    passed pull requests that wait for your yes.
 // Rows in each list are ranked as the Blueprint page ranks them (value 1-5 for size, S 1, M 2, L 4, from
 // scripts/blueprint/rules.mjs; ties to the earlier date, undated last; unsized rows after the sized ones). A late row
 // (a date before today, not done) comes before every row that is not late.
@@ -94,24 +96,59 @@ const rowLine = (r, today) => ({
   id: str(r.id), what: str(r.what), value: valueOf(r), size: sizeOf(r), date: isDay(r.date) ? str(r.date) : null, late: isLate(r, today),
 });
 
+// Statuses a row it waits on can still reach `done` from, so the wait ends by itself.
+const STILL_OPEN = new Set(['planned', 'building']);
+
+/**
+ * May this row start, as far as its `after:` rows go? The dependency rule of the parked engine's ready check
+ * (modules/M9-record/ready.mjs depsCheck), read over Blueprint rows instead of record cards: a loop back to this row is
+ * refused; every row it waits on must exist and be done; one that is planned or building is an ordinary wait; one that
+ * is missing, dropped, not done or parked can't be waited out, so the owner decides. → { ok } | { ok: false, waiting, why }
+ */
+export function afterCheck(row, byId) {
+  const self = str(row.id);
+  const stack = [...afterOf(row)];
+  const seen = new Set();
+  while (stack.length) {
+    const id = stack.pop();
+    if (id === self) return { ok: false, waiting: false, why: [`its after: rows loop back to ${self}`] };
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (byId.has(id)) stack.push(...afterOf(byId.get(id)));
+  }
+  const waits = [];
+  const owner = [];
+  for (const id of afterOf(row)) {
+    const st = byId.has(id) ? str(byId.get(id).status) : null;
+    if (st === DONE) continue;
+    if (st !== null && STILL_OPEN.has(st)) waits.push(`${id} (${st})`);
+    else owner.push(`${id} (${st === null ? 'no such row' : st})`);
+  }
+  if (owner.length) return { ok: false, waiting: false, why: [...owner, ...waits] };
+  if (waits.length) return { ok: false, waiting: true, why: waits };
+  return { ok: true };
+}
+
 /**
  * Sort the rows into the lists. named: Map rowId → [pr numbers] of the open pull requests naming it, or null when
- * GitHub was not read. → { start, waiting, inPr, needsGo }
+ * GitHub was not read. → { start, waiting, stuck, inPr, needsGo }; stuck rows wait on something only the owner can
+ * settle, so they are listed under NEEDS YOUR GO.
  */
 export function sortRows(rows, { named, today }) {
-  const status = new Map(rows.map((r) => [str(r.id), str(r.status)]));
+  const byId = new Map(rows.map((r) => [str(r.id), r]));
   const start = [];
   const waiting = [];
+  const stuck = [];
   const inPr = [];
   for (const r of rankRows(rows.filter((x) => str(x.status) === 'building'), today)) {
     const prs = named?.get(str(r.id)) ?? [];
     if (prs.length) { inPr.push({ ...rowLine(r, today), prs }); continue; }
-    const notDone = afterOf(r).filter((id) => status.get(id) !== DONE);
-    if (notDone.length) waiting.push({ ...rowLine(r, today), waitsOn: notDone.map((id) => (status.has(id) ? `${id} (${status.get(id)})` : `${id} (no such row)`)) });
-    else start.push(rowLine(r, today));
+    const c = afterCheck(r, byId);
+    if (c.ok) start.push(rowLine(r, today));
+    else (c.waiting ? waiting : stuck).push({ ...rowLine(r, today), waitsOn: c.why });
   }
   const needsGo = rankRows(rows.filter((x) => str(x.status) === 'planned'), today).map((r) => rowLine(r, today));
-  return { start, waiting, inPr, needsGo };
+  return { start, waiting, stuck, inPr, needsGo };
 }
 
 /**
@@ -148,7 +185,7 @@ export async function judgePrs(io, repo, prs, { login, base }) {
 export async function ready({ root, io, fs = realFs }) {
   const today = localDay(io.now());
   const { rows, problems, blueprint } = loadRows(root, fs);
-  const report = { repo: null, today, blueprint, rowProblems: problems, github: { reachable: false, why: null, cut: false }, start: [], waiting: [], inPr: [], needsGo: [], merge: [], yes: [], notYet: [] };
+  const report = { repo: null, today, blueprint, rowProblems: problems, github: { reachable: false, why: null, cut: false }, start: [], waiting: [], stuck: [], inPr: [], needsGo: [], merge: [], yes: [], notYet: [] };
 
   let prs = null;
   try {
@@ -207,7 +244,8 @@ export function render(r) {
   L.push('NEEDS YOUR GO');
   if (r.needsGo.length) r.needsGo.forEach((x, i) => L.push(`  ${i + 1}. ${rowText(x)}`));
   for (const x of r.yes) L.push(`  merge #${x.number} ${x.title}: needs your yes first (${x.askFirst})`);
-  if (!r.needsGo.length && !r.yes.length) L.push('  nothing');
+  for (const x of r.stuck) L.push(`  ${x.id} can't start: it waits on ${x.waitsOn.join(', ')}`);
+  if (!r.needsGo.length && !r.yes.length && !r.stuck.length) L.push('  nothing');
   return L;
 }
 
