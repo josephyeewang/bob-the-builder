@@ -1,0 +1,14 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-LS-2"
+what: "Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check"
+module: "LS"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date:
+trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
+done_when: "the weekly and monthly jobs are printed for the owner's paste; output files are kept; a ticked lesson opens a proposed check"
+value: "4"
+size: "S"
+status: "building"
+receipts: []

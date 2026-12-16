@@ -1,0 +1,14 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-RT-1"
+what: "The review timer covers every Bob project and flags stuck work"
+module: "RT"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date:
+trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
+done_when: "a change waiting on checks or review over an hour is listed at session start and on the page"
+value: "4"
+size: "S"
+status: "building"
+receipts: []
