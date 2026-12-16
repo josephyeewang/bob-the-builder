@@ -28,8 +28,8 @@
 //   page builder's own output is generated, and it writes no chapter or card; a generated block in a hand-written
 //   file is therefore hand-typed, so it is reported and its facts are checked like any other text. Link to the
 //   Blueprint page instead.
-// WARNS, NEVER FAILS, when a path under chapters: or handwritten: doesn't exist. Nothing is read there, and a check
-//   that scanned nothing must not look like one that found nothing.
+// WARNS, NEVER FAILS, when a path under chapters: or handwritten: doesn't exist or holds no .md file, and when no file
+//   was read at all. A check that scanned nothing must not look like one that found nothing.
 // Needs rules.mjs and yaml-lite.mjs beside it (the date and placeholder rules live in rules.mjs, once).
 // LIMIT, said plainly: a paraphrase is not caught, only a copy. The review checks for paraphrased facts.
 //
@@ -101,23 +101,28 @@ const capNames = list(blueprint.capabilities)
 
 // ── the files to scan ────────────────────────────────────────────────────────────────────────────────────────
 const targets = new Set();
-const missing = []; // paths blueprint.yaml names that don't exist: nothing is read there, so the result says so
+const unread = []; // listed paths that gave the check nothing to read, so the result says so
 const skipDirs = [path.join(bp, 'history')];
 const generated = path.join(bp, 'BLUEPRINT.md');
-function addPath(rel, listedUnder = null) {
+// → how many .md files the path holds for the check to read, or null when it doesn't exist
+function addPath(rel) {
   const abs = path.resolve(root, rel);
   if (!abs.startsWith(root + path.sep)) setupError(`path outside the product: ${rel}`);
-  if (!fs.existsSync(abs)) { if (listedUnder) missing.push(`${rel} (${listedUnder})`); return; }
-  const st = fs.statSync(abs);
-  if (st.isDirectory()) {
-    for (const n of fs.readdirSync(abs).sort()) addPath(path.join(rel, n));
-  } else if (abs.endsWith('.md') && abs !== generated && !skipDirs.some((d) => abs.startsWith(d + path.sep))) {
-    targets.add(abs);
+  if (!fs.existsSync(abs)) return null;
+  if (fs.statSync(abs).isDirectory()) {
+    return fs.readdirSync(abs).sort().reduce((n, name) => n + (addPath(path.join(rel, name)) ?? 0), 0);
   }
+  if (!abs.endsWith('.md') || abs === generated || skipDirs.some((d) => abs.startsWith(d + path.sep))) return 0;
+  targets.add(abs);
+  return 1;
 }
-for (const c of list(blueprint.chapters)) if (c && typeof c.path === 'string') addPath(c.path, 'chapters');
+function addListed(rel, field) {
+  const n = addPath(rel);
+  if (!n) unread.push(`${rel} (${field}: ${n === null ? 'not found' : 'no .md file to read'})`);
+}
+for (const c of list(blueprint.chapters)) if (c && typeof c.path === 'string') addListed(c.path, 'chapters');
 addPath(path.join('docs', 'blueprint', 'cards'));
-for (const h of list(blueprint.handwritten)) if (typeof h === 'string') addPath(h, 'handwritten');
+for (const h of list(blueprint.handwritten)) if (typeof h === 'string') addListed(h, 'handwritten');
 
 // ── dates written in prose ───────────────────────────────────────────────────────────────────────────────────
 const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -204,10 +209,14 @@ for (const file of [...targets].sort()) {
   });
 }
 
-if (missing.length) {
-  const note = `${missing.length} path(s) listed in docs/blueprint/blueprint.yaml don't exist, so nothing was checked there: ${missing.join(', ')}. Point each at a real file, or remove it.`;
+// GitHub reads %, CR and LF in a note's text as its own codes, so they are escaped there.
+const escapeNote = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+const notes = [];
+if (unread.length) notes.push(`${unread.length} path(s) listed in docs/blueprint/blueprint.yaml gave nothing to check: ${unread.join(', ')}. Point each at a real .md file or a folder of them, or remove it.`);
+if (targets.size === 0) notes.push('no hand-written file was read, so this check proves nothing yet. List the project\'s real documents under chapters or handwritten in docs/blueprint/blueprint.yaml.');
+for (const note of notes) {
   console.log(`fact-twice-check: warning (does not block) — ${note}`);
-  if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=Blueprint files not found::${note}`);
+  if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=Blueprint documents not checked::${escapeNote(note)}`);
 }
 if (findings.length) {
   console.log(`fact-twice-check: ${findings.length} owned fact(s) typed twice in ${targets.size} hand-written file(s):`);

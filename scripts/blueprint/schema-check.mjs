@@ -20,7 +20,7 @@ import { ISO, NO_DATE, SIZE_WEIGHT, VALUE, isPlaceholder } from './rules.mjs';
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required).
 const IS_MAP = Symbol('map');
-const map =(shape) => ({ ...shape, [IS_MAP]: true });
+const map = (shape) => ({ ...shape, [IS_MAP]: true });
 export const SCHEMA = {
   'decided.yaml': {
     goal: 'r', for_whom: 'r',
@@ -88,7 +88,7 @@ function checkShape(value, shape, where, out) {
       && !(key === 'estimate' && v.trim() === NO_DATE)) {
       out.push(`${where}: "${key}" must be a date written YYYY-MM-DD, not "${v}"`);
     }
-    if (has && key === 'light' && typeof v === 'string' && !/^\s*<.*>\s*$/.test(v) && !LIGHT_WORDS.has(v.trim())) {
+    if (has && key === 'light' && typeof v === 'string' && !isPlaceholder(v) && !LIGHT_WORDS.has(v.trim())) {
       out.push(`${where}: light "${v}" is not one of green, amber, red`);
     }
   }
