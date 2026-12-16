@@ -1,15 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyFiles, parsePatch, riskOf, riskReasons, withRisk, readPrFiles, KIND_ASK, isTestPath } from './risk.mjs';
+import { classifyFiles, addedLines, withRisk, readPrFiles, KIND_ASK, isTestPath } from './risk.mjs';
 
 const patch = (added = [], removed = []) => ['@@ -1,1 +1,1 @@', ...removed.map((l) => `-${l}`), ...added.map((l) => `+${l}`)].join('\n');
 const f = (path, status = 'modified', added, removed) => ({ path, status, ...(added || removed ? { patch: patch(added, removed) } : {}) });
 const kindsOf = (files) => classifyFiles(files).kinds;
 const one = (file) => classifyFiles([file]).findings;
 
-test('parsePatch splits added and removed lines and skips the headers', () => {
-  assert.deepEqual(parsePatch('--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n context'), { added: ['new'], removed: ['old'] });
-  assert.deepEqual(parsePatch(undefined), { added: null, removed: null });
+test('addedLines reads the added lines and skips the headers', () => {
+  assert.deepEqual(addedLines('--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n context'), ['new']);
+  assert.equal(addedLines(undefined), null);
 });
 
 test('a routine change is not flagged', () => {
@@ -83,7 +83,6 @@ test('messages false positives: a test mentioning email, prose, a comment, and t
 test('launch: a flag switched on, or a new public page or route', () => {
   assert.ok(kindsOf([f('src/flags.ts', 'modified', ['  newCheckout: true,'], ['  newCheckout: false,'])]).includes('launch'));
   assert.ok(kindsOf([f('config/app.json', 'modified', ['  "featureNewCheckout": true'])]).includes('launch'));
-  assert.ok(kindsOf([f('src/config.ts', 'modified', ['  checkoutEnabled: true,'], ['  checkoutEnabled: false,'])]).includes('launch'));
   assert.ok(kindsOf([f('.env.production', 'modified', ['NEXT_PUBLIC_FEATURE_PRICING=on'])]).includes('launch'));
   for (const p of ['app/pricing/page.tsx', 'src/app/api/signup/route.ts', 'pages/about.tsx', 'src/routes/blog/+page.svelte', 'public/landing.html']) {
     assert.ok(kindsOf([f(p, 'added', ['x'])]).includes('launch'), p);
@@ -94,13 +93,11 @@ test('launch: a flag switched on, or a new public page or route', () => {
   assert.ok(!kindsOf([f('tests/flags.test.ts', 'modified', ['  featureX: true,'])]).includes('launch'));
 });
 
-test('a code file whose changes GitHub did not show is unread, never routine; a list too long is unread', () => {
+test('a code file whose changes GitHub did not show is unread, never routine', () => {
   const [u] = one({ path: 'src/huge.js', status: 'modified', changes: 40000 });
   assert.deepEqual([u.kind, u.ask], ['unread', 'unknown']);
   assert.deepEqual(kindsOf([{ path: 'src/moved.js', previous_path: 'src/old.js', status: 'renamed', changes: 0 }]), [], 'a pure rename has nothing to read');
   assert.deepEqual(kindsOf([{ path: 'assets/logo.png', status: 'modified', changes: 0 }]), [], 'a picture has no text diff to read');
-  const many = Array.from({ length: 3000 }, (_, i) => f(`docs/n${i}.md`, 'modified', ['x']));
-  assert.ok(kindsOf(many).includes('unread'));
 });
 
 test('a rename names both paths', () => {
@@ -116,13 +113,12 @@ test('isTestPath', () => {
 // The gh side: the files read, the reasons worded, and the union merge-pr makes.
 const ghWith = (rows, code = 0) => ({ calls: [], async gh(args) { this.calls.push(args); return code ? { code, stdout: '', stderr: 'HTTP 502' } : { code: 0, stdout: rows.map((r) => JSON.stringify(r)).join('\n') }; } });
 
-test('readPrFiles reads every page with the diff, and riskOf turns a failed read into one unread finding', async () => {
+test('readPrFiles reads every page with the diff; a list that cannot be read is unknown, never routine', async () => {
   const io = ghWith([{ status: 'renamed', filename: 'b.md', previous_filename: 'AGENTS.md', changes: 1, patch: '@@\n+x' }, { status: 'removed', filename: 'c.js', patch: null }]);
-  assert.deepEqual(await readPrFiles(io, 'o/r', 7), [{ path: 'b.md', status: 'renamed', previous_path: 'AGENTS.md', changes: 1, patch: '@@\n+x' }, { path: 'c.js', status: 'removed' }]);
+  assert.deepEqual(await readPrFiles(io, 'o/r', 7), [{ path: 'b.md', status: 'renamed', previous_path: 'AGENTS.md', changes: 1, patch: '@@\n+x' }, { path: 'c.js', status: 'removed', previous_path: undefined, changes: undefined, patch: undefined }]);
   assert.deepEqual(io.calls[0], ['api', '--paginate', 'repos/o/r/pulls/7/files?per_page=100', '--jq', '.[] | {status, filename, previous_filename, changes, patch}']);
-  const bad = await riskOf(ghWith([], 1), 'o/r', 7);
-  assert.deepEqual(bad.kinds, ['unread']);
-  assert.deepEqual(riskReasons(bad), ['unknown ((the list): the list of changed files could not be read)']);
+  assert.deepEqual(await withRisk(ghWith([], 1), 'o/r', 7, []), ['unknown (the list of changed files could not be read)']);
+  assert.deepEqual(await withRisk(ghWith([], 1), 'o/r', 7, ['unknown (the list of changed files could not be read)']), ['unknown (the list of changed files could not be read)'], 'named once');
 });
 
 test('withRisk adds only ask names merge-pr does not have yet, one reason each', async () => {

@@ -1,43 +1,21 @@
 #!/usr/bin/env node
 // risk.mjs — a script, not an AI's label, sorts a pull request's changed files into the kinds the owner asks to approve
-// first (roadmap R-RG-1).
+// first (roadmap R-RG-1). merge-pr.mjs unions them with the reviewer's kinds (withRisk), so a change either one flags
+// waits for --owner-approved. Each kind maps to the ask-first name merge-pr already uses, so the two union by name:
+//   deletion  a removed file (a test file's removal too, labelled as one)                  → deletes
+//   database  a migration, SQL or schema file, or a table change / row delete in code       → production settings or data
+//   hosting   hosting and deploy settings (vercel, wrangler, netlify, Docker, CI deploys)  → production settings or data
+//   rules     AGENTS.md, CLAUDE.md, rules.md, .claude/, .codex/, commit hooks              → rules or instructions files
+//   messages  code that imports or calls an email, text or notification sender             → messages to people
+//   launch    a feature flag switched on, or a new public page or route                    → first customer-visible feature
+//   unread    the file list, or a code file's changes, GitHub would not show                → unknown
+// It reuses M10's SQL and import scans and its path matcher; M10's own classifyChange is bound to a rules file and denies
+// every code line by default, so it is not called. Test files are never read as code, documents are read by path only,
+// and SQL is looked for outside comment lines, so ordinary changes are not flagged.
 //
-// WHY. merge-pr.mjs waited for the owner's words on the kinds the reviewer AI named, and on the few the shared
-// definition (ao/review/config.mjs DEFAULT_ASK_TYPES) catches from paths: a removed file, a migration, vercel.json. An AI
-// can forget to name a kind; the changed files can't. This reads the files and their diff and names each ask-first kind
-// it finds, with the file and a plain one-line reason. merge-pr unions these with the reviewer's kinds, so a change
-// either one flags waits for --owner-approved.
-//
-// THE KINDS (each maps to the ask-first name merge-pr already uses, so the two lists union by name):
-//   deletion   a removed file (a test file's removal is still a deletion, labelled as a test file)     → deletes
-//   database   a migration, a .sql file, a schema file, a table change or row delete in code              → production settings or data
-//   hosting    hosting and deploy settings (vercel, wrangler, netlify, Docker, fly, CI deploy workflows)  → production settings or data
-//   rules      instructions every AI session or commit check reads (AGENTS.md, CLAUDE.md, rules.md, .claude/, .codex/, hooks)
-//                                                                                                        → rules or instructions files
-//   messages   code that sends email, texts or notifications to people (a sender's SDK, its API address, a send call)
-//                                                                                                        → messages to people
-//   launch     a feature flag switched on, or a new public page or route                                  → first customer-visible feature
-//   unread     a file whose changes GitHub did not show, so it could not be read                          → unknown
-//
-// WHAT IT REUSES. M10's classify.mjs is the parked engine's sorter. It is bound to a product's rules file and denies by
-// default (every code line counts as a possible database change), so calling it here would flag every pull request.
-// Its pattern pieces are imported instead (SCHEMA_SCANS, DELETE_SCANS, scanHit, importsPackage) and so is its path
-// matcher (paths.mjs compileList), so both read SQL, imports and paths the same way.
-//
-// FALSE ALARMS KEPT LOW, ON PURPOSE. Test files (tests/, *.test.*, fixtures) are never read as senders, launches, rules
-// or database code; plain documents (.md, .txt) are read by path only, never as code; and in code, SQL statements are
-// looked for outside comment lines (library calls like createTable count anywhere). A sorter that cries wolf on every
-// change trains the owner to approve without reading.
-//
-//   classifyFiles(files) → { findings: [{ kind, ask, file, reason }], kinds: [kind] }   pure
-//     files: [{ path, previous_path?, status: added|modified|removed|renamed|copied, changes?, patch? }] (GitHub's shape, renamed)
-//   readPrFiles(io, repo, n) → files   (gh api, paginated; throws when gh fails)
-//   riskOf(io, repo, n) → { findings, kinds }   a list that can't be read is one 'unread' finding, never routine
-//   riskReasons(result) → ["<ask name> (<file>: <reason>)"]   one per ask name, the way merge-pr words its reasons
-//   withRisk(io, repo, n, reasons) → reasons plus every risk reason whose ask name is not already among them
-//
-//   node orchestrate/native/review/risk.mjs <owner/repo> <pr-number> [--json]
-//   Exit: 0 read (whatever it found) · 1 could not read · 2 bad words
+//   classifyFiles(files) → { findings: [{ kind, ask, file, reason }], kinds }   files: [{ path, previous_path?, status, changes?, patch? }]
+//   withRisk(io, repo, n, reasons) → reasons plus one reason per ask name they do not name yet
+//   node orchestrate/native/review/risk.mjs <owner/repo> <pr-number> [--json]   Exit: 0 read · 1 could not read · 2 bad words
 
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -45,162 +23,89 @@ import { SCHEMA_SCANS, DELETE_SCANS, scanHit, importsPackage } from '../../modul
 import { compileList } from '../../modules/M10-rules/paths.mjs';
 
 export const KIND_ASK = Object.freeze({
-  deletion: 'deletes',
-  database: 'production settings or data',
-  hosting: 'production settings or data',
-  rules: 'rules or instructions files',
-  messages: 'messages to people',
-  launch: 'first customer-visible feature',
-  unread: 'unknown',
+  deletion: 'deletes', database: 'production settings or data', hosting: 'production settings or data',
+  rules: 'rules or instructions files', messages: 'messages to people', launch: 'first customer-visible feature', unread: 'unknown',
 });
-export const KINDS = Object.freeze(Object.keys(KIND_ASK));
-// GitHub's pull request file list stops at 3000 files, so a list that long may be cut off.
-export const MAX_FILES = 3000;
+const KINDS = Object.keys(KIND_ASK);
 
-const TEST = /(^|\/)(tests?|__tests__|__mocks__|spec|specs|fixtures|e2e|testdata)\/|\.(test|spec)\.[A-Za-z0-9]+$|\.test-helper\.[A-Za-z0-9]+$|_test\.(go|py|rb)$|(^|\/)test_[^/]*\.py$/i;
-export const isTestPath = (p) => TEST.test(p);
-// Prose and data that is never run: read by path only.
-const PROSE = /\.(md|mdx|markdown|txt|rst|adoc|csv|png|jpe?g|gif|svg|pdf|ico|webp|lock)$/i;
-const isProse = (p) => PROSE.test(p);
-
-const RULES = compileList([
-  '**/AGENTS.md', '**/CLAUDE.md', '**/CLAUDE.local.md', '**/GEMINI.md', '**/rules.md', '**/worker-rules.md', '**/SKILL.md',
-  '**/.claude/**', '**/.codex/**', '**/.cursor/**', '**/.cursorrules', '**/.windsurfrules', '**/.mcp.json',
-  '**/.github/copilot-instructions.md', '**/.husky/**', '**/.githooks/**', '**/git-hooks/**', 'scripts/hooks/**',
-  '**/.pre-commit-config.yaml', '**/lefthook.{yml,yaml}', 'orchestrate/policy.yaml',
-]);
-const HOSTING = compileList([
-  '**/vercel.{json,ts,js,mjs,cjs,mts}', '**/.vercel/**', '**/wrangler.{toml,json,jsonc}', '**/netlify.toml',
-  '**/Dockerfile', '**/Dockerfile.*', '**/*.dockerfile', '**/docker-compose*.{yml,yaml}', '**/compose.{yml,yaml}',
-  '**/fly.toml', '**/render.yaml', '**/railway.{json,toml}', '**/Procfile', '**/app.yaml', '**/firebase.json',
-  '**/.firebaserc', '**/amplify.yml', '**/serverless.{yml,yaml}', '**/next.config.{js,mjs,cjs,ts}', '**/supabase/functions/**',
-]);
-const DATABASE = compileList([
-  '**/migrations/**', '**/migration/**', '**/*.sql', '**/supabase/config.toml', '**/*.prisma', '**/drizzle/**',
-  '**/drizzle.config.*', '**/alembic/**', '**/db/schema.rb', '**/db/seeds.rb', '**/seeds/**',
-]);
-const WORKFLOW = compileList(['.github/workflows/**']);
-const DEPLOY_NAME = /deploy|release|publish|pages/i;
-const DEPLOY_LINE = /\b(deploy\w*|vercel|wrangler|netlify|flyctl|gh-pages|docker\s+push|firebase\s+deploy|supabase\s+db\s+push)\b/i;
-// A new public page or route: Next.js app and pages, Remix, SvelteKit, Astro, and static pages under public/.
-const NEW_PAGE = compileList([
-  '{,src/}app/**/page.{js,jsx,ts,tsx,mdx,md}', '{,src/}app/**/route.{js,ts}', '{,src/}pages/**/*.{js,jsx,ts,tsx,mdx,md,astro}',
-  '{,src/}app/routes/**', 'src/routes/**/+page.svelte', 'src/routes/**/+server.{js,ts}', 'public/**/*.html',
-]);
-const flagFile = (p) => /(^|[/._-])(flags?|features?|feature-flags|launch(es)?|rollouts?)([/._-]|$)/i.test(p);
-
-// Message senders: their package names (read as imports, through M10's importsPackage), their API addresses (as part of
-// a web address) and the send calls they share. A call like the Claude SDK's messages.create is not on the list.
-export const SENDER_PACKAGES = Object.freeze([
-  'resend', '@sendgrid/mail', 'nodemailer', 'postmark', 'twilio', 'mailgun.js', 'mailgun-js', '@mailchimp/mailchimp_transactional',
-  '@aws-sdk/client-ses', '@aws-sdk/client-sesv2', '@aws-sdk/client-sns', '@aws-sdk/client-pinpoint', 'web-push',
-  'firebase-admin/messaging', 'expo-server-sdk', '@onesignal/node-onesignal', 'onesignal-node', '@novu/node',
-  '@knocklabs/node', '@slack/web-api', '@slack/webhook', 'loops', 'messagebird', '@vonage/server-sdk', 'plivo', 'telnyx',
-  '@getbrevo/brevo', 'sib-api-v3-sdk', '@trycourier/courier',
-]);
-const PY_SENDER = /^\s*(?:from|import)\s+(smtplib|twilio|sendgrid|resend|postmarker|mailgun|pywebpush|exponent_server_sdk|slack_sdk)\b/;
-const SENDER_HOST = /https?:\/\/(?:api\.resend\.com|api\.sendgrid\.com|api\.twilio\.com|api\.postmarkapp\.com|api\.(?:eu\.)?mailgun\.net|fcm\.googleapis\.com|onesignal\.com\/api|hooks\.slack\.com|api\.pushover\.net|exp\.host\/--\/api\/v2\/push|api\.brevo\.com|api\.sendinblue\.com|app\.loops\.so\/api|api\.telegram\.org)/i;
-const SEND_CALL = /\.sendMail\s*\(|\bsendNotification\s*\(|\bsmtplib\.SMTP|\.emails\.send\s*\(|\bsgMail\.send\s*\(|\bsend(?:Email|Mail|Sms|SMS|Text|Push|PushNotification)\w*\s*\(/;
-
-// A flag switched on: a key that names a flag or a launch, set to on; in a flag file (flags.ts, features.json), any key
-// set to on. Elsewhere a plain "enabled" key counts only when the same change switched it from off.
-const ON = String.raw`(?:true|["'\x60]?(?:on|enabled|yes|live)["'\x60]?|100)(?![A-Za-z0-9_])`;
-const STRONG_ON = new RegExp(String.raw`([A-Za-z0-9_.-]*(?:flag|feature|launch|rollout|beta|go_?live|is_?live|public)[A-Za-z0-9_.-]*)["'\x60]?\s*[:=]\s*${ON}`, 'i');
-const KEY_ON = new RegExp(String.raw`([A-Za-z0-9_.-]+)["'\x60]?\s*[:=]\s*${ON}`, 'i');   // any key, in a flag file
-const ANY_ON = new RegExp(String.raw`([A-Za-z0-9_.-]*(?:enabled?|active|visible)[A-Za-z0-9_.-]*)["'\x60]?\s*[:=]\s*${ON}`, 'i');
-const offFor = (key) => new RegExp(String.raw`${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["'\x60]?\s*[:=]\s*(?:false|["'\x60]?(?:off|disabled|no)["'\x60]?|0)(?![A-Za-z0-9_])`, 'i');
-
+export const isTestPath = (p) => /(^|\/)(tests?|__tests__|__mocks__|spec|fixtures|e2e|testdata)\/|\.(test|spec)\.\w+$|\.test-helper\.\w+$|_test\.(go|py|rb)$|(^|\/)test_[^/]*\.py$/i.test(p);
+const PROSE = /\.(md|mdx|txt|rst|csv|png|jpe?g|gif|svg|pdf|ico|webp|lock)$/i;
+const CODE = /\.(m?[jt]sx?|cjs|mts|cts|py|rb|go|php|java|kt|rs|cs|swift|ex|exs|sh|svelte|vue|astro)$/i;
+const CONFIG = /\.(json|jsonc|ya?ml|toml|ini)$|(^|\/)\.env[^/]*$/i;
 const COMMENT = /^\s*(\/\/|#|\*|\/\*|--|<!--)/;
 
-/** A unified diff's added and removed lines (no headers). An absent patch → null for both. */
-export function parsePatch(patch) {
-  if (typeof patch !== 'string') return { added: null, removed: null };
-  const added = []; const removed = [];
-  for (const l of patch.split('\n')) {
-    if (l.startsWith('+++') || l.startsWith('---')) continue;
-    if (l.startsWith('+')) added.push(l.slice(1));
-    else if (l.startsWith('-')) removed.push(l.slice(1));
-  }
-  return { added, removed };
-}
+const RULES = compileList(['**/AGENTS.md', '**/CLAUDE.md', '**/CLAUDE.local.md', '**/rules.md', '**/worker-rules.md', '**/SKILL.md',
+  '**/.claude/**', '**/.codex/**', '**/.cursor/**', '**/.cursorrules', '**/.mcp.json', '**/.github/copilot-instructions.md',
+  '**/.husky/**', '**/.githooks/**', 'scripts/hooks/**', '**/.pre-commit-config.yaml', '**/lefthook.{yml,yaml}', 'orchestrate/policy.yaml']);
+const HOSTING = compileList(['**/vercel.{json,ts,js,mjs,cjs,mts}', '**/.vercel/**', '**/wrangler.{toml,json,jsonc}', '**/netlify.toml',
+  '**/Dockerfile', '**/Dockerfile.*', '**/docker-compose*.{yml,yaml}', '**/fly.toml', '**/render.yaml', '**/railway.{json,toml}',
+  '**/Procfile', '**/firebase.json', '**/next.config.{js,mjs,cjs,ts}', '**/supabase/functions/**']);
+const DATABASE = compileList(['**/migrations/**', '**/*.sql', '**/supabase/config.toml', '**/*.prisma', '**/drizzle/**', '**/alembic/**', '**/db/schema.rb']);
+const DEPLOY = /\b(deploy\w*|vercel|wrangler|netlify|flyctl|gh-pages|docker\s+push)\b/i;
+const NEW_PAGE = compileList(['{,src/}app/**/page.{js,jsx,ts,tsx,mdx,md}', '{,src/}app/**/route.{js,ts}', '{,src/}pages/**/*.{js,jsx,ts,tsx,mdx,md,astro}',
+  '{,src/}app/routes/**', 'src/routes/**/+page.svelte', 'src/routes/**/+server.{js,ts}', 'public/**/*.html']);
 
-const CODE = /\.(m?[jt]sx?|cjs|mts|cts|py|rb|go|php|java|kt|rs|cs|swift|ex|exs|sh|svelte|vue|astro)$/i;
-const CONFIG = /\.(json|jsonc|ya?ml|toml|env|ini)$|(^|\/)\.env[^/]*$/i;
+// Message senders, as imports (M10's importsPackage), as their API addresses, or as a send call. The Claude SDK's
+// messages.create is not one.
+const SENDERS = ['resend', '@sendgrid/mail', 'nodemailer', 'postmark', 'twilio', 'mailgun.js', '@aws-sdk/client-ses', '@aws-sdk/client-sesv2',
+  '@aws-sdk/client-sns', 'web-push', 'firebase-admin/messaging', 'expo-server-sdk', '@onesignal/node-onesignal', '@novu/node',
+  '@knocklabs/node', '@slack/web-api', '@slack/webhook', '@vonage/server-sdk', '@getbrevo/brevo'];
+const PY_SENDER = /^\s*(?:from|import)\s+(smtplib|twilio|sendgrid|resend|pywebpush|slack_sdk)\b/;
+const SENDER_HOST = /https?:\/\/(?:api\.resend\.com|api\.sendgrid\.com|api\.twilio\.com|api\.postmarkapp\.com|api\.mailgun\.net|fcm\.googleapis\.com|onesignal\.com\/api|hooks\.slack\.com|api\.telegram\.org)/i;
+const SEND_CALL = /\.sendMail\s*\(|\bsendNotification\s*\(|\.emails\.send\s*\(|\bsend(?:Email|Mail|Sms|SMS|Text|Push)\w*\s*\(/;
+
+// A flag switched on: a key naming a flag or launch set to on, or, in a flag file (flags.ts, features.json), any key.
+const ON = String.raw`["'\x60]?\s*[:=]\s*(?:true|["'\x60]?(?:on|enabled|yes|live)["'\x60]?|100)(?![\w])`;
+const FLAG_ON = new RegExp(String.raw`\w*(?:flag|feature|launch|rollout|beta|go_?live|is_?live|public)[\w.-]*${ON}`, 'i');
+const KEY_ON = new RegExp(String.raw`[\w.-]+${ON}`, 'i');
+const flagFile = (p) => /(^|[/._-])(flags?|features?|feature-flags|launch(es)?|rollouts?)([/._-]|$)/i.test(p);
+
+/** A unified diff's added lines; null when GitHub gave no patch. */
+export function addedLines(patch) {
+  if (typeof patch !== 'string') return null;
+  return patch.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1));
+}
 
 /** Pure: the ask-first findings in a list of changed files. */
 export function classifyFiles(files) {
   const findings = [];
   const add = (kind, file, reason) => findings.push({ kind, ask: KIND_ASK[kind], file, reason });
-  const list = Array.isArray(files) ? files : [];
-  if (!Array.isArray(files)) add('unread', '(none)', 'the list of changed files was not a list');
-  if (list.length >= MAX_FILES) add('unread', '(the list)', `${MAX_FILES} files or more, so GitHub may have cut the list short`);
-  for (const f of list) {
-    const path = f?.path;
-    if (typeof path !== 'string' || !path) { add('unread', String(path), 'a changed file with no name'); continue; }
+  for (const f of files) {
+    const { path } = f;
     const test = isTestPath(path);
-    const names = [path, ...(typeof f.previous_path === 'string' && f.previous_path !== path ? [f.previous_path] : [])];
-    const touched = (m) => names.find((p) => m(p));
+    const names = f.previous_path && f.previous_path !== path ? [path, f.previous_path] : [path];
+    const hit = (m) => names.find((p) => m(p));
+    const added = addedLines(f.patch);
 
     if (f.status === 'removed') add('deletion', path, test ? 'deletes a test file' : 'deletes this file');
-
     if (!test) {
-      const r = touched(RULES);
-      if (r) add('rules', r, `${f.status === 'removed' ? 'removes' : 'changes'} instructions every AI session or commit check reads`);
-      const h = touched(HOSTING);
-      if (h) add('hosting', h, 'changes how or where the product is hosted or deployed');
-      const d = touched(DATABASE);
-      if (d) add('database', d, /\.sql$/i.test(d) || /migrations?\//i.test(d) ? 'a database migration or SQL file' : 'changes the database setup');
+      if (hit(RULES)) add('rules', hit(RULES), 'changes instructions every AI session or commit check reads');
+      if (hit(HOSTING)) add('hosting', hit(HOSTING), 'changes how or where the product is hosted or deployed');
+      if (hit(DATABASE)) add('database', hit(DATABASE), 'a database migration, SQL or schema file');
       if (f.status === 'added' && NEW_PAGE(path)) add('launch', path, 'adds a new public page or route');
     }
+    if (path.startsWith('.github/workflows/') && (/deploy|release|publish/i.test(path) || (added ?? []).some((l) => DEPLOY.test(l)))) add('hosting', path, 'a CI workflow that deploys or publishes');
 
-    const { added, removed } = parsePatch(f.patch);
-    const wf = touched(WORKFLOW);
-    if (wf) {
-      const lines = [...(added ?? []), ...(removed ?? [])];
-      if (DEPLOY_NAME.test(wf.split('/').pop()) || lines.some((l) => DEPLOY_LINE.test(l))) add('hosting', wf, 'a CI workflow that deploys or publishes');
-    }
-
-    if (test || isProse(path) || f.status === 'removed') continue;
-    const code = CODE.test(path);
-    const config = CONFIG.test(path);
-    if (!code && !config) continue;
+    if (test || PROSE.test(path) || f.status === 'removed' || !(CODE.test(path) || CONFIG.test(path))) continue;
     if (added === null) {
-      // GitHub leaves the patch out of a very large diff: when it counts changed lines but shows none, that file could
-      // not be read, so it is not routine. A pure rename counts none; a list with no counts at all claims nothing.
-      if (Number.isInteger(f.changes) && f.changes > 0) add('unread', path, 'GitHub did not show its changes, so it could not be checked');
+      // GitHub leaves the patch out of a very large diff: lines changed but none shown means it could not be read.
+      if (f.changes > 0) add('unread', path, 'GitHub did not show its changes, so it could not be checked');
       continue;
     }
-    if (!added.length) continue;
-
-    if (code) {
-      const text = added.join('\n');
-      const pkg = SENDER_PACKAGES.find((name) => importsPackage(text, name));
-      const py = added.map((l) => PY_SENDER.exec(l)?.[1]).find(Boolean);
+    const live = added.filter((l) => !COMMENT.test(l));
+    if (CODE.test(path)) {
+      const pkg = SENDERS.find((name) => importsPackage(added.join('\n'), name)) ?? added.map((l) => PY_SENDER.exec(l)?.[1]).find(Boolean);
       const host = added.map((l) => SENDER_HOST.exec(l)?.[0]).find(Boolean);
-      const call = added.find((l) => !COMMENT.test(l) && SEND_CALL.test(l));
-      if (pkg || py) add('messages', path, `imports ${pkg ?? py}, a service that sends email, texts or notifications`);
+      const call = live.find((l) => SEND_CALL.test(l));
+      if (pkg) add('messages', path, `imports ${pkg}, a service that sends email, texts or notifications`);
       else if (host) add('messages', path, `calls ${host}, a service that sends email, texts or notifications`);
       else if (call) add('messages', path, `sends a message to people: ${call.trim().slice(0, 80)}`);
-
-      const live = added.filter((l) => !COMMENT.test(l));
-      if (/\.sql$/i.test(path)) { /* already database by path */ } else if (live.length && (scanHit(SCHEMA_SCANS, live) || scanHit(DELETE_SCANS, live))) {
-        add('database', path, 'adds a table change or a row delete in code');
-      }
+      if (!hit(DATABASE) && live.length && (scanHit(SCHEMA_SCANS, live) || scanHit(DELETE_SCANS, live))) add('database', path, 'adds a table change or a row delete in code');
     }
-    // A flag switched on, in code or a config file.
-    const flip = added.find((l) => !COMMENT.test(l) && STRONG_ON.test(l))
-      ?? added.find((l) => {
-        if (COMMENT.test(l)) return false;
-        if (flagFile(path)) return KEY_ON.test(l);
-        const m = ANY_ON.exec(l);
-        return m && (removed ?? []).some((r) => offFor(m[1]).test(r));
-      });
+    const flip = live.find((l) => FLAG_ON.test(l) || (flagFile(path) && KEY_ON.test(l)));
     if (flip) add('launch', path, `switches a feature on: ${flip.trim().slice(0, 80)}`);
   }
-  // One finding per kind and file.
-  const seen = new Set();
-  const out = findings.filter((x) => { const k = `${x.kind}\n${x.file}`; if (seen.has(k)) return false; seen.add(k); return true; });
-  return { findings: out, kinds: KINDS.filter((k) => out.some((x) => x.kind === k)) };
+  return { findings, kinds: KINDS.filter((k) => findings.some((x) => x.kind === k)) };
 }
 
 /** The pull request's changed files, with their diffs. Throws when gh fails. */
@@ -209,55 +114,36 @@ export async function readPrFiles(io, repo, n) {
   if (r.code !== 0) throw new Error(`files of ${repo}#${n}: gh failed (${r.code})`);
   return String(r.stdout).split('\n').filter(Boolean).map((l) => {
     const x = JSON.parse(l);
-    return { path: x.filename, status: x.status, ...(x.previous_filename ? { previous_path: x.previous_filename } : {}), ...(Number.isInteger(x.changes) ? { changes: x.changes } : {}), ...(typeof x.patch === 'string' ? { patch: x.patch } : {}) };
+    return { path: x.filename, status: x.status, previous_path: x.previous_filename ?? undefined, changes: x.changes ?? undefined, patch: x.patch ?? undefined };
   });
 }
 
-/** The findings for a pull request. A list that can't be read is one 'unread' finding: never routine. */
-export async function riskOf(io, repo, n) {
-  let files;
-  try { files = await readPrFiles(io, repo, n); } catch {
-    return { findings: [{ kind: 'unread', ask: KIND_ASK.unread, file: '(the list)', reason: 'the list of changed files could not be read' }], kinds: ['unread'] };
-  }
-  return classifyFiles(files);
-}
-
-/** One reason per ask name, worded as merge-pr words its reasons: "<ask> (<file>: <reason>[, and N more])". */
+/** One reason per ask name, as merge-pr words its reasons: "<ask> (<file>: <reason>[, and N more])". */
 export function riskReasons({ findings }) {
   const by = new Map();
-  for (const f of findings) (by.get(f.ask) ?? by.set(f.ask, []).get(f.ask)).push(f);
+  for (const f of findings) by.set(f.ask, [...(by.get(f.ask) ?? []), f]);
   return [...by].map(([ask, fs]) => `${ask} (${fs[0].file}: ${fs[0].reason}${fs.length > 1 ? `, and ${fs.length - 1} more` : ''})`);
 }
 
-/** The reasons merge-pr already has, plus each risk reason whose ask name it does not name yet. */
+/** merge-pr's reasons plus each risk reason whose ask name they do not name yet. A list that can't be read is "unknown". */
 export async function withRisk(io, repo, n, reasons) {
-  const mine = riskReasons(await riskOf(io, repo, n));
-  const has = (r) => reasons.some((x) => x.startsWith(`${r.slice(0, r.indexOf(' ('))} (`));
-  return [...reasons, ...mine.filter((r) => !has(r))];
-}
-
-/** The plain read-out: one line per finding. */
-export function report(repo, n, { findings }) {
-  if (!findings.length) return `${repo}#${n}: no ask-first kind found in its changed files.`;
-  return [`${repo}#${n}: ${findings.length} ask-first finding(s):`, ...findings.map((f) => `  ${f.kind.padEnd(8)} ${f.file}: ${f.reason}  [asks: ${f.ask}]`)].join('\n');
+  let mine;
+  try { mine = riskReasons(classifyFiles(await readPrFiles(io, repo, n))); } catch { mine = ['unknown (the list of changed files could not be read)']; }
+  const named = (r) => reasons.some((x) => x.startsWith(r.slice(0, r.indexOf(' (') + 2)));
+  return [...reasons, ...mine.filter((r) => !named(r))];
 }
 
 async function main(argv) {
   const json = argv.includes('--json');
-  const rest = argv.filter((a) => a !== '--json');
-  if (rest.length !== 2 || !/^[^/\s]+\/[^/\s]+$/.test(rest[0]) || !/^\d+$/.test(rest[1])) {
-    console.error('usage: risk.mjs <owner/repo> <pr-number> [--json]');
-    return 2;
-  }
+  const [repo, n, ...extra] = argv.filter((a) => a !== '--json');
+  if (extra.length || !/^[^/\s]+\/[^/\s]+$/.test(repo ?? '') || !/^\d+$/.test(n ?? '')) { console.error('usage: risk.mjs <owner/repo> <pr-number> [--json]'); return 2; }
   const { realIo } = await import('../../ao/review/io.mjs');
   const { nativeConfig } = await import('./config.mjs');
-  const [repo, n] = [rest[0], Number(rest[1])];
-  let io;
-  try { io = realIo(nativeConfig()); } catch (e) { console.error(`risk: ${e.message}`); return 1; }
-  let files;
-  try { files = await readPrFiles(io, repo, n); } catch (e) { console.error(`Could not read: ${e.message}`); return 1; }
-  const r = classifyFiles(files);
-  console.log(json ? JSON.stringify({ repo, pr: n, ...r }, null, 2) : report(repo, n, r));
+  let r;
+  try { r = classifyFiles(await readPrFiles(realIo(nativeConfig()), repo, n)); } catch (e) { console.error(`Could not read: ${e.message}`); return 1; }
+  if (json) console.log(JSON.stringify({ repo, pr: Number(n), ...r }, null, 2));
+  else if (!r.findings.length) console.log(`${repo}#${n}: no ask-first kind found in its changed files.`);
+  else console.log([`${repo}#${n}: ${r.findings.length} ask-first finding(s):`, ...r.findings.map((f) => `  ${f.kind.padEnd(8)} ${f.file}: ${f.reason}  [asks: ${f.ask}]`)].join('\n'));
   return 0;
 }
 
