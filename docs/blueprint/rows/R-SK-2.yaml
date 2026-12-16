@@ -1,15 +1,15 @@
-# One roadmap row = one file (templates/blueprint-roadmap/rows/). Added with native add-row, then edited by hand.
-# value and size: an estimate (ORCHESTRATE tab, 16 Dec 2026), for the owner to confirm in the review.
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
 id: "R-SK-2"
 what: "Pick up after a restart"
 module: "SK"
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
-date:
+date: "2026-12-16"
 trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
 done_when: "after a Mac restart, the first session lists every unfinished card (open pull requests, work copies with changes, helpers that stopped) and offers to resume each"
 value: "4"
 size: "S"
-status: "building"
-receipts: []
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#744 at 0562c91405e0"

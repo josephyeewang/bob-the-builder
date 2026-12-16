@@ -11,7 +11,7 @@
 import { existsSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { openPrs, json } from '../../ao/gate/github.mjs';
-import { REPO } from '../review/config.mjs';
+import { repoFromUrl } from '../review/config.mjs';
 
 /** The commands realIo (ao/review/io.mjs) runs; these scripts use only gh and git. */
 export const GH_GIT = Object.freeze({ ghPath: 'gh', gitPath: 'git', claudePath: 'claude' });
@@ -46,9 +46,7 @@ export const NO_REMOTE = 'this checkout has no GitHub origin remote';
 export async function githubRepo(io, root) {
   const r = await io.git(['-C', root, 'remote', 'get-url', 'origin']);
   if (r.code !== 0) return null;
-  const m = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?\s*$/.exec(String(r.stdout).trim());
-  const repo = m ? `${m[1]}/${m[2]}` : null;
-  return repo && REPO.test(repo) ? repo : null;
+  return repoFromUrl(r.stdout);
 }
 
 /**
