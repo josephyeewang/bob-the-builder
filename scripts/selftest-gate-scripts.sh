@@ -1530,11 +1530,12 @@ fdinit fd-cmt >/dev/null 2>&1
 expect "init: a difference written inside a comment does not count" 0 "^# Standing grants — fd-cmt" -- head -1 "$FD/fd-cmt/.bob/grants.md"
 # A CLAUDE.md of the owner's own that does not import AGENTS.md: named, with the line to add, and never rewritten.
 mkdir -p "$FD/fd-cl"; git -C "$FD/fd-cl" init -q
-# (Its AGENTS.md already names Bob, so the older bob-pointer item, which appends a section to CLAUDE.md, has nothing to add.)
-printf '# fd-cl\n\nThis project follows Bob the Builder.\n' > "$FD/fd-cl/AGENTS.md"; printf '# Our own Claude notes\n' > "$FD/fd-cl/CLAUDE.md"
+# (Its CLAUDE.md already names Bob, so bob-pointer, which writes its section into an unlinked CLAUDE.md, has nothing to
+# add here; that case has its own tests in section 29.)
+printf '# fd-cl\n\nAgent facts.\n' > "$FD/fd-cl/AGENTS.md"; printf '# Our own Claude notes\nThis project follows Bob the Builder.\n' > "$FD/fd-cl/CLAUDE.md"
 expect "UPGRADE: a CLAUDE.md without @AGENTS.md is not called present" 0 "CLAUDE.md exists but does not import AGENTS.md; add the line @AGENTS.md" -- bash -c "cd '$FD/fd-cl' && GIT_CONFIG_GLOBAL='$FD/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-04-01"
 fdup fd-cl --apply all >/dev/null; fdup fd-cl --apply claude-import >/dev/null
-expect "... --apply all and naming it leave the owner's CLAUDE.md as it was" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-cl/CLAUDE.md')\" = '# Our own Claude notes' ]"
+expect "... --apply all and naming it leave the owner's CLAUDE.md as it was" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-cl/CLAUDE.md')\" = \"\$(printf '# Our own Claude notes\\nThis project follows Bob the Builder.')\" ]"
 printf '# Our own Claude notes\n@AGENTS.md\n' > "$FD/fd-cl/CLAUDE.md"
 expect "... once it imports AGENTS.md, it is present" 0 "" -- bash -c "(cd '$FD/fd-cl' && GIT_CONFIG_GLOBAL='$FD/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-04-01) | grep -A1 '^Present (' | grep -q claude-import"
 
@@ -1565,6 +1566,14 @@ expect "... and the hand step to add @AGENTS.md is still named" 0 "add the line 
 mkdir -p "$F2/linked"; git -C "$F2/linked" init -q
 printf '# linked\n\nAgent facts.\n' > "$F2/linked/AGENTS.md"; printf '# Notes\n@AGENTS.md\n' > "$F2/linked/CLAUDE.md"
 (cd "$F2/linked" && node "$HERE/bob-upgrade.mjs" --today 2031-05-01 --apply all >/dev/null 2>&1)
+# AGENTS.md already has the one-line Bob pointer (setup on an existing project, or an earlier upgrade): that line names
+# Bob, but it is not the section, so the unlinked CLAUDE.md still gets the section. (Review of #752.)
+mkdir -p "$F2/lined"; git -C "$F2/lined" init -q
+printf '# lined\n\nAgent facts.\n\n<!-- bob:pointer (written by Bob; /bob UPGRADE keeps it current) -->\nBuild method: Bob (Rule 34, front door and helpers) — ~/.claude/skills/bob/../rules.md\n<!-- /bob:pointer -->\n' > "$F2/lined/AGENTS.md"
+printf '# Our own Claude notes\n' > "$F2/lined/CLAUDE.md"
+expect "AGENTS.md has only the Bob line, CLAUDE.md unlinked: the section is reported missing" 0 "\\[bob-pointer\\]" -- bash -c "cd '$F2/lined' && node '$HERE/bob-upgrade.mjs' --today 2031-05-01 | sed -n '/^Missing/,/^\$/p'"
+(cd "$F2/lined" && node "$HERE/bob-upgrade.mjs" --today 2031-05-01 --apply all >/dev/null 2>&1)
+expect "... and --apply all writes it into CLAUDE.md, not AGENTS.md" 0 "" -- bash -c "grep -q '^## Build protocol' '$F2/lined/CLAUDE.md' && ! grep -q '^## Build protocol' '$F2/lined/AGENTS.md'"
 expect "both files, CLAUDE.md imports AGENTS.md: the section goes into AGENTS.md, CLAUDE.md untouched" 0 "" -- bash -c "grep -q '^## Build protocol' '$F2/linked/AGENTS.md' && [ \"\$(cat '$F2/linked/CLAUDE.md')\" = \"\$(printf '# Notes\\n@AGENTS.md')\" ]"
 
 echo

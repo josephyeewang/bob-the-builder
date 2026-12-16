@@ -602,7 +602,12 @@ function statusOf(piece, { runChecks = true } = {}) {
   }
   if (piece.kind === "hand") return handStatus(piece);
   if (piece.kind === "pointer") {
-    const text = (read(pj("CLAUDE.md")) || "") + (read(pj("AGENTS.md")) || "");
+    // Only the file applyPointer would write counts, and the one-line Bob pointer (agents-pointer's marked block) is
+    // left out: that line names Bob too, but it is not this section, and an unlinked CLAUDE.md still needs the section.
+    const block = byId["agents-pointer"];
+    const own = read(pj(pointerTarget())) || "";
+    const b = blockOf(own, block);
+    const text = b === null ? own : own.replace(b, "");
     if (/build-protocol(-core)?\.md|Bob the Builder|skills\/bob/i.test(text)) return { status: "pointer-present" };
     return { status: DIFFS[piece.id] !== undefined ? "purpose" : "pointer-missing" };
   }
@@ -720,9 +725,12 @@ let blueprintNote = null;
 // makes it the one line @AGENTS.md) or CLAUDE.md already imports AGENTS.md, so the two files never disagree. A CLAUDE.md
 // of the owner's own that does not import AGENTS.md gets the section itself, so Claude Code still sees it; AGENTS.md
 // still gets the one Bob line (agents-pointer), and claude-import still names the hand step.
-function applyPointer() {
+function pointerTarget() {
   const claude = read(pj("CLAUDE.md"));
-  const target = claude === null || importsAgents(claude) ? "AGENTS.md" : "CLAUDE.md";
+  return claude === null || importsAgents(claude) ? "AGENTS.md" : "CLAUDE.md";
+}
+function applyPointer() {
+  const target = pointerTarget();
   const before = read(pj(target)) || `# ${PROJECT_NAME}\n`;
   const add = `\n## Build protocol\n\nThis project follows the **Bob the Builder** protocol — load \`~/.claude/skills/bob/../build-protocol-core.md\` at session start. Bob is the one current method; this file holds only facts about this project and its deliberate differences from Bob (listed, with reasons, in \`.bob/differences.md\`). Bring Bob's newer improvements in with \`/bob UPGRADE\`.\n`;
   writeProject(target, before.replace(/\s*$/, "\n") + add);
