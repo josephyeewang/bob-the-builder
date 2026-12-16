@@ -5,10 +5,11 @@ module: "MT"
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
-date:
+date: "2026-12-16"
 trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
 done_when: "Rule 34 says when to do it itself, use helpers, or open a tab; grants are given once; the top ready row is taken first; Claude-only parts are labelled with their Codex way"
 value: "5"
 size: "S"
-status: "building"
-receipts: []
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#742 at c95de22b71bf"

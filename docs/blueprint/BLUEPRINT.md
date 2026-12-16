@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `cda7e7b4244b`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `c95de22b71bf`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -155,7 +155,7 @@ flowchart TB
 **7 · Next**
 
 - **Usable on:** no date yet · **Green on:** no date yet
-- `Building · No date:` One front door per project, and Bob works the same in any AI (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-MT-1`
+- `Done Wed 16 Dec 2026:` One front door per project, and Bob works the same in any AI `R-MT-1`
 
 <details><summary>8 · More detail</summary>
 
@@ -337,7 +337,7 @@ flowchart TB
 **7 · Next**
 
 - **Usable on:** no date yet · **Green on:** no date yet, once `RG` is green
-- `Building · No date:` The review timer covers every Bob project and flags stuck work (when: the owner said go on 16 Dec 2026: do all 3 waves now. done\_when amended (was: also on the page): the owner's go of 16 Dec covers it; live state stays off the committed page) `R-RT-1`
+- `Done Wed 16 Dec 2026:` The review timer covers every Bob project and flags stuck work `R-RT-1`
 
 <details><summary>8 · More detail</summary>
 
@@ -460,12 +460,12 @@ No capabilities listed yet.
 | Stage | Usable on | Green on | Reads from | done-test written yet? | Remaining steps | Known gaps after that |
 |---|---|---|---|---|---|---|
 | `SK` Skill and helpers | — | — | `MT` | yes | none | none |
-| `MT` Protocol and rules | — | — | nothing | yes | `R-MT-1` | Effect on other projects |
+| `MT` Protocol and rules | — | — | nothing | yes | none | Effect on other projects |
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
 | `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-OR-09` | Wired into every project |
 | `RG` Review and merge gate | — | — | nothing | yes | `R-RG-3` | Last-second window |
-| `RT` Review timer | — | — | `RG` | yes | `R-RT-1` | Scheduled job |
+| `RT` Review timer | — | — | `RG` | yes | none | Scheduled job |
 | `AM` After-merge alarm | — | — | `RG` | yes | none | Advisory only |
 | `LS` Lessons list | — | — | `RG` | yes | `R-LS-1` `R-LS-2` | Scheduled job |
 | `LC` Live re-check | — | — | nothing | no | `R-OR-08` | — |
@@ -475,7 +475,7 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1`, Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check `R-LS-2`, One front door per project, and Bob works the same in any AI `R-MT-1`, Make M8 real: the Blueprint wired into every project `R-OR-09`, A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3`, The review timer covers every Bob project and flags stuck work `R-RT-1` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
+**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1`, Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check `R-LS-2`, Make M8 real: the Blueprint wired into every project `R-OR-09`, A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -486,12 +486,10 @@ No capabilities listed yet.
 Approved rows (status `building`) with every row in their `after:` list done and nothing asked of you, ranked by value (1 to 5) for size (S counts 1, M 2, L 4). Late rows come first; ties go to the earlier date.
 
 1. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · value 5, size L · Mon 7 Dec 2026
-2. One front door per project, and Bob works the same in any AI `R-MT-1` · value 5, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-3. Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-4. Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check `R-LS-2` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
-5. The review timer covers every Bob project and flags stuck work `R-RT-1` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now. done\_when amended (was: also on the page): the owner's go of 16 Dec covers it; live state stays off the committed page
-6. Every project's Blueprint is filled and is its only status home `R-BP-4` · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
-7. A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3` · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
+2. Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high `R-LS-1` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
+3. Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check `R-LS-2` · value 4, size S · when: the owner said go on 16 Dec 2026: do all 3 waves now
+4. Every project's Blueprint is filled and is its only status home `R-BP-4` · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
+5. A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3` · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 
 <a id="s-5c-go"></a>
 #### Needs your go
@@ -514,7 +512,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-BP-4` | Every project's Blueprint is filled and is its only status home | `BP` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | each of the owner's other Bob projects has a filled Blueprint, and the status files it replaces become pointers | building | — |
 | `R-LS-1` | Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high | `LS` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | a weekly count of the owner's touches (go, answers, pastes, relays) is shown with its trend | building | — |
 | `R-LS-2` | Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check | `LS` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | the weekly and monthly jobs are printed for the owner's paste; output files are kept; a ticked lesson opens a proposed check | building | — |
-| `R-MT-1` | One front door per project, and Bob works the same in any AI | `MT` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | Rule 34 says when to do it itself, use helpers, or open a tab; grants are given once; the top ready row is taken first; Claude-only parts are labelled with their Codex way | building | — |
+| `R-MT-1` | One front door per project, and Bob works the same in any AI | `MT` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | Rule 34 says when to do it itself, use helpers, or open a tab; grants are given once; the top ready row is taken first; Claude-only parts are labelled with their Codex way | done | merged josephyeewang/bob-the-builder#742 at c95de22b71bf |
 | `R-OR-01` | Park the heavy setup: the earlier engine and the AO layer, kept and not run | `SK` | — | ORCHESTRATE lead | Tue 1 Dec 2026 | the native tools carry the loop with no separate user or per-product setup | done | — |
 | `R-OR-02` | Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | Bob sizes, plans, splits and merges without being named | done | #709 |
 | `R-OR-03` | Review before every merge | `RG` | — | ORCHESTRATE lead | Fri 4 Dec 2026 | merge-pr refuses a head without a fresh review pass | done | #712, #716, #718, #719, #720 |
@@ -527,7 +525,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-RG-1` | A script sorts every risky change | `RG` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | rules files, messages to people and first customer launches are flagged by a script from the changed files, as deletions, database and hosting changes already are | done | merged josephyeewang/bob-the-builder#741 at 87e9dbdd1f84 |
 | `R-RG-2` | Every merge names its roadmap step, and the tick lands though main refuses direct pushes | `RG` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | merge-pr refuses a change with no Row line unless it says why; the tick lands through a tick-only change | done | merged josephyeewang/bob-the-builder#746 at cda7e7b4244b |
 | `R-RG-3` | A second reviewer when Claude is unavailable; reviews record each finding's kind | `RG` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | review-pr falls back to Codex read-only, labelled, still needing 0 Material; each review appends its findings' kinds to the audit ledger | building | — |
-| `R-RT-1` | The review timer covers every Bob project and flags stuck work | `RT` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now. done\_when amended (was: also on the page): the owner's go of 16 Dec covers it; live state stays off the committed page | a change waiting on checks or review over an hour is listed at session start by the ready list | building | — |
+| `R-RT-1` | The review timer covers every Bob project and flags stuck work | `RT` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a change waiting on checks or review over an hour is listed at session start by the ready list | done | merged josephyeewang/bob-the-builder#742 at c95de22b71bf |
 | `R-SK-1` | Approved work starts by itself: a check at session start and after each merge | `SK` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a card the owner said go on starts without another prompt once what it depends on has merged; nothing without a go ever starts | done | merged josephyeewang/bob-the-builder#744 at 0562c91405e0 |
 | `R-SK-2` | Pick up after a restart | `SK` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | after a Mac restart, the first session lists every unfinished card (open pull requests, work copies with changes, helpers that stopped) and offers to resume each | done | merged josephyeewang/bob-the-builder#744 at 0562c91405e0 |
 | `R-TS-1` | Setup and UPGRADE give every project its tab list, grants file, Bob pointer and Codex merge guard | `TS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | bob-init and /bob UPGRADE write .bob/tabs.md, .bob/grants.md, an AGENTS.md Bob line and the Codex merge-guard hook | done | merged josephyeewang/bob-the-builder#740 at 6f618d0c7e15 |
@@ -577,6 +575,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `cda7e7b4244b`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `c95de22b71bf`. Never deleted: the research library and history keep every entry._
 
-_Page weight: 582 lines, 23 rows shown, 0 collapsed._
+_Page weight: 580 lines, 23 rows shown, 0 collapsed._
