@@ -1,22 +1,19 @@
-// Fakes for the next/ tests: a gh and a git that answer from plain objects, and a throwaway checkout folder.
+// Fakes for the next/ tests: a gh and a git that answer from plain objects, and a throwaway checkout folder. ready.mjs's
+// pull request judging is tested on merge-pr's own fakes (ao/gate/fake-world and review/fake-native), not on these.
 //
-//   fakeIo({ prs, bodies, statuses, login, defaultBranch, mergeBase, files, ghDown, remote, worktrees, wtState, now })
-//     prs: [{ number, head, base, draft, title, labels, checks, author }]   bodies: { number: text }
-//     statuses: { sha: [{ state, description, by }] } (newest first)          files: { number: [{ status, filename }] }
-//     ghDown: every gh call fails, as with no network                          remote: origin's URL (null: none)
-//     worktrees: `git worktree list --porcelain` text                          wtState: { path: { status, ahead } }
+//   fakeIo({ prs, login, ghDown, remote, worktrees, wtState, now })
+//     prs: [{ number, head, branch, draft, title, checks, author }]   (the owner's open pull requests, for restart.mjs)
+//     ghDown: every gh call fails, as with no network                  remote: origin's URL (null: none)
+//     worktrees: `git worktree list --porcelain` text                  wtState: { path: { status, ahead, broken } }
 //   → io with `calls` (every gh and git argument list, for checking nothing was written)
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
-import { passedDescription } from '../review/pr.mjs';
 
 export const SHA = (c) => c.repeat(40);
-export const MB = `${'c'.repeat(12)}${'0'.repeat(28)}`;
-export const pass = (by = 'sample-owner') => ({ state: 'success', description: passedDescription('reviewer', { base: 'main', mergeBase: MB, ask: [] }), by });
-export const GREEN = [{ __typename: 'CheckRun', name: 'tests', status: 'COMPLETED', conclusion: 'SUCCESS' }];
 export const RUNNING = [{ __typename: 'CheckRun', name: 'tests', status: 'IN_PROGRESS', conclusion: null }];
+const GREEN = [{ __typename: 'CheckRun', name: 'tests', status: 'COMPLETED', conclusion: 'SUCCESS' }];
 
 export function fakeIo(o = {}) {
   const calls = [];
@@ -29,23 +26,12 @@ export function fakeIo(o = {}) {
     const [a, b] = args;
     if (a === 'api' && b === 'user') return ok({ login: o.login ?? 'sample-owner' });
     if (a === 'pr' && b === 'list') {
-      const fields = args[args.indexOf('--json') + 1];
       const author = args.includes('--author') ? args[args.indexOf('--author') + 1] : null;
-      const mine = prs.filter((p) => !author || (p.author ?? 'sample-owner') === author);
-      return ok(mine.map((p) => ({
-        number: p.number, headRefOid: p.head ?? SHA('a'), headRefName: p.branch ?? `feat-${p.number}`, baseRefName: p.base ?? 'main',
-        isDraft: p.draft === true, title: p.title ?? `change ${p.number}`, labels: (p.labels ?? []).map((name) => ({ name })),
-        statusCheckRollup: p.checks ?? GREEN, url: `https://github.com/sample-org/sample-repo/pull/${p.number}`,
-        ...(fields.includes('body') ? { body: o.bodies?.[p.number] ?? '', author: { login: p.author ?? 'sample-owner' } } : {}),
+      return ok(prs.filter((p) => !author || (p.author ?? 'sample-owner') === author).map((p) => ({
+        number: p.number, headRefOid: p.head ?? SHA('a'), headRefName: p.branch ?? `feat-${p.number}`, isDraft: p.draft === true,
+        title: p.title ?? `change ${p.number}`, statusCheckRollup: p.checks ?? GREEN, url: `https://github.com/sample-org/sample-repo/pull/${p.number}`,
       })));
     }
-    if (a === 'api' && /^repos\/[^/]+\/[^/]+$/.test(b)) return ok({ default_branch: o.defaultBranch ?? 'main' });
-    let m = /^repos\/[^/]+\/[^/]+\/commits\/([0-9a-f]{40})\/statuses/.exec(b ?? '');
-    if (a === 'api' && m) return ok((o.statuses?.[m[1]] ?? []).map((s) => ({ context: 'bob/review', state: s.state, description: s.description, creator: { login: s.by } })));
-    m = /^repos\/[^/]+\/[^/]+\/compare\//.exec(b ?? '');
-    if (a === 'api' && m) return ok({ merge_base_commit: { sha: o.mergeBase ?? MB }, status: 'ahead' });
-    m = /^repos\/[^/]+\/[^/]+\/pulls\/(\d+)\/files/.exec(args[2] ?? '');
-    if (a === 'api' && b === '--paginate' && m) return ok((o.files?.[m[1]] ?? [{ status: 'modified', filename: 'src/app.mjs' }]).map((f) => JSON.stringify(f)).join('\n'));
     return fail(`fake gh: no answer for ${args.join(' ')}`);
   };
   const git = async (args) => {
@@ -76,5 +62,5 @@ export function tempCheckout(files = {}) {
 export const row = (id, f = {}) => [
   `id: "${id}"`, `what: "${f.what ?? `work ${id}`}"`, 'module: "SM"', `date: ${f.date ? `"${f.date}"` : ''}`,
   ...(f.value ? [`value: "${f.value}"`] : []), ...(f.size ? [`size: "${f.size}"`] : []),
-  `status: "${f.status ?? 'building'}"`, ...(f.after !== undefined ? [`after: ${f.after}`] : []), 'receipts: []', '',
+  `status: "${f.status ?? 'building'}"`, 'receipts: []', '',
 ].join('\n');

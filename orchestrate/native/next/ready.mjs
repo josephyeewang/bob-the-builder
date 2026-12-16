@@ -3,23 +3,22 @@
 // start and after each merge. It reports and never acts: it starts nothing and merges nothing. The front door acts on
 // it under Rule 34 (a helper per ready row, merge-pr.mjs per ready pull request, a question for each "needs your go").
 //
-//   node orchestrate/native/next/ready.mjs <repo-path> [--json]
+//   node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks]
 //
 // Three lists:
-//   READY TO START   Blueprint rows with status `building` that no open pull request names on a `Row: R-…` line, and
-//                    whose optional `after:` rows (the rows it waits on: a list of row ids, or one string of ids split
-//                    by commas or spaces; absent means none) are all done. The dependency rule is the parked engine's
-//                    (modules/M9-record/ready.mjs depsCheck): a row waiting on a planned or building row just waits; one
-//                    waiting on a missing, dropped, not-done or parked row, or on a loop, goes to the owner.
-//   READY TO MERGE   Open pull requests, not drafts, whose checks are all green, whose head carries a `bob/review`
-//                    pass posted by your own gh login that still covers what would merge (review/pr.mjs passProblem and
-//                    baseDrift, as merge-pr.mjs reads them), and that do not need your yes first (merge-pr.mjs
-//                    askFirstOf). merge-pr.mjs checks everything again before it merges.
-//   NEEDS YOUR GO    Rows with status `planned`, building rows stuck on an `after:` row only the owner can settle, and
-//                    passed pull requests that wait for your yes.
-// Rows in each list are ranked as the Blueprint page ranks them (value 1-5 for size, S 1, M 2, L 4, from
-// scripts/blueprint/rules.mjs; ties to the earlier date, undated last; unsized rows after the sized ones). A late row
-// (a date before today, not done) comes before every row that is not late.
+//   READY TO START   Blueprint rows with status `building` that no open pull request names on a `Row: R-…` line, that
+//                    name nothing the owner must give (`waiting_on_owner`), and whose `after:` rows (rules.mjs afterOf)
+//                    are all done. The dependency rule is the parked engine's (modules/M9-record/ready.mjs depsCheck):
+//                    a row waiting on a planned or building row just waits; one waiting on a missing, dropped, not-done
+//                    or parked row, or on a loop, goes to the owner.
+//   READY TO MERGE   Open pull requests that merge-pr.mjs's own decision (mayMerge, on the same readings its merge makes:
+//                    the head's review, base drift, CI skip markers, expected Actions runs, findings comments and the
+//                    ask-first reasons) would merge now. --allow-no-checks is passed to it as merge-pr.mjs takes it.
+//                    merge-pr.mjs decides again, twice, before it merges.
+//   NEEDS YOUR GO    Rows with status `planned`, building rows held on the owner, and pull requests mayMerge holds only
+//                    for the owner's yes.
+// Rows are ranked as the Blueprint page ranks them (scripts/blueprint/rules.mjs byValueForSize: late rows first, then
+// value for size, then unsized; ties to the earlier date). A row is late when its date is before today and it is open.
 //
 // The rows part reads only files, so it works offline. GitHub is read through gh as you; when it can't be read the
 // report says "GitHub not reachable" and the rows part still stands (a row an open pull request may name is then not
@@ -29,25 +28,19 @@ import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
-import { ISO, SIZE_WEIGHT, VALUE } from '../../../scripts/blueprint/rules.mjs';
-import { checksGreen } from '../../ao/gate/github.mjs';
+import { CLOSED, afterOf, isDay, isPlaceholder, sizeOf, valueOf, byValueForSize } from '../../../scripts/blueprint/rules.mjs';
+import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
+import { HEX40 } from '../../ao/review/stamp.mjs';
 import { realIo } from '../../ao/review/io.mjs';
-import { TIER1_LABELS } from '../review/config.mjs';
-import { latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, checksCut } from '../review/pr.mjs';
-import { askFirstOf, rowsNamed } from '../review/merge-pr.mjs';
+import { latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, changeComments, headCommit } from '../review/pr.mjs';
+import { mayMerge, askFirstOf, rowsNamed } from '../review/merge-pr.mjs';
+import { actionsExpected } from '../review/workflows.mjs';
 import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE } from './common.mjs';
 
-const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json]';
+const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks]';
 const str = (v) => (v === null || v === undefined ? '' : String(v));
 const DONE = 'done';
-
-/** The rows a row waits on, read leniently: a list of ids, or one string of ids split by commas or spaces. → [id] */
-export function afterOf(row) {
-  const a = row?.after;
-  if (Array.isArray(a)) return a.map(str).map((s) => s.trim()).filter(Boolean);
-  if (typeof a === 'string' || typeof a === 'number') return str(a).split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
-  return [];
-}
+const filled = (v) => { const t = str(v).trim(); return t && !isPlaceholder(t) ? t : ''; };
 
 /** Every row file in docs/blueprint/rows/. → { rows, problems, blueprint } ; blueprint false when there is none. */
 export function loadRows(root, fs = realFs) {
@@ -65,32 +58,11 @@ export function loadRows(root, fs = realFs) {
   return { rows, problems, blueprint: true };
 }
 
-// The Blueprint page's own ranking (render-blueprint.mjs, "Next, by value for size"), from the shared rules.
-const sizeOf = (r) => { const z = str(r.size).trim(); return z in SIZE_WEIGHT ? z : null; };
-const valueOf = (r) => { const v = str(r.value).trim(); return VALUE.test(v) ? Number(v) : null; };
-const scoreOf = (r) => (sizeOf(r) && valueOf(r) ? valueOf(r) / SIZE_WEIGHT[sizeOf(r)] : null);
-const isDay = (d) => ISO.test(str(d));
-const byId = (a, b) => (str(a.id) < str(b.id) ? -1 : str(a.id) > str(b.id) ? 1 : 0);
-const byDateUndatedLast = (a, b) => {
-  const da = isDay(a.date), db = isDay(b.date);
-  if (da !== db) return da ? -1 : 1;
-  if (da && str(a.date) !== str(b.date)) return str(a.date) < str(b.date) ? -1 : 1;
-  return byId(a, b);
-};
-export const isLate = (r, today) => isDay(r.date) && str(r.date) < today && str(r.status) !== DONE;
+export const isLate = (r, today) => isDay(r.date) && str(r.date) < today && !CLOSED.includes(str(r.status));
 
-/** Late rows first; then sized rows by value for size (ties to the earlier date, undated last); then unsized rows. */
-export function rankRows(rows, today) {
-  const cmp = (a, b) => {
-    const la = isLate(a, today), lb = isLate(b, today);
-    if (la !== lb) return la ? -1 : 1;
-    const sa = scoreOf(a), sb = scoreOf(b);
-    if ((sa === null) !== (sb === null)) return sa === null ? 1 : -1;
-    if (sa !== null && sa !== sb) return sb - sa;
-    return byDateUndatedLast(a, b);
-  };
-  return [...rows].sort(cmp);
-}
+/** The page's ranking (rules.mjs byValueForSize), with late measured against today. */
+export const rankRows = (rows, today) => rows.map((r) => ({ r, late: isLate(r, today) ? 1 : 0 }))
+  .sort((a, b) => byValueForSize({ ...a.r, late: a.late }, { ...b.r, late: b.late })).map((x) => x.r);
 
 const rowLine = (r, today) => ({
   id: str(r.id), what: str(r.what), value: valueOf(r), size: sizeOf(r), date: isDay(r.date) ? str(r.date) : null, late: isLate(r, today),
@@ -132,7 +104,7 @@ export function afterCheck(row, byId) {
 /**
  * Sort the rows into the lists. named: Map rowId → [pr numbers] of the open pull requests naming it, or null when
  * GitHub was not read. → { start, waiting, stuck, inPr, needsGo }; stuck rows wait on something only the owner can
- * settle, so they are listed under NEEDS YOUR GO.
+ * settle (an `after:` row that can't finish, or what `waiting_on_owner` names), so they are listed under NEEDS YOUR GO.
  */
 export function sortRows(rows, { named, today }) {
   const byId = new Map(rows.map((r) => [str(r.id), r]));
@@ -144,18 +116,41 @@ export function sortRows(rows, { named, today }) {
     const prs = named?.get(str(r.id)) ?? [];
     if (prs.length) { inPr.push({ ...rowLine(r, today), prs }); continue; }
     const c = afterCheck(r, byId);
-    if (c.ok) start.push(rowLine(r, today));
-    else (c.waiting ? waiting : stuck).push({ ...rowLine(r, today), waitsOn: c.why });
+    const ask = filled(r.waiting_on_owner);
+    if (!c.ok && !c.waiting) stuck.push({ ...rowLine(r, today), waitsOn: [...c.why, ...(ask ? [`you: ${ask}`] : [])] });
+    else if (ask) stuck.push({ ...rowLine(r, today), waitsOn: [`you: ${ask}`, ...(c.ok ? [] : c.why)] });
+    else if (!c.ok) waiting.push({ ...rowLine(r, today), waitsOn: c.why });
+    else start.push(rowLine(r, today));
   }
   const needsGo = rankRows(rows.filter((x) => str(x.status) === 'planned'), today).map((r) => rowLine(r, today));
   return { start, waiting, stuck, inPr, needsGo };
 }
 
 /**
- * Each open pull request, judged as merge-pr.mjs would on a first reading. → { merge: [], yes: [], notYet: [] }; each
- * { number, title, why? , askFirst? }. Never throws: a pull request that can't be read is "not yet", with the reason.
+ * The readings merge-pr.mjs's mergeOne gathers for its decision, made the same way, and its own mayMerge on them, so
+ * this list can't call ready what the merge would refuse. → mayMerge's { merge, why?, askFirst? }; throws when unread.
  */
-export async function judgePrs(io, repo, prs, { login, base }) {
+export async function mergeDecision(io, repo, n, { login, into, allowNoChecks = false }) {
+  const v = await readPr(io, repo, n);
+  const hex = HEX40.test(v.head ?? '');
+  const message = hex ? (await headCommit(io, repo, v.head))?.message ?? null : null;
+  const review = hex ? await latestReview(io, repo, v.head) : null;
+  const noChecks = !v.checks.some((c) => !isStampStatus(c));
+  const ci = allowNoChecks && noChecks && hex ? await ciPresent(io, repo, { head: v.head, base: v.base }) : null;
+  const drift = v.base === into && review && !passProblem(review, { login, base: v.base }) ? await baseDrift(io, repo, { review, base: v.base, head: v.head }) : null;
+  const sameRepo = String(v.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
+  const actions = hex && v.base === into && !noChecks ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo, headRepo: v.headRepo }) : null;
+  const comments = await changeComments(io, repo, v);
+  const ask = hex && review ? await askFirstOf(io, repo, v, review) : null;
+  return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved: null });
+}
+
+/**
+ * Each open pull request, judged by merge-pr.mjs's decision. → { merge: [], yes: [], notYet: [] }; each { number,
+ * title, why?, askFirst? }. A draft, another base or checks not green are said from the listing, with no further
+ * reads (the decision refuses them too). Never throws: a pull request that can't be read is "not yet", with the reason.
+ */
+export async function judgePrs(io, repo, prs, { login, base, allowNoChecks = false }) {
   const merge = [];
   const yes = [];
   const notYet = [];
@@ -164,25 +159,20 @@ export async function judgePrs(io, repo, prs, { login, base }) {
     const no = (why) => notYet.push({ ...item, why });
     if (p.draft) { no('it is a draft'); continue; }
     if (p.base !== base) { no(`it targets ${p.base}, not ${base}`); continue; }
-    const cut = checksCut(p.checks);
-    if (cut) { no(cut); continue; }
-    const g = checksGreen(p.checks);
+    const g = checksGreen(p.checks, { allowNoChecks });
     if (!g.green) { no(`checks not green: ${g.why}`); continue; }
     try {
-      const review = await latestReview(io, repo, p.head);
-      const tier1 = (p.labels ?? []).some((l) => TIER1_LABELS.includes(l));
-      const why = passProblem(review, { login, tier1, base: p.base }) ?? await baseDrift(io, repo, { review, base: p.base, head: p.head });
-      if (why) { no(`its head ${why}`); continue; }
-      const ask = await askFirstOf(io, repo, { number: p.number, labels: p.labels ?? [] }, review);
-      if (ask.length) yes.push({ ...item, askFirst: ask.join('; ') });
-      else merge.push(item);
+      const d = await mergeDecision(io, repo, p.number, { login, into: base, allowNoChecks });
+      if (d.merge && !d.askFirst) merge.push(item);
+      else if (d.askFirst) yes.push({ ...item, askFirst: d.askFirst });
+      else no(d.why);
     } catch (e) { no(`could not be read (${reason(e)})`); }
   }
   return { merge, yes, notYet };
 }
 
 /** The whole report. io: { gh, git, now }. → report object (render() words it). */
-export async function ready({ root, io, fs = realFs }) {
+export async function ready({ root, io, fs = realFs, allowNoChecks = false }) {
   const today = localDay(io.now());
   const { rows, problems, blueprint } = loadRows(root, fs);
   const report = { repo: null, today, blueprint, rowProblems: problems, github: { reachable: false, why: null, cut: false }, start: [], waiting: [], stuck: [], inPr: [], needsGo: [], merge: [], yes: [], notYet: [] };
@@ -197,7 +187,7 @@ export async function ready({ root, io, fs = realFs }) {
       report.github.cut = listed.cut;
       const login = await ownerLogin(io);
       const base = await defaultBranch(io, report.repo);
-      Object.assign(report, await judgePrs(io, report.repo, prs, { login, base }));
+      Object.assign(report, await judgePrs(io, report.repo, prs, { login, base, allowNoChecks }));
       report.github.reachable = true;
     }
   } catch (e) { report.github.why = reason(e); }
@@ -250,11 +240,11 @@ export function render(r) {
 }
 
 export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l) } = {}) {
-  const o = parseArgs(argv, USAGE);
+  const o = parseArgs(argv, USAGE, { switches: ['--allow-no-checks'] });
   if (o.error) { print(o.error); return 1; }
   if (!fs.isDir(o.root)) { print(`ready: ${o.root} is not a folder\n${USAGE}`); return 1; }
   if (!io) io = realIo(GH_GIT);
-  const report = await ready({ root: o.root, io, fs });
+  const report = await ready({ root: o.root, io, fs, allowNoChecks: o.switches['--allow-no-checks'] === true });
   if (o.json) print(JSON.stringify(report, null, 2));
   else render(report).forEach((l) => print(l));
   return 0;

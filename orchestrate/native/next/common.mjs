@@ -16,12 +16,16 @@ import { REPO } from '../review/config.mjs';
 /** The commands realIo (ao/review/io.mjs) runs; these scripts use only gh and git. */
 export const GH_GIT = Object.freeze({ ghPath: 'gh', gitPath: 'git', claudePath: 'claude' });
 
-/** argv → { root, json, values } | { error }. `values` names the flags that take one value (e.g. ['--handoff']). */
-export function parseArgs(argv, usage, { values = [] } = {}) {
-  const out = { root: null, json: false, values: {} };
+/**
+ * argv → { root, json, values, switches } | { error }. `values` names the flags that take one value (e.g.
+ * ['--handoff']); `switches` the flags that take none (e.g. ['--allow-no-checks']).
+ */
+export function parseArgs(argv, usage, { values = [], switches = [] } = {}) {
+  const out = { root: null, json: false, values: {}, switches: {} };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--json') out.json = true;
+    else if (switches.includes(a)) out.switches[a] = true;
     else if (values.includes(a)) {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith('--')) return { error: `${a} needs a value\n${usage}` };
