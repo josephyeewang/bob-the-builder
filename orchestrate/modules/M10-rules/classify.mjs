@@ -39,11 +39,13 @@ const FILE_MODES = new Set(['100644', '100755', '120000', '160000']);   // a sym
 // (`createTable`, `schema.dropTableIfExists`, `op.drop_table`, `queryInterface.addColumn`) count, as do the account and
 // system statements (`create user`, `drop owned`, `alter system`). A backstop, never complete (README).
 // No repeated part can match the same text two ways, so a long run of spaces can't make a scan slow (audit round 10).
-const SCHEMA_SCANS = [
+export const SCHEMA_SCANS = [
   /\b(create|alter|drop)\b(?:\s+\w+){0,5}?\s+(table|index|function|procedure|trigger|policy|view|type|schema|extension|sequence|role|domain|rule|database|user|owned|publication|subscription|aggregate|operator|cast|tablespace|language|server|system|collation|conversion|statistics|transform|group)\b/i,
   /\b(grant|revoke)\s+(?:[^\s;]+\s+){0,20}?(on|to|from)\b/i,
   /\b(create|alter|drop|rename|add|remove|change)(Table|Index|Column|Schema|Constraint)\w*/,
   /\b(create|alter|drop|rename|add|remove|change)_(table|index|column|schema|join_table|reference|foreign_key)\b/i];
+// SCHEMA_SCANS, DELETE_SCANS, scanHit and importsPackage are exported for native/review/risk.mjs, the merge's risk
+// sorter, so the two read SQL and imports the same way.
 // The texts to scan: as written, then with comments blanked (innermost block comments first, so nesting unwinds).
 const sqlTexts = (lines) => {
   const raw = lines.join('\n');
@@ -52,10 +54,10 @@ const sqlTexts = (lines) => {
   for (let prev, pass = 0; prev !== t && pass < 50; pass++) { prev = t; t = t.replace(/\/\*(?:(?!\/\*)[\s\S])*?\*\//g, ' '); }
   return [raw, t, t.replace(/--[^\n]*/g, ' ')];
 };
-const scanHit = (scans, lines) => sqlTexts(lines).some((t) => scans.some((re) => re.test(t)));
+export const scanHit = (scans, lines) => sqlTexts(lines).some((t) => scans.some((re) => re.test(t)));
 // Array.from turns a hole in a sparse list into undefined, so a list with holes is not "lines" (audit round 9).
 const isLines = (v) => Array.isArray(v) && Array.from(v).every((l) => typeof l === 'string');
-const DELETE_SCANS = [/\bdelete\s+from\b/i, /\btruncate\s+(table\s+)?(only\s+)?[\w"]/i, /\bdrop\s+(table|column|index|schema|database|view)\b/i];
+export const DELETE_SCANS = [/\bdelete\s+from\b/i, /\btruncate\s+(table\s+)?(only\s+)?[\w"]/i, /\bdrop\s+(table|column|index|schema|database|view)\b/i];
 
 // The GitHub-side checker calls this directly, without the shared fail-closed wrapper, so a throw (a getter on the
 // change) is turned into an unclassifiable answer here, naming every file it can (audit round 15).
@@ -254,7 +256,7 @@ function finish(reasons, protectedPaths, tier) {
   return { tier: risky.length || protectedPaths.size ? 1 : tier, risky, reasons, protected: [...protectedPaths].sort() };
 }
 
-function importsPackage(text, name) {
+export function importsPackage(text, name) {
   const q = name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   return new RegExp(`(from\\s*|require\\(\\s*|import\\(\\s*|import\\s+)['"]${q}(/[^'"]*)?['"]`).test(text);
 }
