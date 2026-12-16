@@ -606,15 +606,9 @@ function statusOf(piece, { runChecks = true } = {}) {
     // it (with no CLAUDE.md yet, AGENTS.md, which claude-import then makes it import). The one-line Bob pointer
     // (agents-pointer's marked block) is left out of each: it names Bob too, but it is not this section. Only when the
     // section is in none of them does applyPointer write it, to pointerTarget().
-    const block = byId["agents-pointer"];
     const claude = read(pj("CLAUDE.md"));
     const loaded = claude === null ? ["AGENTS.md"] : importsAgents(claude) ? ["CLAUDE.md", "AGENTS.md"] : ["CLAUDE.md"];
-    const text = loaded.map((f) => {
-      const own = read(pj(f)) || "";
-      const b = blockOf(own, block);
-      return b === null ? own : own.replace(b, "");
-    }).join("\n");
-    if (/build-protocol(-core)?\.md|Bob the Builder|skills\/bob/i.test(text)) return { status: "pointer-present" };
+    if (loaded.some(hasBobSection)) return { status: "pointer-present" };
     return { status: DIFFS[piece.id] !== undefined ? "purpose" : "pointer-missing" };
   }
   if (piece.kind === "sweep") {
@@ -735,12 +729,20 @@ function pointerTarget() {
   const claude = read(pj("CLAUDE.md"));
   return claude === null || importsAgents(claude) ? "AGENTS.md" : "CLAUDE.md";
 }
+// Does this file hold the Bob section? The one-line Bob pointer (agents-pointer's marked block) is left out first: it
+// names Bob too, but it is not this section.
+function hasBobSection(rel) {
+  const own = read(pj(rel)) || "";
+  const b = blockOf(own, byId["agents-pointer"]);
+  return /build-protocol(-core)?\.md|Bob the Builder|skills\/bob/i.test(b === null ? own : own.replace(b, ""));
+}
 function applyPointer() {
   const target = pointerTarget();
+  const twice = target === "CLAUDE.md" && hasBobSection("AGENTS.md");
   const before = read(pj(target)) || `# ${PROJECT_NAME}\n`;
   const add = `\n## Build protocol\n\nThis project follows the **Bob the Builder** protocol — load \`~/.claude/skills/bob/../build-protocol-core.md\` at session start. Bob is the one current method; this file holds only facts about this project and its deliberate differences from Bob (listed, with reasons, in \`.bob/differences.md\`). Bring Bob's newer improvements in with \`/bob UPGRADE\`.\n`;
   writeProject(target, before.replace(/\s*$/, "\n") + add);
-  return `added a short "Build protocol" section to ${target}`;
+  return `added a short "Build protocol" section to ${target}${twice ? ". AGENTS.md also holds a Build protocol section; remove one copy." : ""}`;
 }
 // A block piece (R-TS-1): only the text between its markers is Bob's. A file without the block gets it at its end; a
 // project with no such file gets a new one holding only the block. Nothing outside the markers is changed.
