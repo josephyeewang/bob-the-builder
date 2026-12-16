@@ -57,7 +57,7 @@ function parseArgs(argv) {
 }
 
 // → the default branch's newest commit date as YYYY-MM-DD and the ref it came from, or null.
-export function newestMergeDay(root, ref = null) {
+function newestMergeDay(root, ref = null) {
   const git = (...args) => spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
   if (git('rev-parse', '--git-dir').status !== 0) return null;
   const candidates = [];
@@ -76,7 +76,7 @@ export function newestMergeDay(root, ref = null) {
 }
 
 // → { state: 'skipped' | 'fresh' | 'stale', message }
-export function checkAsOf(asOf, newest, days) {
+function checkAsOf(asOf, newest, days) {
   if (typeof asOf !== 'string' || isPlaceholder(asOf) || !asOf.trim()) {
     return { state: 'skipped', message: 'as_of is still the template placeholder (the Blueprint has not been filled in yet) — skipped' };
   }

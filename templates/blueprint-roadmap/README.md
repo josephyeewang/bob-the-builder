@@ -1,7 +1,9 @@
 # Blueprint & Roadmap: the fact files
 
-Copy this folder into a product as `docs/blueprint/`. Each short fact has one home here; the product, market,
-behaviour and architecture documents are chapters that hold depth and link to these facts instead of re-typing them.
+Bob's setup and `/bob UPGRADE` copy this folder into a project as `docs/blueprint/`, once; after that it is the
+project's own. A path below that starts with `<bob>/` is in Bob's own folder, not in the project. Each short fact has
+one home here; the product, market, behaviour and architecture documents are chapters that hold depth and link to these
+facts instead of re-typing them.
 
 | File | Holds | Who changes it |
 |---|---|---|
@@ -27,10 +29,9 @@ Owner's words (YYYY-MM-DD, <where it was said>): "<the exact words>"
 
 The date is the day the owner said it, as `YYYY-MM-DD`; the place names where it was said (for example, the session or
 thread); the quote is the owner's own words, never empty. Every check that looks for the owner's approval reads this
-line and nothing else: Bob's decided-facts check, and any post-merge audit a product runs. Their shared test fixture
-plants three failing cases (the line missing, a malformed date, an empty quote) and one passing case. The check can
-tell that the line is there and well formed; it can't tell a real quote from an invented one, so the owner reading
-the notice is what catches that.
+line and nothing else. No such check is copied into a project, so until a project runs one, whoever reviews the change
+looks for the line. A check can tell that the line is there and well formed; it can't tell a real quote from an
+invented one, so the owner reading the change is what catches that.
 
 **Ranking the roadmap: value and size.** A row may carry `value` (1 to 5: how much finishing it matters) and `size`
 (`S`, `M` or `L`: how much work it is). Both are optional. The page builder lists the open rows under "Next, by value
@@ -51,22 +52,25 @@ files and are never typed by hand. Frozen history sits between `<!-- frozen -->`
 small product, only the core [C] sections appear, and the Product and Market chapters may be one file with two
 headings.
 
-Two checks keep it true; run both in the product's tests:
+Two checks keep it true. They are copied into the project too; run them from the project's main folder:
 
-- `node <bob>/scripts/blueprint/schema-check.mjs .`: every file has its fields.
-- `node <bob>/scripts/blueprint/fact-twice-check.mjs .`: no owned fact is typed again in a chapter or card.
+- `node scripts/blueprint/schema-check.mjs .`: every file has its fields.
+- `node scripts/blueprint/fact-twice-check.mjs .`: no owned fact is typed again in a chapter or card. Besides
+  `docs/blueprint/cards/`, it reads only the files `blueprint.yaml` lists under `chapters` and `handwritten`, so list the
+  project's real documents there. It warns about a listed path that doesn't exist.
 
 A third keeps it fresh, and only warns, so it never holds back an urgent fix:
 
-- `node <bob>/scripts/blueprint/as-of-check.mjs .`: warns when `blueprint.yaml`'s `as_of` is more than 7 days older than
+- `node scripts/blueprint/as-of-check.mjs .`: warns when `blueprint.yaml`'s `as_of` is more than 7 days older than
   the newest change on the default branch (skipped while `as_of` is still the placeholder). `--strict` makes it fail.
 
-All three run on GitHub through `templates/blueprint-check.yml`, which `bob-init` and `/bob UPGRADE` copy in.
+All three run on GitHub through the project's `.github/workflows/blueprint-check.yml`. The checks' own tests stay in Bob
+(`<bob>/scripts/blueprint/selftest-blueprint.sh`); `/bob UPGRADE` brings newer versions of the checks.
 
-The page builder makes the pages from these files and refuses data that fails the schema check:
+The page builder stays in Bob. It makes the pages from these files and refuses data that fails the schema check:
 `node <bob>/scripts/blueprint/render-blueprint.mjs . --commit <sha> --now <ISO time> --out <dir>` writes the phone
 view (`docs/blueprint/BLUEPRINT.md`, saved in the repo, never hand-edited) and the rich page (`<dir>/index.html`,
 `<dir>/history.html`, built, not saved in the repo). Same input, byte-identical output.
 
 The files use a small part of YAML (maps, lists, quoted or plain text, `|` blocks, comments); anything else is
-refused with its line number. Why: `decision-log.md` D-029.
+refused with its line number. Why: `<bob>/decision-log.md`, D-029.

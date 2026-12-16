@@ -28,6 +28,9 @@
 //   page builder's own output is generated, and it writes no chapter or card; a generated block in a hand-written
 //   file is therefore hand-typed, so it is reported and its facts are checked like any other text. Link to the
 //   Blueprint page instead.
+// WARNS, NEVER FAILS, when a path under chapters: or handwritten: doesn't exist. Nothing is read there, and a check
+//   that scanned nothing must not look like one that found nothing.
+// Needs rules.mjs and yaml-lite.mjs beside it (the date and placeholder rules live in rules.mjs, once).
 // LIMIT, said plainly: a paraphrase is not caught, only a copy. The review checks for paraphrased facts.
 //
 // Usage:  node scripts/blueprint/fact-twice-check.mjs [product-root]     (default: current folder)
@@ -36,6 +39,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
+import { ISO, isPlaceholder } from './rules.mjs';
 
 const root = path.resolve(process.argv[2] || '.');
 const bp = path.join(root, 'docs', 'blueprint');
@@ -68,12 +72,10 @@ const rows = fs.existsSync(rowsDir)
   : [];
 
 // ── the owned facts ──────────────────────────────────────────────────────────────────────────────────────────
-const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
 const dates = [];
 (function walk(v) {
   if (typeof v === 'string') {
-    const m = v.trim().match(ISO);
-    if (m) dates.push(v.trim());
+    if (ISO.test(v.trim())) dates.push(v.trim());
   } else if (Array.isArray(v)) v.forEach(walk);
   else if (v && typeof v === 'object') Object.values(v).forEach(walk);
 })([blueprint, decided, exitTests, rows]);
@@ -81,29 +83,31 @@ dates.sort();
 const oldest = dates[0] || null;
 const asOf = (typeof blueprint.as_of === 'string' && ISO.test(blueprint.as_of) && blueprint.as_of) || dates[dates.length - 1] || null;
 
-const isPlaceholder = (s) => typeof s !== 'string' || /^\s*<.*>\s*$/.test(s) || s.trim() === '';
+// Filled in: real text, neither empty nor still the template's placeholder.
+const filled = (s) => typeof s === 'string' && s.trim() !== '' && !isPlaceholder(s);
 const norm = (s) => s.toLowerCase().replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
 const normOwned = (s) => norm(s).replace(/[.;:!?]+$/, '');
 const list = (v) => (Array.isArray(v) ? v : []);
 
 const sentences = [];
-for (const o of list(decided.objectives)) if (!isPlaceholder(o?.promise)) sentences.push({ kind: `objective ${o.id}'s promise`, text: o.promise });
-for (const r of list(decided.rules)) if (!isPlaceholder(r?.text)) sentences.push({ kind: `rule ${r.id}`, text: r.text });
-for (const k of list(blueprint.competitors)) if (!isPlaceholder(k?.one_liner)) sentences.push({ kind: `competitor ${k.id}'s one-liner`, text: k.one_liner });
+for (const o of list(decided.objectives)) if (filled(o?.promise)) sentences.push({ kind: `objective ${o.id}'s promise`, text: o.promise });
+for (const r of list(decided.rules)) if (filled(r?.text)) sentences.push({ kind: `rule ${r.id}`, text: r.text });
+for (const k of list(blueprint.competitors)) if (filled(k?.one_liner)) sentences.push({ kind: `competitor ${k.id}'s one-liner`, text: k.one_liner });
 const owned = sentences.map((s) => ({ ...s, n: normOwned(s.text) })).filter((s) => s.n.length >= 20);
 
 const capNames = list(blueprint.capabilities)
-  .filter((c) => !isPlaceholder(c?.name) && norm(c.name).length >= 4)
+  .filter((c) => filled(c?.name) && norm(c.name).length >= 4)
   .map((c) => ({ id: c.id, n: normOwned(c.name) }));
 
 // ── the files to scan ────────────────────────────────────────────────────────────────────────────────────────
 const targets = new Set();
+const missing = []; // paths blueprint.yaml names that don't exist: nothing is read there, so the result says so
 const skipDirs = [path.join(bp, 'history')];
 const generated = path.join(bp, 'BLUEPRINT.md');
-function addPath(rel) {
+function addPath(rel, listedUnder = null) {
   const abs = path.resolve(root, rel);
   if (!abs.startsWith(root + path.sep)) setupError(`path outside the product: ${rel}`);
-  if (!fs.existsSync(abs)) return; // a missing chapter is another check's job ("every chapter reachable")
+  if (!fs.existsSync(abs)) { if (listedUnder) missing.push(`${rel} (${listedUnder})`); return; }
   const st = fs.statSync(abs);
   if (st.isDirectory()) {
     for (const n of fs.readdirSync(abs).sort()) addPath(path.join(rel, n));
@@ -111,9 +115,9 @@ function addPath(rel) {
     targets.add(abs);
   }
 }
-for (const c of list(blueprint.chapters)) if (c && typeof c.path === 'string') addPath(c.path);
+for (const c of list(blueprint.chapters)) if (c && typeof c.path === 'string') addPath(c.path, 'chapters');
 addPath(path.join('docs', 'blueprint', 'cards'));
-for (const h of list(blueprint.handwritten)) if (typeof h === 'string') addPath(h);
+for (const h of list(blueprint.handwritten)) if (typeof h === 'string') addPath(h, 'handwritten');
 
 // ── dates written in prose ───────────────────────────────────────────────────────────────────────────────────
 const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -200,6 +204,11 @@ for (const file of [...targets].sort()) {
   });
 }
 
+if (missing.length) {
+  const note = `${missing.length} path(s) listed in docs/blueprint/blueprint.yaml don't exist, so nothing was checked there: ${missing.join(', ')}. Point each at a real file, or remove it.`;
+  console.log(`fact-twice-check: warning (does not block) — ${note}`);
+  if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=Blueprint files not found::${note}`);
+}
 if (findings.length) {
   console.log(`fact-twice-check: ${findings.length} owned fact(s) typed twice in ${targets.size} hand-written file(s):`);
   for (const f of findings) console.log(`  ${f}`);

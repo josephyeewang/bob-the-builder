@@ -20,7 +20,7 @@ import { ISO, NO_DATE, SIZE_WEIGHT, VALUE, isPlaceholder } from './rules.mjs';
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required).
 const IS_MAP = Symbol('map');
-export const map = (shape) => ({ ...shape, [IS_MAP]: true });
+const map =(shape) => ({ ...shape, [IS_MAP]: true });
 export const SCHEMA = {
   'decided.yaml': {
     goal: 'r', for_whom: 'r',
@@ -58,11 +58,11 @@ const STATUS = new Set(['planned', 'building', 'done', 'not done', 'dropped', 'p
 // as-of check).
 const SIZES = new Set(Object.keys(SIZE_WEIGHT));
 const DATE_FIELDS = new Set(['as_of', 'estimate', 'last_checked', 'recheck_by', 'date', 'usable_on', 'green_on']);
-export const LIGHT_WORDS = new Set(['green', 'amber', 'red']);
+const LIGHT_WORDS = new Set(['green', 'amber', 'red']);
 
 const empty = (v) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '') || (Array.isArray(v) && v.length === 0);
 
-export function checkShape(value, shape, where, out) {
+function checkShape(value, shape, where, out) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     out.push(`${where}: expected a map of fields`);
     return;

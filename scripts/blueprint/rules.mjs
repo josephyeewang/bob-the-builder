@@ -1,8 +1,8 @@
 // rules.mjs — the Blueprint's small shared rules, in one place: what a date looks like, what an unfilled placeholder
 // looks like, the deliberate "no date", and the value and size of a roadmap row (D-046).
 //
-// schema-check.mjs checks the fact files with them, render-blueprint.mjs ranks and words the page with them, and
-// as-of-check.mjs reads the as-of date with them. It is its own file, with no imports, so each check that a project
+// schema-check.mjs checks the fact files with them, render-blueprint.mjs ranks and words the page with them,
+// fact-twice-check.mjs finds the owned dates with them, and as-of-check.mjs reads the as-of date with them. It is its own file, with no imports, so each check that a project
 // copies needs only this file beside it (and yaml-lite.mjs), never another check: /bob UPGRADE lists it as a piece every
 // Blueprint check needs, so a project that takes one check gets the rules it reads.
 
