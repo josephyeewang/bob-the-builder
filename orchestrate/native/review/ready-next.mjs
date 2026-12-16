@@ -6,23 +6,25 @@
 //   readyNext({ repo, path, print, script, exists, run, here }) → { ran: bool, why? }
 //   run(checkoutDir) → { code, stdout, stderr }: runs READY_SCRIPT, and only it, on that folder (tests pass their own).
 
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { githubRepoOf } from './launchd.mjs';
+import { githubRepoOf, originUrlOf } from './launchd.mjs';
 
-const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-export const READY_SCRIPT = join(BOB, 'orchestrate', 'native', 'next', 'ready.mjs');
+// orchestrate/native/next/ready.mjs, named from this folder (orchestrate/native/review), so an installed copy finds it.
+export const READY_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'next', 'ready.mjs');
 export const READY_TIMEOUT_MS = 60_000;
 
-/** The checkout of `repo` this process runs in → its folder, or null. */
-export function checkoutHere(repo, startDir = process.cwd()) {
-  try {
-    const topDir = execFileSync('git', ['-C', startDir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    const url = execFileSync('git', ['-C', topDir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    return githubRepoOf(url)?.toLowerCase() === repo.toLowerCase() ? topDir : null;
-  } catch { return null; }
+/**
+ * The checkout of `repo` this process runs in → its top folder, or null: the nearest folder at or above `startDir`
+ * holding `.git`, when its origin remote is that repository. It reads files and starts no git.
+ */
+export function checkoutHere(repo, startDir = process.cwd(), { has = existsSync, originOf = originUrlOf } = {}) {
+  for (let dir = startDir; ; dir = dirname(dir)) {
+    if (has(join(dir, '.git'))) return githubRepoOf(originOf(dir))?.toLowerCase() === String(repo).toLowerCase() ? dir : null;
+    if (dirname(dir) === dir) return null;
+  }
 }
 
 const readyScriptPath = READY_SCRIPT;

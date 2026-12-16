@@ -6,7 +6,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../../shared/test-tmp.mjs';
-import { LABEL, claudeNote, discover, findClaude, githubRepoOf, parseArgs, plist, reposText, run } from './launchd.mjs';
+import { LABEL, claudeNote, discover, findClaude, gitConfigDir, githubRepoOf, originUrlIn, originUrlOf, parseArgs, plist, reposText, run } from './launchd.mjs';
+import { checkoutHere } from './ready-next.mjs';
 import { parseRepos } from './config.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -121,4 +122,29 @@ test('R-RT-1: --discover lists the Bob projects in ~/Desktop with a GitHub remot
   assert.match(r.out, /\nacme\/app {2}# ~\/Desktop\/app\n/);
   assert.match(r.note, /^found 1 repository\. Check the list, then save it as .*\.bob\/review\/repos\.txt\.$/);
   assert.throws(() => run(['--discover', 'acme/app'], { home }), /--discover takes nothing else/);
+});
+
+test('a checkout\'s origin is read from its git config file, in a plain checkout and in a worktree, with no git started', () => {
+  assert.equal(originUrlIn('[core]\n\tbare = false\n[remote "upstream"]\n\turl = git@github.com:other/x.git\n[remote "origin"]\n\turl = git@github.com:acme/app.git\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n'), 'git@github.com:acme/app.git');
+  assert.equal(originUrlIn('[remote "upstream"]\n\turl = x\n'), null);
+  const root = tempDir('orch-origin-');
+  const plain = join(root, 'app');
+  mkdirSync(join(plain, '.git'), { recursive: true });
+  writeFileSync(join(plain, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/app.git\n');
+  assert.equal(gitConfigDir(plain), join(plain, '.git'));
+  assert.equal(originUrlOf(plain), 'https://github.com/acme/app.git');
+  // A worktree: .git is a file naming its own git folder, whose commondir names the shared one.
+  const wt = join(root, 'wt');
+  mkdirSync(join(plain, '.git', 'worktrees', 'wt'), { recursive: true });
+  writeFileSync(join(plain, '.git', 'worktrees', 'wt', 'commondir'), '../..\n');
+  mkdirSync(wt);
+  writeFileSync(join(wt, '.git'), `gitdir: ${join(plain, '.git', 'worktrees', 'wt')}\n`);
+  assert.equal(gitConfigDir(wt), join(plain, '.git'));
+  assert.equal(originUrlOf(wt), 'https://github.com/acme/app.git');
+  assert.equal(originUrlOf(join(root, 'none')), null);
+  // The checkout this runs in: the nearest folder with .git, when its origin is the repository named.
+  assert.equal(checkoutHere('acme/app', join(plain, 'src', 'deep')), plain);
+  assert.equal(checkoutHere('ACME/App', wt), wt);
+  assert.equal(checkoutHere('acme/other', plain), null);
+  assert.equal(checkoutHere('acme/app', '/', { has: () => false }), null);
 });

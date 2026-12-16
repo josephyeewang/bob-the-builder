@@ -21,18 +21,19 @@ import { homedir } from 'node:os';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { stuckFile } from './config.mjs';
+import { pastTime } from '../../shared/still-waiting.mjs';
 
 export const UNREVIEWED_HOURS = 2;
 export const NO_CHECKS_MIN = 10;
 export const READY_HOURS = 4;
 export const STALE_HOURS = 2;
-const MIN = 60_000;
+const MINUTE_MS = 60_000;
 
 /** How long each kind may last before it is stuck (ms), and how it is said. */
 export const KINDS = Object.freeze({
-  unreviewed: { after: UNREVIEWED_HOURS * 60 * MIN, reason: `open more than ${UNREVIEWED_HOURS} hours with no bob/review result` },
-  'no-checks': { after: NO_CHECKS_MIN * MIN, reason: 'no checks have run on it at all' },
-  ready: { after: READY_HOURS * 60 * MIN, reason: `green and reviewed, but not merged within ${READY_HOURS} hours` },
+  unreviewed: { after: UNREVIEWED_HOURS * 60 * MINUTE_MS, reason: `open more than ${UNREVIEWED_HOURS} hours with no bob/review result` },
+  'no-checks': { after: NO_CHECKS_MIN * MINUTE_MS, reason: 'no checks have run on it at all' },
+  ready: { after: READY_HOURS * 60 * MINUTE_MS, reason: `green and reviewed, but not merged within ${READY_HOURS} hours` },
 });
 
 const keyOf = (i) => `${i.repo}#${i.pr}@${i.head}:${i.kind}`;
@@ -56,8 +57,11 @@ export function nextStuck({ before, seen, scanned, now }) {
   const t = now.getTime();
   const items = [];
   for (const s of seen) {
-    const since = was.get(keyOf(s))?.since ?? now.toISOString();
-    const stuck = t - Date.parse(since) >= KINDS[s.kind].after;
+    // A first sighting that can't be read, or lies ahead, starts the clock again now.
+    const kept = was.get(keyOf(s))?.since;
+    const from = pastTime(kept, t);
+    const since = from === null ? now.toISOString() : kept;
+    const stuck = t - (from ?? t) >= KINDS[s.kind].after;
     items.push({ repo: s.repo, pr: s.pr, title: String(s.title ?? '').slice(0, 200), head: s.head, kind: s.kind, since, stuck, reason: KINDS[s.kind].reason });
   }
   // A repository this run could not read keeps what it had.
@@ -80,7 +84,7 @@ export function writeStuck(file, data) {
 
 /** How long ago, in plain words. */
 export function ago(since, now) {
-  const m = Math.max(0, Math.round((now.getTime() - Date.parse(since)) / MIN));
+  const m = Math.max(0, Math.round((now.getTime() - (pastTime(since, now.getTime()) ?? now.getTime())) / MINUTE_MS));
   if (m < 120) return `${m} minute${m === 1 ? '' : 's'}`;
   const h = Math.round(m / 60);
   return h < 48 ? `${h} hours` : `${Math.round(h / 24)} days`;
@@ -91,10 +95,11 @@ export function describe({ updated, items }, now) {
   const stuck = items.filter((i) => i.stuck);
   const lines = [];
   if (!updated) lines.push('The review timer has not recorded anything yet (no ~/.bob/review/stuck.json): is it switched on? See orchestrate/native/README.md.');
-  else if (now.getTime() - Date.parse(updated) >= STALE_HOURS * 60 * MIN) lines.push(`The review timer last ran ${ago(updated, now)} ago, so this list may be old: is it still switched on?`);
+  else if (now.getTime() - (pastTime(updated, now.getTime()) ?? 0) >= STALE_HOURS * 60 * MINUTE_MS) lines.push(`The review timer last ran ${ago(updated, now)} ago, so this list may be old: is it still switched on?`);
   if (!stuck.length) { lines.push('Nothing stuck.'); return lines; }
   lines.push(`${stuck.length} pull request(s) stuck:`);
-  for (const i of [...stuck].sort((a, b) => Date.parse(a.since) - Date.parse(b.since))) {
+  const at = (i) => pastTime(i.since, now.getTime()) ?? now.getTime();
+  for (const i of [...stuck].sort((a, b) => at(a) - at(b))) {
     lines.push(`- ${i.repo}#${i.pr} "${i.title}": ${i.reason} (for ${ago(i.since, now)}). https://github.com/${i.repo}/pull/${i.pr}`);
   }
   return lines;

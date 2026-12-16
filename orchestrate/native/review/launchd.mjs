@@ -16,10 +16,9 @@
 // To switch it on later, by hand: save the output as ~/Library/LaunchAgents/local.bob.native-review.plist, then
 // `launchctl bootstrap gui/$(id -u) <that file>`. This file never loads or unloads a job itself.
 
-import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { accessSync, constants, existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { plistXml, stableNode } from '../../ao/gate/launchd.mjs';
 import { REPO, BRANCH, reposFile, readRepos } from './config.mjs';
@@ -90,9 +89,43 @@ export function githubRepoOf(url) {
   return REPO.test(repo) ? repo : null;
 }
 
-const remoteUrl = (dir) => {
-  try { return execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return null; }
-};
+/**
+ * The git folder that holds a checkout's config → its path, or null. It reads files and starts no git (only
+ * safe-git.mjs starts git): `.git` is a folder, or, in a worktree, a file `gitdir: <path>` whose folder names the
+ * shared one in `commondir`.
+ */
+export function gitConfigDir(checkoutDir, { read = (f) => readFileSync(f, 'utf8'), isDirAt = (p) => isDir(p) } = {}) {
+  const dotGit = join(checkoutDir, '.git');
+  if (isDirAt(dotGit)) return dotGit;
+  let pointer;
+  try { pointer = /^gitdir:\s*(.+?)\s*$/m.exec(read(dotGit))?.[1]; } catch { return null; }
+  if (!pointer) return null;
+  const gitDir = isAbsolute(pointer) ? pointer : resolve(checkoutDir, pointer);
+  try {
+    const common = read(join(gitDir, 'commondir')).trim();
+    return common ? (isAbsolute(common) ? common : resolve(gitDir, common)) : gitDir;
+  } catch { return gitDir; }
+}
+
+/** A git config text's `[remote "origin"]` url, or null. */
+export function originUrlIn(configText) {
+  let inOrigin = false;
+  for (const raw of String(configText ?? '').split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('[')) { inOrigin = /^\[remote\s+"origin"\]$/.test(line); continue; }
+    const m = inOrigin && /^url\s*=\s*(.+?)\s*$/.exec(line);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/** A checkout's origin remote URL, read from its git config file (no git started), or null. */
+export function originUrlOf(checkoutDir, opts = {}) {
+  const configDir = gitConfigDir(checkoutDir, opts);
+  if (!configDir) return null;
+  try { return originUrlIn((opts.read ?? ((f) => readFileSync(f, 'utf8')))(join(configDir, 'config'))); } catch { return null; }
+}
+const remoteUrl = (dir) => originUrlOf(dir);
 const isDir = (p) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 
 /**
