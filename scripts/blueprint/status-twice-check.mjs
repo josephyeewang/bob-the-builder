@@ -1,0 +1,215 @@
+#!/usr/bin/env node
+// status-twice-check.mjs — the Blueprint is the project's ONLY status home: warn when a hand-written document keeps
+// its own status section ("Where we are", "Current status", "Next steps", "What's next", "Open items", "Current
+// continuation") instead of pointing at the Blueprint page.
+//
+// WHY. A status section outside the Blueprint is a second copy of the plan. Work moves the Blueprint's fact files;
+// nobody re-reads the copy in AGENTS.md or a handoff note, and the two start to disagree. The reader can't tell which
+// one is true. The cure is the same as for a re-typed date (fact-twice-check.mjs): one home, and a pointer everywhere
+// else. This check finds the copies by their headings.
+//
+// WHAT IT READS: AGENTS.md, CLAUDE.md and README.md at the product root; every .md file under docs/, except
+//   docs/blueprint/ (the page builder's output and history); every path listed under `handwritten:` in
+//   docs/blueprint/blueprint.yaml (a file, or every .md under a folder); and every path given with --also.
+// WHAT IT LOOKS FOR: a heading (# to ######) whose text holds one of the phrases above, any case; and a paragraph or
+//   list item that opens with one in bold (**Next steps:** ...). Headings inside ``` or ~~~ code blocks are examples,
+//   not sections, and are skipped, as is frozen history (between <!-- frozen --> and <!-- /frozen -->). A bare
+//   "Status" heading is not looked for: decision records use it for a one-word field.
+// WHAT PASSES:
+//   • a POINTER: the section's body (under a heading, the lines up to the next heading of the same or a higher level;
+//     for a bold lead-in, its paragraph) has at most 3 non-empty lines and 60 words, and links to the Blueprint page
+//     (its text holds "blueprint/BLUEPRINT.md");
+//   • an ESCAPE: <!-- status-twice: ok <reason> --> as the first non-empty line under the heading (for a bold lead-in,
+//     the line right above its paragraph), for a section that is not project status (a template's example, a how-to
+//     that only uses the words). The reason is required.
+// WHAT IT REPORTS: every other such section, as path:line and its heading.
+// WARNS BY DEFAULT (exit 0; on GitHub Actions also a warning note per section), so a project that just took the check
+//   is shown its copies without being blocked. --strict exits 1 on any finding, for a project that has cleaned up.
+// Needs yaml-lite.mjs beside it (to read the handwritten: list). With no docs/blueprint/blueprint.yaml it still reads
+//   the fixed files above.
+// LIMIT, said plainly: it finds status sections by their labels. Status written under another heading, or in plain
+//   prose, is not caught; the review checks for that.
+//
+// Usage:  node scripts/blueprint/status-twice-check.mjs [product-root] [--also <path>]... [--strict]
+// Exit:   0 = no status section outside the Blueprint, or findings without --strict · 1 = findings with --strict
+//         · 2 = setup error
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
+
+// "What's next" with a straight or curly apostrophe, or none.
+const STATUS_RE = /\b(where we are|current status|next steps|what['’]?s next|open items|current continuation)\b/i;
+const ESCAPE_RE = /^<!--\s*status-twice:\s*ok\b\s*(.*?)\s*-->$/i;
+const POINTER_LINK = 'blueprint/BLUEPRINT.md';
+const POINTER_MAX_LINES = 3;
+// One long line can restate as much as a page, so a pointer is also short: at most this many words.
+const POINTER_MAX_WORDS = 60;
+
+function setupError(msg) {
+  console.error(`status-twice-check: ${msg}`);
+  process.exit(2);
+}
+
+function parseArgs(argv) {
+  const o = { root: null, also: [], strict: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--strict') o.strict = true;
+    else if (a === '--also') {
+      if (i + 1 >= argv.length) setupError('--also needs a path');
+      o.also.push(argv[++i]);
+    } else if (a.startsWith('--')) setupError(`unknown option ${a}`);
+    else if (o.root === null) o.root = a;
+    else setupError(`unexpected argument ${a}`);
+  }
+  o.root = path.resolve(o.root || '.');
+  return o;
+}
+
+// A status label holds one of the phrases. A bare "Status" is left out on purpose: decision records and specs use it
+// for a one-word field ("Status: accepted"), which is not project status.
+const isStatusLabel = (t) => STATUS_RE.test(t.replace(/[*_`]/g, ''));
+
+// → null when the section passes, else why it doesn't. `body` is its non-empty lines, trimmed, without the escape.
+function judgeSection(body, escapeLine) {
+  const esc = escapeLine ? ESCAPE_RE.exec(escapeLine) : null;
+  if (esc) return esc[1] ? null : 'its status-twice escape gives no reason; write one after "ok"';
+  const links = body.some((l) => l.includes(POINTER_LINK));
+  const words = body.join(" ").replace(/\]\([^)]*\)/g, "]").split(/\s+/).filter(Boolean).length;
+  if (!links) return `it does not link to ${POINTER_LINK}`;
+  if (body.length > POINTER_MAX_LINES) return `it links to ${POINTER_LINK} but has ${body.length} lines (a pointer has at most ${POINTER_MAX_LINES})`;
+  if (words > POINTER_MAX_WORDS) return `it links to ${POINTER_LINK} but runs to ${words} words (a pointer has at most ${POINTER_MAX_WORDS})`;
+  return null;
+}
+
+// A long bold lead-in is shown cut, so the report stays one readable line.
+const short = (s) => (s.length > 80 ? `${s.slice(0, 77).trimEnd()}...` : s);
+
+// → [{ line, heading, why }] for each status section in the text that is neither a pointer nor escaped. A section is
+// a heading with its lines up to the next heading of the same or a higher level, or a paragraph that opens with a
+// bold status label (**Status:** …, **Next steps** …). The escape sits right under the heading, or right above the
+// paragraph.
+export function findStatusSections(text) {
+  const lines = text.split(/\r?\n/);
+  const kind = []; // per line: 'code', 'frozen' or 'live'
+  let fence = null;
+  let frozen = false;
+  for (const raw of lines) {
+    const line = raw.trim();
+    const f = /^(`{3,}|~{3,})/.exec(line);
+    if (f) {
+      if (fence === null) fence = f[1][0];
+      else if (f[1][0] === fence) fence = null;
+      kind.push('code');
+    } else if (fence !== null) kind.push('code');
+    else {
+      if (/<!--\s*frozen\s*-->/i.test(line)) frozen = true;
+      if (/<!--\s*\/frozen\s*-->/i.test(line)) { frozen = false; kind.push('frozen'); continue; }
+      kind.push(frozen ? 'frozen' : 'live');
+    }
+  }
+  const HEAD = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+  const heads = [];
+  lines.forEach((raw, i) => {
+    const h = kind[i] !== 'code' && HEAD.exec(raw);
+    if (h) heads.push({ i, level: h[1].length, text: h[2], frozen: kind[i] === 'frozen' });
+  });
+  const found = [];
+  heads.forEach((h, k) => {
+    if (h.frozen || !isStatusLabel(h.text)) return;
+    const next = heads.slice(k + 1).find((n) => n.level <= h.level);
+    const body = lines.slice(h.i + 1, next ? next.i : lines.length).map((l) => l.trim()).filter(Boolean);
+    const escape = body.length && ESCAPE_RE.test(body[0]) ? body[0] : null;
+    const why = judgeSection(escape ? body.slice(1) : body, escape);
+    if (why) found.push({ line: h.i + 1, heading: h.text, why });
+  });
+  // Bold lead-ins: the first line of a paragraph (or list item) opens with **label** or __label__.
+  lines.forEach((raw, i) => {
+    if (kind[i] !== 'live' || HEAD.test(raw)) return;
+    const above = i > 0 ? lines[i - 1].trim() : '';
+    const escaped = ESCAPE_RE.test(above);
+    if (above && !escaped && !/^\s*[-*+]\s/.test(raw)) return; // not a paragraph's first line
+    const b = /^\s*(?:[-*+]\s+)?(\*\*|__)(.+?)\1/.exec(raw);
+    if (!b || !isStatusLabel(b[2])) return;
+    const body = [raw.trim()];
+    for (let j = i + 1; j < lines.length && lines[j].trim() && !/^\s*[-*+]\s/.test(lines[j]) && !HEAD.test(lines[j]); j++) body.push(lines[j].trim());
+    const why = judgeSection(body, escaped ? above : null);
+    if (why) found.push({ line: i + 1, heading: short(b[2].replace(/\]\([^)]*\)/g, "]").replace(/[:.\s]+$/, "")), why });
+  });
+  return found.sort((a, b) => a.line - b.line);
+}
+
+function main() {
+  const o = parseArgs(process.argv.slice(2));
+  const root = o.root;
+  const bpDir = path.join(root, 'docs', 'blueprint');
+  let handwritten = [];
+  const yamlFile = path.join(bpDir, 'blueprint.yaml');
+  if (fs.existsSync(yamlFile)) {
+    try {
+      const bp = parseYaml(fs.readFileSync(yamlFile, 'utf8'), 'docs/blueprint/blueprint.yaml');
+      handwritten = (Array.isArray(bp?.handwritten) ? bp.handwritten : []).filter((h) => typeof h === 'string');
+    } catch (e) {
+      if (e instanceof YamlLiteError) setupError(e.message);
+      throw e;
+    }
+  }
+
+  const targets = new Set();
+  const unread = [];
+  // → how many .md files the path gave, or null when it doesn't exist
+  function addPath(rel) {
+    const abs = path.resolve(root, rel);
+    if (abs !== root && !abs.startsWith(root + path.sep)) setupError(`path outside the product: ${rel}`);
+    if (!fs.existsSync(abs)) return null;
+    if (abs === bpDir || abs.startsWith(bpDir + path.sep)) return 0;
+    if (fs.statSync(abs).isDirectory()) {
+      return fs.readdirSync(abs).sort().reduce((n, name) => n + (addPath(path.join(rel, name)) ?? 0), 0);
+    }
+    if (!abs.endsWith('.md')) return 0;
+    targets.add(abs);
+    return 1;
+  }
+  for (const f of ['AGENTS.md', 'CLAUDE.md', 'README.md', 'docs']) addPath(f);
+  for (const [list, field] of [[handwritten, 'handwritten'], [o.also, '--also']]) {
+    for (const rel of list) {
+      const n = addPath(rel);
+      if (!n) unread.push(`${rel} (${field}: ${n === null ? 'not found' : 'no .md file to read'})`);
+    }
+  }
+
+  const findings = [];
+  for (const file of [...targets].sort()) {
+    const rel = path.relative(root, file);
+    for (const s of findStatusSections(fs.readFileSync(file, 'utf8'))) findings.push({ rel, ...s });
+  }
+
+  // GitHub reads %, CR and LF in a note's text (and also , and : in its properties) as its own codes.
+  const escapeNote = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  const escapeProp = (s) => escapeNote(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
+  const onGitHub = process.env.GITHUB_ACTIONS === 'true';
+  const notes = [];
+  if (unread.length) notes.push(`${unread.length} path(s) gave nothing to check: ${unread.join(', ')}.`);
+  if (targets.size === 0) notes.push('no hand-written file was read (no AGENTS.md, CLAUDE.md, README.md or docs/*.md), so this check proves nothing yet.');
+  for (const note of notes) {
+    console.log(`status-twice-check: warning (does not block) — ${note}`);
+    if (onGitHub) console.log(`::warning title=Status documents not checked::${escapeNote(note)}`);
+  }
+  if (!findings.length) {
+    console.log(`status-twice-check: no status section outside the Blueprint (${targets.size} hand-written file(s) read)`);
+    return;
+  }
+  const head = `${findings.length} status section(s) outside the Blueprint in ${targets.size} hand-written file(s)`;
+  console.log(o.strict ? `status-twice-check: ${head}:` : `status-twice-check: warning (does not block) — ${head}:`);
+  for (const f of findings) {
+    const msg = `"${f.heading}" restates status outside the Blueprint (${f.why}). Move what is still true into docs/blueprint/ and leave a pointer (at most ${POINTER_MAX_LINES} lines and ${POINTER_MAX_WORDS} words) linking to docs/blueprint/BLUEPRINT.md, or, if it is not project status, put <!-- status-twice: ok <reason> --> right under the heading (for a bold lead-in, on the line above its paragraph).`;
+    console.log(`  ${f.rel}:${f.line}: ${msg}`);
+    if (onGitHub) console.log(`::warning file=${escapeProp(f.rel)},line=${f.line},title=Status written outside the Blueprint::${escapeNote(msg)}`);
+  }
+  if (o.strict) process.exit(1);
+}
+
+// Compared as real paths: run through a linked folder, the two differ otherwise, and the check would do nothing.
+if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]))) main();

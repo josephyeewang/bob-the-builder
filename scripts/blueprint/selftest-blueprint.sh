@@ -568,3 +568,4 @@ expect "Bob's saved BLUEPRINT.md matches a fresh build of its fact files" 0 "" -
 echo ""
 echo "selftest-blueprint: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]
+[[ "$FAIL" == 0 ]] && bash "$HERE/selftest-status.sh"  # the "one status home" checks (as-of not-filled warning, status-twice-check.mjs)

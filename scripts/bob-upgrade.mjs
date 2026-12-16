@@ -190,6 +190,9 @@ const PIECES = [
   { id: "blueprint-as-of-check", kind: "file", path: "scripts/blueprint/as-of-check.mjs", source: "scripts/blueprint/as-of-check.mjs", decisions: ["D-046"], with: "blueprint",
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
     what: "the Blueprint's freshness check: warns when the as-of date is more than 7 days behind the newest merge" },
+  { id: "blueprint-status-twice-check", kind: "file", path: "scripts/blueprint/status-twice-check.mjs", source: "scripts/blueprint/status-twice-check.mjs", decisions: ["D-043"], with: "blueprint",
+    needs: ["blueprint-yaml-reader"],
+    what: "the Blueprint's status check: warns when AGENTS.md, README.md or docs/ keep their own status section instead of a pointer to the Blueprint" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the small file reader the three Blueprint checks use" },
   // The shared date, placeholder, value and size rules. Its own piece, needed by each check that reads it, so a project
@@ -197,7 +200,7 @@ const PIECES = [
   { id: "blueprint-rules", kind: "file", path: "scripts/blueprint/rules.mjs", source: "scripts/blueprint/rules.mjs", decisions: ["D-046"], with: "blueprint",
     what: "the Blueprint's shared rules (dates, placeholders, value and size) the three Blueprint checks read" },
   { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-043"], with: "blueprint",
-    needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-rules", "blueprint-yaml-reader"],
+    needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-status-twice-check", "blueprint-rules", "blueprint-yaml-reader"],
     what: "runs the three Blueprint checks on GitHub on every push" },
 
   { id: "required-checks", kind: "owned", path: ".claude/required-checks.json", template: "templates/required-checks.json", decisions: ["D-018"],

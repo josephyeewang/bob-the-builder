@@ -13,6 +13,10 @@
 //
 // SKIPPED, SAYING SO: while as_of is still the template's placeholder ("<YYYY-MM-DD…>": the owner has not filled
 // the Blueprint yet), outside git, or when the default branch can't be found.
+// NOT FILLED IN YET, SAID LOUDLY: while blueprint.yaml is still Bob's blank template (as_of is the placeholder, or the
+// only roadmap row is the template's example row), it prints "WARNING … Blueprint not filled in yet: …" and, on
+// GitHub Actions, a warning note. A blank Blueprint passes every other check, so this line keeps it from looking
+// checked. It never changes the exit code: a new project starts blank on purpose.
 //
 // "The newest merged change" is the committer date of the newest commit on the default branch: --ref <ref> if
 // given; otherwise origin's default branch (origin/HEAD), then origin/main, origin/master, then HEAD.
@@ -89,6 +93,25 @@ function checkAsOf(asOf, newest, days) {
   return { state: 'fresh', message: `as_of ${asOf.trim()} is within ${days} days of the newest change on ${newest.ref} (${newest.day})` };
 }
 
+// → the reasons the Blueprint is still Bob's blank template (empty when it has been filled in). A blank Blueprint
+// passes every other check, so without this line a project could sit on the template and look checked.
+function templateSigns(root, bp) {
+  const signs = [];
+  const asOf = bp?.as_of;
+  if (typeof asOf !== 'string' || !asOf.trim() || isPlaceholder(asOf)) signs.push('as_of is still the placeholder');
+  const rowsDir = path.join(root, 'docs', 'blueprint', 'rows');
+  const rows = fs.existsSync(rowsDir) ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')) : [];
+  if (rows.length === 1) {
+    let row = null;
+    try { row = parseYaml(fs.readFileSync(path.join(rowsDir, rows[0]), 'utf8'), `docs/blueprint/rows/${rows[0]}`); } catch { /* schema-check reports it */ }
+    if (row && isPlaceholder(row.what)) signs.push(`the only roadmap row is the template's example (${row.id ?? rows[0]})`);
+  }
+  return signs;
+}
+
+// GitHub reads %, CR and LF in a note's text as its own codes, so they are escaped there.
+const escapeNote = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+
 function main() {
   const o = parseArgs(process.argv.slice(2));
   const file = path.join(o.root, 'docs', 'blueprint', 'blueprint.yaml');
@@ -97,6 +120,13 @@ function main() {
   try { bp = parseYaml(fs.readFileSync(file, 'utf8'), 'docs/blueprint/blueprint.yaml'); } catch (e) {
     if (e instanceof YamlLiteError) setupError(e.message);
     throw e;
+  }
+  // Not filled in yet: said loudly, never blocking (a new project starts blank on purpose).
+  const signs = templateSigns(o.root, bp);
+  if (signs.length) {
+    const msg = `Blueprint not filled in yet: ${signs.join('; ')}. Fill in docs/blueprint/ (the summary, milestones, modules and roadmap rows), set as_of to the day you reviewed it, and rebuild the page.`;
+    console.log(`as-of-check: WARNING (does not block) — ${msg}`);
+    if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=Blueprint not filled in yet::${escapeNote(msg)}`);
   }
   // A --ref the owner named must exist: comparing with nothing would read as "skipped" and hide the typo.
   if (o.ref) {
@@ -108,7 +138,7 @@ function main() {
   if (r.state !== 'stale') { console.log(`as-of-check: ${r.message}`); return; }
   if (o.strict) { console.log(`as-of-check: STALE — ${r.message}`); process.exit(1); }
   console.log(`as-of-check: warning (does not block) — ${r.message}`);
-  if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=Blueprint as-of date is stale::${r.message}`);
+  if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=Blueprint as-of date is stale::${escapeNote(r.message)}`);
 }
 
 // Compared as real paths: run through a linked folder, the two differ otherwise, and the check would do nothing.

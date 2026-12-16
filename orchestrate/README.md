@@ -2,7 +2,9 @@
 
 ORCHESTRATE runs a Bob product through one loop: talk, roadmap, build, check, back to the roadmap. This folder holds its code, every module except M8. M8, the Blueprint & Roadmap, is Bob's `templates/blueprint-roadmap/` and `scripts/blueprint/`.
 
-**Status (D-041; dates and the roadmap: [the Blueprint](../docs/blueprint/BLUEPRINT.md)): ORCHESTRATE is Bob's Rule 34, on by default in the owner's own Claude Code and Codex tabs.** It builds on the native tools (helpers, worktrees, background runs, alerts, tab-to-tab messages) and adds only what they lack: the review before merge and the roadmap tick, in `native/`. The usage slow-down and phone or email alerts are dropped by the owner (D-050); the slow-down's code was removed. A second AI's card path (Codex) is parked until Codex can stop a run's leftover programs itself (PR #710, closed unmerged, branch kept). The earlier engine (`modules/` M2, M4, M6, M9–M13, `setup/`, `wiring/`) and the AO layer (`ao/`, apart from the rules, reviewer and roadmap pieces `native/` reuses) are parked: kept, not run.
+**Status:** what is running, parked or dropped, and every date, is on [the Blueprint](../docs/blueprint/BLUEPRINT.md), the one status page.
+
+**What it is (D-041):** ORCHESTRATE is Bob's Rule 34. It builds on the native tools (helpers, worktrees, background runs, tab-to-tab messages) and adds only what they lack, in `native/`: the review before merge and the roadmap tick. The other folders (`modules/`, `setup/`, `wiring/`, and `ao/` apart from the rules, reviewer and roadmap pieces `native/` reuses) hold the earlier engine, which is kept but not run.
 
 ## Rules for this folder
 - **Code:** plain Node with **no dependencies**, written as ES modules (`.mjs`). Tests sit beside the code as `*.test.mjs`. Run them with `node --test $(find orchestrate -name '*.test.mjs')`.
