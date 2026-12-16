@@ -5,10 +5,11 @@ module: "LS"
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
-date:
+date: "2026-12-16"
 trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
 done_when: "the weekly and monthly jobs are printed for the owner's paste; output files are kept; a ticked lesson opens a proposed check"
 value: "4"
 size: "S"
-status: "building"
-receipts: []
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#747 at 3b209beb8306"
