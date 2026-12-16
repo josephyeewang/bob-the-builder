@@ -7,9 +7,9 @@ milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date:
-trigger: "the owner approves the build (kept on 16 Dec 2026)"
+trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
 done_when: "a weekly count of the owner's touches (go, answers, pastes, relays) is shown with its trend"
 value: "4"
 size: "S"
-status: "planned"
+status: "building"
 receipts: []

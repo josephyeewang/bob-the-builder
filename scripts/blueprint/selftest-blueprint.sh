@@ -363,10 +363,10 @@ expect "phone view draws the map as mermaid text" 0 '^flowchart TB' -- cat "$PV"
 expect "phone view folds with <details>" 0 '^<details><summary>8 · More detail</summary>' -- cat "$PV"
 expect "summary generated (counts per light, target dates)" 0 'Overall health.*Amber 1 · ○ Red 0 · ◌ Not scored 1' -- cat "$PV"
 expect "judgment fields rendered from blueprint.yaml summary" 0 'Biggest risk:\*\* The editor row may slip' -- cat "$PV"
-expect "no summary.waiting → the default live-list line" 0 "Waiting on you:\*\* as of 2031-03-02; live list: the project's digest or status page$" -- cat "$PV"
+expect "no summary.waiting → the summary counts the planned row and names no outside list" 0 'Waiting on you:\*\* 1, listed in \[5d\]\(#s-5d\)$' -- cat "$PV"
 # awk, not sed: a "\n" in a sed replacement is a literal "n" on macOS's sed.
 product "$TMP/rw"; awk '{print} /^  read: /{print "  waiting: \"the team board'"'"'s Asks column\""}' "$TMP/rw/docs/blueprint/blueprint.yaml" > "$TMP/rw.yaml" && mv "$TMP/rw.yaml" "$TMP/rw/docs/blueprint/blueprint.yaml"; render "$TMP/rw" >/dev/null
-expect "summary.waiting names where the live list is" 0 "Waiting on you:\*\* as of 2031-03-02; live list: the team board's Asks column$" -- cat "$TMP/rw/docs/blueprint/BLUEPRINT.md"
+expect "summary.waiting still names where the live list is" 0 "Waiting on you:\*\* 1, listed in \[5d\]\(#s-5d\); live list: the team board's Asks column$" -- cat "$TMP/rw/docs/blueprint/BLUEPRINT.md"
 expect "summary.waiting shows on the rich page too" 0 "live list: the team board&#39;s Asks column|live list: the team board's Asks column" -- cat "$TMP/rw/pages/index.html"
 expect "product name comes from blueprint.yaml, not the folder" 0 '^# Weekplan: Blueprint & Roadmap$' -- cat "$PV"
 expect "map light = the worst part (green + amber → amber)" 0 '<br/>Where the week is typed<br/>◐ Amber"\]$' -- cat "$PV"
@@ -504,6 +504,75 @@ expect "planted estimate that is neither a date, none, nor a placeholder → sch
 expect "the history link shows when history/ exists" 0 '\[History & evidence\]\(history/\)' -- cat "$PV"
 product "$TMP/h1"; rm -rf "$TMP/h1/docs/blueprint/history"; render "$TMP/h1" >/dev/null
 expect "no history/ → no dead History & evidence link" 0 "" -- bash -c '! grep -q "(history/)" "$1"' _ "$TMP/h1/docs/blueprint/BLUEPRINT.md"
+
+echo "one status home: ready vs needs your go, waiting on you, late rows, older rows fold, page weight"
+# The made-up product's as-of day is 2031-03-02. Extra fields go on the end of a row written by addrow.
+rowline() { printf '%s\n' "$3" >> "$1/docs/blueprint/rows/$2.yaml"; }
+product "$TMP/q1"
+addrow "$TMP/q1" R-R1 "2031-04-01" 3 S building                # ready: 3/1, after R-H2's 4/1
+addrow "$TMP/q1" R-L1 "2031-02-20" 1 L building                # ready and late (before the as-of day): ranks first though 1/4
+addrow "$TMP/q1" R-L2 "2031-02-21" "" "" building              # late and unsized: still numbered, after the sized late row
+addrow "$TMP/q1" R-H1 "2031-04-02" 5 S building; rowline "$TMP/q1" R-H1 'after: [R-P1]'       # held: R-P1 is only planned
+addrow "$TMP/q1" R-H2 "2031-04-02" 4 S building; rowline "$TMP/q1" R-H2 'after: [R-D1]'       # ready: R-D1 is done
+addrow "$TMP/q1" R-W1 "2031-04-03" 5 S building; rowline "$TMP/q1" R-W1 'waiting_on_owner: "the payment account login"'
+addrow "$TMP/q1" R-P1 "2031-04-05" 2 M planned                 # needs your go
+addrow "$TMP/q1" R-D1 "2031-02-25" "" "" "done"                  # done 5 days before: shown, never late
+addrow "$TMP/q1" R-K1 "2031-02-01" "" "" parked "on hold"      # parked: never late
+addrow "$TMP/q1" R-X1 "2031-04-06" "" "" "done"; rowline "$TMP/q1" R-X1 'waiting_on_owner: "an old ask"'  # done: never waiting
+addrow "$TMP/q1" R-O1 "2031-01-15" "" "" "done"                  # 46 days before: folds into older rows
+addrow "$TMP/q1" R-O2 "2031-01-15" "" "" dropped "superseded"  # dropped and old: folds too
+addrow "$TMP/q1" R-O3 "2031-01-15" "" "" "done"; sed -i.bak 's/^receipts: \[\]/receipts: ["#12 merged 2031-02-27"]/' "$TMP/q1/docs/blueprint/rows/R-O3.yaml"  # a newer receipt date keeps it shown
+addrow "$TMP/q1" R-O4 "2031-01-30" "" "" "done"                  # exactly 31 days before: folds (more than 30)
+addrow "$TMP/q1" R-O5 "2031-01-31" "" "" "done"                  # exactly 30 days before: stays
+rm -f "$TMP"/q1/docs/blueprint/rows/*.bak
+expect "after: and waiting_on_owner pass the schema check" 0 "every fact file has its shape" -- node "$SC" "$TMP/q1"
+render "$TMP/q1" >/dev/null
+QPV="$TMP/q1/docs/blueprint/BLUEPRINT.md"; QIX="$TMP/q1/pages/index.html"; QHI="$TMP/q1/pages/history.html"
+section() { awk -v a="$2" -v b="$3" '$0 ~ a {on=1} on && $0 ~ b && $0 !~ a {exit} on' "$1"; }
+export -f section
+expect "Next splits into Ready to build and Needs your go" 0 '^#### Ready to build$' -- cat "$QPV"
+expect "... with Needs your go after it" 0 '^#### Needs your go$' -- cat "$QPV"
+expect "Ready order: late rows first (sized, then unsized), then value for size" 0 '^R-L1 R-L2 R-H2 R-R1$' -- bash -c 'section "$1" "^#### Ready to build" "^#### Needs your go" | grep -oE "^[0-9]+\. .*\`R-[A-Z0-9]+\`" | grep -oE "R-[A-Z0-9]+\`" | tr -d "\`" | tr "\n" " " | sed "s/ $//"' _ "$QPV"
+expect "a late row is marked late and keeps its date" 0 '^1\. \*\*Late\*\* · Row R-L1 `R-L1` · value 1, size L · Thu 20 Feb 2031$' -- cat "$QPV"
+expect "a late unsized row is numbered, marked not yet sized" 0 '^2\. \*\*Late\*\* · Row R-L2 `R-L2` · not yet sized · Fri 21 Feb 2031$' -- cat "$QPV"
+expect "a row whose after: rows are not all done is held, naming them" 0 'Held, not ready yet:\*\* .*Row R-H1 `R-H1` \(after R-P1\)' -- cat "$QPV"
+expect "a row waiting on the owner is held, naming the ask" 0 'Held, not ready yet:\*\* .*Row R-W1 `R-W1` \(waits on you: the payment account login\)' -- cat "$QPV"
+expect "planned rows are under Needs your go, not Ready" 0 '^R-P1$' -- bash -c 'section "$1" "^#### Needs your go" "^### Milestones" | grep -oE "^[0-9]+\. Row R-[A-Z0-9]+" | sed "s/.*Row //" | tr "\n" " " | sed "s/ $//"' _ "$QPV"
+expect "... the unsized planned row too" 0 '^\*\*Not yet sized:\*\* Drag a task to another day `R-M1-1`$' -- bash -c 'section "$1" "^#### Needs your go" "^### Milestones"' _ "$QPV"
+expect "the summary lists the late rows" 0 '^- \*\*Late:\*\* Row R-L1 `R-L1`, due Thu 20 Feb 2031 · Row R-L2 `R-L2`, due Fri 21 Feb 2031$' -- cat "$QPV"
+expect "done, parked and future rows are never late" 0 "" -- bash -c '! grep -E "\*\*Late\*\* · Row R-(D1|K1|R1|O)" "$1"' _ "$QPV"
+expect "Waiting on you lists every planned row and every waiting_on_owner row, nothing finished" 0 '^R-W1 R-P1 R-M1-1$' -- bash -c 'section "$1" "^## 5d" "^## 5e" | grep -oE "^- .*\`R-[A-Z0-9-]+\`" | grep -oE "R-[A-Z0-9-]+\`" | tr -d "\`" | tr "\n" " " | sed "s/ $//"' _ "$QPV"
+expect "Waiting on you shows what the owner must give" 0 '^- Row R-W1 `R-W1` · the payment account login$' -- cat "$QPV"
+expect "Waiting on you shows a planned row as needing your go" 0 '^- Row R-P1 `R-P1` · needs your go to start' -- cat "$QPV"
+expect "the summary counts what waits on you" 0 'Waiting on you:\*\* 3, listed in \[5d\]\(#s-5d\)$' -- cat "$QPV"
+expect "an old done row folds into one line on its module card" 0 '^- `3 older rows` done or dropped more than 30 days before the as-of day: \[Older rows\]\(#s-h\)$' -- cat "$QPV"
+expect "a folded row is gone from its card's dated steps" 0 "" -- bash -c '! grep -qE "^- \`(Done Wed 15 Jan 2031:|Dropped:).*\`R-O[12]\`" "$1"' _ "$QPV"
+expect "the older-rows listing holds exactly the folded rows" 0 '^R-O1 R-O2 R-O4$' -- bash -c 'section "$1" "^## H · Older rows" "^---$" | grep -oE "^\| \`R-[A-Z0-9]+\`" | tr -d "|\` " | tr "\n" " " | sed "s/ $//"' _ "$QPV"
+expect "a receipt dated inside the window keeps a row shown; so does exactly 30 days" 0 "" -- bash -c 'grep -q "R-O3" <(section "$1" "^## 3.n" "^## 3.c") && grep -q "R-O5" <(section "$1" "^## 3.n" "^## 3.c")' _ "$QPV"
+expect "the milestone fold counts shown rows and points to the older ones" 0 '^Plus 3 under \[Older rows\]\(#s-h\)\.$' -- cat "$QPV"
+expect "the footer gives the page weight: lines, rows shown, rows collapsed" 0 '^_Page weight: [0-9]+ lines, 13 rows shown, 3 collapsed\._$' -- cat "$QPV"
+expect "the weight's line count is the file's own" 0 '^ok$' -- bash -c 'n=$(wc -l < "$1" | tr -d " "); grep -q "^_Page weight: $n lines," "$1" && echo ok' _ "$QPV"
+expect "nothing is deleted from the fact files" 0 "" -- test -e "$TMP/q1/docs/blueprint/rows/R-O1.yaml"
+expect "rich page: Ready to build and Needs your go" 0 '<h4 id="s-5c-ready">Ready to build</h4>.*|<h4 id="s-5c-go">Needs your go</h4>' -- cat "$QIX"
+expect "rich page: the late row is marked and first" 0 '<ol><li><b class="late">Late</b> · Row R-L1' -- cat "$QIX"
+expect "rich page: Waiting on you lists the owner's ask" 0 '<li>Row R-W1 <code class="rcpt">R-W1</code> · the payment account login</li>' -- cat "$QIX"
+expect "rich page: the card's older-rows line links the history page" 0 '<code>3 older rows</code> done or dropped more than 30 days before the as-of day: <a href="history.html#app-older">' -- cat "$QIX"
+expect "rich page footer gives the same page weight" 0 'Page weight: [0-9]+ lines, 13 rows shown, 3 collapsed \(the phone view\)' -- cat "$QIX"
+expect "history page lists the older rows" 0 '<h2 id="app-older">Older rows</h2>.*<summary>Older rows \(3\)</summary>' -- bash -c 'tr -d "\n" < "$1"' _ "$QHI"
+product "$TMP/q2"; addrow "$TMP/q2" R-A1 "2031-04-01" 3 S building; rowline "$TMP/q2" R-A1 'after: [R-NONE]'
+expect "planted after: naming no row file → schema check fails" 1 '"after" names R-NONE, which has no row file' -- node "$SC" "$TMP/q2"
+product "$TMP/q3"; addrow "$TMP/q3" R-A1 "2031-04-01" 3 S building; rowline "$TMP/q3" R-A1 'after: R-M1-1'
+expect "planted after: written as text, not a list → schema check fails" 1 '"after" must be a list of row ids' -- node "$SC" "$TMP/q3"
+product "$TMP/q4"; addrow "$TMP/q4" R-A1 "2031-04-01" 3 S building; rowline "$TMP/q4" R-A1 'after: [R-A1]'
+expect "planted after: naming the row itself → schema check fails" 1 '"after" names the row itself' -- node "$SC" "$TMP/q4"
+product "$TMP/q6"; addrow "$TMP/q6" R-B1 "" 3 S building; addrow "$TMP/q6" R-U1 "" 2 S planned; render "$TMP/q6" >/dev/null
+expect "an undated building row is under Now and not under Later; Later holds the undated planned row" 0 '^ok$' -- bash -c 'l=$(grep "^\*\*Now:\*\*" "$1"); now=${l%%· \*\*Next:\*\**}; later=${l##*\*\*Later:\*\*}; [[ $now == *R-B1* && $later != *R-B1* && $later == *R-U1* && $now != *R-U1* ]] && echo ok' _ "$TMP/q6/docs/blueprint/BLUEPRINT.md"
+expect "... the same on the rich page" 0 '^ok$' -- bash -c 'l=$(tr -d "\n" < "$1"); l=${l#*<div><b>Later</b>}; l=${l%%</div>*}; [[ $l != *R-B1* && $l == *R-U1* ]] && echo ok' _ "$TMP/q6/pages/index.html"
+expect "a card labels an undated building row as being built, not After that" 0 '^- `Building · No date:` Row R-B1 \(when: when the store lands\) `R-B1`$' -- cat "$TMP/q6/docs/blueprint/BLUEPRINT.md"
+expect "... and keeps After that for the undated planned row" 0 '^- `After that · No date yet:` Row R-U1 \(when: when the store lands\) `R-U1`$' -- cat "$TMP/q6/docs/blueprint/BLUEPRINT.md"
+product "$TMP/q5"; render "$TMP/q5" >/dev/null
+expect "a product with no building row says nothing is ready, and folds nothing" 0 '^Nothing is ready to build\.$' -- cat "$TMP/q5/docs/blueprint/BLUEPRINT.md"
+expect "... and its footer says 0 collapsed" 0 '^_Page weight: [0-9]+ lines, 1 rows shown, 0 collapsed\._$' -- cat "$TMP/q5/docs/blueprint/BLUEPRINT.md"
 
 echo "run through a linked folder (macOS temp folders are links)"
 ln -s "$HERE" "$TMP/linked-scripts"

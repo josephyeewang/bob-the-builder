@@ -7,9 +7,9 @@ milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date:
-trigger: "the owner approves the build (kept on 16 Dec 2026)"
+trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
 done_when: "a card the owner said go on starts without another prompt once what it depends on has merged; nothing without a go ever starts"
 value: "4"
 size: "M"
-status: "planned"
+status: "building"
 receipts: []
