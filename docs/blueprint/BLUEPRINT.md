@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-15, built from `7b06d39cba41`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `40e5cec97d37`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)
 
@@ -16,10 +16,10 @@
 - **Overall health (counts per light):** ● Green 3 · ◐ Amber 6 · ○ Red 0 · ◌ Not scored 1
 - **Target dates for "done":** no milestones yet
 - **Recently shipped:** Lessons become checks: a weekly list of repeated problems `R-OR-06` · Review before every merge `R-OR-03` · First real use: a personal site's downloads, links and descriptions `R-OR-07`
-- **Waiting on you:** as of 2026-12-15; live list: kept privately by the owner, outside this public repo
-- **As of 2026-12-15;** newer changes are written down in the row files and the changelog
+- **Waiting on you:** as of 2026-12-16; live list: kept privately by the owner, outside this public repo
+- **As of 2026-12-16;** newer changes are written down in the row files and the changelog
 - **Biggest risk:** Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user.
-- **The one-line read:** ORCHESTRATE now runs as Bob always on, with a review before every merge; the Blueprint is going into every Bob project, and the usage slow-down and alerts are dropped.
+- **The one-line read:** ORCHESTRATE runs as Bob always on, with a review before every merge; three waves are being built: one status home, one front door per project, the same method in any AI, work that keeps going, and learning that runs on a schedule.
 
 <a id="s-2"></a>
 ## 2 · Objectives
@@ -509,7 +509,7 @@ Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to t
 | `R-BP-1` | One status home: the page alone answers what's next and what waits on the owner | `BP` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | Next splits ready-to-build from needs-your-go; rows waiting on the owner fill Waiting on you; late rows show as late and rank first; the plan doc and handoff point here | building | — |
 | `R-BP-2` | The page stays short as the project ages | `BP` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | done and dropped rows older than 30 days collapse to a count linked to history; the page shows its own weight | building | — |
 | `R-BP-3` | Blueprint checks catch an unfilled template and status kept in a second place | `BP` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | a still-placeholder Blueprint warns instead of passing; a where-we-are or next-steps block outside the page is flagged | building | — |
-| `R-BP-4` | Every project's Blueprint is filled and is its only status home | `BP` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | joe.wang's and the blood-test app's Blueprints are filled from their own status files, which become pointers; InsiderIntent's retire after its Blueprint merges | building | — |
+| `R-BP-4` | Every project's Blueprint is filled and is its only status home | `BP` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | each of the owner's other Bob projects has a filled Blueprint, and the status files it replaces become pointers | building | — |
 | `R-LS-1` | Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high | `LS` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | a weekly count of the owner's touches (go, answers, pastes, relays) is shown with its trend | building | — |
 | `R-LS-2` | Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check | `LS` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | the weekly and monthly jobs are printed for the owner's paste; output files are kept; a ticked lesson opens a proposed check | building | — |
 | `R-MT-1` | One front door per project, and Bob works the same in any AI | `MT` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | Rule 34 says when to do it itself, use helpers, or open a tab; grants are given once; the top ready row is taken first; Claude-only parts are labelled with their Codex way | building | — |
@@ -550,7 +550,7 @@ No dated milestones yet.
 <a id="s-5d"></a>
 ## 5d · Waiting on you
 
-As of 2026-12-15; live list: kept privately by the owner, outside this public repo. (This view can't read the live task list.)
+As of 2026-12-16; live list: kept privately by the owner, outside this public repo. (This view can't read the live task list.)
 
 <a id="s-5e"></a>
 ## 5e · Per module
@@ -564,4 +564,4 @@ No research entries yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-15, built from `7b06d39cba41`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `40e5cec97d37`. Never deleted: the research library and history keep every entry._

@@ -7,7 +7,7 @@ capability:
 owner: "ORCHESTRATE lead"
 date:
 trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
-done_when: "joe.wang's and the blood-test app's Blueprints are filled from their own status files, which become pointers; InsiderIntent's retire after its Blueprint merges"
+done_when: "each of the owner's other Bob projects has a filled Blueprint, and the status files it replaces become pointers"
 value: "3"
 size: "M"
 status: "building"
