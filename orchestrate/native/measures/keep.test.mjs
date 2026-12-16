@@ -334,22 +334,30 @@ test('week window: the last whole ISO week by default, a named week, and refusal
 
 // ---------- saved days, coverage and copies ----------
 
-test('touches: a record copied into a resumed or forked session is counted once and adds no tab', async () => {
-  const home = tempDir('orch-keep-home-');
-  const dir = join(home, '.claude', 'projects', 'demo');
-  mkdirSync(dir, { recursive: true });
-  const a = [human({ uuid: 'u1', sessionId: 's1', timestamp: at(14, 9) }), human({ uuid: 'u2', sessionId: 's1', timestamp: at(14, 10) })];
-  // The resumed session's file starts with copies of the earlier records (same ids, its own session), then one new turn.
-  const b = [...a.map((o) => ({ ...o, sessionId: 's2' })), human({ uuid: 'u3', sessionId: 's2', timestamp: at(14, 11) })];
-  writeFileSync(join(dir, 's1.jsonl'), a.map((o) => JSON.stringify(o)).join('\n'));
-  writeFileSync(join(dir, 's2.jsonl'), b.map((o) => JSON.stringify(o)).join('\n'));
-  const r = await readClaude({ home, since: new Date(2026, 11, 14) });
-  assert.equal(r.turns.length, 3);
-  assert.equal(r.copies, 2);
-  const c = weekly(r.turns)['2026-W51']['/work/demo-app'];
-  assert.equal(c.messages, 3);
-  const s = summary(c);
-  assert.equal(s.tabsPerDayMost, 2, 'two real tabs, not three');
+test('touches: a record copied into a resumed or forked session is counted once, under the tab it first appeared in, whatever the file order', async () => {
+  for (const [original, resumed] of [['zzz-original', 'aaa-resumed'], ['aaa-original', 'zzz-resumed']]) {
+    const home = tempDir('orch-keep-home-');
+    const dir = join(home, '.claude', 'projects', 'demo');
+    mkdirSync(dir, { recursive: true });
+    // The original tab: two turns. Written (made) first.
+    const a = [human({ uuid: 'u1', sessionId: original, timestamp: at(14, 9) }), human({ uuid: 'u2', sessionId: original, timestamp: at(14, 10) })];
+    writeFileSync(join(dir, `${original}.jsonl`), a.map((o) => JSON.stringify(o)).join('\n'));
+    utimesSync(join(dir, `${original}.jsonl`), new Date(2026, 11, 14, 10, 1), new Date(2026, 11, 14, 10, 1));
+    await new Promise((r) => setTimeout(r, 30));
+    // The same day it is resumed: the new file starts with copies of the earlier records under its own session, then
+    // one new turn. Its name sorts first in one round and last in the other.
+    const b = [...a.map((o) => ({ ...o, sessionId: resumed })), human({ uuid: 'u3', sessionId: resumed, timestamp: at(14, 11) })];
+    writeFileSync(join(dir, `${resumed}.jsonl`), b.map((o) => JSON.stringify(o)).join('\n'));
+    utimesSync(join(dir, `${resumed}.jsonl`), new Date(2026, 11, 14, 11, 1), new Date(2026, 11, 14, 11, 1));
+    const r = await readClaude({ home, since: new Date(2026, 11, 14) });
+    assert.equal(r.turns.length, 3, original);
+    assert.equal(r.copies, 2);
+    assert.deepEqual(r.turns.map((t) => [t.id, t.session]).sort(), [['u1', original], ['u2', original], ['u3', resumed]], 'the original tab keeps its turns');
+    const c = weekly(r.turns)['2026-W51']['/work/demo-app'];
+    assert.equal(c.messages, 3);
+    assert.equal(summary(c).tabsPerDayMost, 2, 'two real tabs, not three');
+    assert.equal(c.outside, 1, 'the original tab is the front door (2 messages); the resumed one has 1 outside it');
+  }
 });
 
 const turnsOn = (project, counts) => Object.entries(counts).flatMap(([day, n]) => Array.from({ length: n }, (_, i) => ({ session: i % 3 ? 'a' : 'b', at: new Date(2026, 11, Number(day), 9, i), project, typed: true, pastes: i === 0 ? 1 : 0, source: 'claude' })));

@@ -3,8 +3,8 @@
 // that can be counted today, each with how it is counted, and the ones that can't be counted yet marked "not counted:
 // needs <X>", never guessed. It reads GitHub, the repository's git history, its audit-ledger.json and the weekly
 // lessons lists in ~/.bob/lessons, the review findings file ~/.bob/review/findings.jsonl when present (the review does
-// not write it yet), the owner's local chat records (counts only, touches.mjs) and the owner's own comments on the
-// repository's pull requests and issues; it posts nothing. With --save it keeps the page as
+// not write it yet), the owner's local chat records (counts only, touches.mjs), the saved weekly touch counts, and the
+// comments under the owner's GitHub name (shown as not counted, with why); it posts nothing. With --save it keeps the page as
 // ~/.bob/measures/scorecard-<YYYY-MM-DD>-<full|light>.md (its numbers beside it as .json) and the week counts as
 // touches-<YYYY-Www>.json; every page shows the change against the last saved page of the same kind (saved.mjs).
 //
@@ -42,9 +42,11 @@
 //                      (touches-<week>.json) is read from it, any other day from the chat records while they still hold
 //                      it (Claude Code deletes records after 30 days by default); a day neither holds is named, and the
 //                      touch numbers and their trend are marked incomplete. Per ISO week: messages typed, pastes, tabs
-//                      typed in per day, messages outside the day's busiest tab (a heuristic, named on the page) and
-//                      the owner's own comments on the repository's pull requests and issues. A week with more than 10
-//                      messages outside the front door says "consider fewer, larger cards".
+//                      typed in per day and messages outside the day's busiest tab (a heuristic, named on the page). A
+//                      week with more than 10 messages outside the front door says "consider fewer, larger cards".
+//                      The owner's own GitHub comments are not counted: Bob's tools post under his name (left out by
+//                      BOB_COMMENT_MARKERS) and so do AI tabs, by hand, with no marker; the page lists them under "Not
+//                      counted yet" with the window's raw figures.
 //
 // Exit: 0 = printed, every source read · 1 = printed, but a source failed or was read in part (it says which) ·
 //       2 = cannot run.

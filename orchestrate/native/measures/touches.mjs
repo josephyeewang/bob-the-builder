@@ -41,6 +41,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { addDays, localDay } from './common.mjs';
 import { isBobComment } from '../../ao/review/review.mjs';
+import { pastTime } from '../../shared/still-waiting.mjs';
 
 /** Claude Code's default cleanup period: chat records older than this many days may be gone. */
 export const CHAT_KEEP_DAYS = 30;
@@ -117,35 +118,52 @@ async function eachLine(file, fn) {
   for await (const line of rl) fn(line);
 }
 
-/** Claude Code turns from `since` on, each record once (a resumed or forked session copies earlier records into its own
- *  file, under the same record id). Files not changed since then are not opened. → { turns, files, unreadable, copies } */
+/**
+ * Claude Code turns from `since` on, each record once. A resumed or forked session copies earlier records into its own
+ * file under the same record id; the copy is dropped and the record kept in the file where it first appeared: the file
+ * made first (its creation time, then its first record's time, then when it last changed, then its name), so a copy
+ * never moves the original tab's messages to the new tab, whatever order the folder lists the files in. Files not
+ * changed since `since` are not opened. → { turns, files, unreadable, copies }
+ */
 export async function readClaude({ home, since }) {
   const root = join(home, '.claude', 'projects');
-  const turns = [];
-  const seen = new Set();
-  let copies = 0;
   let files = 0;
   let unreadable = 0;
   let dirs = [];
-  try { dirs = readdirSync(root); } catch { return { turns, files, unreadable, missing: true }; }
+  try { dirs = readdirSync(root); } catch { return { turns: [], files, unreadable, copies: 0, missing: true }; }
+  const read = [];
   for (const d of dirs) {
     let names = [];
     try { names = readdirSync(join(root, d)).filter((n) => n.endsWith('.jsonl')); } catch { continue; }
     for (const n of names) {
       const f = join(root, d, n);
-      try { if (statSync(f).mtimeMs < since.getTime()) continue; } catch { continue; }
+      let st;
+      try { st = statSync(f); if (st.mtimeMs < since.getTime()) continue; } catch { continue; }
       files += 1;
+      const one = { name: `${d}/${n}`, born: st.birthtimeMs > 0 ? st.birthtimeMs : Infinity, mtime: st.mtimeMs, first: Infinity, turns: [] };
       try {
         await eachLine(f, (line) => {
+          if (one.first === Infinity && line.includes('"timestamp"')) {
+            try { const ts = pastTime(JSON.parse(line)?.timestamp, Date.now()); if (ts !== null) one.first = ts; } catch { /* not a record */ }
+          }
           if (!line.includes('"user"')) return;
           let o;
           try { o = JSON.parse(line); } catch { return; }
           const t = ownerTurn(o);
-          if (!t || t.at < since) return;
-          if (t.id) { if (seen.has(t.id)) { copies += 1; return; } seen.add(t.id); }
-          turns.push({ ...t, session: t.session || n.slice(0, -'.jsonl'.length), source: 'claude' });
+          if (t && t.at >= since) one.turns.push({ ...t, session: t.session || n.slice(0, -'.jsonl'.length), source: 'claude' });
         });
       } catch { unreadable += 1; }
+      read.push(one);
+    }
+  }
+  read.sort((x, y) => x.born - y.born || x.first - y.first || x.mtime - y.mtime || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
+  const turns = [];
+  const seen = new Set();
+  let copies = 0;
+  for (const one of read) {
+    for (const t of one.turns) {
+      if (t.id) { if (seen.has(t.id)) { copies += 1; continue; } seen.add(t.id); }
+      turns.push(t);
     }
   }
   return { turns, files, unreadable, copies, missing: false };
