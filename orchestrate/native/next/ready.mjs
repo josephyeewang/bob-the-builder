@@ -17,6 +17,9 @@
 //                    merge-pr.mjs decides again, twice, before it merges.
 //   NEEDS YOUR GO    Rows with status `planned`, building rows held on the owner, and pull requests mayMerge holds only
 //                    for the owner's yes.
+// And, when the review timer has written ~/.bob/review/stuck.json (review/stuck.mjs), a fourth:
+//   STUCK            pull requests in any watched repository waiting on checks or review too long, or reviewed and green
+//                    but not merged, as stuck.mjs words them (R-RT-1). No file, no section.
 // Rows are ranked as the Blueprint page ranks them (scripts/blueprint/rules.mjs byValueForSize: late rows first, then
 // value for size, then unsized; ties to the earlier date). A row is late when its date is before today and it is open.
 //
@@ -25,15 +28,17 @@
 // known, which the report says). Exit 0 with a report; 1 for a wrong argument.
 
 import { realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 import { CLOSED, afterOf, isDay, isPlaceholder, sizeOf, valueOf, byValueForSize } from '../../../scripts/blueprint/rules.mjs';
 import { readPr, checksGreen } from '../../ao/gate/github.mjs';
-import { HEX40 } from '../../ao/review/stamp.mjs';
 import { realIo } from '../../ao/review/io.mjs';
-import { ownerLogin, defaultBranch, headCommit } from '../review/pr.mjs';
+import { ownerLogin, defaultBranch } from '../review/pr.mjs';
 import { decideMerge, rowsNamed } from '../review/merge-pr.mjs';
+import { readStuck, describe as describeStuck } from '../review/stuck.mjs';
+import { stuckFile as stuckFileOf } from '../review/config.mjs';
 import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE } from './common.mjs';
 
 const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks]';
@@ -126,14 +131,12 @@ export function sortRows(rows, { named, today }) {
 }
 
 /**
- * merge-pr.mjs's own decision (decideMerge, the one mergeOne makes) on a fresh reading of the pull request and its head
- * commit's message, so this list can't call ready what the merge would refuse. → mayMerge's { merge, why?, askFirst? };
- * throws when unread.
+ * merge-pr.mjs's own decision (decideMerge, the one mergeOne makes) on a fresh reading of the pull request, so this list
+ * can't call ready what the merge would refuse. → mayMerge's { merge, why?, askFirst? }; throws when unread.
  */
-export async function mergeDecision(io, repo, n, { login, into, allowNoChecks = false }) {
-  const v = await readPr(io, repo, n);
-  const message = HEX40.test(v.head ?? '') ? (await headCommit(io, repo, v.head))?.message ?? null : null;
-  return decideMerge(io, repo, v, { into, login, message, allowNoChecks });
+export async function mergeDecision(io, repo, n, { login, into, allowNoChecks = false, body }) {
+  // body: the description the listing already read (merge-pr's row rule reads it); decideMerge reads it when absent.
+  return decideMerge(io, repo, await readPr(io, repo, n), { into, login, allowNoChecks, body });
 }
 
 /**
@@ -153,7 +156,7 @@ export async function judgePrs(io, repo, prs, { login, base, allowNoChecks = fal
     const g = checksGreen(p.checks, { allowNoChecks });
     if (!g.green) { no(`checks not green: ${g.why}`); continue; }
     try {
-      const d = await mergeDecision(io, repo, p.number, { login, into: base, allowNoChecks });
+      const d = await mergeDecision(io, repo, p.number, { login, into: base, allowNoChecks, body: p.body });
       if (d.merge && !d.askFirst) merge.push(item);
       else if (d.askFirst) yes.push({ ...item, askFirst: d.askFirst });
       else no(d.why);
@@ -162,8 +165,11 @@ export async function judgePrs(io, repo, prs, { login, base, allowNoChecks = fal
   return { merge, yes, notYet };
 }
 
-/** The whole report. io: { gh, git, now }. → report object (render() words it). */
-export async function ready({ root, io, fs = realFs, allowNoChecks = false }) {
+/**
+ * The whole report. io: { gh, git, now }. stuckFile: the review timer's stuck list to read (main passes
+ * ~/.bob/review/stuck.json; none given, none read). → report object (render() words it).
+ */
+export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuckFile = null }) {
   const today = localDay(io.now());
   const { rows, problems, blueprint } = loadRows(root, fs);
   const report = { repo: null, today, blueprint, rowProblems: problems, github: { reachable: false, why: null, cut: false }, start: [], waiting: [], stuck: [], inPr: [], needsGo: [], merge: [], yes: [], notYet: [] };
@@ -190,6 +196,10 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false }) {
   }
   Object.assign(report, sortRows(rows, { named, today }));
   report.prsKnown = named !== null;
+  report.stuckWork = null;
+  if (stuckFile && fs.exists(stuckFile)) {
+    try { report.stuckWork = { lines: describeStuck(readStuck(stuckFile, (f) => fs.read(f)), io.now()) }; } catch (e) { report.stuckWork = { lines: [`The stuck list could not be read (${reason(e)}).`] }; }
+  }
   return report;
 }
 
@@ -227,15 +237,19 @@ export function render(r) {
   for (const x of r.yes) L.push(`  merge #${x.number} ${x.title}: needs your yes first (${x.askFirst})`);
   for (const x of r.stuck) L.push(`  ${x.id} can't start: it waits on ${x.waitsOn.join(', ')}`);
   if (!r.needsGo.length && !r.yes.length && !r.stuck.length) L.push('  nothing');
+  if (r.stuckWork) {
+    L.push('', 'STUCK (from the review timer)');
+    for (const l of r.stuckWork.lines) L.push(`  ${l}`);
+  }
   return L;
 }
 
-export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l) } = {}) {
+export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l), stuckFile = stuckFileOf(homedir()) } = {}) {
   const o = parseArgs(argv, USAGE, { switches: ['--allow-no-checks'] });
   if (o.error) { print(o.error); return 1; }
   if (!fs.isDir(o.root)) { print(`ready: ${o.root} is not a folder\n${USAGE}`); return 1; }
   if (!io) io = realIo(GH_GIT);
-  const report = await ready({ root: o.root, io, fs, allowNoChecks: o.switches['--allow-no-checks'] === true });
+  const report = await ready({ root: o.root, io, fs, allowNoChecks: o.switches['--allow-no-checks'] === true, stuckFile });
   if (o.json) print(JSON.stringify(report, null, 2));
   else render(report).forEach((l) => print(l));
   return 0;

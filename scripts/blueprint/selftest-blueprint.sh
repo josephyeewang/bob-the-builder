@@ -648,3 +648,4 @@ expect "the deck's self-test passes, Bob's saved deck included (selftest-deck.sh
 echo ""
 echo "selftest-blueprint: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]
+[[ "$FAIL" == 0 ]] && bash "$HERE/selftest-status.sh"  # the "one status home" checks; the guard is needed: macOS bash 3.2 does not stop on a failed [[ ]] under set -e

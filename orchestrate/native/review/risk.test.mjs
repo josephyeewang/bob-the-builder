@@ -163,7 +163,7 @@ const HEAD = sha('a');
 function mergeWorld(files, { patchFor = {} } = {}) {
   const github = new FakeGitHub();
   github.addPr(REPO, { head: HEAD, checks: [...green(), { __typename: 'StatusContext', context: 'bob/review', state: 'SUCCESS' }], files });
-  const n = nativeGh(github);
+  const n = nativeGh(github, { body: 'No row: a test change on no roadmap row' }); // every merge names its row, or says it has none
   n.plant(REPO, HEAD, 'success', { description: passedDescription('reviewer', { base: 'main', mergeBase: MERGE_BASE, ask: [] }) });
   let fileReads = 0;
   // The fake's file list has no diffs; a planted one is added to the rows it answers.

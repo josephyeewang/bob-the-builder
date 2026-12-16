@@ -100,22 +100,30 @@ test('restart: pull requests, risky worktrees, the native restart line, tabs and
   assert.doesNotMatch(text, /Nothing in flight/);
 });
 
-test('restart: nothing at all says "Nothing in flight."; GitHub down says so instead', async () => {
+test('restart: nothing at all says "Nothing in flight."; GitHub down says it couldn\'t check everything instead', async () => {
   const root = tempCheckout();
   const empty = await restart({ root, io: fakeIo({ now: NOW }) });
   assert.equal(empty.nothing, true);
+  assert.deepEqual(empty.unchecked, []);
   assert.equal(render(empty).at(-1), 'Nothing in flight.');
   const down = await restart({ root, io: fakeIo({ ghDown: true, now: NOW }), handoff: join(root, 'missing.md') });
   const text = render(down).join('\n');
   assert.match(text, /GitHub not reachable \(/);
   assert.match(text, /no file there/);
-  assert.match(text, /Nothing in flight on this Mac; GitHub could not be read/);
+  assert.match(render(down).at(-1), /^Couldn't check everything: GitHub \(.*error connecting.*\)\.$/);
+  assert.doesNotMatch(text, /Nothing in flight/);
 });
 
-test('restart: git that cannot list worktrees is said, not thrown', async () => {
+test('restart: git that cannot list worktrees is said, not thrown, and is never "Nothing in flight."', async () => {
   const root = tempCheckout();
   const r = await restart({ root, io: fakeIo({ worktrees: null, now: NOW }) });
   assert.match(r.worktrees.why, /could not list the worktrees/);
+  assert.equal(r.nothing, true);
+  const last = render(r).at(-1);
+  assert.match(last, /^Couldn't check everything: worktrees \(git could not list the worktrees \(fatal: not a git repository\)\)\.$/);
+  // Both unread: both named.
+  const both = await restart({ root, io: fakeIo({ worktrees: null, ghDown: true, now: NOW }) });
+  assert.match(render(both).at(-1), /^Couldn't check everything: GitHub \(.*\); worktrees \(.*\)\.$/);
 });
 
 test('main: --json, and wrong arguments', async () => {

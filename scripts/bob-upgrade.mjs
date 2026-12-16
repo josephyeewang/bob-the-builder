@@ -196,15 +196,18 @@ const PIECES = [
     what: "the Blueprint's freshness check: warns when the as-of date is more than 7 days behind the newest merge" },
   { id: "blueprint-deck-check", kind: "file", path: "scripts/blueprint/deck-check.mjs", source: "scripts/blueprint/deck-check.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the Blueprint's deck check: warns when the saved slide deck no longer matches the fact files or was edited by hand" },
+  { id: "blueprint-status-twice-check", kind: "file", path: "scripts/blueprint/status-twice-check.mjs", source: "scripts/blueprint/status-twice-check.mjs", decisions: ["D-043"], with: "blueprint",
+    needs: ["blueprint-rules", "blueprint-yaml-reader"],
+    what: "the Blueprint's status check: warns when AGENTS.md, README.md or docs/ keep their own status section instead of a pointer to the Blueprint" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
-    what: "the small file reader the three Blueprint checks use" },
+    what: "the small file reader the four Blueprint checks use" },
   // The shared date, placeholder, value and size rules. Its own piece, needed by each check that reads it, so a project
   // that takes one check (or has an older copy of another) never gets a check that fails to load (D-046).
   { id: "blueprint-rules", kind: "file", path: "scripts/blueprint/rules.mjs", source: "scripts/blueprint/rules.mjs", decisions: ["D-046"], with: "blueprint",
-    what: "the Blueprint's shared rules (dates, placeholders, value and size) the three Blueprint checks read" },
+    what: "the Blueprint's shared rules (dates, placeholders, value and size) the Blueprint checks read" },
   { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-043"], with: "blueprint",
-    needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-deck-check", "blueprint-rules", "blueprint-yaml-reader"],
-    what: "runs the Blueprint checks on GitHub on every push" },
+    needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-status-twice-check", "blueprint-deck-check", "blueprint-rules", "blueprint-yaml-reader"],
+    what: "runs the five Blueprint checks (shape, facts typed twice, freshness and not-filled-in warning, status kept twice, saved deck in step) on GitHub on every push" },
 
   { id: "required-checks", kind: "owned", path: ".claude/required-checks.json", template: "templates/required-checks.json", decisions: ["D-018"],
     equiv: "merge-guard", what: "this project's list of checks a merge must pass (starts empty = \"no automatic checks on GitHub yet\")" },
@@ -713,7 +716,8 @@ function applyBlueprint() {
   if (!r.created) return "already present — left alone (Bob never overwrites a Blueprint)";
   if (!changedFiles.includes("docs/blueprint/")) changedFiles.push("docs/blueprint/");
   blueprintNote = [roadmapDocsNote("  "), FIRST_DATE_NOTE("  ")].filter(Boolean).join("\n");
-  return "created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)";
+  const page = r.render?.rendered ? "; built its page, docs/blueprint/BLUEPRINT.md" : `; its page is not built yet (${r.render?.why ?? "no answer"}): run render-blueprint.mjs`;
+  return `created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)${page}`;
 }
 let blueprintNote = null;
 // The Bob section goes in AGENTS.md, the file every AI reads (D-025), whenever AGENTS.md exists or neither file does;
