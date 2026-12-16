@@ -21,7 +21,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { plistXml, stableNode } from '../../ao/gate/launchd.mjs';
-import { REPO, BRANCH, reposFile, readRepos } from './config.mjs';
+import { REPO, BRANCH, reposFile, readRepos, repoFromUrl } from './config.mjs';
 
 export const LABEL = 'local.bob.native-review';
 export const DEFAULT_EVERY = 600;
@@ -81,13 +81,6 @@ export function plist({ repos, reposList = null, every = DEFAULT_EVERY, allowNoC
   return plistXml({ label: LABEL, args, when, env: [['PATH', path], ['HOME', home]], log: join(home, '.bob', 'review', 'review.log') });
 }
 
-/** owner/repo from a git remote's URL, when it is on GitHub; else null. */
-export function githubRepoOf(url) {
-  const m = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(String(url ?? '').trim());
-  if (!m) return null;
-  const repo = `${m[1]}/${m[2]}`;
-  return REPO.test(repo) ? repo : null;
-}
 
 /**
  * The git folder that holds a checkout's config → its path, or null. It reads files and starts no git (only
@@ -143,7 +136,7 @@ export function discover({ desktop = join(homedir(), 'Desktop'), list = (d) => r
     if (!dirExists(dir)) continue;
     if (!dirExists(join(dir, 'docs', 'blueprint')) && !dirExists(join(dir, '.bob'))) continue;
     const url = remote(dir);
-    const repo = githubRepoOf(url);
+    const repo = repoFromUrl(url);
     if (!repo) { skipped.push({ dir, why: url ? `its remote is not on GitHub (${url.slice(0, 80)})` : 'it has no origin remote' }); continue; }
     if (found.some((f) => f.repo === repo)) { skipped.push({ dir, why: `${repo} is listed already` }); continue; }
     found.push({ dir, repo });

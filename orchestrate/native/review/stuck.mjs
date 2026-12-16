@@ -49,11 +49,12 @@ export function readStuck(file, readFile = (f) => readFileSync(f, 'utf8')) {
 
 /**
  * One timer run's record. before: the file as it was; seen: this run's observations [{ repo, pr, title, head, kind }];
- * scanned: the repositories this run read in full; keep: [{ repo, pr, head }] whose state this run could not read, so
+ * failed: the repositories this run tried and could not read, so what the file had for them is kept (a repository no
+ * longer watched, such as one taken out of repos.txt, is dropped); keep: [{ repo, pr, head }] whose state this run could not read, so
  * what the file had for them is kept as it was; now: a Date. → { updated, items } where each item keeps the `since`
  * of the same repo, pull request, head and kind, and says whether it is `stuck` now (with its `reason`).
  */
-export function nextStuck({ before, seen, scanned, now, keep = [] }) {
+export function nextStuck({ before, seen, failed = new Set(), now, keep = [] }) {
   const was = new Map((before?.items ?? []).map((i) => [keyOf(i), i]));
   const t = now.getTime();
   const items = [];
@@ -65,9 +66,10 @@ export function nextStuck({ before, seen, scanned, now, keep = [] }) {
     const stuck = t - (from ?? t) >= KINDS[s.kind].after;
     items.push({ repo: s.repo, pr: s.pr, title: String(s.title ?? '').slice(0, 200), head: s.head, kind: s.kind, since, stuck, reason: KINDS[s.kind].reason });
   }
-  // A repository this run could not read keeps what it had.
+  // A repository this run tried and could not read keeps what it had; so does a pull request whose review could not be
+  // read. Anything else not seen this run (merged, closed, reviewed, or a repository no longer watched) is dropped.
   const kept = (i) => keep.some((k) => k.repo === i.repo && k.pr === i.pr && k.head === i.head);
-  for (const i of before?.items ?? []) if (!scanned.has(i.repo) || kept(i)) items.push(i);
+  for (const i of before?.items ?? []) if (failed.has(i.repo) || kept(i)) items.push(i);
   return { updated: now.toISOString(), items };
 }
 

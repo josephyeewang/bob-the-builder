@@ -303,12 +303,11 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
   let login = null;
   const seen = [];
   const keep = [];
-  const scanned = new Set();
+  const failed = new Set();
   for (const repo of repos) {
     let prs;
     let into;
-    try { [prs, into] = await Promise.all([openPrs(io, repo), base ?? defaultBranch(io, repo)]); } catch (e) { print(e.message); worst = 1; continue; }
-    scanned.add(repo);
+    try { [prs, into] = await Promise.all([openPrs(io, repo), base ?? defaultBranch(io, repo)]); } catch (e) { print(e.message); worst = 1; failed.add(repo); continue; }
     for (const p of [...prs].sort((a, b) => a.number - b.number)) {
       if (p.draft || !HEX40.test(p.head ?? '') || p.base !== into) continue;
       const watch = (kind) => seen.push({ repo, pr: p.number, title: p.title, head: p.head, kind });
@@ -347,17 +346,17 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
       if (!code || !saidBefore(cfg, repo, p.head, lines.join('\n'))) print([`${repo}#${p.number} at ${short(p.head)}:`, ...lines].join('\n'));
     }
   }
-  recordStuck({ cfg, seen, keep, scanned, now: now(), print });
+  recordStuck({ cfg, seen, keep, failed, now: now(), print });
   print(`${reviewed} pull request(s) reviewed in ${repos.join(', ')}.`);
   return worst;
 }
 
 /** Writes this run's stuck list and prints the newly stuck pull requests. A file that can't be read or written is said, never fatal. */
-function recordStuck({ cfg, seen, keep, scanned, now, print }) {
+function recordStuck({ cfg, seen, keep, failed, now, print }) {
   const file = cfg.stuckFile ?? join(dirname(cfg.stateDir), 'stuck.json');
   let before;
   try { before = readStuck(file); } catch (e) { print(`(The stuck list could not be read, so it starts again: ${e.message}.)`); before = { items: [] }; }
-  const next = nextStuck({ before, seen, scanned, now, keep });
+  const next = nextStuck({ before, seen, failed, now, keep });
   for (const i of newlyStuck(before, next)) print(`Stuck: ${i.repo}#${i.pr} "${i.title}": ${i.reason} (for ${ago(i.since, now)}).`);
   try { writeStuck(file, next); } catch (e) { print(`(The stuck list could not be written: ${e.message}.)`); }
 }
@@ -392,7 +391,7 @@ export function parseArgs(argv) {
   return t.error ? t : { mode: 'one', ...t, allowNoChecks };
 }
 
-export async function main(argv = process.argv.slice(2), { cfg, io, print = (l) => console.log(l) } = {}) {
+export async function main(argv = process.argv.slice(2), { cfg, io, print = (l) => console.log(l), now = () => new Date() } = {}) {
   const o = parseArgs(argv);
   if (o.error) { print(o.error); return 1; }
   try { cfg = cfg ?? nativeConfig(); } catch (e) { print(`review-pr: ${e.message}`); return 1; }
@@ -403,7 +402,7 @@ export async function main(argv = process.argv.slice(2), { cfg, io, print = (l) 
     try { o.repos = readRepos(o.reposFile); } catch (e) { print(`review-pr: ${e.message}`); return 1; }
   }
   return o.mode === 'open'
-    ? reviewOpen({ cfg, io, repos: o.repos, allowNoChecks: o.allowNoChecks, base: o.base ?? null, print })
+    ? reviewOpen({ cfg, io, repos: o.repos, allowNoChecks: o.allowNoChecks, base: o.base ?? null, print, now })
     : reviewOne({ cfg, io, repo: o.repo, n: o.n, allowNoChecks: o.allowNoChecks, print });
 }
 

@@ -621,3 +621,27 @@ test('R-RT-1: --repos-file reads the repositories from repos.txt on every run', 
     assert.match(w.out[0], /none\.txt does not exist/);
   } finally { w.t.done(); }
 });
+
+test('R-RT-1: a repository taken out of repos.txt drops its stuck items; one that could not be read keeps them', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }), { pr: { checks: RUNNING } });
+  try {
+    const t0 = Date.parse('2026-12-16T10:00:00Z');
+    const file = () => JSON.parse(readFileSync(w.cfg.stuckFile, 'utf8'));
+    const list = join(w.t.root, 'repos.txt');
+    const run = (at) => main(['--open', '--repos-file', list], { cfg: w.cfg, io: w.io, print: w.print, now: () => new Date(at) });
+    writeFileSync(list, `${REPO}\n`);
+    await run(t0);
+    await run(t0 + 61 * 60_000);
+    assert.deepEqual(file().items.map((i) => [i.repo, i.stuck]), [[REPO, true]]);
+    // GitHub could not be read for it this run: its item and clock are kept.
+    const gh = w.io.gh;
+    w.io.gh = async (args, o) => (args[0] === 'pr' && args[1] === 'list' ? { code: 1, stdout: '', stderr: 'network down' } : gh(args, o));
+    await run(t0 + 70 * 60_000);
+    assert.deepEqual(file().items.map((i) => [i.repo, i.since]), [[REPO, new Date(t0).toISOString()]]);
+    w.io.gh = gh;
+    // Taken out of the list (another repository is watched now): no longer watched, so its item goes.
+    writeFileSync(list, 'acme/other\n');
+    await run(t0 + 80 * 60_000);
+    assert.deepEqual(file().items, []);
+  } finally { w.t.done(); }
+});

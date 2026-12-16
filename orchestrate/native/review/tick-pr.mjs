@@ -81,6 +81,13 @@ export async function checksNow(io, repo, n, { allowNoChecks = false } = {}) {
   return { state: 'waiting', why: g.why };
 }
 
+/**
+ * Whether a merge refusal of a green tick pull request may clear by waiting: merge-pr's own "Run this again" (the
+ * head or base moved while it was read), a check still running, or GitHub's base-moved / try-again answers. Anything
+ * else (a review the repository requires, the owner's yes, files outside the tick) will not change in 15 minutes.
+ */
+export const MERGE_MAY_CLEAR = /Run this again|is still running|Base branch was modified|try again/i;
+
 export async function tickByPr({ io, repo, n, into, ids, sha, files, message, land, gitUrl, merge, print, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clock = () => Date.now(), waitMs = TICK_WAIT_MS, pollMs = TICK_POLL_MS, allowNoChecks = false }) {
   const branch = tickBranch(ids, n);
   const b = await branchFrom(io, repo, into, branch);
@@ -107,6 +114,8 @@ export async function tickByPr({ io, repo, n, into, ids, sha, files, message, la
       const code = await merge({ io, repo, n: pr.pr, base: into, allowNoChecks, tickPr: true, print: (x) => lines.push(x) });
       if (code === 0) { for (const x of lines) print(x); return { ok: true, pr: pr.pr }; }
       last = lines.join(' ').slice(0, 400) || 'the merge was refused';
+      // A refusal waiting will not change stops at once, with its reason.
+      if (!MERGE_MAY_CLEAR.test(last)) return { ok: false, pr: pr.pr, reason: `${repo}#${pr.pr} could not be merged: ${last}` };
     } else last = c.why ?? last;
     if (clock() + pollMs > end) return { ok: false, pr: pr.pr, reason: `${repo}#${pr.pr} was not merged within ${Math.round(waitMs / 60_000)} minutes (${last})` };
     await sleep(pollMs);

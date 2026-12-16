@@ -10,6 +10,8 @@ import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-help
 import { nativeGh } from '../review/fake-native.test-helper.mjs';
 import { runScript } from '../../ao/blueprint/rows.mjs';
 import { KINDS } from '../review/stuck.mjs';
+// main reads ~/.bob/review/stuck.json by default; the tests never do.
+const NO_STUCK = '/nonexistent/.bob/review/stuck.json';
 
 const TODAY = '2026-12-16';
 const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -180,7 +182,7 @@ test('ready: --allow-no-checks is passed to merge-pr\'s decision as merge-pr tak
   const refused = await ready({ root: wf.root, io: wf.io, allowNoChecks: true });
   assert.match(refused.notYet[0].why, /--allow-no-checks is only for a repository with no checks at all/);
   const out = [];
-  assert.equal(await main([w.root, '--allow-no-checks', '--json'], { io: w.io, print: (l) => out.push(l) }), 0);
+  assert.equal(await main([w.root, '--allow-no-checks', '--json'], { io: w.io, print: (l) => out.push(l) , stuckFile: NO_STUCK }), 0);
   assert.deepEqual(JSON.parse(out.join('\n')).merge.map((p) => p.number), [1]);
 });
 
@@ -217,12 +219,12 @@ test('ready: no GitHub remote, a bad row file, and no Blueprint are said plainly
 test('main: --json prints the report; a missing path or unknown flag is refused', async () => {
   const { root, io } = world();
   const out = [];
-  assert.equal(await main([root, '--json'], { io, print: (l) => out.push(l) }), 0);
+  assert.equal(await main([root, '--json'], { io, print: (l) => out.push(l) , stuckFile: NO_STUCK }), 0);
   assert.deepEqual(JSON.parse(out.join('\n')).merge.map((p) => p.number), [1]);
   const err = [];
-  assert.equal(await main([], { io, print: (l) => err.push(l) }), 1);
-  assert.equal(await main([root, '--go'], { io, print: (l) => err.push(l) }), 1);
-  assert.equal(await main(['/nonexistent/sample'], { io, print: (l) => err.push(l) }), 1);
+  assert.equal(await main([], { io, print: (l) => err.push(l) , stuckFile: NO_STUCK }), 1);
+  assert.equal(await main([root, '--go'], { io, print: (l) => err.push(l) , stuckFile: NO_STUCK }), 1);
+  assert.equal(await main(['/nonexistent/sample'], { io, print: (l) => err.push(l) , stuckFile: NO_STUCK }), 1);
   assert.match(err.join('\n'), /usage:/);
 });
 

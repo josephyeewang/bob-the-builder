@@ -160,8 +160,11 @@ export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })
   const mine = commits.filter((c) => found.get(c.sha)?.pr?.number === pr.number);
   if (mine.length !== 1 || mine[0].sha !== pr.merge_commit_sha) return false;
   if ((byMerge.get(pr.merge_commit_sha)?.parents ?? []).length !== 1) return false;
-  const files = (readJson(run, ['api', `repos/${repo}/commits/${pr.merge_commit_sha}`])?.files ?? []).map((f) => f?.filename);
-  return files.length < FILES_MAX && onlyTickFiles(files, tickPaths);
+  const files = readJson(run, ['api', `repos/${repo}/commits/${pr.merge_commit_sha}`])?.files ?? [];
+  // As merge-pr --tick (tickFilesProblem): no file removed, and none renamed in from outside the tick paths, whose old
+  // place changes too.
+  if (files.some((f) => f?.status === 'removed' || (f?.previous_filename && !onlyTickFiles([f.previous_filename], tickPaths)))) return false;
+  return files.length < FILES_MAX && onlyTickFiles(files.map((f) => f?.filename), tickPaths);
 }
 
 /**

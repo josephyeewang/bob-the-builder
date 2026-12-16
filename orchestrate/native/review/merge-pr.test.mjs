@@ -10,8 +10,8 @@ import { sh } from '../../ao/blueprint/land-scenarios.test-helper.mjs';
 import { FakeGitHub, REPO, sha, green, fakeIo } from '../../ao/gate/fake-world.test-helper.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
 import { main, mayMerge, mergeOne, parseArgs, approvalComment, mergeBody, rowsNamed, tickAfterMerge, rowClaim, rowProblem, tickFilesProblem, tickMergeBody, NO_ROW_MIN } from './merge-pr.mjs';
-import { tickBranch, tickNoRow, isPushRefused } from './tick-pr.mjs';
-import { READY_SCRIPT, readyNext } from './ready-next.mjs';
+import { tickBranch, tickNoRow, isPushRefused, MERGE_MAY_CLEAR } from './tick-pr.mjs';
+import { READY_SCRIPT, readyNext, runReady } from './ready-next.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 import { passedDescription } from './pr.mjs';
 
@@ -609,7 +609,7 @@ test('R-RG-2: every row the description names is ticked, in one roadmap-only com
  * The gh calls of a tick pull request, on a tick world: main's head and a new branch read and made in the bare remote,
  * the pull request opened in the fake (its files from git, its checks `checks()` on each reading).
  */
-function tickPrGh(w, { checks = () => green() } = {}) {
+function tickPrGh(w, { checks = () => green(), mergeRefusal = null } = {}) {
   const base = w.io.gh;
   const made = {};
   const ok = (v) => ({ code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '' });
@@ -635,6 +635,7 @@ function tickPrGh(w, { checks = () => green() } = {}) {
       return ok(`https://github.com/${REPO}/pull/2\n`);
     }
     if (args[0] === 'pr' && args[1] === 'view' && args[2] === '2' && args.at(-1) === 'body') return ok({ body: made.body });
+    if (mergeRefusal && args[0] === 'pr' && args[1] === 'merge' && args[2] === '2') { made.refused = (made.refused ?? 0) + 1; return { code: 1, stdout: '', stderr: mergeRefusal }; }
     return base(args, o);
   };
   return made;
@@ -687,6 +688,21 @@ test('R-RG-2: a tick pull request with a failed check is left open at once', asy
   assert.match(w.out.at(-1), /^Row R-M1-1 not ticked yet: acme\/app#2 has a failed check \(test ended failure\)\. The merge stands\. The tick pull request acme\/app#2 is left open/);
   assert.equal(isPushRefused('the push to main was refused: ! [remote rejected] HEAD -> main (push declined due to repository rule violations)'), true);
   assert.equal(isPushRefused('main kept moving: the push was refused 4 times'), false, 'a race is retried by land-roadmap itself, not sent to a pull request');
+});
+
+test('R-RG-2: a merge refusal that waiting will not change (a required review) stops at once, with its reason', async () => {
+  const w = await tickWorld({ body: 'Row: R-M1-1', refuseMain: true });
+  const made = tickPrGh(w, { mergeRefusal: 'GraphQL: At least 1 approving review is required by reviewers with write access. (mergePullRequest)' });
+  let t = 0;
+  const tick = { ...w.tick, sleep: async (ms) => { t += ms; }, clock: () => t };
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick, next: { exists: () => false } }), 0, 'the merge itself stands');
+  assert.equal(t, 0, 'no wait');
+  assert.equal(made.refused, 1, 'tried once');
+  assert.match(w.out.at(-1), /^Row R-M1-1 not ticked yet: acme\/app#2 could not be merged: Not merged: GitHub refused acme\/app#2 at [0-9a-f]{7}: GraphQL: At least 1 approving review is required .*\. The merge stands\. The tick pull request acme\/app#2 is left open/);
+  // One that may clear is tried again until the 15 minutes are up.
+  assert.ok(MERGE_MAY_CLEAR.test('Not merged: acme/app#2: its head moved while it was checked. Run this again.'));
+  assert.ok(MERGE_MAY_CLEAR.test('GraphQL: Base branch was modified. Review and try the merge again.'));
+  assert.ok(!MERGE_MAY_CLEAR.test('Not merged: acme/app#2: it carries a Material verdict.'));
 });
 
 test('R-RG-2: --tick skips the review only for a pull request that changes nothing but the roadmap tick\'s files', async () => {
@@ -760,7 +776,9 @@ test('Ready next runs the real next/ready.mjs on a checkout folder, as it takes 
   writeFileSync(join(dir, 'docs', 'blueprint', 'rows', 'R-SM-1.yaml'), 'id: "R-SM-1"\nwhat: "work R-SM-1"\nmodule: "SM"\ndate:\nstatus: "building"\nreceipts: []\n');
   await sh(['init', '-q', '-b', 'main', dir]);
   const out = [];
-  const r = await readyNext({ repo: REPO, path: dir, print: (l) => out.push(l) });
+  // A throwaway HOME, so the script never reads the real ~/.bob/review/stuck.json.
+  const home = tempDir('orch-readynext-home-');
+  const r = await readyNext({ repo: REPO, path: dir, print: (l) => out.push(l), run: (d) => runReady(d, { env: { ...process.env, HOME: home } }) });
   assert.equal(r.ran, true);
   assert.equal(out[0], 'Ready next');
   const text = out.slice(1).join('\n');

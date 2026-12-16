@@ -96,7 +96,7 @@ function fakeRun({ commits = [C(MERGE)], status = 'ahead', total = null, pulls =
     m = /^api repos\/acme\/app\/commits\/([0-9a-f]{40})\/statuses\?per_page=100$/.exec(a);
     if (m) return JSON.stringify(statuses);
     m = /^api repos\/acme\/app\/commits\/([0-9a-f]{40})$/.exec(a);
-    if (m) return JSON.stringify({ files: (files[m[1]] ?? ['src/app.js']).map((filename) => ({ filename })) });
+    if (m) return JSON.stringify({ files: (files[m[1]] ?? ['src/app.js']).map((f) => (typeof f === 'string' ? { filename: f } : f)) });
     if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify(open);
     if (args[0] === 'issue' && args[1] === 'create') return '';
     throw new Error(`unknown call ${a}`);
@@ -280,6 +280,12 @@ test('R-RG-2: a merged roadmap tick pull request (only the tick paths, one squas
     const other = fakeRun({ commits: [C(TICK)], pulls: { [TICK]: [{ ...TICK_PR, head }] }, files: { [TICK]: TICK_FILES }, statuses: [] });
     check({ ...ENV, CHECK_SHA: TICK }, { run: other.run });
     assert.equal(other.created().length, 1, JSON.stringify(head));
+  }
+  // A file renamed into rows/ from elsewhere, or a removed one, is not a tick (as merge-pr --tick).
+  for (const f of [{ filename: 'docs/blueprint/rows/R-2.yaml', status: 'renamed', previous_filename: 'src/app.js' }, { filename: 'docs/blueprint/rows/R-2.yaml', status: 'removed' }]) {
+    const moved = fakeRun({ commits: [C(TICK)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: [...TICK_FILES, f] }, statuses: [] });
+    check({ ...ENV, CHECK_SHA: TICK }, { run: moved.run });
+    assert.equal(moved.created().length, 1, JSON.stringify(f));
   }
   // A Material verdict on it is never waved through as a tick.
   const red = fakeRun({ commits: [C(TICK)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: TICK_FILES }, statuses: [ST('failure', 'owner', failedDescription(1))] });

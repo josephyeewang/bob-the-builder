@@ -38,6 +38,17 @@ export function parseRepos(text) {
 }
 
 /** The repositories a repos.txt names → [repo]; throws in plain words when it is missing, empty or has a bad line. */
+/**
+ * owner/repo from a git remote's URL when it is on GitHub (https, with or without a user; git@github.com:; ssh://),
+ * else null. The one reading of a remote address: launchd.mjs --discover, ready-next.mjs and next/common.mjs use it.
+ */
+export function repoFromUrl(url) {
+  const m = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(String(url ?? '').trim());
+  if (!m) return null;
+  const repo = `${m[1]}/${m[2]}`;
+  return REPO.test(repo) ? repo : null;
+}
+
 export function readRepos(file, readFile = (f) => readFileSync(f, 'utf8')) {
   let text;
   try { text = readFile(file); } catch (e) {

@@ -6,7 +6,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../../shared/test-tmp.mjs';
-import { LABEL, claudeNote, discover, findClaude, gitConfigDir, githubRepoOf, originUrlIn, originUrlOf, parseArgs, plist, reposText, run } from './launchd.mjs';
+import { repoFromUrl } from './config.mjs';
+import { LABEL, claudeNote, discover, findClaude, gitConfigDir, originUrlIn, originUrlOf, parseArgs, plist, reposText, run } from './launchd.mjs';
 import { checkoutHere } from './ready-next.mjs';
 import { parseRepos } from './config.mjs';
 
@@ -102,11 +103,11 @@ test('R-RT-1: with no repository named, the job reads ~/.bob/review/repos.txt on
 });
 
 test('R-RT-1: --discover lists the Bob projects in ~/Desktop with a GitHub remote, as a repos.txt to check and save', () => {
-  assert.equal(githubRepoOf('git@github.com:acme/app.git'), 'acme/app');
-  assert.equal(githubRepoOf('https://github.com/acme/site'), 'acme/site');
-  assert.equal(githubRepoOf('ssh://git@github.com/acme/tool.git/'), 'acme/tool');
-  assert.equal(githubRepoOf('https://gitlab.com/acme/app.git'), null);
-  assert.equal(githubRepoOf(null), null);
+  assert.equal(repoFromUrl('git@github.com:acme/app.git'), 'acme/app');
+  assert.equal(repoFromUrl('https://github.com/acme/site'), 'acme/site');
+  assert.equal(repoFromUrl('ssh://git@github.com/acme/tool.git/'), 'acme/tool');
+  assert.equal(repoFromUrl('https://gitlab.com/acme/app.git'), null);
+  assert.equal(repoFromUrl(null), null);
   const dirs = new Set(['/h/Desktop/app', '/h/Desktop/app/docs/blueprint', '/h/Desktop/site', '/h/Desktop/site/.bob', '/h/Desktop/plain', '/h/Desktop/local', '/h/Desktop/local/.bob', '/h/Desktop/copy', '/h/Desktop/copy/.bob']);
   const remotes = { '/h/Desktop/app': 'git@github.com:acme/app.git', '/h/Desktop/site': 'https://github.com/acme/site.git', '/h/Desktop/plain': 'git@github.com:acme/plain.git', '/h/Desktop/copy': 'git@github.com:acme/app.git' };
   const d = discover({ desktop: '/h/Desktop', list: () => ['site', 'app', 'plain', 'local', 'copy', '.hidden', 'notes.txt'], dirExists: (p) => dirs.has(p), remote: (dir) => remotes[dir] ?? null });
