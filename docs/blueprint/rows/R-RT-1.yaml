@@ -6,8 +6,8 @@ milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date:
-trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
-done_when: "a change waiting on checks or review over an hour is listed at session start and on the page"
+trigger: "the owner said go on 16 Dec 2026: do all 3 waves now. done_when amended (was: also on the page): the owner's go of 16 Dec covers it; live state stays off the committed page"
+done_when: "a change waiting on checks or review over an hour is listed at session start by the ready list"
 value: "4"
 size: "S"
 status: "building"

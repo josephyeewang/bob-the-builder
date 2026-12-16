@@ -8,9 +8,10 @@
 //     retargeted here, which merged all of feat-a, is flagged);
 //   - a commit no pull request made passes only when it is not a merge commit and changes nothing but the roadmap files
 //     tick-row-native.mjs writes after a merge (TICK_PATHS);
-//   - so does a merged pull request with no review pass when it is a roadmap tick: its merge commit is the push's only
-//     commit from it, is not a merge commit and changes nothing but TICK_PATHS (merge-pr.mjs opens such a tick pull
-//     request when the branch refuses direct pushes). It is no riskier than the direct tick it stands in for;
+//   - so does a merged pull request with no review pass when it is a roadmap tick: its head branch is this
+//     repository's own `bob/tick-…` (TICK_BRANCH_PREFIX), it carries no Material verdict, and its merge commit is the
+//     push's only commit from it, is not a merge commit and changes nothing but TICK_PATHS (merge-pr.mjs opens such a
+//     tick pull request when the branch refuses direct pushes). It is no riskier than the direct tick it stands in for;
 //   - anything else is flagged. So is a forced push, a push with no earlier commit to compare with, and any list longer
 //     than one reading shows (commits, files or statuses): what can't be read in full is flagged, never passed.
 // One issue names every offending commit. It undoes nothing.
@@ -48,6 +49,8 @@ const MATERIAL = /^\d+ Material finding\(s\); see the comment$/;
 export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})(?: ask=([a-z0-9,-]{1,120}))?$/;
 export const DEFAULT_TIER1_LABELS = 'tier-1';
 export const DEFAULT_TICK_PATHS = 'docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md';
+// The head branch a roadmap tick pull request comes from (merge-pr.mjs / tick-pr.mjs make it), in this repository.
+export const TICK_BRANCH_PREFIX = 'bob/tick-';
 export const LOOKUPS = 3;
 // The most one reading shows: a compare's commits, a commit's files, a page of statuses.
 export const COMMITS_MAX = 250;
@@ -147,10 +150,13 @@ export function issueFor(offenders, { repo, branch = DEFAULT_BRANCH, before, sha
 const readJson = (run, args) => JSON.parse(run('gh', args) || 'null');
 
 /**
- * A merged pull request that is a roadmap tick: its merge commit is the only commit of the push that came from it, has
- * one parent (a squash, not a merge) and changes nothing but the tick paths, read whole. → bool
+ * A merged pull request that is a roadmap tick: it comes from this repository's own bob/tick-… branch (not a fork, not
+ * another branch), its merge commit is the only commit of the push that came from it, has one parent (a squash, not a
+ * merge) and changes nothing but the tick paths, read whole. → bool
  */
 export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths }) {
+  if (!String(pr.head?.ref ?? '').startsWith(TICK_BRANCH_PREFIX)) return false;
+  if (String(pr.head?.repo?.full_name ?? '').toLowerCase() !== String(repo).toLowerCase()) return false;
   const mine = commits.filter((c) => found.get(c.sha)?.pr?.number === pr.number);
   if (mine.length !== 1 || mine[0].sha !== pr.merge_commit_sha) return false;
   if ((byMerge.get(pr.merge_commit_sha)?.parents ?? []).length !== 1) return false;
@@ -226,7 +232,8 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
               if (st !== 'ahead' && st !== 'identical') why = `was passed on its diff from ${from.slice(0, 7)}, which is not in the ${branch} it merged onto`;
             }
           }
-          if (why && tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })) {
+          // A Material verdict is never waved through as a tick.
+          if (why && !/Material verdict/.test(why) && tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })) {
             log(`after-merge check: #${pr.number} is a roadmap tick (it changes only ${tickPaths}), so it needs no review`);
             why = null;
           }

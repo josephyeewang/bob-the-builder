@@ -16,7 +16,9 @@ import { HEX40 } from '../../ao/review/stamp.mjs';
 
 export const TICK_WAIT_MS = 15 * 60_000;
 export const TICK_POLL_MS = 30_000;
-export const TICK_BRANCH_PREFIX = 'bob/tick-';
+// The prefix is after-merge-check.mjs's (it is copied alone into a product, so the one definition lives there).
+export { TICK_BRANCH_PREFIX } from './after-merge-check.mjs';
+import { TICK_BRANCH_PREFIX } from './after-merge-check.mjs';
 
 /** The branch a tick pull request is sent from. */
 export const tickBranch = (ids, n) => `${TICK_BRANCH_PREFIX}${ids.join('_')}-${n}`;

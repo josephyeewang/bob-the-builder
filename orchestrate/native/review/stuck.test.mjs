@@ -12,32 +12,35 @@ const at = (min) => new Date(T0.getTime() + min * 60_000);
 const see = (kind, o = {}) => ({ repo: 'acme/app', pr: 4, title: 'Adds export', head: 'a'.repeat(40), kind, ...o });
 
 test('the clock starts on the first run that sees it, and a pull request is stuck only past its kind\'s limit', () => {
-  assert.deepEqual([UNREVIEWED_HOURS, NO_CHECKS_MIN, READY_HOURS], [2, 10, 4]);
+  assert.deepEqual([UNREVIEWED_HOURS, NO_CHECKS_MIN, READY_HOURS], [1, 10, 4]);
   assert.deepEqual(Object.keys(KINDS).sort(), ['no-checks', 'ready', 'unreviewed'], 'nothing about sessions or failing checks');
   const scanned = new Set(['acme/app']);
   const r1 = nextStuck({ before: { items: [] }, seen: [see('unreviewed')], scanned, now: T0 });
   assert.equal(r1.items[0].since, T0.toISOString());
   assert.equal(r1.items[0].stuck, false);
-  const r2 = nextStuck({ before: r1, seen: [see('unreviewed')], scanned, now: at(119) });
+  const r2 = nextStuck({ before: r1, seen: [see('unreviewed')], scanned, now: at(59) });
   assert.equal(r2.items[0].stuck, false);
-  const r3 = nextStuck({ before: r2, seen: [see('unreviewed')], scanned, now: at(120) });
+  const r3 = nextStuck({ before: r2, seen: [see('unreviewed')], scanned, now: at(60) });
   assert.equal(r3.items[0].stuck, true);
   assert.equal(r3.items[0].since, T0.toISOString(), 'the first sighting is kept');
-  assert.equal(r3.items[0].reason, 'open more than 2 hours with no bob/review result');
+  assert.equal(r3.items[0].reason, 'open more than 1 hour with no bob/review result');
   assert.deepEqual(newlyStuck(r2, r3).map((i) => i.pr), [4]);
-  assert.deepEqual(newlyStuck(r3, nextStuck({ before: r3, seen: [see('unreviewed')], scanned, now: at(130) })), [], 'said once');
+  assert.deepEqual(newlyStuck(r3, nextStuck({ before: r3, seen: [see('unreviewed')], scanned, now: at(70) })), [], 'said once');
   // A new commit starts the clock again; so does a change of kind.
-  const moved = nextStuck({ before: r3, seen: [see('unreviewed', { head: 'b'.repeat(40) })], scanned, now: at(130) });
+  const moved = nextStuck({ before: r3, seen: [see('unreviewed', { head: 'b'.repeat(40) })], scanned, now: at(70) });
   assert.equal(moved.items[0].stuck, false);
   // Gone from the list once it is no longer in that state; a repository not read keeps what it had.
-  assert.deepEqual(nextStuck({ before: r3, seen: [], scanned, now: at(130) }).items, []);
-  assert.equal(nextStuck({ before: r3, seen: [], scanned: new Set(), now: at(130) }).items.length, 1);
+  assert.deepEqual(nextStuck({ before: r3, seen: [], scanned, now: at(70) }).items, []);
+  assert.equal(nextStuck({ before: r3, seen: [], scanned: new Set(), now: at(70) }).items.length, 1);
   // The other two kinds.
   const ready = nextStuck({ before: nextStuck({ before: { items: [] }, seen: [see('ready')], scanned, now: T0 }), seen: [see('ready')], scanned, now: at(4 * 60) });
   assert.equal(ready.items[0].stuck, true);
   assert.match(ready.items[0].reason, /green and reviewed, but not merged within 4 hours/);
   const none = nextStuck({ before: nextStuck({ before: { items: [] }, seen: [see('no-checks')], scanned, now: T0 }), seen: [see('no-checks')], scanned, now: at(10) });
   assert.equal(none.items[0].stuck, true);
+  // A pull request whose state this run could not read keeps its clock (it is not dropped and started again).
+  const keptOne = nextStuck({ before: r3, seen: [], scanned, now: at(70), keep: [{ repo: 'acme/app', pr: 4, head: 'a'.repeat(40) }] });
+  assert.deepEqual(keptOne.items, r3.items);
   // A kind from an older file is dropped on reading.
   assert.deepEqual(readStuck('/f', () => JSON.stringify({ updated: T0.toISOString(), items: [see('pending')] })).items, []);
 });
@@ -54,7 +57,7 @@ test('stuck.mjs says it in plain English, or "Nothing stuck.", and warns when th
   writeStuck(file, nextStuck({ before: first, seen: [see('unreviewed'), see('ready', { pr: 5, title: 'Fix' })], scanned, now: at(150) }));
   const out = [];
   main([], { file, now: at(160), print: (l) => out.push(l) });
-  assert.deepEqual(out, ['1 pull request(s) stuck:', '- acme/app#4 "Adds export": open more than 2 hours with no bob/review result (for 3 hours). https://github.com/acme/app/pull/4']);
+  assert.deepEqual(out, ['1 pull request(s) stuck:', '- acme/app#4 "Adds export": open more than 1 hour with no bob/review result (for 3 hours). https://github.com/acme/app/pull/4']);
   const js = [];
   main(['--json'], { file, now: at(160), print: (l) => js.push(l) });
   assert.deepEqual(JSON.parse(js[0]), [{ repo: 'acme/app', pr: 4, title: 'Adds export', reason: KINDS.unreviewed.reason, since: T0.toISOString() }]);
@@ -66,6 +69,8 @@ test('stuck.mjs says it in plain English, or "Nothing stuck.", and warns when th
   assert.equal(ago(T0.toISOString(), at(60 * 50)), '2 days');
   assert.equal(ago(T0.toISOString(), at(95)), '95 minutes');
   assert.deepEqual(describe({ updated: T0.toISOString(), items: [] }, T0), ['Nothing stuck.']);
+  // An updated time ahead of this Mac's clock (skew) is not called old.
+  assert.deepEqual(describe({ updated: at(30).toISOString(), items: [] }, T0), ['Nothing stuck.']);
   assert.deepEqual(readStuck(join(d, 'missing.json')), { updated: null, items: [] });
 });
 

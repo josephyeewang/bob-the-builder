@@ -78,8 +78,8 @@ import { landRoadmap } from '../../ao/blueprint/land-roadmap.mjs';
 import { nodeFs } from '../../ao/front-door/config.mjs';
 import { markProblem, markRowDone, receiptFor, runScript } from '../../ao/blueprint/rows.mjs';
 import { NO_BLUEPRINT } from './add-row-native.mjs';
-import { removedAndPaths } from '../../ao/gate/github.mjs';
-import { DEFAULT_TICK_PATHS, onlyTickFiles } from './after-merge-check.mjs';
+import { DEFAULT_TICK_PATHS, TICK_BRANCH_PREFIX, onlyTickFiles } from './after-merge-check.mjs';
+import { foldKey } from '../../shared/plan-fingerprint.mjs';
 import { tickByPr, isPushRefused } from './tick-pr.mjs';
 import { readyNext } from './ready-next.mjs';
 
@@ -101,7 +101,7 @@ const sameLabels = (a, b) => JSON.stringify([...(a ?? [])].sort()) === JSON.stri
  * given, nothing merges), ownerApproved (the owner's words from --owner-approved, or null). A merge that needs the
  * owner's yes first says why in `askFirst`; without his words it is refused.
  */
-export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS, drift = null, message = null, actions = null, comments = null, ask = null, ownerApproved = null, body = null, tickPr = false, tickFiles = null } = {}) {
+export function mayMerge(view, { allowNoChecks = false, base, login, review = null, ci = null, tier1Labels = TIER1_LABELS, drift = null, message = null, actions = null, comments = null, ask = null, ownerApproved = null, body = null, tickPr = false, tickFiles = null, repo = null } = {}) {
   if (view.state !== 'OPEN') return { merge: false, why: `it is ${String(view.state).toLowerCase()}, not open` };
   if (view.draft) return { merge: false, why: 'it is a draft' };
   if (!HEX40.test(view.head ?? '')) return { merge: false, why: 'it names no head commit' };
@@ -109,6 +109,9 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
   const rowWhy = rowProblem(body);
   if (rowWhy) return { merge: false, why: rowWhy };
   if (tickPr) {
+    // Only the tick pull request merge-pr makes: from this repository's own bob/tick-… branch, never a fork's or another branch's.
+    const own = typeof repo === 'string' && foldKey(String(view.headRepo ?? '')) === foldKey(repo);
+    if (!String(view.branch ?? '').startsWith(TICK_BRANCH_PREFIX) || !own) return { merge: false, why: `it was sent as a roadmap tick (--tick), but it comes from ${view.headRepo || 'an unknown repository'}'s branch ${view.branch || '(none)'}, not ${repo}'s own ${TICK_BRANCH_PREFIX}… branch that merge-pr makes; it needs a normal review, so run this without --tick` };
     const tickWhy = tickFilesProblem(tickFiles);
     if (tickWhy) return { merge: false, why: `it was sent as a roadmap tick (--tick), but ${tickWhy}. A tick may change only ${DEFAULT_TICK_PATHS}; anything else needs a normal review, so run this without --tick` };
   }
@@ -175,6 +178,9 @@ export function rowProblem(body) {
 export function tickFilesProblem(files) {
   if (!files || !Array.isArray(files.paths)) return 'its list of changed files was not read';
   if (files.removed?.length) return `it removes ${files.removed[0]}`;
+  // A file renamed into the roadmap folder changes the file it came from too.
+  const moved = (files.files ?? []).find((f) => f?.previous_path && !onlyTickFiles([f.previous_path], DEFAULT_TICK_PATHS));
+  if (moved) return `it moves ${moved.previous_path} to ${moved.path}`;
   if (!onlyTickFiles(files.paths, DEFAULT_TICK_PATHS)) {
     const other = files.paths.find((f) => !onlyTickFiles([f], DEFAULT_TICK_PATHS));
     return other ? `it changes ${other}` : 'it changes no file';
@@ -195,6 +201,15 @@ export async function askFirstOf(io, repo, view, review, askTypes = DEFAULT_ASK_
   try { files = await removedAndPaths(io, repo, view.number); } catch (e) { unread = e?.message ?? String(e); }
   const why = withRisk(files?.files ?? null, await askReasons({ cfg: { askTypes }, io, repo, view, stamp: { ask }, files }), unread);
   return recorded ? why : [...why, 'its review was posted before reviews recorded the ask-first kinds'];
+}
+
+/**
+ * A roadmap tick's ask-first reasons: as askFirstOf reads them (labels, paths, removed files, the risk script's kinds),
+ * on the one list of changed files already read, with no reviewer's kinds since a tick has no review.
+ */
+async function tickAskOf(io, repo, view, files, askTypes = DEFAULT_ASK_TYPES) {
+  const unread = files ? null : 'its changed files were not read';
+  return withRisk(files?.files ?? null, await askReasons({ cfg: { askTypes }, io, repo, view, stamp: { ask: [] }, files }), unread);
 }
 
 /** The refusal for an ask-first change merged without the owner's words. */
@@ -349,8 +364,8 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
     let tickFiles = null;
     if (tickPr) { try { tickFiles = await removedAndPaths(io, repo, v.number); } catch { tickFiles = null; } }
     // A roadmap tick has no review pass to read ask-first kinds from: only its labels, paths and removed files count.
-    const ask = !hex ? null : tickPr ? await askReasons({ cfg: { askTypes: DEFAULT_ASK_TYPES }, io, repo, view: v, stamp: { ask: [] } }) : review ? await askFirstOf(io, repo, v, review) : null;
-    return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved, body, tickPr, tickFiles });
+    const ask = !hex ? null : tickPr ? await tickAskOf(io, repo, v, tickFiles) : review ? await askFirstOf(io, repo, v, review) : null;
+    return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved, body, tickPr, tickFiles, repo });
   };
   try {
     view = await readPr(io, repo, n);

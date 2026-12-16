@@ -11,7 +11,7 @@ import { FakeGitHub, REPO, sha, green, fakeIo } from '../../ao/gate/fake-world.t
 import { failedDescription } from '../../ao/review/review.mjs';
 import { main, mayMerge, mergeOne, parseArgs, approvalComment, mergeBody, rowsNamed, tickAfterMerge, rowClaim, rowProblem, tickFilesProblem, tickMergeBody, NO_ROW_MIN } from './merge-pr.mjs';
 import { tickBranch, tickNoRow, isPushRefused } from './tick-pr.mjs';
-import { READY_SCRIPT } from './ready-next.mjs';
+import { READY_SCRIPT, readyNext } from './ready-next.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 import { passedDescription } from './pr.mjs';
 
@@ -628,7 +628,7 @@ function tickPrGh(w, { checks = () => green() } = {}) {
       const branch = opt('--head');
       const head = await sh(['-C', w.bare, 'rev-parse', branch]);
       const files = (await sh(['-C', w.bare, 'diff', '--name-status', 'main', branch])).split('\n').map((l) => l.split('\t')).map(([st, filename]) => ({ status: st === 'D' ? 'removed' : 'modified', filename }));
-      w.github.addPr(REPO, { number: 2, head, branch, title: opt('--title'), checks: [], files });
+      w.github.addPr(REPO, { number: 2, head, branch, headOwner: 'acme', title: opt('--title'), checks: [], files });
       Object.defineProperty(w.github.pr(REPO, 2), 'checks', { get: checks, configurable: true });
       made.body = o.input;
       made.args = args;
@@ -695,12 +695,15 @@ test('R-RG-2: --tick skips the review only for a pull request that changes nothi
   assert.equal(tickFilesProblem({ paths: ['docs/blueprint/blueprint.yaml'], removed: [] }), 'it changes docs/blueprint/blueprint.yaml', 'narrow: the tick paths, not all of docs/blueprint/');
   assert.equal(tickFilesProblem({ paths: ['docs/blueprint/rows/R-1.yaml'], removed: ['docs/blueprint/rows/R-1.yaml'] }), 'it removes docs/blueprint/rows/R-1.yaml');
   assert.equal(tickFilesProblem(null), 'its list of changed files was not read');
-  // Through the gate: an unreviewed tick pull request of roadmap files merges with --tick; one with code does not.
-  const tick = world({ files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }] }, { review: [], body: tickNoRow(5) });
+  assert.match(tickFilesProblem({ paths: ['docs/blueprint/rows/R-1.yaml'], removed: [], files: [{ path: 'docs/blueprint/rows/R-1.yaml', previous_path: 'src/app.js' }] }), /it moves src\/app\.js to docs\/blueprint\/rows\/R-1\.yaml/);
+  // Through the gate: an unreviewed tick pull request of roadmap files, from this repository's own bob/tick- branch,
+  // merges with --tick; one with code does not.
+  const OWN = { branch: 'bob/tick-R-1-5', headOwner: 'acme' };
+  const tick = world({ ...OWN, files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }] }, { review: [], body: tickNoRow(5) });
   assert.equal(await mergeOne({ io: tick.io, repo: REPO, n: 1, tickPr: true, print: tick.print }), 0, tick.out.join('\n'));
   assert.equal(tick.out.length, 1, 'a tick runs nothing after it');
   assert.equal(tick.github.mergeCalls()[0].args.at(-1), tickMergeBody(HEAD));
-  const code = world({ files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }, { status: 'modified', filename: 'src/app.js' }] }, { review: [], body: tickNoRow(5) });
+  const code = world({ ...OWN, files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }, { status: 'modified', filename: 'src/app.js' }] }, { review: [], body: tickNoRow(5) });
   assert.equal(await mergeOne({ io: code.io, repo: REPO, n: 1, tickPr: true, print: code.print }), 1);
   assert.match(code.out[0], /it was sent as a roadmap tick \(--tick\), but it changes src\/app\.js\. A tick may change only docs\/blueprint\/rows\/ docs\/blueprint\/BLUEPRINT\.md; anything else needs a normal review/);
   // Without --tick the same roadmap-only pull request still needs its review.
@@ -708,9 +711,16 @@ test('R-RG-2: --tick skips the review only for a pull request that changes nothi
   assert.equal(await mergeOne({ io: plain.io, repo: REPO, n: 1, print: plain.print }), 1);
   assert.match(plain.out[0], /has not been reviewed/);
   // A Material verdict on a tick still stops it.
-  const red = world({ files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }] }, { review: [['failure', { description: failedDescription(1) }]], body: tickNoRow(5) });
+  const red = world({ ...OWN, files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }] }, { review: [['failure', { description: failedDescription(1) }]], body: tickNoRow(5) });
   assert.equal(await mergeOne({ io: red.io, repo: REPO, n: 1, tickPr: true, print: red.print }), 1);
   assert.match(red.out[0], /carries a Material verdict/);
+  // Only merge-pr's own tick branch in this repository: a fork's, or another branch, touching only rows needs a review.
+  for (const from of [{ branch: 'bob/tick-R-1-5', headOwner: 'someone' }, { branch: 'edit-rows', headOwner: 'acme' }]) {
+    const other = world({ ...from, files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }] }, { review: [], body: tickNoRow(5) });
+    assert.equal(await mergeOne({ io: other.io, repo: REPO, n: 1, tickPr: true, print: other.print }), 1, JSON.stringify(from));
+    assert.match(other.out[0], /it was sent as a roadmap tick \(--tick\), but it comes from .*'s branch .*, not acme\/app's own bob\/tick-… branch that merge-pr makes; it needs a normal review/);
+    assert.equal(other.github.mergeCalls().length, 0);
+  }
   assert.deepEqual(parseArgs(['a/b', '3', '--tick', '--path', '/x/app']), { repo: 'a/b', n: 3, allowNoChecks: false, tickPr: true, path: '/x/app' });
   assert.match(parseArgs(['a/b', '3', '--path']).error, /--path needs/);
 });
@@ -740,4 +750,21 @@ test('after a merge, ready.mjs (when Bob has it) runs on the product checkout an
   const refused = world({}, { body: 'none' });
   await mergeOne({ io: refused.io, repo: REPO, n: 1, print: refused.print, next });
   assert.equal(refused.out.length, 1);
+});
+
+test('Ready next runs the real next/ready.mjs on a checkout folder, as it takes its arguments, and prints its list', async () => {
+  // A throwaway git checkout with a Blueprint and one building row, and no GitHub remote, so nothing goes to GitHub.
+  const dir = tempDir('orch-readynext-');
+  mkdirSync(join(dir, 'docs', 'blueprint', 'rows'), { recursive: true });
+  writeFileSync(join(dir, 'docs', 'blueprint', 'blueprint.yaml'), 'product: "Sample"\n');
+  writeFileSync(join(dir, 'docs', 'blueprint', 'rows', 'R-SM-1.yaml'), 'id: "R-SM-1"\nwhat: "work R-SM-1"\nmodule: "SM"\ndate:\nstatus: "building"\nreceipts: []\n');
+  await sh(['init', '-q', '-b', 'main', dir]);
+  const out = [];
+  const r = await readyNext({ repo: REPO, path: dir, print: (l) => out.push(l) });
+  assert.equal(r.ran, true);
+  assert.equal(out[0], 'Ready next');
+  const text = out.slice(1).join('\n');
+  assert.match(text, /READY TO START\n {2}1\. R-SM-1 {2}work R-SM-1/, text);
+  assert.match(text, /GitHub not reachable \(this checkout has no GitHub origin remote\)/);
+  assert.ok(!out.some((l) => /ready\.mjs ended/.test(l)), out.join('\n'));
 });

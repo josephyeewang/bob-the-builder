@@ -23,7 +23,7 @@ import { pathToFileURL } from 'node:url';
 import { stuckFile } from './config.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 
-export const UNREVIEWED_HOURS = 2;
+export const UNREVIEWED_HOURS = 1;
 export const NO_CHECKS_MIN = 10;
 export const READY_HOURS = 4;
 export const STALE_HOURS = 2;
@@ -31,7 +31,7 @@ const MINUTE_MS = 60_000;
 
 /** How long each kind may last before it is stuck (ms), and how it is said. */
 export const KINDS = Object.freeze({
-  unreviewed: { after: UNREVIEWED_HOURS * 60 * MINUTE_MS, reason: `open more than ${UNREVIEWED_HOURS} hours with no bob/review result` },
+  unreviewed: { after: UNREVIEWED_HOURS * 60 * MINUTE_MS, reason: `open more than ${UNREVIEWED_HOURS} hour${UNREVIEWED_HOURS === 1 ? '' : 's'} with no bob/review result` },
   'no-checks': { after: NO_CHECKS_MIN * MINUTE_MS, reason: 'no checks have run on it at all' },
   ready: { after: READY_HOURS * 60 * MINUTE_MS, reason: `green and reviewed, but not merged within ${READY_HOURS} hours` },
 });
@@ -49,10 +49,11 @@ export function readStuck(file, readFile = (f) => readFileSync(f, 'utf8')) {
 
 /**
  * One timer run's record. before: the file as it was; seen: this run's observations [{ repo, pr, title, head, kind }];
- * scanned: the repositories this run read in full; now: a Date. → { updated, items } where each item keeps the `since`
+ * scanned: the repositories this run read in full; keep: [{ repo, pr, head }] whose state this run could not read, so
+ * what the file had for them is kept as it was; now: a Date. → { updated, items } where each item keeps the `since`
  * of the same repo, pull request, head and kind, and says whether it is `stuck` now (with its `reason`).
  */
-export function nextStuck({ before, seen, scanned, now }) {
+export function nextStuck({ before, seen, scanned, now, keep = [] }) {
   const was = new Map((before?.items ?? []).map((i) => [keyOf(i), i]));
   const t = now.getTime();
   const items = [];
@@ -65,7 +66,8 @@ export function nextStuck({ before, seen, scanned, now }) {
     items.push({ repo: s.repo, pr: s.pr, title: String(s.title ?? '').slice(0, 200), head: s.head, kind: s.kind, since, stuck, reason: KINDS[s.kind].reason });
   }
   // A repository this run could not read keeps what it had.
-  for (const i of before?.items ?? []) if (!scanned.has(i.repo)) items.push(i);
+  const kept = (i) => keep.some((k) => k.repo === i.repo && k.pr === i.pr && k.head === i.head);
+  for (const i of before?.items ?? []) if (!scanned.has(i.repo) || kept(i)) items.push(i);
   return { updated: now.toISOString(), items };
 }
 
@@ -95,7 +97,7 @@ export function describe({ updated, items }, now) {
   const stuck = items.filter((i) => i.stuck);
   const lines = [];
   if (!updated) lines.push('The review timer has not recorded anything yet (no ~/.bob/review/stuck.json): is it switched on? See orchestrate/native/README.md.');
-  else if (now.getTime() - (pastTime(updated, now.getTime()) ?? 0) >= STALE_HOURS * 60 * MINUTE_MS) lines.push(`The review timer last ran ${ago(updated, now)} ago, so this list may be old: is it still switched on?`);
+  else if (now.getTime() - (pastTime(updated, now.getTime()) ?? now.getTime()) >= STALE_HOURS * 60 * MINUTE_MS) lines.push(`The review timer last ran ${ago(updated, now)} ago, so this list may be old: is it still switched on?`);
   if (!stuck.length) { lines.push('Nothing stuck.'); return lines; }
   lines.push(`${stuck.length} pull request(s) stuck:`);
   const at = (i) => pastTime(i.since, now.getTime()) ?? now.getTime();

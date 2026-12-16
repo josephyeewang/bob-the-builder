@@ -9,6 +9,7 @@ import { fakeIo, tempCheckout, row } from './fake.test-helper.mjs';
 import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-helper.mjs';
 import { nativeGh } from '../review/fake-native.test-helper.mjs';
 import { runScript } from '../../ao/blueprint/rows.mjs';
+import { KINDS } from '../review/stuck.mjs';
 
 const TODAY = '2026-12-16';
 const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -119,7 +120,8 @@ function world({ settings = {}, prs = null } = {}) {
   ];
   for (const p of list) {
     const { pass, body, ...pr } = p;
-    github.addPr(REPO, { checks, ...pr, branch: `feat-${p.number}`, body: body ?? '' });
+    // Every merge names its roadmap row or says it has none (merge-pr.mjs), so the stand-ins say "No row".
+    github.addPr(REPO, { checks, ...pr, branch: `feat-${p.number}`, body: body ?? 'No row: a test change on no roadmap row' });
     if (pass) n.plant(REPO, p.head, 'success', pass === true ? {} : { by: pass });
   }
   const gh = async (args, o) => {
@@ -222,4 +224,27 @@ test('main: --json prints the report; a missing path or unknown flag is refused'
   assert.equal(await main([root, '--go'], { io, print: (l) => err.push(l) }), 1);
   assert.equal(await main(['/nonexistent/sample'], { io, print: (l) => err.push(l) }), 1);
   assert.match(err.join('\n'), /usage:/);
+});
+
+test('R-RT-1: at session start the ready list shows the review timer\'s stuck work, when the timer has written it', async () => {
+  const { root, io } = world();
+  const dir = tempCheckout({});
+  const file = join(dir, 'stuck.json');
+  // No file: no section.
+  assert.ok(!render(await ready({ root, io, stuckFile: file })).join('\n').includes('STUCK (from the review timer)'));
+  const now = io.now();
+  const since = new Date(now.getTime() - 90 * 60_000).toISOString();
+  writeFileSync(file, JSON.stringify({ updated: now.toISOString(), items: [
+    { repo: REPO, pr: 12, title: 'Adds export', head: sha('c'), kind: 'unreviewed', since, stuck: true, reason: KINDS.unreviewed.reason },
+    { repo: REPO, pr: 13, title: 'Just opened', head: sha('d'), kind: 'unreviewed', since: now.toISOString(), stuck: false, reason: KINDS.unreviewed.reason },
+  ] }));
+  const text = render(await ready({ root, io, stuckFile: file })).join('\n');
+  assert.match(text, /\nSTUCK \(from the review timer\)\n {2}1 pull request\(s\) stuck:\n {2}- acme\/app#12 "Adds export": open more than 1 hour with no bob\/review result \(for 90 minutes\)\./);
+  assert.ok(!text.includes('#13'), 'not stuck yet');
+  // Through main, which reads the file it is given (by default ~/.bob/review/stuck.json).
+  const out = [];
+  assert.equal(await main([root], { io, print: (l) => out.push(l), stuckFile: file }), 0);
+  assert.ok(out.includes('STUCK (from the review timer)'), out.join('\n'));
+  writeFileSync(file, 'not json');
+  assert.match(render(await ready({ root, io, stuckFile: file })).join('\n'), /STUCK \(from the review timer\)\n {2}The stuck list could not be read/);
 });

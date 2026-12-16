@@ -12,7 +12,7 @@
 //     whose head has no bob/review result, so pull requests from Codex or other tabs are reviewed too. launchd.mjs
 //     prints a job that runs it. --repos-file reads the repositories from that file (~/.bob/review/repos.txt: one
 //     owner/repo per line, # comments) on every run. It also records stuck work instead of skipping it silently: a pull
-//     request open over 2 hours with no bob/review result, one with no checks at all, a green and passed one not merged
+//     request open over an hour with no bob/review result, one with no checks at all, a green and passed one not merged
 //     within 4 hours (~/.bob/review/stuck.json; stuck.mjs prints it).
 //   Exit: 0 reviewed with 0 Material (or nothing to do) · 1 anything else.
 //
@@ -302,6 +302,7 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
   let reviewed = 0;
   let login = null;
   const seen = [];
+  const keep = [];
   const scanned = new Set();
   for (const repo of repos) {
     let prs;
@@ -332,6 +333,7 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
             continue;
           }
         } catch (e) {
+          keep.push({ repo, pr: p.number, head: p.head }); // its review could not be read: its stuck clock is kept
           if (!saidBefore(cfg, repo, p.head, e.message)) print(e.message);
           worst = 1;
           continue;
@@ -345,17 +347,17 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
       if (!code || !saidBefore(cfg, repo, p.head, lines.join('\n'))) print([`${repo}#${p.number} at ${short(p.head)}:`, ...lines].join('\n'));
     }
   }
-  recordStuck({ cfg, seen, scanned, now: now(), print });
+  recordStuck({ cfg, seen, keep, scanned, now: now(), print });
   print(`${reviewed} pull request(s) reviewed in ${repos.join(', ')}.`);
   return worst;
 }
 
 /** Writes this run's stuck list and prints the newly stuck pull requests. A file that can't be read or written is said, never fatal. */
-function recordStuck({ cfg, seen, scanned, now, print }) {
+function recordStuck({ cfg, seen, keep, scanned, now, print }) {
   const file = cfg.stuckFile ?? join(dirname(cfg.stateDir), 'stuck.json');
   let before;
   try { before = readStuck(file); } catch (e) { print(`(The stuck list could not be read, so it starts again: ${e.message}.)`); before = { items: [] }; }
-  const next = nextStuck({ before, seen, scanned, now });
+  const next = nextStuck({ before, seen, scanned, now, keep });
   for (const i of newlyStuck(before, next)) print(`Stuck: ${i.repo}#${i.pr} "${i.title}": ${i.reason} (for ${ago(i.since, now)}).`);
   try { writeStuck(file, next); } catch (e) { print(`(The stuck list could not be written: ${e.message}.)`); }
 }

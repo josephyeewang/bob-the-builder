@@ -569,7 +569,7 @@ test('#716 review Cosmetic: a finding written over paragraphs (a blank line insi
 });
 
 // ── R-RT-1: stuck work is recorded, not skipped silently ──────────────────────────────────────────────────────────────
-test('R-RT-1: a pull request with no review result over 2 hours, no checks at all, and a green passed one left unmerged are recorded', async () => {
+test('R-RT-1: a pull request with no review result over an hour, no checks at all, and a green passed one left unmerged are recorded', async () => {
   const w = await world(() => verdictAnswer({ head: w.remote.head }), { pr: { checks: RUNNING } });
   try {
     const t0 = Date.parse('2026-12-16T10:00:00Z');
@@ -578,10 +578,10 @@ test('R-RT-1: a pull request with no review result over 2 hours, no checks at al
     const file = () => JSON.parse(readFileSync(w.cfg.stuckFile, 'utf8'));
     assert.equal(await run(), 0);
     assert.deepEqual(file().items.map((i) => [i.kind, i.stuck]), [['unreviewed', false]]);
-    now = t0 + 121 * 60_000;
+    now = t0 + 61 * 60_000;
     w.out.length = 0;
     assert.equal(await run(), 0);
-    assert.deepEqual(w.out, ['Stuck: acme/app#1 "A change": open more than 2 hours with no bob/review result (for 2 hours).', '0 pull request(s) reviewed in acme/app.']);
+    assert.deepEqual(w.out, ['Stuck: acme/app#1 "A change": open more than 1 hour with no bob/review result (for 61 minutes).', '0 pull request(s) reviewed in acme/app.']);
     assert.deepEqual(file().items.map((i) => [i.pr, i.title, i.kind, i.stuck, i.since]), [[1, 'A change', 'unreviewed', true, new Date(t0).toISOString()]]);
     // No checks at all: a new clock; stuck after 10 minutes.
     w.github.pr(REPO, 1).checks = [];
