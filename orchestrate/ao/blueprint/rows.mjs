@@ -15,8 +15,8 @@ import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 // The row's fields in the template's order, and its status words. scripts/blueprint/schema-check.mjs (SCHEMA.row,
 // STATUS) owns both; tick-row.test.mjs fails the day they differ. They are not imported from there because the
 // updater's installed copy of orchestrate/ carries only yaml-lite.mjs from scripts/ (M4 install-check OUTSIDE_FILES).
-export const ROW_FIELDS = Object.freeze(['id', 'what', 'module', 'milestone', 'capability', 'owner', 'date', 'trigger', 'done_when', 'value', 'size', 'status', 'why', 'receipts']);
-export const OMIT_WHEN_EMPTY = new Set(['value', 'size', 'why']);
+export const ROW_FIELDS = Object.freeze(['id', 'what', 'module', 'milestone', 'capability', 'owner', 'date', 'trigger', 'done_when', 'value', 'size', 'after', 'waiting_on_owner', 'status', 'why', 'receipts']);
+export const OMIT_WHEN_EMPTY = new Set(['value', 'size', 'after', 'waiting_on_owner', 'why']);
 const ROW_REQUIRED = Object.freeze(['id', 'what', 'module', 'owner', 'done_when', 'status']);
 export const ROW_STATUS = Object.freeze(['planned', 'building', 'done', 'not done', 'dropped', 'parked']);
 export const ROW_ID = /^R-[A-Za-z0-9._-]{1,120}$/;
@@ -85,7 +85,11 @@ export function rowYaml(row) {
   for (const k of ROW_FIELDS) {
     const v = row[k];
     if (OMIT_WHEN_EMPTY.has(k) && (v == null || String(v).trim() === '')) continue; // optional; a row without them stays as it was
-    if (k === 'receipts') {
+    if (k === 'after') {
+      // The row ids this row waits on: kept as a list, so a rewrite (a tick) never drops them.
+      const ids = Array.isArray(v) ? v : [v];
+      lines.push(`after: [${ids.map((x) => q(x)).join(', ')}]`);
+    } else if (k === 'receipts') {
       const list = Array.isArray(v) ? v : [];
       lines.push(list.length ? `receipts:\n${list.map((x) => `  - ${q(x)}`).join('\n')}` : 'receipts: []');
     } else lines.push(`${k}:${scalar(v)}`);
