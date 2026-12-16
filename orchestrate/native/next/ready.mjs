@@ -29,12 +29,11 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 import { CLOSED, afterOf, isDay, isPlaceholder, sizeOf, valueOf, byValueForSize } from '../../../scripts/blueprint/rules.mjs';
-import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
+import { readPr, checksGreen } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
 import { realIo } from '../../ao/review/io.mjs';
-import { latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, changeComments, headCommit } from '../review/pr.mjs';
-import { mayMerge, askFirstOf, rowsNamed } from '../review/merge-pr.mjs';
-import { actionsExpected } from '../review/workflows.mjs';
+import { ownerLogin, defaultBranch, headCommit } from '../review/pr.mjs';
+import { decideMerge, rowsNamed } from '../review/merge-pr.mjs';
 import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE } from './common.mjs';
 
 const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks]';
@@ -127,22 +126,14 @@ export function sortRows(rows, { named, today }) {
 }
 
 /**
- * The readings merge-pr.mjs's mergeOne gathers for its decision, made the same way, and its own mayMerge on them, so
- * this list can't call ready what the merge would refuse. → mayMerge's { merge, why?, askFirst? }; throws when unread.
+ * merge-pr.mjs's own decision (decideMerge, the one mergeOne makes) on a fresh reading of the pull request and its head
+ * commit's message, so this list can't call ready what the merge would refuse. → mayMerge's { merge, why?, askFirst? };
+ * throws when unread.
  */
 export async function mergeDecision(io, repo, n, { login, into, allowNoChecks = false }) {
   const v = await readPr(io, repo, n);
-  const hex = HEX40.test(v.head ?? '');
-  const message = hex ? (await headCommit(io, repo, v.head))?.message ?? null : null;
-  const review = hex ? await latestReview(io, repo, v.head) : null;
-  const noChecks = !v.checks.some((c) => !isStampStatus(c));
-  const ci = allowNoChecks && noChecks && hex ? await ciPresent(io, repo, { head: v.head, base: v.base }) : null;
-  const drift = v.base === into && review && !passProblem(review, { login, base: v.base }) ? await baseDrift(io, repo, { review, base: v.base, head: v.head }) : null;
-  const sameRepo = String(v.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
-  const actions = hex && v.base === into && !noChecks ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo, headRepo: v.headRepo }) : null;
-  const comments = await changeComments(io, repo, v);
-  const ask = hex && review ? await askFirstOf(io, repo, v, review) : null;
-  return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved: null });
+  const message = HEX40.test(v.head ?? '') ? (await headCommit(io, repo, v.head))?.message ?? null : null;
+  return decideMerge(io, repo, v, { into, login, message, allowNoChecks });
 }
 
 /**
