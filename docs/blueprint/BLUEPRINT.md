@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-07, built from `40e9f4a9d478`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-15, built from `203ca5965c79`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)
 
@@ -13,13 +13,13 @@
 ## 1 · Executive summary
 
 - **One-line purpose:** Let a product leader who does not write code build, audit and evolve real products with an AI coding assistant, to a standard that holds up.
-- **Overall health (counts per light):** ● Green 3 · ◐ Amber 6 · ○ Red 0 · ◌ Not scored 2
+- **Overall health (counts per light):** ● Green 3 · ◐ Amber 6 · ○ Red 0 · ◌ Not scored 1
 - **Target dates for "done":** no milestones yet
 - **Recently shipped:** Lessons become checks: a weekly list of repeated problems `R-OR-06` · Review before every merge `R-OR-03` · First real use: a personal site's downloads, links and descriptions `R-OR-07`
-- **Waiting on you:** as of 2026-12-07; live list: kept privately by the owner, outside this public repo
-- **As of 2026-12-07;** newer changes are written down in the row files and the changelog
+- **Waiting on you:** as of 2026-12-15; live list: kept privately by the owner, outside this public repo
+- **As of 2026-12-15;** newer changes are written down in the row files and the changelog
 - **Biggest risk:** Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user.
-- **The one-line read:** ORCHESTRATE now runs as Bob always on, with a review before every merge; the open step is wiring the Blueprint into every project.
+- **The one-line read:** ORCHESTRATE now runs as Bob always on, with a review before every merge; the Blueprint is going into every Bob project, and the usage slow-down and alerts are dropped.
 
 <a id="s-2"></a>
 ## 2 · Objectives
@@ -40,7 +40,8 @@
 | What we are not doing | Why | What would make us revisit it |
 |---|---|---|
 | Telemetry from projects that use Bob | Bob collects nothing by design; users report effect themselves through the PR-back template, so expect a slow trickle of reports, not statistics | the owner wants measured rather than self-reported effect |
-| Letting usage limits pace or hold work | the owner chose not to factor usage limits in; the slow-down code is kept, switched off | the owner asks for usage to pace work again |
+| Letting usage limits pace or hold work | the owner dropped it (15 Dec 2026, D-050); the slow-down's code was removed | the owner asks for usage to pace work again |
+| Phone and email alerts | the owner does not need them (15 Dec 2026, D-050); Claude Code's own notices are enough | the owner asks for alerts again |
 | A second AI's card runner (Codex helpers) | fresh reviews kept finding ways a run could reach the owner's files or leave programs running | Codex can stop a run's leftover programs itself |
 | The heavy runner setup (the earlier engine and the AO layer) | it needed a separate user, a second code-host login and setup per product; the native tools already do the work | a job comes up that the native tools cannot do |
 
@@ -63,8 +64,7 @@ flowchart TB
     n6["<code>RT</code> · <b>Review timer</b><br/>Reviews open pull requests from other tabs on a timer<br/>◐ Amber"]
     n7["<code>AM</code> · <b>After-merge alarm</b><br/>Opens an issue when a merge into main skipped the review<br/>◐ Amber"]
     n8["<code>LS</code> · <b>Lessons list</b><br/>A weekly list of repeated problems, each with a proposed check<br/>◐ Amber"]
-    n9["<code>US</code> · <b>Usage slow-down</b><br/>Built and parked: would slow work before the usage limit<br/>◌ Not scored"]
-    n10["<code>LC</code> · <b>Live re-check</b><br/>Re-checks a product's shown numbers against their live source<br/>◌ Not scored"]
+    n9["<code>LC</code> · <b>Live re-check</b><br/>Re-checks a product's shown numbers against their live source<br/>◌ Not scored"]
   end
   n0 -->|"2 · Build on helpers"| n5
   n5 -->|"4 · Merge only what passed"| n4
@@ -78,8 +78,7 @@ flowchart TB
   click n6 "#card-RT"
   click n7 "#card-AM"
   click n8 "#card-LS"
-  click n9 "#card-US"
-  click n10 "#card-LC"
+  click n9 "#card-LC"
 ```
 
 **The loop:** 1 · Size and plan the ask `SK` → 2 · Build on helpers `SK` → 3 · Review the exact head `RG` → 4 · Merge only what passed `RG` → 5 · Tick the roadmap `BP` → 6 · Turn repeats into checks `LS`
@@ -117,6 +116,7 @@ flowchart TB
 - `Done Tue 1 Dec 2026:` Park the heavy setup: the earlier engine and the AO layer, kept and not run `R-OR-01`
 - `Parked:` Any AI as a helper: a Codex card runner (a Codex run cannot yet stop its own leftover programs, so the runner was closed unmerged) `R-OR-05`
 - `Done Thu 3 Dec 2026:` Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge `R-OR-02`
+- `Thu 3 Dec 2026:` Usage slow-down `R-OR-04`
 - `Done Thu 3 Dec 2026:` First real use: a personal site's downloads, links and descriptions `R-OR-07`
 
 <details><summary>8 · More detail</summary>
@@ -407,36 +407,6 @@ flowchart TB
 
 </details>
 
-<a id="card-US"></a>
-
-### `US` · **Usage slow-down** · ORCHESTRATE · ◌ Not scored
-
-**Role:** Built and parked: would slow work before the usage limit
-
-**0 · Where it sits in the loop**
-
-- **(a) The step strip:** · 1 Size and plan the ask · · 2 Build on helpers · · 3 Review the exact head · · 4 Merge only what passed · · 5 Tick the roadmap · · 6 Turn repeats into checks
-- **(b) Takes in:** nothing from another module
-- **(c) Hands on:** nothing to another module
-- **(d) Checkpoints held** and **(e) where you touch it:** not in the fact files yet
-
-**5 · Health:** ◌ Not scored (no parts listed yet)
-
-<a id="card-US-next"></a>
-
-**7 · Next**
-
-- **Usable on:** no date yet · **Green on:** no date yet
-- `Parked:` Usage slow-down (the owner said not to factor in usage limits) `R-OR-04`
-
-<details><summary>8 · More detail</summary>
-
-- **Capabilities this module delivers:** none listed
-- **The module's detail spec (its chapter):** none found
-- **Card text (hand-written):** none yet
-
-</details>
-
 <a id="card-LC"></a>
 
 ### `LC` · **Live re-check** · ORCHESTRATE · ◌ Not scored
@@ -486,7 +456,6 @@ No capabilities listed yet.
 | `RT` Review timer | — | — | `RG` | yes | none | Scheduled job |
 | `AM` After-merge alarm | — | — | `RG` | yes | none | Advisory only |
 | `LS` Lessons list | — | — | `RG` | yes | none | Scheduled job |
-| `US` Usage slow-down | — | — | nothing | yes | none | — |
 | `LC` Live re-check | — | — | nothing | no | `R-OR-08` | — |
 
 — = no date or answer in the fact files yet. "Usable" means the module does its job end to end; "green" means its own test passes and everything it reads from is green. Known gaps are its parts that are not green.
@@ -515,7 +484,7 @@ Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to t
 | `R-OR-01` | Park the heavy setup: the earlier engine and the AO layer, kept and not run | `SK` | — | ORCHESTRATE lead | Tue 1 Dec 2026 | the native tools carry the loop with no separate user or per-product setup | done | — |
 | `R-OR-02` | Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | Bob sizes, plans, splits and merges without being named | done | #709 |
 | `R-OR-03` | Review before every merge | `RG` | — | ORCHESTRATE lead | Fri 4 Dec 2026 | merge-pr refuses a head without a fresh review pass | done | #712, #716, #718, #719, #720 |
-| `R-OR-04` | Usage slow-down | `US` | — | ORCHESTRATE lead | parked; revisit when: the owner asks for usage to pace work again | usage bands pace new helpers | Parked: the owner said not to factor in usage limits | #711 |
+| `R-OR-04` | Usage slow-down | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | usage bands pace new helpers | dropped | #711 |
 | `R-OR-05` | Any AI as a helper: a Codex card runner | `SK` | — | ORCHESTRATE lead | parked; revisit when: Codex can stop a run's leftover programs itself | a Codex card runs with no way to reach the owner's files | Parked: a Codex run cannot yet stop its own leftover programs, so the runner was closed unmerged | #710 (closed unmerged) |
 | `R-OR-06` | Lessons become checks: a weekly list of repeated problems | `LS` | — | ORCHESTRATE lead | Fri 4 Dec 2026 | the weekly list proposes a check for each repeated problem | done | #721, #722, #723 |
 | `R-OR-07` | First real use: a personal site's downloads, links and descriptions | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | a real product change ran the whole loop | done | — |
@@ -532,7 +501,7 @@ Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to t
 |---|---|
 | Mon 7 Dec 2026 | `R-OR-09` Make M8 real: the Blueprint wired into every project |
 |  | **What's queued next:** nothing |
-|  | **What's not starting, by your ruling:** Telemetry from projects that use Bob · Letting usage limits pace or hold work · A second AI's card runner (Codex helpers) · The heavy runner setup (the earlier engine and the AO layer) |
+|  | **What's not starting, by your ruling:** Telemetry from projects that use Bob · Letting usage limits pace or hold work · Phone and email alerts · A second AI's card runner (Codex helpers) · The heavy runner setup (the earlier engine and the AO layer) |
 |  | **Dates are estimates.** |
 
 ### Timeline
@@ -542,12 +511,12 @@ No dated milestones yet.
 <a id="s-5d"></a>
 ## 5d · Waiting on you
 
-As of 2026-12-07; live list: kept privately by the owner, outside this public repo. (This view can't read the live task list.)
+As of 2026-12-15; live list: kept privately by the owner, outside this public repo. (This view can't read the live task list.)
 
 <a id="s-5e"></a>
 ## 5e · Per module
 
-[SK → Next](#card-SK-next) · [MT → Next](#card-MT-next) · [AU → Next](#card-AU-next) · [TS → Next](#card-TS-next) · [BP → Next](#card-BP-next) · [RG → Next](#card-RG-next) · [RT → Next](#card-RT-next) · [AM → Next](#card-AM-next) · [LS → Next](#card-LS-next) · [US → Next](#card-US-next) · [LC → Next](#card-LC-next)
+[SK → Next](#card-SK-next) · [MT → Next](#card-MT-next) · [AU → Next](#card-AU-next) · [TS → Next](#card-TS-next) · [BP → Next](#card-BP-next) · [RG → Next](#card-RG-next) · [RT → Next](#card-RT-next) · [AM → Next](#card-AM-next) · [LS → Next](#card-LS-next) · [LC → Next](#card-LC-next)
 
 <a id="s-r"></a>
 ## R · Research library
@@ -556,4 +525,4 @@ No research entries yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-07, built from `40e9f4a9d478`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-15, built from `203ca5965c79`. Never deleted: the research library and history keep every entry._

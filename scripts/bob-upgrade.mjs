@@ -74,6 +74,13 @@ const fail = (msg) => { console.error(`bob-upgrade: ${msg}`); process.exit(2); }
 const PROJ = resolve(opt.project);
 if (!existsSync(PROJ) || !statSync(PROJ).isDirectory()) fail(`${PROJ} is not a folder.`);
 if (PROJ === BOB_ROOT) fail("run this from your project's folder, not from Bob's own folder.");
+// The project's name: its main checkout's folder name, so a run from a worktree (.claude/worktrees/<card>) does not
+// name the product after the card. Falls back to PROJ's own folder name outside git or when git can't answer.
+const PROJECT_NAME = (() => {
+  const r = spawnSync("git", ["-C", PROJ, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" });
+  const common = r.status === 0 ? r.stdout.trim() : "";
+  return common && basename(common) === ".git" ? basename(dirname(common)) : basename(PROJ);
+})();
 const TODAY = opt.today || (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })();
 
 // ── Small helpers ────────────────────────────────────────────────────────────────────────────────
@@ -587,7 +594,7 @@ function applyOwned(piece) {
   const damaged = piece.id === "required-checks" && requiredChecksDamage();
   if (existsSync(pj(piece.path)) && !damaged) return "already present — left alone";
   let text;
-  if (piece.template) text = read(join(BOB_ROOT, piece.template)).replace("{project-name}", basename(PROJ)).replace("{Project Name}", basename(PROJ));
+  if (piece.template) text = read(join(BOB_ROOT, piece.template)).replace("{project-name}", PROJECT_NAME).replace("{Project Name}", PROJECT_NAME);
   else text = read(join(ref(), piece.path));
   writeProject(piece.path, text);
   return damaged ? `restored Bob's starting list (the "no automatic checks on GitHub yet" stage: merges go ahead, each with a notice). The damaged copy is in ${join(".bob", "backups", TODAY, piece.path)} — if it named checks, add them back to the new file by hand.` : "created";
@@ -620,7 +627,7 @@ const FIRST_DATE_NOTE = (indent) =>
   `${indent}<!-- frozen --> ... <!-- /frozen -->; or quote it. node scripts/blueprint/fact-twice-check.mjs . lists every line.`;
 function applyBlueprint() {
   if (existsSync(pj("docs/blueprint"))) return "already present — left alone (Bob never overwrites a Blueprint)";
-  const r = installBlueprint(PROJ, { product: basename(PROJ) });
+  const r = installBlueprint(PROJ, { product: PROJECT_NAME });
   if (!r.created) return "already present — left alone (Bob never overwrites a Blueprint)";
   if (!changedFiles.includes("docs/blueprint/")) changedFiles.push("docs/blueprint/");
   blueprintNote = [roadmapDocsNote("  "), FIRST_DATE_NOTE("  ")].filter(Boolean).join("\n");
@@ -636,7 +643,7 @@ function claudeOnlyImportsAgents() {
 }
 function applyPointer() {
   const target = claudeOnlyImportsAgents() ? "AGENTS.md" : existsSync(pj("CLAUDE.md")) ? "CLAUDE.md" : existsSync(pj("AGENTS.md")) ? "AGENTS.md" : "CLAUDE.md";
-  const before = read(pj(target)) || `# ${basename(PROJ)}\n`;
+  const before = read(pj(target)) || `# ${PROJECT_NAME}\n`;
   const add = `\n## Build protocol\n\nThis project follows the **Bob the Builder** protocol — load \`~/.claude/skills/bob/../build-protocol-core.md\` at session start. Bob is the one current method; this file holds only facts about this project and its deliberate differences from Bob (listed, with reasons, in \`.bob/differences.md\`). Bring Bob's newer improvements in with \`/bob UPGRADE\`.\n`;
   writeProject(target, before.replace(/\s*$/, "\n") + add);
   return `added a short "Build protocol" section to ${target}`;
@@ -803,7 +810,7 @@ if (opt.apply || opt.interactive) {
 
 // ── Report (default) ─────────────────────────────────────────────────────────────────────────────
 console.log("════════════════════════════════════════════════════════════════");
-console.log(` BOB UPGRADE CHECK — ${basename(PROJ)}`);
+console.log(` BOB UPGRADE CHECK — ${PROJECT_NAME}`);
 console.log("════════════════════════════════════════════════════════════════");
 console.log(`Bob available here: ${BOB_VERSION} (commit ${short(BOB_COMMIT)}).`);
 if (hadManifest) console.log(`This project's install record (${MANIFEST}): last brought up to date from Bob commit ${short(manifest.bob_commit)} on ${manifest.last_upgrade || manifest.first_recorded || "?"}.`);

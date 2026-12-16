@@ -805,3 +805,15 @@ Owner's words (2026-12-07, Bob main session): Joe chose "Prune old rules" and "S
 **Why the guard is narrow:** it refuses only when both folders are checkouts of the same repository (the same shared git folder) with different top folders, which is exactly the wrong-checkout case. Two different repositories are not refused: a project that runs Bob's own copy from inside the project is a legitimate use, and telling it to pass `--cwd` into Bob's folder would point it at the wrong tree. Either side outside git skips the guard, and any subfolder of the same tree runs as before.
 
 **Limits:** the guard cannot tell which tree a helper meant when it runs the script of the very tree it is in; it only catches the mismatch between the script's tree and the current folder. A helper that runs Bob's own copy from a project's worktree still needs `--cwd` or `cd` to pick the worktree, since two repositories are never refused.
+
+### D-050: The usage slow-down is removed and alerts are dropped
+
+**Date:** 2026-12-15
+
+**Decision:** The owner said on 15 Dec 2026: "i dont need the phone alerts, remove it, and the usage slowdown thing." The usage slow-down (`orchestrate/native/usage/`, #711), parked since 3 Dec and never switched on in any settings file, is deleted rather than kept; git history keeps it. Phone and email alerts (the design pillar "every interruption needs you" and the parked engine's alert channel) are no longer wanted. Both go under "Not doing" in Bob's Blueprint with what would make us revisit them; roadmap row R-OR-04 is marked dropped and the usage module leaves the map.
+
+**Why:** parked code still costs upkeep and reads as a promise. Nothing else reads the deleted files: the parked engine's own usage bands (M11) are separate and stay parked with it.
+
+**What would change it:** the owner asks for usage to pace work, or for alerts, again.
+
+**Two fixes in the same change set, found while putting the Blueprint into the owner's projects (D-043):** (1) `/bob UPGRADE` named the product, and filled `{project-name}`, from the folder it ran in, so a helper running it from `.claude/worktrees/<card>` wrote the card's name as the product. It now uses the main checkout's folder name (git's shared folder), falling back to the folder's own name outside git; a self-test runs it from a worktree. (2) The Blueprint checks workflow had a bare `push:` trigger beside `pull_request:`, so every pull request commit ran it twice, and CI minutes are billed. It now runs on pull requests and on pushes to `main` or `master` only; the default branch's pushes keep the freshness warning. A project that wants it to run only when Blueprint files change adds a paths list (the template's comment says how) and records that in `.bob/differences.md`.

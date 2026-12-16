@@ -1291,6 +1291,13 @@ expect "... and the same checks, which pass on it" 0 "every fact file has its sh
 expect "... and the as-of freshness check, which its workflow runs (D-046)" 0 "as-of-check: " -- bash -c "cd '$BP/old' && grep -q 'node scripts/blueprint/as-of-check.mjs' .github/workflows/blueprint-check.yml && node scripts/blueprint/as-of-check.mjs ."
 expect "... and the older roadmap is untouched" 0 "" -- cmp "$BP/old-roadmap.md" "$BP/old/docs/plans/roadmap.md"
 expect "after applying, the Blueprint is no longer missing" 0 "Nothing is out of date" -- bpup old
+# Run from a worktree (a helper's card copy), the product is named after the main checkout, not the card's folder.
+mkdir -p "$BP/wtproj"; git -C "$BP/wtproj" init -q; echo "# wt" > "$BP/wtproj/README.md"
+GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$BP/wtproj" -c user.name=t -c user.email=t@example.invalid add README.md
+GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$BP/wtproj" -c user.name=t -c user.email=t@example.invalid commit -qm init
+GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 git -C "$BP/wtproj" worktree add -q "$BP/wtproj/.claude/worktrees/card-x" 2>/dev/null
+expect "UPGRADE from a worktree: adds docs/blueprint/ there" 0 "\[blueprint\]: created docs/blueprint/" -- bpup wtproj/.claude/worktrees/card-x --apply blueprint
+expect "... named after the main checkout, not the worktree's folder" 0 '^product: "wtproj"$' -- grep -E '^product:' "$BP/wtproj/.claude/worktrees/card-x/docs/blueprint/blueprint.yaml"
 # The review's case: an existing project whose Product Spec already carries dates ("Feb 3", a date after today). The
 # fresh Blueprint must not fail its checks; once the owner sets a date in it, the same lines must fail (the check is
 # live, not switched off).

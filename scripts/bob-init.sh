@@ -422,7 +422,7 @@ for f in schema-check.mjs fact-twice-check.mjs as-of-check.mjs rules.mjs yaml-li
   fi
 done
 if [[ ! -f .github/workflows/blueprint-check.yml ]]; then
-  echo "🧭 Writing .github/workflows/blueprint-check.yml (the Blueprint's checks, on every push once the repo is on GitHub)..."
+  echo "🧭 Writing .github/workflows/blueprint-check.yml (the Blueprint's checks, on pull requests and pushes to the default branch once the repo is on GitHub)..."
   cp "$BOB_ROOT/templates/blueprint-check.yml" .github/workflows/blueprint-check.yml
 fi
 

@@ -1,6 +1,6 @@
 # The Blueprint checks (Bob D-029, D-043) — copied by bob-init (and /bob UPGRADE) to .github/workflows/blueprint-check.yml.
 #
-# Runs on every push and pull request once the repo is on GitHub. Two checks keep docs/blueprint/ true, and a third
+# Runs on pull requests and pushes to the default branch once the repo is on GitHub. Two checks keep docs/blueprint/ true, and a third
 # keeps it fresh:
 #   - scripts/blueprint/schema-check.mjs: every fact file has its fields (a missing field fails, never "nothing found")
 #   - scripts/blueprint/fact-twice-check.mjs: no owned fact (a date, a target, a rule, a capability) is typed again
@@ -14,9 +14,14 @@
 # The full history is fetched so the freshness check can see the default branch's newest change.
 name: Blueprint checks
 
+# Runs once per pull request commit and once per push to the default branch: a bare "push:" would run it twice for every
+# pull request commit (once for the push, once for the pull request), and CI minutes are billed. A project whose default
+# branch has another name adds it below. To run it only when Blueprint files change, add the same paths list to both
+# triggers (docs/blueprint/**, scripts/blueprint/**, this file), then the freshness warning shows only on those changes.
 on:
-  push:
   pull_request:
+  push:
+    branches: [main, master]
 
 permissions:
   contents: read
