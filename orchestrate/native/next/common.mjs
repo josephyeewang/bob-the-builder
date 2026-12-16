@@ -35,6 +35,9 @@ export function parseArgs(argv, usage, { values = [] } = {}) {
   return out;
 }
 
+/** What the report says when githubRepo finds no GitHub repository. */
+export const NO_REMOTE = 'this checkout has no GitHub origin remote';
+
 /** The checkout's GitHub repository, from its origin remote's address. → 'owner/repo' | null */
 export async function githubRepo(io, root) {
   const r = await io.git(['-C', root, 'remote', 'get-url', 'origin']);

@@ -35,7 +35,7 @@ import { realIo } from '../../ao/review/io.mjs';
 import { TIER1_LABELS } from '../review/config.mjs';
 import { latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, checksCut } from '../review/pr.mjs';
 import { askFirstOf, rowsNamed } from '../review/merge-pr.mjs';
-import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT } from './common.mjs';
+import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE } from './common.mjs';
 
 const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json]';
 const str = (v) => (v === null || v === undefined ? '' : String(v));
@@ -190,7 +190,7 @@ export async function ready({ root, io, fs = realFs }) {
   let prs = null;
   try {
     report.repo = await githubRepo(io, root);
-    if (!report.repo) report.github.why = 'this checkout has no GitHub origin remote';
+    if (!report.repo) report.github.why = NO_REMOTE;
     else {
       const listed = await openPrsWithBodies(io, report.repo);
       prs = listed.prs;

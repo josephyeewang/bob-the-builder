@@ -7,9 +7,9 @@
 //     worktrees: `git worktree list --porcelain` text                          wtState: { path: { status, ahead } }
 //   → io with `calls` (every gh and git argument list, for checking nothing was written)
 
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tempDir } from '../../shared/test-tmp.mjs';
 import { passedDescription } from '../review/pr.mjs';
 
 export const SHA = (c) => c.repeat(40);
@@ -64,7 +64,7 @@ export function fakeIo(o = {}) {
 
 /** A throwaway checkout folder with the given files ({ 'docs/blueprint/rows/R-X.yaml': text }). */
 export function tempCheckout(files = {}) {
-  const root = mkdtempSync(join(tmpdir(), 'next-test-'));
+  const root = tempDir('orch-next-'); // shared/test-tmp.mjs removes it when the test file ends
   for (const [rel, text] of Object.entries(files)) {
     mkdirSync(join(root, rel, '..'), { recursive: true });
     writeFileSync(join(root, rel), text);

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import '../../shared/test-tmp.mjs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseWorktrees, parseTabs, firstHeadingBlock, restart, render, main, HANDOFF_LINES, NATIVE_RESTART } from './restart.mjs';

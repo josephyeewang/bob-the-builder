@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import '../../shared/test-tmp.mjs';
 import { afterOf, afterCheck, rankRows, sortRows, ready, render, main } from './ready.mjs';
 import { fakeIo, tempCheckout, row, SHA, pass, RUNNING } from './fake.test-helper.mjs';
 

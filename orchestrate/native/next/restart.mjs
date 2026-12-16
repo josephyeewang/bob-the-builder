@@ -24,7 +24,7 @@ import { pathToFileURL } from 'node:url';
 import { checksGreen, json } from '../../ao/gate/github.mjs';
 import { realIo } from '../../ao/review/io.mjs';
 import { ownerLogin, reviewState } from '../review/pr.mjs';
-import { parseArgs, githubRepo, reason, realFs, GH_GIT } from './common.mjs';
+import { parseArgs, githubRepo, reason, realFs, GH_GIT, NO_REMOTE } from './common.mjs';
 
 const USAGE = 'usage: node orchestrate/native/next/restart.mjs <repo-path> [--json] [--handoff <file>]';
 const str = (v) => (v === null || v === undefined ? '' : String(v));
@@ -36,7 +36,7 @@ export async function myPrs(io, root) {
   const out = { reachable: false, why: null, repo: null, prs: [] };
   try {
     out.repo = await githubRepo(io, root);
-    if (!out.repo) { out.why = 'this checkout has no GitHub origin remote'; return out; }
+    if (!out.repo) { out.why = NO_REMOTE; return out; }
     const login = await ownerLogin(io);
     const list = json(await io.gh(['pr', 'list', '--repo', out.repo, '--state', 'open', '--author', login, '--limit', '100', '--json', 'number,title,headRefName,isDraft,statusCheckRollup,url']), `list ${login}'s open pull requests in ${out.repo}`);
     out.prs = (Array.isArray(list) ? list : []).map((p) => {
