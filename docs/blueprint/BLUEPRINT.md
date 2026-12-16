@@ -5,9 +5,9 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `a42a0cef35f4`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `2bd036d283d7`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
-[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-h)
+[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
 <a id="s-1"></a>
 ## 1 · Executive summary
@@ -560,7 +560,7 @@ No dated milestones yet.
 <a id="s-5d"></a>
 ## 5d · Waiting on you
 
-As of 2026-12-16. Generated from the row files: every row not yet approved (status `planned`) and every row that names what you must give (`waiting_on_owner`). Late rows first.
+As of 2026-12-16. Generated from the row files: every row not yet approved (status `planned`), every row that names what you must give (`waiting_on_owner`), and every row waiting on a row that was dropped, parked or not done. Late rows first.
 
 - Live re-check of shown numbers, per product `R-OR-08` · needs your go to start (planned, not yet approved)
 
@@ -576,8 +576,8 @@ Asks that are not roadmap rows: kept privately by the owner, outside this public
 
 No research entries yet.
 
-<a id="s-h"></a>
-## H · Older rows
+<a id="s-older"></a>
+## Older rows
 
 Rows done or dropped more than 30 days before the as-of day (2026-12-16), by their newest date: the row's date or a date in a receipt. They stay in the row files; here they are folded, so the page stays short.
 
@@ -585,6 +585,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `a42a0cef35f4`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `2bd036d283d7`. Never deleted: the research library and history keep every entry._
 
 _Page weight: 590 lines, 23 rows shown, 0 collapsed._
