@@ -101,6 +101,14 @@ export function reviewProblem(statuses, logins, { base = DEFAULT_BRANCH, tier1 =
   return null;
 }
 
+/**
+ * Whether a head's statuses were read in full and none is a Material verdict: the one condition a roadmap tick needs
+ * from them. reviewProblem's reason can't tell this, since it returns an unread list, a full page or no reviewer login
+ * before it looks for a Material verdict. → bool (false when unreadable)
+ */
+export const noMaterialVerdict = (statuses) => Array.isArray(statuses) && statuses.length < STATUS_MAX
+  && !statuses.some((s) => s?.context === CONTEXT && s.state === 'failure' && MATERIAL.test(String(s.description ?? '')));
+
 /** The merge base (12 hex) the newest bob/review pass names, once reviewProblem said null. */
 export const passedFrom = (statuses) => PASSED.exec(String(statuses.find((s) => s?.context === CONTEXT).description))[3];
 
@@ -222,9 +230,10 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
           const head = pr.head?.sha;
           const tier1 = (pr.labels ?? []).some((l) => tier1Labels.includes(l?.name));
           let why;
+          let statuses = null;
           if (!SHA.test(String(head ?? ''))) why = 'names no head commit';
           else {
-            const statuses = readJson(run, ['api', `repos/${repo}/commits/${head}/statuses?per_page=${STATUS_MAX}`]);
+            statuses = readJson(run, ['api', `repos/${repo}/commits/${head}/statuses?per_page=${STATUS_MAX}`]);
             why = reviewProblem(statuses, env.REVIEW_LOGINS, { base: branch, tier1 });
             if (!why) {
               // The diff that merged starts at the merge base of the branch it landed on and the head; it is inside the
@@ -235,8 +244,8 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
               if (st !== 'ahead' && st !== 'identical') why = `was passed on its diff from ${from.slice(0, 7)}, which is not in the ${branch} it merged onto`;
             }
           }
-          // A Material verdict is never waved through as a tick.
-          if (why && !/Material verdict/.test(why) && tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })) {
+          // A Material verdict is never waved through as a tick, nor a head whose statuses could not all be read.
+          if (why && noMaterialVerdict(statuses) && tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })) {
             log(`after-merge check: #${pr.number} is a roadmap tick (it changes only ${tickPaths}), so it needs no review`);
             why = null;
           }

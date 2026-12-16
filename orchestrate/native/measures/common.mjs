@@ -2,6 +2,7 @@
 // a folder pushes to, dates and plain number wording. Nothing here reads GitHub or writes anything.
 
 import { localDay } from '../lessons/config.mjs';
+import { repoFromUrl as repoFromRemote } from '../review/config.mjs';
 
 export const DAY_MS = 86_400_000;
 const no = (why) => { throw new Error(why); };
@@ -24,11 +25,8 @@ export function parseOptions(argv, spec, usage) {
   return o;
 }
 
-/** "owner/repo" from a GitHub remote address (https or ssh), or null for any other remote. */
-export function repoFromRemote(url) {
-  const m = /github\.com[:/]+([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(String(url ?? '').trim());
-  return m ? `${m[1]}/${m[2]}` : null;
-}
+/** "owner/repo" from a GitHub remote address (https or ssh), or null for any other remote: review/config.mjs's one reader. */
+export { repoFromRemote };
 
 /** The GitHub repository a folder's `origin` remote points to, or null (no origin, or not on GitHub). */
 export async function repoOf(io, dir) {
