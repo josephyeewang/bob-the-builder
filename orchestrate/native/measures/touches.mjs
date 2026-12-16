@@ -242,6 +242,30 @@ export async function countTouches({ home = homedir(), since, read = { claude: r
   return { weeks: weekly(turns), turns, notes, since, partial: Boolean(c.unreadable || x.unreadable) };
 }
 
+/**
+ * The owner's own comments on a repository's pull requests and issues (GitHub's issue-comments list holds both), from
+ * `from` to `to`: one gh call for the owner's login and one for the repository's comments. Only the author and the time
+ * of each comment are read, never its text. Review comments on a pull request's lines are not in that list, so they
+ * are not counted. → { login, total, byWeek: { 'YYYY-Www': n } }; throws a plain reason when gh fails.
+ */
+export async function githubComments({ io, repo, from, to }) {
+  const me = await io.gh(['api', 'user', '--jq', '.login']);
+  const login = me.code === 0 ? me.stdout.trim() : '';
+  if (!login) throw new Error(`your GitHub login could not be read (gh ${me.code})`);
+  const r = await io.gh(['api', '--paginate', `repos/${repo}/issues/comments?since=${from.toISOString()}&per_page=100`, '--jq', '.[] | [.user.login, .created_at] | @tsv']);
+  if (r.code !== 0) throw new Error(`the comments of ${repo} could not be read (gh ${r.code})`);
+  const byWeek = {};
+  let total = 0;
+  for (const line of r.stdout.split('\n')) {
+    const [who, when] = line.split('\t');
+    const at = new Date(when);
+    if (who !== login || Number.isNaN(at.getTime()) || at < from || at >= to) continue;
+    total += 1;
+    byWeek[isoWeek(at)] = (byWeek[isoWeek(at)] ?? 0) + 1;
+  }
+  return { login, total, byWeek };
+}
+
 /** Saves touches-<week>.json for each week in `weeks` (counts only). → [file] */
 export function saveWeeks(home, weeks, { now = new Date(), only = null } = {}) {
   const dir = measuresDir(home);

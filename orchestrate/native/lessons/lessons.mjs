@@ -39,7 +39,7 @@ function pointersOf(g, byId) {
 export function render({ bundle, result, groupError = null, day }) {
   const byId = new Map(bundle.items.map((i) => [i.id, i]));
   const out = [`# Repeated problems, ${bundle.since} to ${day}`, '',
-    'Tick the lines you want. Each tick becomes its own reviewed change, made later; this list changes nothing by itself.', ''];
+    'Tick the lines you want (change [ ] to [x]). A tick opens a proposed change (a pull request) on the next run; nothing merges without your go.', ''];
   if (groupError) out.push(`**The grouping failed: ${groupError}.** Nothing below was judged; the gathered items are in the bundle next to this file.`, '');
   else if (!bundle.items.length) out.push('Nothing was gathered, so there was nothing to group (see the sources below).', '');
   else if (!result.groups.length) out.push(`No problem came up twice on separate occasions among the ${bundle.items.length} items gathered.`, '');

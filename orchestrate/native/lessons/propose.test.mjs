@@ -26,7 +26,7 @@ function lessonsHome({ md = '1. [x] a change shipped without a test — seen on 
 }
 
 /** Fake git and gh, and a fake add-row-native: answers like the real ones and records every call. */
-function fakeWorld({ visibility = 'PUBLIC', fail = null } = {}) {
+function fakeWorld({ visibility = 'PUBLIC', fail = null, ghThrows = false, onAsk = () => {} } = {}) {
   const root = tempDir('orch-propose-repo-');
   const calls = [];
   const rows = [];
@@ -40,7 +40,7 @@ function fakeWorld({ visibility = 'PUBLIC', fail = null } = {}) {
     if (cmd === 'git' && a.startsWith('symbolic-ref')) return ok('origin/main\n');
     if (cmd === 'gh' && args[0] === 'repo') return ok(`${visibility}\n`);
     if (cmd === 'git' && args[0] === 'worktree' && args[1] === 'add') { mkdirSync(join(opts.cwd, args[4]), { recursive: true }); return ok(); }
-    if (cmd === 'gh' && args[0] === 'api') return ok(JSON.stringify({ number: 7, html_url: 'https://github.com/o/demo-app/pull/7' }));
+    if (cmd === 'gh' && args[0] === 'api') { onAsk(); if (ghThrows) throw new Error('the run stopped'); return ok(JSON.stringify({ number: 7, html_url: 'https://github.com/o/demo-app/pull/7' })); }
     return ok();
   };
   // add-row-native's path mode, as addRowNative answers: it writes the row with a go already given.
@@ -52,7 +52,10 @@ function fakeWorld({ visibility = 'PUBLIC', fail = null } = {}) {
     writeFileSync(rowPath(wt, id), rowYaml(row));
     return { ok: true, id, changed: [rowPath(wt, id), join(wt, 'docs', 'blueprint', 'BLUEPRINT.md')] };
   };
-  return { root, calls, rows, run, addRow, refresh: () => ({ ok: true, problems: [], notes: [] }) };
+  const refreshed = [];
+  const refresh = (o) => { refreshed.push(o); return { ok: true, problems: [], notes: [] }; };
+  const factTwice = () => ({ status: 1, stdout: 'already failing on main', stderr: '' });
+  return { root, calls, rows, run, addRow, refresh, refreshed, factTwice };
 }
 
 test('ticks: one reader for the proposer and the scorecard', () => {
@@ -91,7 +94,7 @@ test('propose: --dry-run says what it would open and runs nothing', async () => 
 test('propose: a ticked lesson opens one pull request adding a planned row that needs your go; it is recorded and not proposed again', async () => {
   const home = lessonsHome();
   const w = fakeWorld({ visibility: 'PUBLIC' });
-  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow, privateWords: [] });
+  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow, factTwice: w.factTwice, privateWords: [] });
   assert.equal(r.code, 0, r.lines.join('\n'));
   const seq = w.calls.map((c) => `${c.cmd} ${c.args[0]}`);
   assert.deepEqual(seq, ['git rev-parse', 'git remote', 'git symbolic-ref', 'gh repo', 'git fetch', 'git worktree', 'git add', 'git commit', 'git push', 'gh api', 'git worktree']);
@@ -123,10 +126,10 @@ test('propose: a ticked lesson opens one pull request adding a planned row that 
   assert.equal(row.includes(PRIVATE_NAME), false);
   assert.equal(w.calls.some((c) => c.args.join(' ').includes('merge')), false, 'never merges');
   const rec = JSON.parse(readFileSync(recordFile(home), 'utf8'));
-  assert.deepEqual(rec.proposed['missing-test'], { lesson: '2026-12-07#1', repo: 'o/demo-app', branch: 'lesson/missing-test-20261214', row: 'R-LS-1', pr: 'https://github.com/o/demo-app/pull/7', at: NOW.toISOString() });
+  assert.deepEqual(rec.proposed['missing-test'], { state: 'opened', lesson: '2026-12-07#1', repo: 'o/demo-app', branch: 'lesson/missing-test-20261214', row: 'R-LS-1', pr: 'https://github.com/o/demo-app/pull/7', at: NOW.toISOString() });
   // The next run proposes nothing new.
   const again = fakeWorld();
-  const r2 = await proposeTicked({ home, to: again.root, run: again.run, now: NOW, refresh: again.refresh, addRow: again.addRow });
+  const r2 = await proposeTicked({ home, to: again.root, run: again.run, now: NOW, refresh: again.refresh, addRow: again.addRow, factTwice: again.factTwice });
   assert.equal(r2.code, 0);
   assert.equal(again.calls.length, 0);
   assert.match(r2.lines.join('\n'), /no newly ticked lesson to propose \(1 ticked, 1 proposed before\)/);
@@ -135,13 +138,13 @@ test('propose: a ticked lesson opens one pull request adding a planned row that 
 test('propose: a private repository gets the problem\'s words; a public one refuses a proposal holding a private word', async () => {
   const priv = fakeWorld({ visibility: 'PRIVATE' });
   const h1 = lessonsHome();
-  assert.equal((await proposeTicked({ home: h1, to: priv.root, run: priv.run, now: NOW, refresh: priv.refresh, addRow: priv.addRow })).code, 0);
+  assert.equal((await proposeTicked({ home: h1, to: priv.root, run: priv.run, now: NOW, refresh: priv.refresh, addRow: priv.addRow, factTwice: priv.factTwice })).code, 0);
   assert.match(JSON.parse(priv.calls.find((c) => c.cmd === 'gh' && c.args[0] === 'api').input).body, /Repeated problem: a change shipped without a test for Acmecorp/);
 
   const groups = [{ ...GROUPS[0], proposal: `a check for the ${PRIVATE_NAME} importer` }, GROUPS[1]];
   const h2 = lessonsHome({ groups });
   const pub = fakeWorld({ visibility: 'PUBLIC' });
-  const r = await proposeTicked({ home: h2, to: pub.root, run: pub.run, now: NOW, refresh: pub.refresh, addRow: pub.addRow, privateWords: ['acmecorp'] });
+  const r = await proposeTicked({ home: h2, to: pub.root, run: pub.run, now: NOW, refresh: pub.refresh, addRow: pub.addRow, factTwice: pub.factTwice, privateWords: ['acmecorp'] });
   assert.equal(r.code, 1);
   assert.match(r.lines.join('\n'), /names one of your private words \("acmecorp"\) and o\/demo-app is public/);
   assert.equal(pub.calls.some((c) => c.args[0] === 'push'), false);
@@ -158,18 +161,56 @@ test('propose: a private repository gets the problem\'s words; a public one refu
 test('propose: a failed push is reported, the worktree is removed, and the lesson is tried again next run', async () => {
   const home = lessonsHome();
   const w = fakeWorld({ fail: 'push' });
-  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow });
+  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow, factTwice: w.factTwice });
   assert.equal(r.code, 1);
   assert.match(r.lines.join('\n'), /could not propose lesson 2026-12-07#1 \(`missing-test`\): pushing the branch failed/);
-  const last = w.calls[w.calls.length - 1];
-  assert.deepEqual(last.args.slice(0, 3), ['worktree', 'remove', '--force']);
+  // The worktree goes, and so does the failed proposal's local branch, so a retry the same day starts clean.
+  assert.deepEqual(w.calls.slice(-2).map((c) => c.args.slice(0, 3)), [['worktree', 'remove', '--force'], ['branch', '-D', 'lesson/missing-test-20261214']]);
   assert.equal(existsSync(recordFile(home)), false);
+  const retry = fakeWorld();
+  assert.equal((await proposeTicked({ home, to: retry.root, run: retry.run, now: NOW, refresh: retry.refresh, addRow: retry.addRow, factTwice: retry.factTwice })).code, 0);
   // A Blueprint check that fails stops it before anything is committed.
   const bad = fakeWorld();
-  const r2 = await proposeTicked({ home, to: bad.root, run: bad.run, now: NOW, addRow: bad.addRow, refresh: () => ({ ok: false, problems: ['schema says no'] }) });
+  const r2 = await proposeTicked({ home: lessonsHome(), to: bad.root, run: bad.run, now: NOW, addRow: bad.addRow, factTwice: bad.factTwice, refresh: () => ({ ok: false, problems: ['schema says no'] }) });
   assert.equal(r2.code, 1);
   assert.match(r2.lines.join('\n'), /the Blueprint checks fail with the row: schema says no/);
   assert.equal(bad.calls.some((c) => c.args[0] === 'commit'), false);
+});
+
+test('propose: the "fact written once" result from before the row is handed to the page check, as add-row-native does', async () => {
+  const w = fakeWorld();
+  await proposeTicked({ home: lessonsHome(), to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow, factTwice: w.factTwice });
+  assert.equal(w.refreshed.length, 1);
+  assert.deepEqual(w.refreshed[0].factTwiceBefore, { status: 1, stdout: 'already failing on main', stderr: '' });
+});
+
+test('propose: proposed.json says "opening" before the pull request is asked for, "opened" after; a run that stops mid-ask is never opened twice', async () => {
+  const home = lessonsHome();
+  const states = [];
+  const w = fakeWorld({ onAsk: () => states.push(JSON.parse(readFileSync(recordFile(home), 'utf8')).proposed['missing-test'].state) });
+  assert.equal((await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow, factTwice: w.factTwice })).code, 0);
+  assert.deepEqual(states, ['opening']);
+  assert.equal(JSON.parse(readFileSync(recordFile(home), 'utf8')).proposed['missing-test'].state, 'opened');
+
+  // The ask itself stops (the outcome is unknown): the entry stays "opening", the branch stays, and the next run asks
+  // the owner to check instead of opening a second pull request.
+  const h2 = lessonsHome();
+  const stop = fakeWorld({ ghThrows: true });
+  const r = await proposeTicked({ home: h2, to: stop.root, run: stop.run, now: NOW, refresh: stop.refresh, addRow: stop.addRow, factTwice: stop.factTwice });
+  assert.equal(r.code, 1);
+  assert.match(r.lines.join('\n'), /it stays recorded as "opening": check GitHub before proposing it again/);
+  assert.equal(JSON.parse(readFileSync(recordFile(h2), 'utf8')).proposed['missing-test'].state, 'opening');
+  assert.equal(stop.calls.some((c) => c.args[0] === 'branch'), false, 'the branch an open pull request may show is kept');
+  const next = fakeWorld();
+  const r2 = await proposeTicked({ home: h2, to: next.root, run: next.run, now: NOW, refresh: next.refresh, addRow: next.addRow, factTwice: next.factTwice });
+  assert.equal(next.calls.length, 0, 'nothing is opened again');
+  assert.match(r2.lines.join('\n'), /check by hand: lesson 2026-12-07#1 \(`missing-test`\) was being opened on .* \(branch lesson\/missing-test-20261214\)/);
+
+  // GitHub answers "no" (nothing was opened): the entry is taken out, so the next run tries again.
+  const h3 = lessonsHome();
+  const no = fakeWorld({ fail: 'pulls' });
+  assert.equal((await proposeTicked({ home: h3, to: no.root, run: no.run, now: NOW, refresh: no.refresh, addRow: no.addRow, factTwice: no.factTwice })).code, 1);
+  assert.deepEqual(JSON.parse(readFileSync(recordFile(h3), 'utf8')).proposed, {});
 });
 
 test('lessons run: proposes after writing the list, keeps stdout to the path, and notes the proposals in the list', async () => {
@@ -185,6 +226,7 @@ test('lessons run: proposes after writing the list, keeps stdout to the path, an
   assert.equal(seen[0].dryRun, true);
   assert.equal(seen[0].home, home);
   const list = readFileSync(out[0], 'utf8');
+  assert.match(list, /A tick opens a proposed change \(a pull request\) on the next run; nothing merges without your go\./);
   assert.match(list, /## Proposed checks \(dry run: nothing opened\)\n\n- proposed lesson 2026-12-07#1/);
   const skipped = [];
   await lessons({ argv: ['--skip', 'memory', '--skip', 'github', '--skip', 'commits', '--skip', 'extra', '--no-propose'], home, io, now: NOW, knownChecks: ['x'], propose: async () => { skipped.push(1); return { code: 0, lines: [] }; }, print: () => {}, warn: () => {} });

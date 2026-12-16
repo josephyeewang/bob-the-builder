@@ -22,8 +22,8 @@ export const LABEL = 'local.bob.lessons';
 export const WHEN = Object.freeze({ weekday: 1, hour: 8, minute: 0 }); // Monday 8:00
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'lessons.mjs');
 
-/** A launchd StartCalendarInterval for a weekly ({ weekday }) or monthly ({ day }) time. One definition for every Bob
- *  job printed by a calendar (the weekly lessons list, the scorecard's monthly and weekly runs). */
+/** A launchd StartCalendarInterval for a weekly ({ weekday }) or monthly ({ day }) time, shared by the native
+ *  lessons and scorecard jobs (lessons/launchd.mjs, measures/launchd.mjs). ao/gate/launchd.mjs still writes its own. */
 export function calendarWhen({ weekday, day, hour, minute = 0 }) {
   const on = weekday !== undefined ? `<key>Weekday</key><integer>${weekday}</integer>` : `<key>Day</key><integer>${day}</integer>`;
   return `  <key>StartCalendarInterval</key>\n  <dict>${on}<key>Hour</key><integer>${hour}</integer><key>Minute</key><integer>${minute}</integer></dict>`;

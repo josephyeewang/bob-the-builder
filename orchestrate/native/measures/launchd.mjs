@@ -7,10 +7,11 @@
 //   monthly (the default): local.bob.scorecard, on the 1st of each month at 8:00, runs
 //            scorecard.mjs --dir <repo> --save   (last month's full scorecard, kept in ~/.bob/measures/)
 //   --weekly: local.bob.scorecard-weekly, every Monday at 8:30, runs
-//            scorecard.mjs --dir <repo> --month current --light --save   (the month to date, without GitHub: the
-//            touch count, repeats and lessons; cheap)
-// Both keep the page as ~/.bob/measures/scorecard-<YYYY-MM-DD>.md with the change since the last saved one, and the
-// week counts of the owner's touches as touches-<YYYY-Www>.json. Their log is ~/.bob/measures/scorecard.log.
+//            scorecard.mjs --dir <repo> --light --save   (the week just ended, Monday to Sunday, without the merged
+//            pull request reads: the touch count, repeats and lessons; cheap)
+// Each keeps its page as ~/.bob/measures/scorecard-<YYYY-MM-DD>-<full|light>.md (so the two never overwrite each other
+// on a Monday the 1st), with the change against the previous page of its own kind (month against month, week against
+// week), and the week counts of the owner's touches as touches-<YYYY-Www>.json. Log: ~/.bob/measures/scorecard.log.
 // Print it from the main checkout: a job printed from a worktree breaks when the worktree is removed.
 //
 // To switch it on later, by hand: save the output as ~/Library/LaunchAgents/<label>.plist, then
@@ -38,7 +39,7 @@ export function jobArgs(argv, weekly) {
   if (!o.dir) throw new Error(`--dir is needed: the job has no working folder\n${USAGE}`);
   const args = [];
   for (const [k, v] of Object.entries(o)) args.push(`--${k}`, k === 'repo' ? v : resolve(v));
-  return weekly ? [...args, '--month', 'current', '--light', '--save'] : [...args, '--save'];
+  return weekly ? [...args, '--light', '--save'] : [...args, '--save'];
 }
 
 export function plist({ argv = [], home = homedir(), node = stableNode(process.execPath), path = jobPath({ home }) } = {}) {

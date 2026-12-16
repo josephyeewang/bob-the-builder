@@ -1,19 +1,22 @@
-// Kept scorecards and their trend. scorecard.mjs --save writes the page to ~/.bob/measures/scorecard-<YYYY-MM-DD>.md
-// and its headline numbers beside it as scorecard-<YYYY-MM-DD>.json; every page compares its numbers with the last
-// saved scorecard of the same repository (made before this one), so the trend is on the page itself.
+// Kept scorecards and their trend. scorecard.mjs --save writes the page to
+// ~/.bob/measures/scorecard-<YYYY-MM-DD>-<full|light>.md and its headline numbers beside it as .json. The kind is in
+// the name, so the monthly full run and the weekly light run never overwrite each other on a Monday the 1st; a second
+// repository's page of the same day and kind gets the repository in its name too.
 //
-// A second repository's scorecard on the same day gets the repository in its name
-// (scorecard-<YYYY-MM-DD>-<owner>-<repo>.md), so one never overwrites another's.
+// The trend compares like with like: a full (monthly) page with the last saved full page of an earlier whole month, a
+// light (weekly) page with the last saved light page of an earlier whole week. A full page never takes a light page as
+// its baseline, and a page covering part of a month or week is never a baseline.
 
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { duration, percent } from './common.mjs';
 
-const SAVED = /^scorecard-\d{4}-\d{2}-\d{2}(?:-[A-Za-z0-9_.-]+)?\.json$/;
+const SAVED = /^scorecard-\d{4}-\d{2}-\d{2}-(?:full|light)(?:-[A-Za-z0-9_.-]+)?\.json$/;
+export const kindOf = (light) => (light ? 'light' : 'full');
 
-/** The file name (without extension) this repository's scorecard of `day` is kept under in `dir`. */
-export function savedBase(dir, repo, day, readFile = (f) => readFileSync(f, 'utf8')) {
-  const plain = `scorecard-${day}`;
+/** The file name (without extension) this repository's page of `day` and kind is kept under in `dir`. */
+export function savedBase(dir, repo, day, light, readFile = (f) => readFileSync(f, 'utf8')) {
+  const plain = `scorecard-${day}-${kindOf(light)}`;
   try {
     const o = JSON.parse(readFile(join(dir, `${plain}.json`)));
     if (o?.repo && o.repo !== repo) return `${plain}-${repo.replace(/[^A-Za-z0-9_.-]+/g, '-')}`;
@@ -21,8 +24,11 @@ export function savedBase(dir, repo, day, readFile = (f) => readFileSync(f, 'utf
   return plain;
 }
 
-/** The newest saved scorecard of `repo` other than `exceptBase`. → { base, made, label, light, measures } | null */
-export function readSaved(dir, repo, exceptBase, { readDir = (d) => readdirSync(d), readFile = (f) => readFileSync(f, 'utf8') } = {}) {
+/**
+ * The baseline: the newest saved page of `repo`, of the same kind, covering a whole window (not "to date") that
+ * started before `from`, other than `exceptBase`. → { base, made, label, light, from, to, measures } | null
+ */
+export function readSaved(dir, repo, { light, from, exceptBase = null, readDir = (d) => readdirSync(d), readFile = (f) => readFileSync(f, 'utf8') }) {
   let names;
   try { names = readDir(dir); } catch { return null; }
   let best = null;
@@ -31,37 +37,39 @@ export function readSaved(dir, repo, exceptBase, { readDir = (d) => readdirSync(
     if (base === exceptBase) continue;
     let o;
     try { o = JSON.parse(readFile(join(dir, n))); } catch { continue; }
-    if (o?.repo !== repo || typeof o.made !== 'string' || !o.measures) continue;
-    if (!best || o.made > best.made) best = { base, ...o };
+    if (o?.repo !== repo || typeof o.made !== 'string' || !o.measures || Boolean(o.light) !== Boolean(light)) continue;
+    if (o.toDate || typeof o.from !== 'string' || !(new Date(o.from) < from)) continue;
+    if (!best || o.from > best.from || (o.from === best.from && o.made > best.made)) best = { base, ...o };
   }
   return best;
 }
 
 /** Writes the page and its numbers. → { md, json } (the two files) */
-export function saveScorecard(dir, base, { repo, label, light, measures, now, page }) {
+export function saveScorecard(dir, base, { repo, win, light, measures, now, page }) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const put = (f, text) => { writeFileSync(`${f}.tmp`, text, { mode: 0o600 }); renameSync(`${f}.tmp`, f); };
   const md = join(dir, `${base}.md`);
   const json = join(dir, `${base}.json`);
-  put(json, `${JSON.stringify({ repo, label, light: Boolean(light), made: now.toISOString(), measures }, null, 1)}\n`);
+  const record = { repo, label: win.label, light: Boolean(light), from: win.from.toISOString(), to: win.to.toISOString(), toDate: Boolean(win.toDate), made: now.toISOString(), measures };
+  put(json, `${JSON.stringify(record, null, 1)}\n`);
   put(md, page.endsWith('\n') ? page : `${page}\n`);
   return { md, json };
 }
 
 const share = (x) => (x && x.whole ? (100 * x.part) / x.whole : null);
 const points = (a, b) => { const d = Math.round(b - a); return d === 0 ? 'no change' : `${d > 0 ? 'up' : 'down'} ${Math.abs(d)} point${Math.abs(d) === 1 ? '' : 's'}`; };
-const count = (a, b) => { const d = b - a; return d === 0 ? 'no change' : `${d > 0 ? 'up' : 'down'} ${Math.abs(d)}`; };
+const change = (a, b) => { const d = Math.round(10 * (b - a)) / 10; return d === 0 ? 'no change' : `${d > 0 ? 'up' : 'down'} ${Math.abs(d)}`; };
 
 /**
- * The trend lines: each measure both scorecards counted, then → now. A measure only one of them counted is left out
- * (a light run counts no rework rate or merge wait). → [line]
+ * The trend lines: each measure both pages counted, then → now. The rework rate and merge wait are counted only on
+ * full (monthly) pages, so they trend month against month. → [line]
  */
 export function trendLines(prev, cur) {
   const p = prev.measures;
   const c = cur;
   const out = [];
   const pct = (name, a, b) => { const x = share(a); const y = share(b); if (x !== null && y !== null) out.push(`${name}: ${percent(a.part, a.whole)} → ${percent(b.part, b.whole)} (${points(x, y)}).`); };
-  const num = (name, a, b) => { if (Number.isFinite(a) && Number.isFinite(b)) out.push(`${name}: ${a} → ${b} (${count(a, b)}).`); };
+  const num = (name, a, b) => { if (Number.isFinite(a) && Number.isFinite(b)) out.push(`${name}: ${a} → ${b} (${change(a, b)}).`); };
   pct('Rework rate', p.rework, c.rework);
   num('Repeats in review findings', p.findingRepeats, c.findingRepeats);
   num('Repeats in the audit ledger', p.ledgerRepeats, c.ledgerRepeats);
@@ -69,9 +77,11 @@ export function trendLines(prev, cur) {
   if (Number.isFinite(p.mergeWaitMedianMs) && Number.isFinite(c.mergeWaitMedianMs)) out.push(`Merge wait (median): ${duration(p.mergeWaitMedianMs)} → ${duration(c.mergeWaitMedianMs)}.`);
   pct('Lessons made into checks', p.intoChecks, c.intoChecks);
   if (p.touches && c.touches) {
+    num('Owner messages', p.touches.messages, c.touches.messages);
     num('Owner messages per active day', p.touches.perActiveDay, c.touches.perActiveDay);
     num('Owner messages outside the front door', p.touches.outside, c.touches.outside);
     num('Pastes', p.touches.pastes, c.touches.pastes);
+    num('Owner comments on GitHub', p.touches.githubComments, c.touches.githubComments);
   }
   return out;
 }

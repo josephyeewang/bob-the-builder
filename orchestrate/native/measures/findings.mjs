@@ -1,7 +1,8 @@
-// The review findings file, read for the scorecard's 30-day repeat measure. Each review appends one JSON object per
-// finding to ~/.bob/review/findings.jsonl:
+// The review findings file, read for the scorecard's 30-day repeat measure: ~/.bob/review/findings.jsonl, one JSON
+// object per finding:
 //   {"repo":"owner/repo","pr":12,"sha":"<commit>","date":"YYYY-MM-DD or an ISO time","severity":"material|minor|cosmetic","kind":"<kebab-case kind>"}
-// The review writes it (orchestrate/native/review/); this file only reads it.
+// Used when present; the review does not write it yet (a later change to orchestrate/native/review/ adds the writer,
+// roadmap row R-RG-3). Until then the scorecard falls back to the audit ledger and says so. This file only reads it.
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
