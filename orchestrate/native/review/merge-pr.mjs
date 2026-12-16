@@ -26,9 +26,10 @@
 // people, a first customer launch). The change is ask-first when the pass on the head names any, does not say, or
 // predates that record, or when, read through the one shared definition the AO gate uses too (ao/review/ask-reasons.mjs
 // askReasons over config.mjs DEFAULT_ASK_TYPES), it carries one of those kinds' labels, touches one of their paths (a
-// migration, the hosting settings file) or removes a file; the list of changed files unread counts as ask-first. Then
-// the merge is refused unless --owner-approved carries the owner's own words
-// from the chat, verbatim. Given them, it posts a comment on the pull request recording the words, the date and the head
+// migration, the hosting settings file) or removes a file, or when the risk script (risk.mjs, R-RG-1) finds a kind in the
+// changed files and their diffs (a rules or instructions file, a message sender, a new public page, a flag switched on,
+// a database or hosting change); that one list of changed files is read once for both, and unread counts as ask-first.
+// Then the merge is refused unless --owner-approved carries the owner's own words from the chat, verbatim. Given them, it posts a comment on the pull request recording the words, the date and the head
 // it merges (a comment that fails to post stops the merge), and names the approval in the squash commit's body.
 //
 //   node orchestrate/native/review/merge-pr.mjs <owner/repo> <pr-number> [--allow-no-checks] [--base <branch>]
@@ -55,11 +56,12 @@ import { realpathSync } from 'node:fs';
 import { relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { realIo } from '../../ao/review/io.mjs';
-import { readPr, checksGreen, isStampStatus } from '../../ao/gate/github.mjs';
+import { readPr, checksGreen, isStampStatus, removedAndPaths } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
 import { nativeConfig, TIER1_LABELS } from './config.mjs';
 import { takeBase, materialCommentOn, changeComments, latestReview, passProblem, baseDrift, ownerLogin, defaultBranch, ciPresent, checksCut, repoAndPr, headCommit, skipMarker, skipWhy, passAsk, prBody } from './pr.mjs';
 import { askReasons } from '../../ao/review/ask-reasons.mjs';
+import { withRisk } from './risk.mjs';
 import { DEFAULT_ASK_TYPES } from '../../ao/review/config.mjs';
 import { actionsExpected, noActionsWhy } from './workflows.mjs';
 import { landRoadmap } from '../../ao/blueprint/land-roadmap.mjs';
@@ -127,11 +129,15 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
 /**
  * Why this change needs the owner's yes first → [reason], [] when routine: the one reading (ao/review/ask-reasons.mjs
  * askReasons, which the AO gate uses too) of its labels, changed paths and removed files, with the kinds the pass on
- * its head records as the reviewer's (pr.mjs passAsk). A pass from before that record is one reason more.
+ * its head records as the reviewer's (pr.mjs passAsk). A pass from before that record is one reason more. The risk
+ * script's kinds (risk.mjs withRisk, R-RG-1) are added by name from the same one reading of the changed files.
  */
 export async function askFirstOf(io, repo, view, review, askTypes = DEFAULT_ASK_TYPES) {
   const { ask, recorded } = passAsk(review, askTypes);
-  const why = await askReasons({ cfg: { askTypes }, io, repo, view, stamp: { ask } });
+  let files = null;
+  let unread = null;
+  try { files = await removedAndPaths(io, repo, view.number); } catch (e) { unread = e?.message ?? String(e); }
+  const why = withRisk(files?.files ?? null, await askReasons({ cfg: { askTypes }, io, repo, view, stamp: { ask }, files }), unread);
   return recorded ? why : [...why, 'its review was posted before reviews recorded the ask-first kinds'];
 }
 

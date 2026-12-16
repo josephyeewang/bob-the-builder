@@ -34,11 +34,15 @@ Object.defineProperties(__bob_e, {
   EFFECT_KEYS: { get: () => EFFECT_KEYS, enumerable: true },
   MAX_FILES: { get: () => MAX_FILES, enumerable: true },
   PLAIN_DOC_EXTENSIONS: { get: () => PLAIN_DOC_EXTENSIONS, enumerable: true },
+  SCHEMA_SCANS: { get: () => SCHEMA_SCANS, enumerable: true },
+  scanHit: { get: () => scanHit, enumerable: true },
+  DELETE_SCANS: { get: () => DELETE_SCANS, enumerable: true },
   classifyWithRulesText: { get: () => classifyWithRulesText, enumerable: true },
   classifyChange: { get: () => classifyChange, enumerable: true },
   readFilesOnce: { get: () => readFilesOnce, enumerable: true },
   readSubjectOnce: { get: () => readSubjectOnce, enumerable: true },
   needsJoe: { get: () => needsJoe, enumerable: true },
+  importsPackage: { get: () => importsPackage, enumerable: true },
 });
 // classify.mjs — work out a change's tier and its risky classes from the files it actually touches (D6, D7).
 //
@@ -81,6 +85,8 @@ const SCHEMA_SCANS = [
   /\b(grant|revoke)\s+(?:[^\s;]+\s+){0,20}?(on|to|from)\b/i,
   /\b(create|alter|drop|rename|add|remove|change)(Table|Index|Column|Schema|Constraint)\w*/,
   /\b(create|alter|drop|rename|add|remove|change)_(table|index|column|schema|join_table|reference|foreign_key)\b/i];
+// SCHEMA_SCANS, DELETE_SCANS, scanHit and importsPackage are exported for native/review/risk.mjs, the merge's risk
+// sorter, so the two read SQL and imports the same way.
 // The texts to scan: as written, then with comments blanked (innermost block comments first, so nesting unwinds).
 const sqlTexts = (lines) => {
   const raw = lines.join('\n');

@@ -137,3 +137,18 @@ test('end to end on a copy of the Blueprint template: real row file, real render
   // rowYaml round-trips through the Blueprint's own reader.
   assert.deepEqual(parseYaml(rowYaml(row), `${rowId}.yaml`), row);
 });
+
+test('a tick rewrites the row without dropping after: or waiting_on_owner', async () => {
+  const { fs, config, ao } = await started();
+  const file = `${ROOT}/docs/blueprint/rows/R-M1-csv-export-C-1.yaml`;
+  fs.write(file, `${fs.read(file)}after: ["R-M1-other"]\nwaiting_on_owner: "a test login"\n`);
+  const r = await tickRow({ repo: 'acme/shop', number: 12, sha: SHA, root: ROOT, stateDir: config.stateDir, fs, ao, now: NOW, run: okRun });
+  assert.equal(r.ok, true, r.text);
+  const row = readRow(ROOT, 'R-M1-csv-export-C-1', fs).row;
+  assert.equal(row.status, 'done');
+  assert.deepEqual(row.after, ['R-M1-other']);
+  assert.equal(row.waiting_on_owner, 'a test login');
+  // And the writer alone: an empty after: is left out, a full one comes back as the same list.
+  assert.doesNotMatch(rowYaml({ ...row, after: [] }), /^after:/m);
+  assert.deepEqual(parseYaml(rowYaml(row), 't.yaml').after, ['R-M1-other']);
+});
