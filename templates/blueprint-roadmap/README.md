@@ -33,11 +33,34 @@ line and nothing else. No such check is copied into a project, so until a projec
 looks for the line. A check can tell that the line is there and well formed; it can't tell a real quote from an
 invented one, so the owner reading the change is what catches that.
 
+**What a row's status means.** `planned` means not approved yet: the row needs the owner's go. `building` means
+approved: ready to start, or in progress. The owner's go moves a row from `planned` to `building`. `done`, `not done`,
+`dropped` and `parked` close a row.
+
+**What's next, and what waits on the owner.** The page is the one place that answers both. Under "Next, by value for
+size" it keeps two lists. *Ready to build* holds the `building` rows whose `after:` rows are all `done` and that ask
+nothing of the owner; *Needs your go* holds the `planned` rows. A `building` row still waiting on a row in its `after:`
+list, or on the owner, is named under Ready as held, with what it waits on. "Waiting on you" is generated too: every
+`planned` row, plus every open or parked row with `waiting_on_owner`. `summary.waiting` in `blueprint.yaml` is
+optional; when written, the page also points to that list of asks kept elsewhere.
+
+Two optional row fields feed this. `after: [R-M1-2, R-M2-1]` lists the rows this row waits on (each must have a row
+file; scripts that look for ready work read this field through `afterOf` in `<bob>/scripts/blueprint/rules.mjs`).
+`waiting_on_owner: "<what the owner must give>"` is a short text, such as a login or a decision.
+
 **Ranking the roadmap: value and size.** A row may carry `value` (1 to 5: how much finishing it matters) and `size`
-(`S`, `M` or `L`: how much work it is). Both are optional. The page builder lists the open rows under "Next, by value
-for size", ranked by value divided by size (S counts 1, M 2, L 4), ties going to the earlier date; open rows without
-both fields are listed after them as "not yet sized". Mark a guess as a guess in the row's comment until the owner
-confirms it.
+(`S`, `M` or `L`: how much work it is). Both are optional. Each Next list is ranked by value divided by size (S counts
+1, M 2, L 4), ties going to the earlier date; rows without both fields are listed after them as "not yet sized". Mark
+a guess as a guess in the row's comment until the owner confirms it.
+
+**Late rows.** A row whose `date` is before the page's as-of day, and that is still open (status `planned` or
+`building`), shows "Late", ranks first in its list, and is named in the summary.
+
+**The page stays short.** A `done` or `dropped` row whose newest date (its `date`, or a `YYYY-MM-DD` written inside a
+receipt) is more than 30 days before the as-of day folds into one "N older rows" line on its module card. The rows
+are listed once, folded, under "Older rows" at the end of the phone view and on the history page. Nothing is deleted
+from the row files. A row with no date at all never folds. The footer gives the page's weight: its lines, the rows
+shown and the rows folded.
 
 **Parked rows.** `status: parked` with a `why: "<the reason>"` (required) says a row is set aside on purpose. The page
 shows "Parked: <why>", keeps it out of the plan and the ranked list, and never shows its old date as due. A `trigger`

@@ -12,7 +12,10 @@
 // What it looks at — ONLY the pieces Bob installs into a project (the list is PIECES below):
 // the hooks and helper in .claude/hooks/, their entries in .claude/settings.json, the reviewer in
 // .claude/agents/, the daily dropped-work check, the test-summary wrapper (scripts/test-summary.mjs), the project-owned lists Bob creates once
-// (required checks, audit ledger, optional pointers), the Bob pointer in CLAUDE.md, two optional
+// (required checks, audit ledger, optional pointers, and the front door's .bob/tabs.md and .bob/grants.md), the Bob
+// pointer in CLAUDE.md, the one marked Bob line in AGENTS.md, a CLAUDE.md that imports AGENTS.md where it is missing,
+// the merge guard's hook for Codex (one marked block in .codex/config.toml; printed for a hand edit, never forced, where
+// the file's own hooks could clash; R-TS-1), two optional
 // templates, and whether the commit-time document check blocks or only warns. The Blueprint & Roadmap (D-043):
 // a project with no docs/blueprint/ gets Bob's template there, plus its checks and their workflow; an existing
 // docs/blueprint/ is never touched, and older roadmap documents are only named, never moved. Two more are hand steps it reports
@@ -219,6 +222,19 @@ const PIECES = [
     what: "the Blueprint & Roadmap: the goal, objectives, \"not doing\", capabilities, modules and roadmap rows, each written once, in Bob's template" },
   { id: "commit-sweep", kind: "sweep", decisions: ["D-019"],
     what: "the document check that runs on every commit — blocks the commit, or only warns" },
+  // ── The front door's files and Bob in every AI (R-TS-1). Each is written once and never overwritten; the two
+  // "block" pieces are one marked block inside a file the project otherwise owns, so only that block is ever replaced.
+  { id: "tabs-list", kind: "owned", path: ".bob/tabs.md", template: "templates/bob-tabs.md", decisions: ["D-041"],
+    what: "how to restart each long-lived tab (role, AI, folder, start line), front door first; what is running comes from the AI's own session list, and helpers inside the front door's tab are never listed" },
+  { id: "standing-grants", kind: "owned", path: ".bob/grants.md", template: "templates/bob-grants.md", decisions: ["D-041"],
+    what: "the owner's standing grants, given once in the front door and read by every tab at start" },
+  { id: "agents-pointer", kind: "block", path: "AGENTS.md", start: "<!-- bob:pointer", end: "<!-- /bob:pointer -->", decisions: ["D-041"],
+    what: "the one Bob line in AGENTS.md, so an AI that reads only the project's own file (Codex, Cursor) finds Bob" },
+  { id: "claude-import", kind: "import", path: "CLAUDE.md", decisions: ["D-025"],
+    what: "a CLAUDE.md that only imports AGENTS.md (@AGENTS.md), so Claude Code loads the same instructions" },
+  { id: "codex-merge-guard", kind: "block", path: ".codex/config.toml", start: "# >>> Bob merge guard", end: "# <<< Bob merge guard <<<",
+    needs: ["merge-guard", "merge-guard-lib", "required-checks"], decisions: ["D-018"],
+    what: "the merge guard for Codex: a hook in .codex/config.toml that runs .claude/hooks/merge-guard.mjs before Codex's shell commands" },
   { id: "capability-matrix-works", kind: "hand", decisions: ["D-036"],
     what: "the Works and Evidence columns of the Capability Traceability Matrix: what the product can actually do, not only what was built" },
   { id: "wiring-check", kind: "hand", source: "templates/wired.test.mjs", decisions: ["D-036"],
@@ -377,9 +393,23 @@ function bobContent(piece) {
     return t;
   }
   if (piece.kind === "setting") return canon(refEntry(piece));
+  if (piece.kind === "block") {
+    const t = blockOf(read(join(ref(), piece.path)), piece);
+    if (t === null) fail(`Bob's scaffold has no ${piece.id} block in ${piece.path} — Bob's piece list is out of step with bob-init (a Bob bug).`);
+    return t;
+  }
   return null;
 }
+// A "block" piece is the text from its start marker through its end marker, inside a file the project otherwise owns.
+function blockOf(text, piece) {
+  if (text === null) return null;
+  const i = text.indexOf(piece.start);
+  if (i < 0) return null;
+  const j = text.indexOf(piece.end, i);
+  return j < 0 ? null : text.slice(i, j + piece.end.length);
+}
 function projectContent(piece) {
+  if (piece.kind === "block") return blockOf(read(pj(piece.path)), piece);
   if (piece.kind === "file") return read(pj(piece.path));
   if (piece.kind === "setting") {
     const { obj } = loadSettings(PROJ);
@@ -434,6 +464,10 @@ const LABEL = {
   "owned-missing": "Missing — Bob creates an empty one",
   "pointer-present": "Present",
   "pointer-missing": "Missing — CLAUDE.md / AGENTS.md does not mention Bob",
+  "import-missing": "Missing — AGENTS.md has no CLAUDE.md beside it, so Claude Code does not load it",
+  "import-present": "Present",
+  "import-unlinked": "CLAUDE.md exists but does not import AGENTS.md — a hand edit (Bob never rewrites your CLAUDE.md)",
+  "block-hand": "Needs a hand edit — Bob will not merge its lines into this file by itself",
   "optional-present": "Present",
   "blueprint-present": "Present",
   "blueprint-missing": "Missing — no Blueprint & Roadmap yet (docs/blueprint/)",
@@ -477,10 +511,50 @@ function handStatus(piece) {
   return { status: "hand-changed", file: copies[0], others: copies.length - 1 };
 }
 
+// ── A block Bob will not add by itself (R-TS-1) ──────────────────────────────────────────────────
+// Appending a marked block is safe only where nothing in the file can clash with it. Where something can, Bob prints the
+// lines to add and changes nothing: a half block (start marker, no end), a Codex config.toml that already defines hooks
+// in a form an appended [[hooks.PreToolUse]] could collide with, or Codex hooks kept in .codex/hooks.json (hooks in both
+// files make Codex warn at start). A project already running the merge guard from its own Codex hook is left alone.
+const CODEX_HOOKS_CLASH = /^\s*\[\s*hooks(\.[^\]]*)?\s*\]\s*$|^\s*hooks\s*[.=]|^\s*PreToolUse\s*=/m;
+function codexJsonEntry(piece) {
+  const b = bobContent(piece);
+  const command = /^command = '''(.*)'''$/m.exec(b)?.[1];
+  const matcher = /^matcher = "(.*)"$/m.exec(b)?.[1];
+  const timeout = Number(/^timeout = (\d+)$/m.exec(b)?.[1]);
+  return JSON.stringify({ hooks: { PreToolUse: [{ matcher, hooks: [{ type: "command", command, timeout, statusMessage: "Bob merge guard" }] }] } }, null, 2);
+}
+function blockNeedsHand(piece) {
+  const text = read(pj(piece.path));
+  if (text !== null && text.includes(piece.start)) {
+    return { status: "block-hand", why: `${piece.path} has the start of Bob's block ("${piece.start}") but not its end ("${piece.end}"), so Bob cannot tell where it stops`, lines: bobContent(piece) };
+  }
+  if (piece.id !== "codex-merge-guard") return null;
+  if (text !== null && /merge[-_.]?guard/i.test(text)) return { status: "own", own: `${piece.path} already runs a merge guard` };
+  const json = read(pj(".codex/hooks.json"));
+  if (json !== null && /merge[-_.]?guard/i.test(json)) return { status: "own", own: ".codex/hooks.json already runs a merge guard" };
+  if (json !== null) return { status: "block-hand", why: "this project keeps its Codex hooks in .codex/hooks.json, which Bob does not edit (hooks in both files make Codex warn). Add this entry to its PreToolUse list", lines: codexJsonEntry(piece) };
+  if (text !== null && CODEX_HOOKS_CLASH.test(text)) return { status: "block-hand", why: `${piece.path} already defines hooks (or a hooks setting) in a form an added [[hooks.PreToolUse]] could clash with. Add these lines yourself where they fit`, lines: bobContent(piece) };
+  return null;
+}
+
 let settingsWarn = false;
 function statusOf(piece, { runChecks = true } = {}) {
   const rec = manifest?.pieces?.[piece.id];
-  if (piece.kind === "file" || piece.kind === "setting") {
+  if (piece.kind === "import") {
+    if (!existsSync(pj("AGENTS.md"))) return { status: "hidden" };
+    if (DIFFS[piece.id] !== undefined) return { status: "purpose" };
+    const claude = read(pj("CLAUDE.md"));
+    if (claude === null) return { status: "import-missing" };
+    // Present only when CLAUDE.md really imports AGENTS.md. A CLAUDE.md without the import is the owner's file: Bob says
+    // what to add and never rewrites it.
+    return { status: /^\s*@(\.\/)?AGENTS\.md\s*$/im.test(claude) ? "import-present" : "import-unlinked" };
+  }
+  if (piece.kind === "block" && projectContent(piece) === null && DIFFS[piece.id] === undefined) {
+    const hand = blockNeedsHand(piece);
+    if (hand) return hand;
+  }
+  if (piece.kind === "file" || piece.kind === "setting" || piece.kind === "block") {
     const cur = projectContent(piece);
     if (piece.kind === "setting" && cur !== null) {
       const { obj } = loadSettings(PROJ);
@@ -542,7 +616,7 @@ function statusOf(piece, { runChecks = true } = {}) {
 const ORDER = [...PIECES.filter((p) => p.kind === "setting"), ...PIECES.filter((p) => p.kind !== "setting")];
 
 // ── Applying ─────────────────────────────────────────────────────────────────────────────────────
-const SAFE_FOR_ALL = new Set(["newer", "missing", "owned-missing", "pointer-missing", "blueprint-missing"]);
+const SAFE_FOR_ALL = new Set(["newer", "missing", "owned-missing", "pointer-missing", "import-missing", "blueprint-missing"]);
 const backupDir = pj(join(".bob", "backups", TODAY));
 const changedFiles = [];
 function backup(rel) {
@@ -653,6 +727,30 @@ function applyPointer() {
   writeProject(target, before.replace(/\s*$/, "\n") + add);
   return `added a short "Build protocol" section to ${target}`;
 }
+// A block piece (R-TS-1): only the text between its markers is Bob's. A file without the block gets it at its end; a
+// project with no such file gets a new one holding only the block. Nothing outside the markers is changed.
+function applyBlock(piece) {
+  const block = bobContent(piece);
+  const before = read(pj(piece.path));
+  let after;
+  if (before === null) after = (piece.path === "AGENTS.md" ? `# ${PROJECT_NAME}\n\n` : "") + block + "\n";
+  else if (projectContent(piece) !== null) after = before.replace(projectContent(piece), () => block);
+  else after = before.replace(/\s*$/, "\n") + (before.trim() ? "\n" : "") + block + "\n";
+  if (after === before) { record(piece, block); return "already up to date"; }
+  writeProject(piece.path, after);
+  record(piece, block);
+  const how = before === null ? `created ${piece.path} holding only Bob's block`
+    : blockOf(before, piece) !== null ? `replaced Bob's block in ${piece.path} (nothing else changed)`
+    : `added Bob's block at the end of ${piece.path} (nothing else changed)`;
+  return piece.id === "codex-merge-guard" ? `${how}. Codex runs it once you approve it: type /hooks in Codex` : how;
+}
+function applyImport() {
+  if (existsSync(pj("CLAUDE.md"))) return "already present — left alone";
+  writeProject("CLAUDE.md", "@AGENTS.md\n");
+  return "created CLAUDE.md as the one line @AGENTS.md";
+}
+const IMPORT_HAND = "CLAUDE.md exists but does not import AGENTS.md; add the line @AGENTS.md to it, so Claude Code loads the same instructions as every other AI. Or keep it out on purpose: add \"- claude-import: <why>\" to .bob/differences.md.";
+const indentLines = (text, pad) => String(text).split("\n").map((l) => pad + l).join("\n");
 function applySweep() {
   if (!existsSync(pj("docs/build-manifest.md"))) return "skipped — this project has no docs/build-manifest.md, so the check never runs here";
   const s = runSweep();
@@ -662,7 +760,7 @@ function applySweep() {
   return "switched on: a commit with serious document problems is now stopped";
 }
 
-const UP_TO_DATE = new Set(["current", "owned-present", "pointer-present", "optional-present", "blueprint-present", "sweep-block", "hand-done", "hand-na"]);
+const UP_TO_DATE = new Set(["current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "sweep-block", "hand-done", "hand-na"]);
 const OWN_NOTE = (own) => `this project has its own version (${own}) — left alone; if it's a deliberate difference, list it in .bob/differences.md`;
 const named = (p) => `${p.what} [${p.id}]`;
 function applyOne(piece, st, { explicit }) {
@@ -670,17 +768,21 @@ function applyOne(piece, st, { explicit }) {
   if (st.status === "blueprint-present") return explicit ? "already present — left alone (Bob never overwrites a Blueprint)" : null;
   if (UP_TO_DATE.has(st.status)) return explicit ? "already up to date" : null;
   if (st.status === "own" && !explicit) return null;
+  if (st.status === "import-unlinked") return explicit ? `not changed — ${IMPORT_HAND}` : null;
+  if (st.status === "block-hand") return explicit ? `not changed — ${st.why}:\n${indentLines(st.lines, "        ")}` : null;
   if (st.status === "needs-testcmd" && (!explicit || piece.kind === "setting")) return explicit ? `not switched on — ${NEEDS_TESTCMD}` : null;
   if (!explicit && !SAFE_FOR_ALL.has(st.status)) return null;
   for (const dep of piece.needs || []) {
     const d = byId[dep];
     const ds = statusOf(d, { runChecks: false });
-    if (["missing", "removed", "newer", "owned-missing", "needs-testcmd", "blueprint-missing"].includes(ds.status)) {
+    if (["missing", "removed", "newer", "owned-missing", "needs-testcmd", "blueprint-missing", "import-missing"].includes(ds.status)) {
       const res = d.kind === "owned" ? applyOwned(d) : d.kind === "blueprint" ? applyBlueprint() : applyFile(d);
       console.log(`  ${named(d)}: ${res} (needed by ${piece.id})`);
     }
   }
   if (piece.kind === "file") return applyFile(piece);
+  if (piece.kind === "block") return applyBlock(piece);
+  if (piece.kind === "import") return applyImport();
   if (piece.kind === "setting") {
     const res = applySetting(piece);
     if (res.includes("trial mode")) {
@@ -715,7 +817,7 @@ function saveManifest() {
   // Anything that already matches Bob and has no record gets one, so the next upgrade can tell
   // "Bob changed it" from "this project changed it".
   for (const p of PIECES) {
-    if ((p.kind !== "file" && p.kind !== "setting") || manifest.pieces[p.id]) continue;
+    if ((p.kind !== "file" && p.kind !== "setting" && p.kind !== "block") || manifest.pieces[p.id]) continue;
     const cur = projectContent(p);
     if (cur !== null && !(p.onlyIfWarn && !settingsWarn) && hashOf(p, cur) === hashOf(p, bobContent(p))) {
       let mode;
@@ -766,7 +868,7 @@ async function chooseInteractively() {
   const picked = [];
   for (const p of PIECES) {
     const st = statuses[p.id];
-    if (!["newer", "missing", "removed", "changed", "differs", "owned-missing", "owned-damaged", "pointer-missing", "blueprint-missing", "sweep-ready", "optional-absent"].includes(st.status)) continue;
+    if (!["newer", "missing", "removed", "changed", "differs", "owned-missing", "owned-damaged", "pointer-missing", "import-missing", "blueprint-missing", "sweep-ready", "optional-absent"].includes(st.status)) continue;
     const ans = await rl.question(`${p.what} [${p.id}] — ${LABEL[st.status]}. Apply? [y/N] `);
     if (/^y/i.test(ans.trim())) picked.push(p.id);
   }
@@ -791,6 +893,8 @@ if (opt.apply || opt.interactive) {
     if (res) { console.log(`  ${named(p)}: ${res}`); n++; }
     else if (st.status === "own") notApplied.push(`${named(p)}: ${OWN_NOTE(st.own)}`);
     else if (st.status === "needs-testcmd") notApplied.push(`${named(p)}: ${p.kind === "setting" ? NEEDS_TESTCMD : NEEDS_TESTCMD_FILE}`);
+    else if (st.status === "import-unlinked") notApplied.push(`${named(p)}: ${IMPORT_HAND}`);
+    else if (st.status === "block-hand") notApplied.push(`${named(p)}: ${st.why}:\n${indentLines(st.lines, "    ")}`);
     else if (st.status === "owned-damaged") notApplied.push(`${named(p)}: damaged (${st.why}) — restore Bob's starting list with ${CMD} --apply ${p.id}`);
   }
   saveManifest();
@@ -824,8 +928,8 @@ const reasonless = Object.entries(DIFFS).filter(([, r]) => !r).map(([id]) => id)
 if (reasonless.length) console.log(`⚠ .bob/differences.md lists ${reasonless.join(", ")} with no reason — add one line saying why.`);
 console.log("(\"Safety checks\" below are small programs Claude Code runs automatically before or after Claude acts [hooks]. Names in [brackets] are what you type to apply one.)");
 
-const GROUPS = ["owned-damaged", "newer", "missing", "removed", "owned-missing", "pointer-missing", "blueprint-missing", "needs-testcmd", "hand-needed", "hand-newer", "own", "changed", "differs", "hand-changed", "purpose", "sweep-failing", "sweep-ready", "sweep-block", "optional-absent", "current", "owned-present", "pointer-present", "optional-present", "blueprint-present", "hand-done", "sweep-na", "hand-na"];
-const QUIET = new Set(["current", "owned-present", "pointer-present", "optional-present", "blueprint-present", "hand-done", "sweep-na", "hand-na"]);
+const GROUPS = ["owned-damaged", "newer", "missing", "removed", "owned-missing", "pointer-missing", "import-missing", "blueprint-missing", "needs-testcmd", "hand-needed", "hand-newer", "block-hand", "import-unlinked", "own", "changed", "differs", "hand-changed", "purpose", "sweep-failing", "sweep-ready", "sweep-block", "optional-absent", "current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "hand-done", "sweep-na", "hand-na"];
+const QUIET = new Set(["current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "hand-done", "sweep-na", "hand-na"]);
 // Groups that share a heading (two kinds of "Present") print as one.
 const byLabel = new Map();
 for (const g of GROUPS) {
@@ -843,8 +947,9 @@ for (const [label, rows] of byLabel) {
     if (g === "newer") {
       console.log(`      Why Bob changed it: ${explain(decisionsSince(p, st.since))}`);
       if (st.inferred) console.log(`      (matches Bob's copy from commit ${short(st.since)})`);
-    } else if (g === "missing" || g === "owned-missing" || g === "pointer-missing" || g === "removed") {
+    } else if (g === "missing" || g === "owned-missing" || g === "pointer-missing" || g === "import-missing" || g === "removed") {
       console.log(`      Why Bob has it: ${explain(p.decisions)}`);
+      if (p.id === "codex-merge-guard") console.log("      Codex runs a project's hooks only once you approve them: after applying, type /hooks in Codex and approve this one.");
       if (p.kind === "setting") console.log(p.warnable ? `      Starts in trial mode: it says what it would have stopped and stops nothing, until you switch it on with --enforce ${p.id}.` : "      The merge guard has no trial mode (it has no off switch, D-018); while .claude/required-checks.json names no checks it only prints a notice, until you list the automatic GitHub checks (CI) a merge must pass.");
       if (g === "removed") console.log(`      If it was removed on purpose, add a line to .bob/differences.md: - ${p.id}: <why>`);
     } else if (g === "blueprint-missing") {
@@ -853,6 +958,12 @@ for (const [label, rows] of byLabel) {
       const note = roadmapDocsNote("      ");
       if (note) console.log(note);
       console.log(FIRST_DATE_NOTE("      "));
+    } else if (g === "import-unlinked") {
+      console.log(`      ${IMPORT_HAND}`);
+    } else if (g === "block-hand") {
+      console.log(`      ${st.why}:`);
+      console.log(indentLines(st.lines, "        "));
+      console.log(`      Or keep it out on purpose: add a line to .bob/differences.md — "- ${p.id}: <why>".`);
     } else if (g === "own") {
       console.log(`      Project has its own version (${st.own}) — left alone; if it's a deliberate difference, list it in .bob/differences.md ("- ${p.id}: <why>").`);
     } else if (g === "needs-testcmd") {
