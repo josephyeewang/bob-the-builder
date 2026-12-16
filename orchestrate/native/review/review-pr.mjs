@@ -7,10 +7,13 @@
 //
 //   node orchestrate/native/review/review-pr.mjs <owner/repo> <pr-number> [--allow-no-checks]
 //     Reviews that pull request's current head. Prints "0 Material — stamped <sha7>" or the findings.
-//   node orchestrate/native/review/review-pr.mjs --open <owner/repo>... [--allow-no-checks] [--base <branch>]
+//   node orchestrate/native/review/review-pr.mjs --open (<owner/repo>... | --repos-file <file>) [--allow-no-checks] [--base <branch>]
 //     The timer mode: reviews every open pull request into the default branch (or --base) whose checks are green and
 //     whose head has no bob/review result, so pull requests from Codex or other tabs are reviewed too. launchd.mjs
-//     prints a job that runs it.
+//     prints a job that runs it. --repos-file reads the repositories from that file (~/.bob/review/repos.txt: one
+//     owner/repo per line, # comments) on every run. It also records stuck work instead of skipping it silently: a pull
+//     request open over 2 hours with no bob/review result, one with no checks at all, a green and passed one not merged
+//     within 4 hours (~/.bob/review/stuck.json; stuck.mjs prints it).
 //   Exit: 0 reviewed with 0 Material (or nothing to do) · 1 anything else.
 //
 // A Material verdict is final for its commit, as in the AO reviewer: a head with a Material bob/review failure, or with
@@ -48,15 +51,16 @@
 // passed is final for the timer, unless the base was rewritten under the pass (pr.mjs baseDrift): that is reviewed again.
 
 import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { reviewPr, findingsComment, failedDescription } from '../../ao/review/review.mjs';
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { writeStamp, ownerDir, HEX40 } from '../../ao/review/stamp.mjs';
 import { realIo } from '../../ao/review/io.mjs';
-import { readPr, openPrs, checksGreen, postStatus, isStampStatus } from '../../ao/gate/github.mjs';
+import { readPr, openPrs, checksGreen, checkState, postStatus, isStampStatus } from '../../ao/gate/github.mjs';
 import { withLock } from '../../ao/gate/lock.mjs';
-import { nativeConfig } from './config.mjs';
+import { nativeConfig, readRepos } from './config.mjs';
+import { readStuck, nextStuck, newlyStuck, writeStuck, ago } from './stuck.mjs';
 import {
   takeBase, reviewState, latestReview, passProblem, passedDescription, passWordsProblem, mergeBaseOf, baseDrift, headCommit,
   skipMarker, skipWhy, changeComments, patchIdOf, commentedOn, earlierFindings, withEarlier, earlierAnswer, restated, EARLIER_MAX,
@@ -276,21 +280,44 @@ async function repost({ io, repo, n, head, mark, view, login, print }) {
   else print('(The red bob/review status could not be posted.)');
 }
 
-/** The timer mode: every open pull request with green checks and no bob/review result at its head. → 0 | 1 */
-export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base = null, print }) {
+/**
+ * What the stuck list watches on a pull request before the review (stuck.mjs), or null: 'no-checks' (no check at all,
+ * unless the repository is run with --allow-no-checks), else 'unreviewed' (no bob/review result on its head). A
+ * pull request with a failing check, and session state, are left out: Claude Code's own agent view shows those.
+ */
+export function watchKind(checks, { allowNoChecks = false } = {}) {
+  if (!hasRealChecks(checks)) return allowNoChecks ? null : 'no-checks';
+  if (checks.some((c) => !isStampStatus(c) && checkState(c) === 'failed')) return null;
+  const st = reviewState(checks);
+  return st === 'SUCCESS' || st === 'FAILURE' ? null : 'unreviewed';
+}
+
+/**
+ * The timer mode: every open pull request with green checks and no bob/review result at its head. It also records
+ * stuck work in the stuck file (stuck.mjs): a pull request left with no review result, one with no checks at all, and
+ * a green, passed one left unmerged; each newly stuck one is printed once. → 0 | 1
+ */
+export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base = null, print, now = () => new Date() }) {
   let worst = 0;
   let reviewed = 0;
   let login = null;
+  const seen = [];
+  const scanned = new Set();
   for (const repo of repos) {
     let prs;
     let into;
     try { [prs, into] = await Promise.all([openPrs(io, repo), base ?? defaultBranch(io, repo)]); } catch (e) { print(e.message); worst = 1; continue; }
+    scanned.add(repo);
     for (const p of [...prs].sort((a, b) => a.number - b.number)) {
       if (p.draft || !HEX40.test(p.head ?? '') || p.base !== into) continue;
+      const watch = (kind) => seen.push({ repo, pr: p.number, title: p.title, head: p.head, kind });
       // A red result is final for that head, and so is a green one the owner posted; a new push is a new head. A green
       // one someone else posted is not trusted, so that head is reviewed. A review that could not finish is tried again,
       // up to maxAttempts times.
       const st = reviewState(p.checks);
+      // Not skipped silently: a pull request that never gets a review result, or never gets a check, is stuck work.
+      const kind = watchKind(p.checks, { allowNoChecks });
+      if (kind) watch(kind);
       if (st === 'FAILURE') continue;
       if (!checksGreen(p.checks, { allowNoChecks }).green) continue;
       if (st === 'SUCCESS') {
@@ -300,7 +327,10 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
           if (!prior || prior.materialSeen) continue;
           // A pass that counts is final, unless the base was rewritten under it: then the diff that would merge was
           // never reviewed, and reviewOne reviews it again.
-          if (!passProblem(prior, { login, tier1: tier1Of(cfg, p.labels), base: p.base }) && !(await baseDrift(io, repo, { review: prior, base: p.base, head: p.head }))) continue;
+          if (!passProblem(prior, { login, tier1: tier1Of(cfg, p.labels), base: p.base }) && !(await baseDrift(io, repo, { review: prior, base: p.base, head: p.head }))) {
+            watch('ready'); // green and passed: it waits only for the merge
+            continue;
+          }
         } catch (e) {
           if (!saidBefore(cfg, repo, p.head, e.message)) print(e.message);
           worst = 1;
@@ -315,23 +345,46 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
       if (!code || !saidBefore(cfg, repo, p.head, lines.join('\n'))) print([`${repo}#${p.number} at ${short(p.head)}:`, ...lines].join('\n'));
     }
   }
+  recordStuck({ cfg, seen, scanned, now: now(), print });
   print(`${reviewed} pull request(s) reviewed in ${repos.join(', ')}.`);
   return worst;
 }
 
+/** Writes this run's stuck list and prints the newly stuck pull requests. A file that can't be read or written is said, never fatal. */
+function recordStuck({ cfg, seen, scanned, now, print }) {
+  const file = cfg.stuckFile ?? join(dirname(cfg.stateDir), 'stuck.json');
+  let before;
+  try { before = readStuck(file); } catch (e) { print(`(The stuck list could not be read, so it starts again: ${e.message}.)`); before = { items: [] }; }
+  const next = nextStuck({ before, seen, scanned, now });
+  for (const i of newlyStuck(before, next)) print(`Stuck: ${i.repo}#${i.pr} "${i.title}": ${i.reason} (for ${ago(i.since, now)}).`);
+  try { writeStuck(file, next); } catch (e) { print(`(The stuck list could not be written: ${e.message}.)`); }
+}
+
 export function parseArgs(argv) {
   const allowNoChecks = argv.includes('--allow-no-checks');
-  const usage = 'usage: review-pr.mjs <owner/repo> <pr-number> [--allow-no-checks]  |  review-pr.mjs --open <owner/repo>... [--allow-no-checks] [--base <branch>]';
+  const usage = 'usage: review-pr.mjs <owner/repo> <pr-number> [--allow-no-checks]  |  review-pr.mjs --open (<owner/repo>... | --repos-file <file>) [--allow-no-checks] [--base <branch>]';
   const b = takeBase(argv.filter((a) => a !== '--allow-no-checks'), usage);
   if (b.error) return b;
-  const { rest, base } = b;
+  let { rest } = b;
+  const { base } = b;
+  // --repos-file <file>: the repositories are read from that file (repos.txt) on every run, so editing it needs no new job.
+  let reposFile = null;
+  const f = rest.indexOf('--repos-file');
+  if (f >= 0) {
+    reposFile = rest[f + 1];
+    if (typeof reposFile !== 'string' || !reposFile || reposFile.startsWith('--')) return { error: `--repos-file needs a file\n${usage}` };
+    rest = [...rest.slice(0, f), ...rest.slice(f + 2)];
+  }
   if (rest[0] === '--open') {
     const repos = rest.slice(1);
-    if (!repos.length) return { error: `--open needs at least one owner/repo\n${usage}` };
+    if (reposFile && repos.length) return { error: `name the repositories or --repos-file, not both\n${usage}` };
+    if (reposFile) return { mode: 'open', reposFile, allowNoChecks, ...(base ? { base } : {}) };
+    if (!repos.length) return { error: `--open needs at least one owner/repo, or --repos-file\n${usage}` };
     const bad = repos.map((r) => badRepo(r, usage)).find(Boolean);
     if (bad) return { error: bad };
     return { mode: 'open', repos, allowNoChecks, ...(base ? { base } : {}) };
   }
+  if (reposFile) return { error: `--repos-file is for --open\n${usage}` };
   if (base) return { error: `--base is for --open\n${usage}` };
   const t = repoAndPr(rest, usage);
   return t.error ? t : { mode: 'one', ...t, allowNoChecks };
@@ -344,6 +397,9 @@ export async function main(argv = process.argv.slice(2), { cfg, io, print = (l) 
   ownerDir(cfg.stampDir);
   ownerDir(cfg.stateDir);
   io = io ?? realIo(cfg);
+  if (o.reposFile) {
+    try { o.repos = readRepos(o.reposFile); } catch (e) { print(`review-pr: ${e.message}`); return 1; }
+  }
   return o.mode === 'open'
     ? reviewOpen({ cfg, io, repos: o.repos, allowNoChecks: o.allowNoChecks, base: o.base ?? null, print })
     : reviewOne({ cfg, io, repo: o.repo, n: o.n, allowNoChecks: o.allowNoChecks, print });

@@ -253,3 +253,30 @@ test("Bob's own after-merge workflow is the template, apart from its header and 
     body(template).replace('run: node .github/workflows/after-merge-check.mjs', 'run: node orchestrate/native/review/after-merge-check.mjs'),
   );
 });
+
+test('R-RG-2: a merged roadmap tick pull request (only the tick paths, one squash commit) needs no review; anything more is flagged', () => {
+  const TICK_PR = { number: 9, merged_at: '2026-12-16T10:00:00Z', merge_commit_sha: TICK, head: { sha: sha('9') } };
+  // Reviewed change, then its tick merged as a pull request with no bob/review status at all.
+  const ok = fakeRun({ commits: [C(MERGE), C(TICK)], pulls: { [MERGE]: [PR], [TICK]: [TICK_PR] }, files: { [TICK]: TICK_FILES }, statuses: [ST('success')] });
+  const okRun = (cmd, args) => (args.join(' ') === `api repos/acme/app/commits/${sha('9')}/statuses?per_page=100` ? '[]' : ok.run(cmd, args));
+  const log = [];
+  assert.equal(check({ ...ENV, CHECK_SHA: TICK }, { run: okRun, log: (m) => log.push(m) }), 0);
+  assert.deepEqual(ok.created(), []);
+  assert.ok(log.some((l) => /#9 is a roadmap tick/.test(l)), log.join('\n'));
+  // The same pull request carrying code is flagged as unreviewed.
+  const code = fakeRun({ commits: [C(TICK)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: [...TICK_FILES, 'src/app.js'] }, statuses: [] });
+  assert.equal(check({ ...ENV, CHECK_SHA: TICK }, { run: code.run }), 0);
+  assert.match(code.created()[0].body, /\(#9\): merged with its head 9999999, which is not reviewed/);
+  // docs/blueprint/ beyond the tick paths is not a tick either.
+  const wider = fakeRun({ commits: [C(TICK)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: ['docs/blueprint/blueprint.yaml'] }, statuses: [] });
+  check({ ...ENV, CHECK_SHA: TICK }, { run: wider.run });
+  assert.equal(wider.created().length, 1);
+  // A pull request that put two commits into the push (a rebase merge) is not judged by its last commit alone.
+  const two = fakeRun({ commits: [C(CODE), C(TICK)], pulls: { [CODE]: [TICK_PR], [TICK]: [TICK_PR] }, files: { [TICK]: TICK_FILES }, statuses: [] });
+  check({ ...ENV, CHECK_SHA: TICK }, { run: two.run });
+  assert.equal(two.created().length, 1);
+  // A merge commit (two parents) is not a tick.
+  const merged = fakeRun({ commits: [C(TICK, 2)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: TICK_FILES }, statuses: [] });
+  check({ ...ENV, CHECK_SHA: TICK }, { run: merged.run });
+  assert.equal(merged.created().length, 1);
+});

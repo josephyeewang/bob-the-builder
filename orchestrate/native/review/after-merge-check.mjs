@@ -8,6 +8,9 @@
 //     retargeted here, which merged all of feat-a, is flagged);
 //   - a commit no pull request made passes only when it is not a merge commit and changes nothing but the roadmap files
 //     tick-row-native.mjs writes after a merge (TICK_PATHS);
+//   - so does a merged pull request with no review pass when it is a roadmap tick: its merge commit is the push's only
+//     commit from it, is not a merge commit and changes nothing but TICK_PATHS (merge-pr.mjs opens such a tick pull
+//     request when the branch refuses direct pushes). It is no riskier than the direct tick it stands in for;
 //   - anything else is flagged. So is a forced push, a push with no earlier commit to compare with, and any list longer
 //     than one reading shows (commits, files or statuses): what can't be read in full is flagged, never passed.
 // One issue names every offending commit. It undoes nothing.
@@ -144,6 +147,18 @@ export function issueFor(offenders, { repo, branch = DEFAULT_BRANCH, before, sha
 const readJson = (run, args) => JSON.parse(run('gh', args) || 'null');
 
 /**
+ * A merged pull request that is a roadmap tick: its merge commit is the only commit of the push that came from it, has
+ * one parent (a squash, not a merge) and changes nothing but the tick paths, read whole. → bool
+ */
+export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths }) {
+  const mine = commits.filter((c) => found.get(c.sha)?.pr?.number === pr.number);
+  if (mine.length !== 1 || mine[0].sha !== pr.merge_commit_sha) return false;
+  if ((byMerge.get(pr.merge_commit_sha)?.parents ?? []).length !== 1) return false;
+  const files = (readJson(run, ['api', `repos/${repo}/commits/${pr.merge_commit_sha}`])?.files ?? []).map((f) => f?.filename);
+  return files.length < FILES_MAX && onlyTickFiles(files, tickPaths);
+}
+
+/**
  * The whole run, with gh given as `run(cmd, args)` so the tests can watch it, and `wait(ms)` between lookups: GitHub
  * can take a few seconds to link a fresh merge commit to its pull request, so the commits still with none are looked
  * up again, all together, after one wait: LOOKUPS rounds at most, so a long push waits no longer than a short one.
@@ -210,6 +225,10 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
               const st = SHA.test(String(landedOn ?? '')) ? String(readJson(run, ['api', `repos/${repo}/compare/${from}...${landedOn}`])?.status ?? '') : '';
               if (st !== 'ahead' && st !== 'identical') why = `was passed on its diff from ${from.slice(0, 7)}, which is not in the ${branch} it merged onto`;
             }
+          }
+          if (why && tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })) {
+            log(`after-merge check: #${pr.number} is a roadmap tick (it changes only ${tickPaths}), so it needs no review`);
+            why = null;
           }
           if (why) offenders.push({ sha: pr.merge_commit_sha, pr: pr.number, why: `merged with its head ${short(head)}, which ${why}` });
         }

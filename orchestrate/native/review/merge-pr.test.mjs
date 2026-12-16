@@ -2,14 +2,15 @@
 // posted (and no Material verdict ever), merges, and the merge names that head.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { sh } from '../../ao/blueprint/land-scenarios.test-helper.mjs';
 import { FakeGitHub, REPO, sha, green, fakeIo } from '../../ao/gate/fake-world.test-helper.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
-import { main, mayMerge, mergeOne, parseArgs, approvalComment, mergeBody, rowsNamed, tickAfterMerge } from './merge-pr.mjs';
+import { main, mayMerge, mergeOne, parseArgs, approvalComment, mergeBody, rowsNamed, tickAfterMerge, rowClaim, rowProblem, tickFilesProblem, tickMergeBody, NO_ROW_MIN } from './merge-pr.mjs';
+import { tickBranch, tickNoRow, isPushRefused } from './tick-pr.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 import { passedDescription } from './pr.mjs';
 
@@ -18,10 +19,12 @@ const RUNNING = { __typename: 'CheckRun', name: 'test', status: 'IN_PROGRESS' };
 const HEAD = sha('a');
 
 /** review: the bob/review statuses on the head, oldest first, as [state, { by, description }]. */
+/** Every merge names its roadmap row, or says why it has none: the worlds below say "No row" unless a test gives a body. */
+const NO_ROW = 'No row: a test change on no roadmap row';
 function world(pr, { review = [['success']], ...settings } = {}) {
   const github = new FakeGitHub();
   github.addPr(REPO, { head: HEAD, checks: [...green(), STAMP('SUCCESS')], ...pr });
-  const n = nativeGh(github, settings);
+  const n = nativeGh(github, { body: NO_ROW, ...settings });
   for (const [state, o] of review) n.plant(REPO, HEAD, state, o);
   const out = [];
   return { github, n, io: { gh: n.gh }, out, print: (l) => out.push(l) };
@@ -168,7 +171,7 @@ test('#712 Minor 2: when a workflow at the head surely runs for the pull request
     const x = world({ checks: preview }, { workflows: ['x.yml'], workflowText: { 'x.yml': text } });
     assert.equal(await mergeOne({ io: x.io, repo: REPO, n: 1, print: x.print }), 0, `${text}\n${x.out.join('\n')}`);
   }
-  assert.match(mayMerge({ state: 'OPEN', draft: false, head: HEAD, base: 'main', title: 't', checks: preview }, { base: 'main', message: 'x' }).why, /whether a GitHub Actions run is expected on its head was not read/);
+  assert.match(mayMerge({ state: 'OPEN', draft: false, head: HEAD, base: 'main', title: 't', checks: preview }, { base: 'main', message: 'x', body: NO_ROW }).why, /whether a GitHub Actions run is expected on its head was not read/);
 });
 
 test('#716 Material 2: a workflow only the base branch has requires no run, so a pull request that removes one is not deadlocked', async () => {
@@ -361,7 +364,7 @@ test('#716 review Minor 2: the owner\'s findings comment on the head in a siblin
 test('#716 review Cosmetic: mayMerge reads the comments it is given (the same-branch set), else the view\'s own', () => {
   const view = { state: 'OPEN', draft: false, head: HEAD, base: 'main', title: 't', number: 1, checks: [STAMP('SUCCESS')], comments: [] };
   const sibling = [{ author: 'me', body: '**Bob review: 1 Material finding(s) on `aaaaaaa`.** Fix.\n\n1. **material**: x\n' }];
-  assert.match(mayMerge(view, { base: 'main', login: 'me', message: 'x', allowNoChecks: true, ci: { present: false }, comments: sibling }).why, /has a findings comment from me/);
+  assert.match(mayMerge(view, { base: 'main', login: 'me', message: 'x', allowNoChecks: true, ci: { present: false }, comments: sibling, body: NO_ROW }).why, /has a findings comment from me/);
 });
 
 // Card S (D-045): an ask-first change waits for the owner's yes, read from the pass on exactly the reviewed head.
@@ -395,7 +398,7 @@ test('Card S: a pass naming an ask-first kind is refused without the owner\'s wo
 test('Card S: with --owner-approved, his words, the date and the head are recorded on the pull request, then it merges', async () => {
   const github = new FakeGitHub({ now: () => new Date('2026-12-07T10:00:00Z') });
   github.addPr(REPO, { head: HEAD, checks: [...green(), STAMP('SUCCESS')] });
-  const n = nativeGh(github);
+  const n = nativeGh(github, { body: NO_ROW });
   n.plant(REPO, HEAD, 'success', PASS_ASK(['deletes']));
   const out = [];
   assert.equal(await mergeOne({ io: { gh: n.gh, now: github.now }, repo: REPO, n: 1, ownerApproved: YES, print: (l) => out.push(l) }), 0, out.join('\n'));
@@ -450,7 +453,7 @@ test('Card S: the owner\'s yes that cannot be recorded stops the merge', async (
 
 test('Card S: mayMerge waits on the ask-first reasons it is given, and refuses when they were not read', () => {
   const view = { state: 'OPEN', draft: false, head: HEAD, base: 'main', title: 't', number: 1, checks: [STAMP('SUCCESS')], comments: [], labels: [] };
-  const facts = { base: 'main', login: 'owner-login', message: 'x', allowNoChecks: true, ci: { present: false }, review: { state: 'SUCCESS', by: 'owner-login', materialSeen: false, materialVerdicts: [], ...PASS_ASK([]) } };
+  const facts = { base: 'main', login: 'owner-login', message: 'x', allowNoChecks: true, ci: { present: false }, body: NO_ROW, review: { state: 'SUCCESS', by: 'owner-login', materialSeen: false, materialVerdicts: [], ...PASS_ASK([]) } };
   assert.equal(mayMerge(view, { ...facts, ask: [] }).merge, true);
   assert.equal(mayMerge(view, { ...facts, ask: ['deletes (removes a)'] }).merge, false);
   assert.equal(mayMerge(view, { ...facts, ask: ['deletes (removes a)', 'x'], ownerApproved: 'yes' }).askFirst, 'deletes (removes a); x');
@@ -473,7 +476,7 @@ const MERGED = sha('9');
 const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 /** A merge world whose repository is a real bare git remote: with the Blueprint template, or (blueprint: false) without. */
-async function tickWorld({ body, blueprint = true } = {}) {
+async function tickWorld({ body, blueprint = true, extraRows = [], refuseMain = false } = {}) {
   const w = world({}, { body });
   w.github.mergeCommitFor = () => MERGED;
   const t = tempDir('orch-native-mergetick-');
@@ -483,10 +486,19 @@ async function tickWorld({ body, blueprint = true } = {}) {
   const seed = join(t, 'seed');
   await sh(['init', '-q', '-b', 'main', seed]);
   if (blueprint) cpSync(join(BOB, 'templates', 'blueprint-roadmap'), join(seed, 'docs', 'blueprint'), { recursive: true });
+  for (const id of extraRows) {
+    const rows = join(seed, 'docs', 'blueprint', 'rows');
+    writeFileSync(join(rows, `${id}.yaml`), readFileSync(join(rows, 'R-M1-1.yaml'), 'utf8').replace('id: R-M1-1', `id: ${id}`));
+  }
   writeFileSync(join(seed, 'app.js'), 'export const x = 1;\n');
   await sh(['-C', seed, 'add', '.']);
   await sh(['-C', seed, 'commit', '-q', '-m', 'base']);
   await sh(['-C', seed, 'push', '-q', bare, 'main:main']);
+  // A repository rule, as GitHub's "main needs a pull request": every push to main is refused; other branches take pushes.
+  if (refuseMain) {
+    writeFileSync(join(bare, 'hooks', 'pre-receive'), '#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = "refs/heads/main" ]; then echo "GH013: Repository rule violations found for refs/heads/main" >&2; exit 1; fi\ndone\nexit 0\n');
+    chmodSync(join(bare, 'hooks', 'pre-receive'), 0o755);
+  }
   const io = { ...fakeIo({ github: w.github }), gh: w.n.gh, tmpdir: () => t };
   const head = () => sh(['-C', bare, 'rev-parse', 'main']);
   return { ...w, io, bare, head, before: await head(), tick: { gitUrl: join(t, 'remotes', '{repo}'), now: () => '2026-12-07T10:00:00.000Z' } };
@@ -506,7 +518,7 @@ test('tick on merge: a "Row: R-…" line in the description marks that row done 
   assert.equal(await sh(['-C', w.bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: R-M1-1 done (acme/app#1)');
   // Ticking the same pull request again changes nothing.
   const again = [];
-  assert.deepEqual(await tickAfterMerge({ io: w.io, repo: REPO, n: 1, into: 'main', print: (l) => again.push(l), tick: w.tick }), { ticked: true, id: 'R-M1-1', already: true });
+  assert.deepEqual(await tickAfterMerge({ io: w.io, repo: REPO, n: 1, into: 'main', print: (l) => again.push(l), tick: w.tick }), { ticked: true, id: 'R-M1-1', ids: ['R-M1-1'], already: true });
   assert.match(again[0], /^Row R-M1-1 was already done for acme\/app#1; nothing changed\.$/);
 });
 
@@ -517,13 +529,15 @@ test('tick on merge: a row that is not there, or none named, never blocks the me
   assert.match(missing.out[0], /^Merged acme\/app#1/);
   assert.match(missing.out[1], /^Row R-M9-9 not ticked: the roadmap row R-M9-9 isn't in docs\/blueprint\/rows\. The merge stands; tick it by hand: node orchestrate\/native\/review\/tick-row-native\.mjs .* R-M9-9 --pr acme\/app#1 --sha 9{40}$/);
   assert.equal(await missing.head(), missing.before, 'nothing pushed');
+  // The merge itself needs a row line now; a tick that finds none (the description changed after the merge) says so.
   const none = await tickWorld({ body: 'No row here.' });
-  assert.equal(await mergeOne({ io: none.io, repo: REPO, n: 1, print: none.print, tick: none.tick }), 0);
-  assert.deepEqual(none.out.slice(1), ['No roadmap row ticked: acme/app#1 names none (a "Row: R-…" line in its description).']);
-  const many = await tickWorld({ body: 'Row: R-M1-1\nRow: R-M1-2' });
-  assert.equal(await mergeOne({ io: many.io, repo: REPO, n: 1, print: many.print, tick: many.tick }), 0);
-  assert.match(many.out[1], /^No roadmap row ticked: acme\/app#1 names more than one row \(R-M1-1, R-M1-2\)/);
-  assert.equal(await many.head(), many.before);
+  const out = [];
+  assert.deepEqual(await tickAfterMerge({ io: none.io, repo: REPO, n: 1, into: 'main', print: (l) => out.push(l), tick: none.tick }), { ticked: false, why: 'none' });
+  assert.deepEqual(out, ['No roadmap row ticked: acme/app#1 names none (a "Row: R-…" line in its description).']);
+  const reasoned = await tickWorld({ body: 'No row: a fix to the review timer itself' });
+  assert.equal(await mergeOne({ io: reasoned.io, repo: REPO, n: 1, print: reasoned.print, tick: reasoned.tick }), 0);
+  assert.equal(reasoned.out[1], 'No roadmap row: a fix to the review timer itself');
+  assert.equal(await reasoned.head(), reasoned.before);
 });
 
 test('tick on merge: a product with no Blueprint merges, with a clear note to run /bob UPGRADE first', async () => {
@@ -549,4 +563,180 @@ test('the row line: "Row: R-…" on a line of its own, any letter case, each id 
   assert.deepEqual(rowsNamed('Row: R-M1-2\n  row:R-M1-2  \nRow: R-M2-1 and more\nThe Row: R-M3-1\nRow: R-M4-x_1.b'), ['R-M1-2', 'R-M4-x_1.b']);
   assert.deepEqual(rowsNamed(''), []);
   assert.deepEqual(rowsNamed('Card: idea/C-1 (roadmap row R-M1-1).'), [], 'the AO card line is not the native convention');
+});
+
+// ── every merge names its roadmap row (R-RG-2) ─────────────────────────────────────────────────────────────────────────
+test('R-RG-2: a description with no "Row: R-…" line is refused, saying exactly what to add; "No row: <reason>" is the way out', async () => {
+  for (const body of ['Builds the export.', '', 'Row: none', 'No row: n/a', 'The Row: R-M1-1 inline']) {
+    const w = world({}, { body });
+    assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1, body);
+    assert.match(w.out[0], /Add a line of its own to the pull request's description: "Row: R-<id>" .*or, for work on no row, "No row: <why, in at least 10 characters>"/, body);
+    assert.equal(w.github.mergeCalls().length, 0);
+  }
+  const short = world({}, { body: 'No row: tiny' });
+  await mergeOne({ io: short.io, repo: REPO, n: 1, print: short.print });
+  assert.match(short.out[0], /its "No row:" line gives too short a reason \("tiny"\)/);
+  // A reason of NO_ROW_MIN characters or more merges, and the merge prints it.
+  const ok = world({}, { body: 'Fixes a typo.\n\nNo row: a typo fix in the README' });
+  assert.equal(await mergeOne({ io: ok.io, repo: REPO, n: 1, print: ok.print, next: { exists: () => false } }), 0, ok.out.join('\n'));
+  assert.deepEqual(ok.out.slice(1), ['No roadmap row: a typo fix in the README']);
+  assert.equal(NO_ROW_MIN, 10);
+  assert.deepEqual(rowClaim('Row: R-A-1\nNo row: also something else'), { rows: ['R-A-1'], noRow: 'also something else', short: null });
+  assert.equal(rowProblem('Row: R-A-1'), null);
+  assert.match(rowProblem(null), /description was not read/);
+  // The description is read on each decision, so it counts as it stands right before the merge.
+  assert.match(mayMerge({ state: 'OPEN', draft: false, head: HEAD, base: 'main', title: 't', checks: [] }, { base: 'main', message: 'x', body: 'nothing' }).why, /names no roadmap row/);
+});
+
+test('R-RG-2: every row the description names is ticked, in one roadmap-only commit', async () => {
+  const w = await tickWorld({ body: 'Row: R-M1-1\nRow: R-M1-2', extraRows: ['R-M1-2'] });
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick: w.tick, next: { exists: () => false } }), 0, w.out.join('\n'));
+  const lines = w.out[1].split('\n');
+  assert.match(lines[0], /^Row R-M1-1 ticked done on main: merged acme\/app#1 at 9{12} \(commit [0-9a-f]{7}\)/);
+  assert.match(lines[1], /^Row R-M1-2 ticked done on main: /);
+  for (const id of ['R-M1-1', 'R-M1-2']) assert.match(await sh(['-C', w.bare, 'show', `main:docs/blueprint/rows/${id}.yaml`]), /^status: "done"$/m);
+  assert.equal(await sh(['-C', w.bare, 'rev-list', '--count', `${w.before}..main`]), '1');
+  assert.equal(await sh(['-C', w.bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: R-M1-1, R-M1-2 done (acme/app#1)');
+  // One row that is not there never stops the others.
+  const part = await tickWorld({ body: 'Row: R-M1-1\nRow: R-M9-9' });
+  assert.equal(await mergeOne({ io: part.io, repo: REPO, n: 1, print: part.print, tick: part.tick, next: { exists: () => false } }), 0);
+  assert.match(part.out[1], /^Row R-M1-1 ticked done on main: [\s\S]*\nRow R-M9-9 not ticked: the roadmap row R-M9-9 isn't in docs\/blueprint\/rows\. The merge stands; tick it by hand: /);
+});
+
+// ── the tick lands even when main refuses direct pushes (R-RG-2) ──────────────────────────────────────────────────────
+/**
+ * The gh calls of a tick pull request, on a tick world: main's head and a new branch read and made in the bare remote,
+ * the pull request opened in the fake (its files from git, its checks `checks()` on each reading).
+ */
+function tickPrGh(w, { checks = () => green() } = {}) {
+  const base = w.io.gh;
+  const made = {};
+  const ok = (v) => ({ code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '' });
+  w.io.gh = async (args, o) => {
+    const opt = (k) => args[args.indexOf(k) + 1];
+    if (args[0] === 'api' && args[1] === `repos/${REPO}/git/ref/heads/main`) return ok(`${await sh(['-C', w.bare, 'rev-parse', 'main'])}\n`);
+    if (args[0] === 'api' && args[2] === 'POST' && args[3] === `repos/${REPO}/git/refs`) {
+      const ref = args[5].slice('ref='.length);
+      if ((await sh(['-C', w.bare, 'for-each-ref', ref])).trim()) return { code: 1, stdout: '', stderr: 'gh: Reference already exists (HTTP 422)' };
+      await sh(['-C', w.bare, 'update-ref', ref, args[7].slice('sha='.length)]);
+      made.branch = ref.slice('refs/heads/'.length);
+      return ok('{}');
+    }
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('--head') && opt('--state') === 'open') return ok([]);
+    if (args[0] === 'pr' && args[1] === 'create') {
+      const branch = opt('--head');
+      const head = await sh(['-C', w.bare, 'rev-parse', branch]);
+      const files = (await sh(['-C', w.bare, 'diff', '--name-status', 'main', branch])).split('\n').map((l) => l.split('\t')).map(([st, filename]) => ({ status: st === 'D' ? 'removed' : 'modified', filename }));
+      w.github.addPr(REPO, { number: 2, head, branch, title: opt('--title'), checks: [], files });
+      Object.defineProperty(w.github.pr(REPO, 2), 'checks', { get: checks, configurable: true });
+      made.body = o.input;
+      made.args = args;
+      return ok(`https://github.com/${REPO}/pull/2\n`);
+    }
+    if (args[0] === 'pr' && args[1] === 'view' && args[2] === '2' && args.at(-1) === 'body') return ok({ body: made.body });
+    return base(args, o);
+  };
+  return made;
+}
+
+test('R-RG-2: main refuses the direct push, so the tick goes to a pull request that merges on green checks, with no review', async () => {
+  const w = await tickWorld({ body: 'Row: R-M1-1', refuseMain: true });
+  const made = tickPrGh(w);
+  let t = 0;
+  const tick = { ...w.tick, sleep: async (ms) => { t += ms; }, clock: () => t };
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick, next: { exists: () => false } }), 0, w.out.join('\n'));
+  assert.equal(await w.head(), w.before, 'nothing was pushed to main');
+  assert.equal(made.branch, tickBranch(['R-M1-1'], 1));
+  assert.equal(made.branch, 'bob/tick-R-M1-1-1');
+  assert.match(await sh(['-C', w.bare, 'show', `${made.branch}:docs/blueprint/rows/R-M1-1.yaml`]), /^status: "done"$/m);
+  assert.deepEqual((await sh(['-C', w.bare, 'diff', '--name-only', 'main', made.branch])).split('\n').sort(), ['docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-1.yaml']);
+  assert.ok(made.body.split('\n').includes(tickNoRow(1)), made.body);
+  assert.equal(tickNoRow(1), 'No row: roadmap tick for #1');
+  assert.deepEqual(made.args.slice(0, 8), ['pr', 'create', '--repo', REPO, '--base', 'main', '--head', made.branch]);
+  const merges = w.github.mergeCalls();
+  assert.equal(merges.length, 2, 'the change, then its tick');
+  const tickHead = await sh(['-C', w.bare, 'rev-parse', made.branch]);
+  assert.deepEqual(merges[1].args, ['pr', 'merge', '2', '--repo', REPO, '--squash', '--match-head-commit', tickHead, '--subject', 'Roadmap: R-M1-1 done (acme/app#1) (#2)', '--body', tickMergeBody(tickHead)]);
+  const said = w.out.join('\n');
+  assert.match(said, /main refuses direct pushes, so the tick went to acme\/app#2 \(branch bob\/tick-R-M1-1-1\); waiting up to 15 minutes for its checks\./);
+  assert.match(said, /Merged acme\/app#2 at [0-9a-f]{7} \(a roadmap tick, checks green\)\./);
+  assert.match(said, /Row R-M1-1 ticked done on main: merged acme\/app#1 at 9{12} through acme\/app#2\./);
+  assert.equal(t, 0, 'green at once: no wait');
+});
+
+test('R-RG-2: a tick pull request whose checks keep running is left open after 15 minutes, its number and the command said', async () => {
+  const w = await tickWorld({ body: 'Row: R-M1-1', refuseMain: true });
+  tickPrGh(w, { checks: () => [RUNNING] });
+  let t = 0;
+  let naps = 0;
+  const tick = { ...w.tick, sleep: async (ms) => { t += ms; naps += 1; }, clock: () => t };
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick, next: { exists: () => false } }), 0, 'the merge itself stands');
+  assert.equal(w.github.mergeCalls().length, 1, 'only the change merged');
+  assert.ok(t <= 15 * 60_000 && naps === 30, `${t} ${naps}`);
+  assert.match(w.out.at(-1), /^Row R-M1-1 not ticked yet: acme\/app#2 was not merged within 15 minutes \(test is still running\)\. The merge stands\. The tick pull request acme\/app#2 is left open: merge it once its checks pass with node orchestrate\/native\/review\/merge-pr\.mjs acme\/app 2 --tick$/);
+});
+
+test('R-RG-2: a tick pull request with a failed check is left open at once', async () => {
+  const w = await tickWorld({ body: 'Row: R-M1-1', refuseMain: true });
+  tickPrGh(w, { checks: () => [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'FAILURE' }] });
+  let t = 0;
+  const tick = { ...w.tick, sleep: async (ms) => { t += ms; }, clock: () => t };
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick, next: { exists: () => false } }), 0);
+  assert.equal(t, 0);
+  assert.match(w.out.at(-1), /^Row R-M1-1 not ticked yet: acme\/app#2 has a failed check \(test ended failure\)\. The merge stands\. The tick pull request acme\/app#2 is left open/);
+  assert.equal(isPushRefused('the push to main was refused: ! [remote rejected] HEAD -> main (push declined due to repository rule violations)'), true);
+  assert.equal(isPushRefused('main kept moving: the push was refused 4 times'), false, 'a race is retried by land-roadmap itself, not sent to a pull request');
+});
+
+test('R-RG-2: --tick skips the review only for a pull request that changes nothing but the roadmap tick\'s files', async () => {
+  assert.equal(tickFilesProblem({ paths: ['docs/blueprint/rows/R-1.yaml', 'docs/blueprint/BLUEPRINT.md'], removed: [] }), null);
+  assert.equal(tickFilesProblem({ paths: ['docs/blueprint/rows/R-1.yaml', 'src/app.js'], removed: [] }), 'it changes src/app.js');
+  assert.equal(tickFilesProblem({ paths: ['docs/blueprint/blueprint.yaml'], removed: [] }), 'it changes docs/blueprint/blueprint.yaml', 'narrow: the tick paths, not all of docs/blueprint/');
+  assert.equal(tickFilesProblem({ paths: ['docs/blueprint/rows/R-1.yaml'], removed: ['docs/blueprint/rows/R-1.yaml'] }), 'it removes docs/blueprint/rows/R-1.yaml');
+  assert.equal(tickFilesProblem(null), 'its list of changed files was not read');
+  // Through the gate: an unreviewed tick pull request of roadmap files merges with --tick; one with code does not.
+  const tick = world({ files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }] }, { review: [], body: tickNoRow(5) });
+  assert.equal(await mergeOne({ io: tick.io, repo: REPO, n: 1, tickPr: true, print: tick.print }), 0, tick.out.join('\n'));
+  assert.equal(tick.out.length, 1, 'a tick runs nothing after it');
+  assert.equal(tick.github.mergeCalls()[0].args.at(-1), tickMergeBody(HEAD));
+  const code = world({ files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }, { status: 'modified', filename: 'src/app.js' }] }, { review: [], body: tickNoRow(5) });
+  assert.equal(await mergeOne({ io: code.io, repo: REPO, n: 1, tickPr: true, print: code.print }), 1);
+  assert.match(code.out[0], /it was sent as a roadmap tick \(--tick\), but it changes src\/app\.js\. A tick may change only docs\/blueprint\/rows\/ docs\/blueprint\/BLUEPRINT\.md; anything else needs a normal review/);
+  // Without --tick the same roadmap-only pull request still needs its review.
+  const plain = world({ files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }] }, { review: [], body: tickNoRow(5) });
+  assert.equal(await mergeOne({ io: plain.io, repo: REPO, n: 1, print: plain.print }), 1);
+  assert.match(plain.out[0], /has not been reviewed/);
+  // A Material verdict on a tick still stops it.
+  const red = world({ files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }] }, { review: [['failure', { description: failedDescription(1) }]], body: tickNoRow(5) });
+  assert.equal(await mergeOne({ io: red.io, repo: REPO, n: 1, tickPr: true, print: red.print }), 1);
+  assert.match(red.out[0], /carries a Material verdict/);
+  assert.deepEqual(parseArgs(['a/b', '3', '--tick', '--path', '/x/app']), { repo: 'a/b', n: 3, allowNoChecks: false, tickPr: true, path: '/x/app' });
+  assert.match(parseArgs(['a/b', '3', '--path']).error, /--path needs/);
+});
+
+// ── after the merge: what is ready next ───────────────────────────────────────────────────────────────────────────────
+test('after a merge, ready.mjs (when Bob has it) runs on the product checkout and its output is printed under "Ready next"', async () => {
+  const w = world();
+  const runs = [];
+  const next = { exists: () => true, here: () => '/x/app', run: async (script, args) => { runs.push([script, ...args]); return { code: 0, stdout: 'R-M2-1 is ready: its inputs merged.\n', stderr: '' }; } };
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, next }), 0, w.out.join('\n'));
+  assert.deepEqual(w.out.slice(-2), ['Ready next', 'R-M2-1 is ready: its inputs merged.']);
+  assert.match(runs[0][0], /orchestrate\/native\/next\/ready\.mjs$/);
+  assert.equal(runs[0][1], '/x/app');
+  // --path wins over the folder this runs in.
+  const p = world();
+  const seen = [];
+  await mergeOne({ io: p.io, repo: REPO, n: 1, path: '/given', print: p.print, next: { ...next, run: async (s, a) => { seen.push(a[0]); return { code: 0, stdout: 'x', stderr: '' }; } } });
+  assert.deepEqual(seen, ['/given']);
+  // No ready.mjs: nothing printed. No checkout known: one line.
+  const quiet = world();
+  await mergeOne({ io: quiet.io, repo: REPO, n: 1, print: quiet.print, next: { exists: () => false } });
+  assert.ok(!quiet.out.some((l) => /Ready next/.test(l)));
+  const none = world();
+  await mergeOne({ io: none.io, repo: REPO, n: 1, print: none.print, next: { exists: () => true, here: () => null } });
+  assert.match(none.out.at(-1), /^Ready next: not read, since no checkout of acme\/app is known here/);
+  // A refused merge runs nothing after it.
+  const refused = world({}, { body: 'none' });
+  await mergeOne({ io: refused.io, repo: REPO, n: 1, print: refused.print, next });
+  assert.equal(refused.out.length, 1);
 });

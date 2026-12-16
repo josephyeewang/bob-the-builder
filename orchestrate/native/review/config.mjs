@@ -19,6 +19,35 @@ export const EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhigh', 'max']);
 // deliberate effort.
 export const DEFAULTS = Object.freeze({ model: 'opus', effort: 'high' });
 export const settingsFile = (home) => join(home, '.bob', 'review.json');
+/** The review timer's list of repositories: one owner/repo per line, `#` starts a comment (launchd.mjs --discover prints one). */
+export const reposFile = (home) => join(home, '.bob', 'review', 'repos.txt');
+/** The stuck work the timer saw (stuck.mjs prints it). */
+export const stuckFile = (home) => join(home, '.bob', 'review', 'stuck.json');
+
+/** A repos.txt's text → { repos, bad: [{ line, text }] }: each owner/repo once, comments and blank lines left out. */
+export function parseRepos(text) {
+  const repos = [];
+  const bad = [];
+  String(text ?? '').split('\n').forEach((raw, i) => {
+    const t = raw.replace(/#.*$/, '').trim();
+    if (!t) return;
+    if (!REPO.test(t)) bad.push({ line: i + 1, text: t.slice(0, 80) });
+    else if (!repos.includes(t)) repos.push(t);
+  });
+  return { repos, bad };
+}
+
+/** The repositories a repos.txt names → [repo]; throws in plain words when it is missing, empty or has a bad line. */
+export function readRepos(file, readFile = (f) => readFileSync(f, 'utf8')) {
+  let text;
+  try { text = readFile(file); } catch (e) {
+    throw new Error(`${file} ${e?.code === 'ENOENT' ? 'does not exist' : `can't be read (${e?.code ?? e?.message})`}: print one with "node orchestrate/native/review/launchd.mjs --discover"`);
+  }
+  const { repos, bad } = parseRepos(text);
+  if (bad.length) throw new Error(`${file} line ${bad[0].line} is not owner/repo: "${bad[0].text}"`);
+  if (!repos.length) throw new Error(`${file} names no repository (one owner/repo per line)`);
+  return repos;
+}
 
 const no = (file, why) => { throw new Error(`${file}: ${why}`); };
 
@@ -46,6 +75,8 @@ export function nativeConfig({ home = homedir(), readFile = (f) => readFileSync(
     // Where the stamps (ao/review/stamp.mjs, one file per reviewed commit) and the reviewer's own notes are kept.
     stampDir: join(base, 'stamps'),
     stateDir: join(base, 'state'),
+    // The timer's record of stuck pull requests (stuck.mjs prints it).
+    stuckFile: stuckFile(home),
     reviewer: { model: o.model, effort: o.effort, timeoutMin: 30, maxAttempts: 3, tier1Labels: [...TIER1_LABELS] },
     askTypes: DEFAULT_ASK_TYPES,
     ghPath: 'gh',

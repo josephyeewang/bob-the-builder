@@ -3,7 +3,7 @@
 // may set only the model and effort.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FakeGitHub, REPO, tempRoot, fakeIo, fakeClaude, verdictAnswer, localRemote } from '../../ao/gate/fake-world.test-helper.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
@@ -566,4 +566,58 @@ test('#716 review Cosmetic: a finding written over paragraphs (a blank line insi
     + '2. **material**: no test\n\nfor the negative case\n3. **material**: the last\n\n_Edited later: a note after the findings._\n';
   assert.deepEqual(earlierFindings({ comments: [{ author: 'me', body }], login: 'me' }).map((f) => [f.file ?? null, f.says]),
     [['app.js:1', 'the total subtracts\n\nIt should add both.'], [null, 'no test\n\nfor the negative case'], [null, 'the last']]);
+});
+
+// ── R-RT-1: stuck work is recorded, not skipped silently ──────────────────────────────────────────────────────────────
+test('R-RT-1: a pull request with no review result over 2 hours, no checks at all, and a green passed one left unmerged are recorded', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }), { pr: { checks: RUNNING } });
+  try {
+    const t0 = Date.parse('2026-12-16T10:00:00Z');
+    let now = t0;
+    const run = () => reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, now: () => new Date(now) });
+    const file = () => JSON.parse(readFileSync(w.cfg.stuckFile, 'utf8'));
+    assert.equal(await run(), 0);
+    assert.deepEqual(file().items.map((i) => [i.kind, i.stuck]), [['unreviewed', false]]);
+    now = t0 + 121 * 60_000;
+    w.out.length = 0;
+    assert.equal(await run(), 0);
+    assert.deepEqual(w.out, ['Stuck: acme/app#1 "A change": open more than 2 hours with no bob/review result (for 2 hours).', '0 pull request(s) reviewed in acme/app.']);
+    assert.deepEqual(file().items.map((i) => [i.pr, i.title, i.kind, i.stuck, i.since]), [[1, 'A change', 'unreviewed', true, new Date(t0).toISOString()]]);
+    // No checks at all: a new clock; stuck after 10 minutes.
+    w.github.pr(REPO, 1).checks = [];
+    await run();
+    now += 10 * 60_000;
+    w.out.length = 0;
+    await run();
+    assert.match(w.out[0], /^Stuck: acme\/app#1 "A change": no checks have run on it at all/);
+    // A failing check shows in Claude Code's agent view already: not recorded.
+    w.github.pr(REPO, 1).checks = [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'FAILURE' }];
+    await run();
+    assert.deepEqual(file().items, []);
+    // Green and passed by the owner, waiting only for the merge: stuck after 4 hours.
+    w.github.pr(REPO, 1).checks = [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }, STAMP('SUCCESS')];
+    w.n.plant(REPO, w.remote.head, 'success', { description: passedDescription('reviewer', { base: 'main', mergeBase: w.mb }) });
+    await run();
+    assert.deepEqual(file().items.map((i) => [i.kind, i.stuck]), [['ready', false]]);
+    now += 4 * 60 * 60_000;
+    w.out.length = 0;
+    await run();
+    assert.match(w.out[0], /^Stuck: acme\/app#1 "A change": green and reviewed, but not merged within 4 hours/);
+    assert.equal(w.reviewer.seen.length, 0, 'nothing was reviewed along the way');
+  } finally { w.t.done(); }
+});
+
+test('R-RT-1: --repos-file reads the repositories from repos.txt on every run', async () => {
+  assert.deepEqual(parseArgs(['--open', '--repos-file', '/h/.bob/review/repos.txt']), { mode: 'open', reposFile: '/h/.bob/review/repos.txt', allowNoChecks: false });
+  for (const bad of [['--open', '--repos-file'], ['--open', 'a/b', '--repos-file', '/f'], ['a/b', '1', '--repos-file', '/f']]) assert.ok(parseArgs(bad).error, JSON.stringify(bad));
+  const w = await world(() => verdictAnswer({ head: w.remote.head }), { pr: { checks: RUNNING } });
+  try {
+    const list = join(w.t.root, 'repos.txt');
+    writeFileSync(list, `# the timer's list\n${REPO}  # the app\n`);
+    assert.equal(await main(['--open', '--repos-file', list], { cfg: w.cfg, io: w.io, print: w.print }), 0, w.out.join('\n'));
+    assert.equal(w.out.at(-1), `0 pull request(s) reviewed in ${REPO}.`);
+    w.out.length = 0;
+    assert.equal(await main(['--open', '--repos-file', join(w.t.root, 'none.txt')], { cfg: w.cfg, io: w.io, print: w.print }), 1);
+    assert.match(w.out[0], /none\.txt does not exist/);
+  } finally { w.t.done(); }
 });
