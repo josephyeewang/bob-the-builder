@@ -423,17 +423,46 @@ render "$TMP/halfscope" "$TMP/halfscope.html"
 if [[ "$(sheets_of "$TMP/halfscope.html" 2>&1)" == "$FULL_SHEETS" ]] && ! grep -q 'what we fix or add' "$TMP/halfscope.html"; then ok "... and the deck skips it too: same sheets, no placeholder text"
 else bad "a placeholder fix was not skipped by the deck" "$(sheets_of "$TMP/halfscope.html" 2>&1; grep -o 'what we fix or add' "$TMP/halfscope.html")"; fi
 
-echo "the structure diagram wraps a long chain"
+echo "the structure diagram places loops and long chains"
+# layout <deck>: the structure diagram's boxes → "columns=N rows=N dashed=N overlaps=N" (rows = distinct box tops).
+cat >"$TMP/layout.mjs" <<'EOF'
+import fs from 'node:fs';
+const html = fs.readFileSync(process.argv[2], 'utf8');
+const svg = (html.match(/<svg[^>]*aria-label="The main parts and what each feeds"[\s\S]*?<\/svg>/) || [''])[0];
+const boxes = [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)].map((m) => m.slice(1, 5).map(Number));
+let overlaps = 0;
+for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+  const [ax, ay, aw, ah] = boxes[i], [bx, by, bw, bh] = boxes[j];
+  if (ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah) overlaps++;
+}
+const n = (xs) => new Set(xs).size;
+console.log(`boxes=${boxes.length} columns=${n(boxes.map((b) => b[0]))} rows=${n(boxes.map((b) => b[1]))} dashed=${(svg.match(/stroke-dasharray/g) || []).length} overlaps=${overlaps}`);
+EOF
+# structure <dir> <file>: replace the fixture's structure list with the parts in <file>.
+structure() {
+  node "$TMP/blank.mjs" "$1/docs/blueprint/scoping.yaml" structure
+  sed -i.bak '/^structure: \[\]$/d' "$1/docs/blueprint/scoping.yaml"
+  cat "$2" >>"$1/docs/blueprint/scoping.yaml"
+}
+cp -R "$TMP/full" "$TMP/loop3"
+printf 'structure:\n  - id: P1\n    name: "Take"\n    feeds: [P2]\n  - id: P2\n    name: "Keep"\n    feeds: [P3]\n  - id: P3\n    name: "Send"\n    feeds: [P1]\n' >"$TMP/loop3.structure"
+structure "$TMP/loop3" "$TMP/loop3.structure"
+render "$TMP/loop3" "$TMP/loop3.html"
+expect "a 3-part loop P1 to P2 to P3 to P1: three columns, one row, one dashed edge, no overlap" 0 "^boxes=3 columns=3 rows=1 dashed=1 overlaps=0$" -- node "$TMP/layout.mjs" "$TMP/loop3.html"
+cp -R "$TMP/full" "$TMP/loopall"
+printf 'structure:\n  - id: P1\n    name: "Take"\n    feeds: [P2]\n  - id: P2\n    name: "Keep"\n    feeds: [P1, P3]\n  - id: P3\n    name: "Send"\n    feeds: [P2]\n' >"$TMP/loopall.structure"
+structure "$TMP/loopall" "$TMP/loopall.structure"
+render "$TMP/loopall" "$TMP/loopall.html"
+expect "every part fed (the walk starts at the first part): still three columns, two dashed edges" 0 "^boxes=3 columns=3 rows=1 dashed=2 overlaps=0$" -- node "$TMP/layout.mjs" "$TMP/loopall.html"
 cp -R "$TMP/full" "$TMP/longchain"
 {
   echo 'structure:'
   for i in $(seq 1 14); do printf '  - id: P%s\n    name: "Part number %s"\n    line: "Step %s"\n    feeds: [P%s]\n' "$i" "$i" "$i" "$((i + 1))"; done
   printf '  - id: P15\n    name: "Last part"\n    line: "Then back"\n    feeds: [P1]\n'
 } >"$TMP/longchain.structure"
-node "$TMP/blank.mjs" "$TMP/longchain/docs/blueprint/scoping.yaml" structure
-sed -i.bak '/^structure: \[\]$/d' "$TMP/longchain/docs/blueprint/scoping.yaml"
-cat "$TMP/longchain.structure" >>"$TMP/longchain/docs/blueprint/scoping.yaml"
+structure "$TMP/longchain" "$TMP/longchain.structure"
 render "$TMP/longchain" "$TMP/longchain.html"
+expect "a 15-part looping chain spreads over 5 columns and 3 bands, one dashed edge, no overlap" 0 "^boxes=15 columns=5 rows=3 dashed=1 overlaps=0$" -- node "$TMP/layout.mjs" "$TMP/longchain.html"
 narrowest="$(grep -o '<rect x="[^"]*" y="[^"]*" width="[^"]*"' "$TMP/longchain.html" | sed 's/.*width="//; s/"//' | sort -n | head -1)"
 if [[ -n "$narrowest" ]] && awk -v w="$narrowest" 'BEGIN { exit !(w >= 150) }' && [[ "$(sheets_of "$TMP/longchain.html" 2>&1)" == "$FULL_SHEETS" ]]; then ok "a 15-part chain with a loop back keeps boxes at least 150 wide (narrowest $narrowest)"
 else bad "the structure diagram broke on a long chain" "narrowest box: ${narrowest:-none}"; fi

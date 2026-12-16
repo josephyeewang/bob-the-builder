@@ -143,21 +143,48 @@ function flow(steps, label, mid) {
   return out.join('');
 }
 
-// layered(): parts placed in columns by how far down the chain they sit (a part sits right of every part that feeds
-// it), arrows from each part to the parts it feeds. A loop back is drawn dashed.
+// The edges that close a loop: a depth-first walk from the parts nothing feeds (or from the first part, when every
+// part is fed), then from any part not yet reached, in file order; an edge back to a part still on the walk's path
+// closes a loop. → a Set of "from→to" keys.
+function loopEdges(ids, feedsOf) {
+  const fed = new Set(ids.flatMap((id) => feedsOf.get(id)));
+  const starts = ids.filter((id) => !fed.has(id));
+  const order = [...(starts.length ? starts : ids.slice(0, 1)), ...ids];
+  const state = new Map(); // 1 = on the path, 2 = done
+  const back = new Set();
+  const walk = (id) => {
+    state.set(id, 1);
+    for (const f of feedsOf.get(id)) {
+      if (state.get(f) === 1) back.add(`${id}→${f}`);
+      else if (!state.has(f)) walk(f);
+    }
+    state.set(id, 2);
+  };
+  for (const id of order) if (!state.has(id)) walk(id);
+  return back;
+}
+
+// layered(): parts placed in columns by the longest chain that leads to them (a part sits right of every part that
+// feeds it), arrows from each part to the parts it feeds. The edges that close a loop are left out of the placing and
+// drawn dashed, so a loop spreads across columns instead of piling up at the end.
 function layered(parts, label, mid) {
   const ids = parts.map((p) => str(p.id));
+  const known = new Set(ids);
+  const feedsOf = new Map(parts.map((p) => [str(p.id), list(p.feeds).map(str).filter((f) => known.has(f) && f !== str(p.id))]));
+  const back = loopEdges(ids, feedsOf);
+  // Longest path over what is left, which has no loops: settle a part once everything feeding it is settled.
   const level = new Map(ids.map((id) => [id, 0]));
-  for (let pass = 0; pass < parts.length; pass++) {
-    let moved = false;
-    for (const p of parts) {
-      for (const f of list(p.feeds).map(str)) {
-        if (!level.has(f) || f === str(p.id)) continue;
-        const want = Math.min(parts.length - 1, level.get(str(p.id)) + 1);
-        if (want > level.get(f)) { level.set(f, want); moved = true; }
-      }
+  const waiting = new Map(ids.map((id) => [id, 0]));
+  for (const id of ids) for (const f of feedsOf.get(id)) if (!back.has(`${id}→${f}`)) waiting.set(f, waiting.get(f) + 1);
+  const ready = ids.filter((id) => waiting.get(id) === 0);
+  while (ready.length) {
+    const id = ready.shift();
+    for (const f of feedsOf.get(id)) {
+      if (back.has(`${id}→${f}`)) continue;
+      level.set(f, Math.max(level.get(f), level.get(id) + 1));
+      waiting.set(f, waiting.get(f) - 1);
+      if (waiting.get(f) === 0) ready.push(f);
     }
-    if (!moved) break;
   }
   // At most MAXC columns; a longer chain wraps onto a new band of columns below, so boxes never get too narrow.
   const MAXC = 5;
@@ -188,9 +215,10 @@ function layered(parts, label, mid) {
     for (const f of list(b.p.feeds).map(str)) {
       const t = slot.get(f);
       if (!t || f === b.id) continue;
-      if (t.c > s.c && t.band !== s.band) out.push(`<line x1="${f1(s.x + w / 2)}" y1="${f1(s.y + h)}" x2="${f1(t.x + w / 2)}" y2="${f1(t.y - 3)}" stroke="#1A1A1A" marker-end="url(#${mid})"/>`);
-      else if (t.c > s.c) out.push(`<line x1="${f1(s.x + w)}" y1="${f1(s.y + h / 2)}" x2="${f1(t.x - 3)}" y2="${f1(t.y + h / 2)}" stroke="#1A1A1A" marker-end="url(#${mid})"/>`);
-      else out.push(`<line x1="${f1(s.x + w / 2)}" y1="${f1(s.y + h)}" x2="${f1(t.x + w / 2)}" y2="${f1(t.y + h + 3)}" stroke="#1A1A1A" stroke-dasharray="4 3" marker-end="url(#${mid})"/>`);
+      // A loop's closing edge is dashed; every other edge runs to a later column (longest-path placing).
+      if (back.has(`${b.id}→${f}`)) out.push(`<line x1="${f1(s.x + w / 2)}" y1="${f1(s.y + h)}" x2="${f1(t.x + w / 2)}" y2="${f1(t.y + h + 3)}" stroke="#1A1A1A" stroke-dasharray="4 3" marker-end="url(#${mid})"/>`);
+      else if (t.band !== s.band) out.push(`<line x1="${f1(s.x + w / 2)}" y1="${f1(s.y + h)}" x2="${f1(t.x + w / 2)}" y2="${f1(t.y - 3)}" stroke="#1A1A1A" marker-end="url(#${mid})"/>`);
+      else out.push(`<line x1="${f1(s.x + w)}" y1="${f1(s.y + h / 2)}" x2="${f1(t.x - 3)}" y2="${f1(t.y + h / 2)}" stroke="#1A1A1A" marker-end="url(#${mid})"/>`);
     }
   }
   for (const b of boxes) {
@@ -516,6 +544,7 @@ td.n{white-space:nowrap;font-size:12px}
 .strip>div{padding:14px 16px;border-left:1px solid var(--hair)}
 .strip>div:first-child{border-left:none}
 .strip>div.hl{background:var(--hl)}
+.strip>div.hl .small{color:var(--ink)}
 .big{font-size:30px;font-weight:700;letter-spacing:-.03em;line-height:1.05;display:block;font-variant-numeric:tabular-nums}
 .mods{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--ink);border-left:1px solid var(--ink);margin:0 0 22px}
 .mod{padding:12px 14px;border-right:1px solid var(--ink);border-bottom:1px solid var(--ink)}
@@ -570,12 +599,11 @@ const MODEL_FIELDS = ['title', 'asOf', 'goal', 'forWhom', 'risk', 'read', 'waiti
 export const deckPath = (root) => path.join(root, 'docs', 'blueprint', 'BLUEPRINT-deck.html');
 
 /**
- * The deck for a product, as text, from its fact files read fresh (render-blueprint.mjs calls this on every build,
- * so the two pages never drift; it reads the files again rather than share the page's model, which carries a clock
- * and a commit). → { html, sheets, asOf }.
+ * The deck for a product, as text (render-blueprint.mjs calls this on every build, so the two pages never drift).
+ * `data` is the fact files as loadData read them; the page builder passes its own, so the files are read and checked
+ * once. The deck builds its own model from them, without the page's clock and commit. → { html, sheets, asOf }.
  */
-export function buildDeck(root) {
-  const data = loadData(root);
+export function buildDeck(root, data = loadData(root)) {
   // No clock and no commit: the deck is byte-identical for the same fact files, so it can be saved in the repo.
   const model = buildModel(data, { root, commit: 'none', now: null, builtAt: null });
   // The deck reads these from the page builder's model. If one is renamed or removed there, stop loudly: a missing

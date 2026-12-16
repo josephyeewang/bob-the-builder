@@ -851,7 +851,7 @@ function main() {
   const index = renderIndex(model, tokens);
   const history = renderHistory(model, tokens);
   // The saved slide deck is built here too, so every rebuild (a row tool or a hand edit) keeps both saved pages in step.
-  const deck = buildDeck(opts.root);
+  const deck = buildDeck(opts.root, data);
   fs.writeFileSync(path.join(opts.root, 'docs', 'blueprint', 'BLUEPRINT.md'), phone);
   fs.writeFileSync(deckPath(opts.root), deck.html);
   fs.mkdirSync(opts.out, { recursive: true });
