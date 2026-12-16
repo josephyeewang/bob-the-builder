@@ -1,0 +1,14 @@
+# >>> Bob merge guard (written by Bob; /bob UPGRADE keeps it current — item codex-merge-guard) >>>
+# Codex runs the same merge guard as Claude Code (.claude/hooks/merge-guard.mjs, D-018) before every shell command that
+# could merge a pull request or push to main: it refuses while a check named in .claude/required-checks.json is not
+# passing, and fails closed when the guard or Node is missing. Codex runs a project's hooks only after you trust them:
+# type /hooks in Codex once and approve this one (and again after Bob changes it).
+[[hooks.PreToolUse]]
+matcher = "^Bash$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = '''INPUT=$(cat); if printf '%s' "$INPUT" | grep -Eiq 'merg|push|send-pack|refs/heads|contents|graphql|updateref|commitonbranch|createref|deleteref|sync'; then G="$(git rev-parse --show-toplevel 2>/dev/null)/.claude/hooks/merge-guard.mjs"; [ -f "$G" ] || { echo 'BLOCKED (merge guard): .claude/hooks/merge-guard.mjs not found, so the merge or push cannot be checked' >&2; exit 2; }; command -v node >/dev/null 2>&1 || { echo 'BLOCKED (merge guard): Node is not installed, so the merge or push cannot be checked (install Node 18 or newer)' >&2; exit 2; }; printf '%s' "$INPUT" | node "$G" || exit 2; fi'''
+timeout = 30
+statusMessage = "Bob merge guard"
+# <<< Bob merge guard <<<

@@ -631,7 +631,7 @@ expect "hand: --apply all leaves the matrix as it was" 0 "" -- cmp -s "$H/docs/m
 expect "hand: naming one is refused with the reason" 0 "a hand step: Bob never edits this file for you" -- ub hand --apply capability-matrix-works
 printf '# Capability Traceability Matrix\n| Capability | Phase 1 | Works | Evidence |\n|---|---|---|---|\n| sign in | E | e2e | signin.e2e.test |\n' > "$H/docs/matrix.md"
 sed "s|SOURCE: \['src'\]|SOURCE: ['lib']|" "$OB/templates/wired.test.mjs" > "$H/tests/wired.test.mjs"
-expect "hand: Works added and a set-up copy of the current wiring check -> both listed as present" 0 "^  bob-pointer, blueprint, capability-matrix-works, wiring-check$" -- ub hand
+expect "hand: Works added and a set-up copy of the current wiring check -> both listed as present" 0 "^  bob-pointer, claude-import, blueprint, capability-matrix-works, wiring-check$" -- ub hand
 expect "... and nothing is left by hand" 0 "" -- bash -c "out=\$(cd '$H' && GIT_CONFIG_GLOBAL='$UG/gitconfig' node '$OB/scripts/bob-upgrade.mjs' --today 2026-01-02) && ! grep -q 'By hand' <<<\"\$out\""
 echo "// a newer line from a later Bob" >> "$OB/templates/wired.test.mjs"
 git -C "$OB" commit -qam "Wiring check reads one more case — D-036"
@@ -642,7 +642,7 @@ echo "- wiring-check: this project scans one more import form" >> "$H/.bob/diffe
 expect "hand: listed in .bob/differences.md -> left alone" 0 "\[wiring-check\]" -- bash -c "(cd '$H' && GIT_CONFIG_GLOBAL='$UG/gitconfig' node '$OB/scripts/bob-upgrade.mjs' --today 2026-01-02) | sed -n '/^Changed here on purpose/,/^\$/p'"
 sed -i.bak '/^- wiring-check:/d' "$H/.bob/differences.md"; rm "$H/tests/wired.test.mjs"
 printf '## Phase 1 Report\n### Wiring and Simplicity\n- Gate 17: no units of work\n' > "$H/docs/phase-1-report.md"
-expect "hand: 'Gate 17: no units of work' recorded -> no wiring step asked for" 0 "^  bob-pointer, blueprint, capability-matrix-works, wiring-check$" -- ub hand
+expect "hand: 'Gate 17: no units of work' recorded -> no wiring step asked for" 0 "^  bob-pointer, claude-import, blueprint, capability-matrix-works, wiring-check$" -- ub hand
 git -C "$OB" checkout -q HEAD~1 -- templates/wired.test.mjs && git -C "$OB" commit -qam "back to the current wiring check"
 
 # ── 14. commit-sweep.sh (D-020): blocking mode judges what is being committed ─
@@ -1413,6 +1413,98 @@ if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
 else
   echo "  SKIP  Bob's own pull request (no GITHUB_BASE_REF: not a pull request run)"
 fi
+
+# ── 28. The front door's files and Bob in every AI (R-TS-1) ─────────────────
+# bob-init writes .bob/tabs.md, .bob/grants.md, the one Bob line in AGENTS.md and a Codex hook running the same merge
+# guard; /bob UPGRADE adds whichever is missing, never overwrites the project's own, is idempotent, keeps every other
+# line of an existing .codex/config.toml, and prints the lines instead of editing where they could clash.
+echo "front-door files, AGENTS.md Bob line, Codex merge guard (R-TS-1)"
+FD="$TMP/frontdoor"; mkdir -p "$FD"
+printf '[user]\n\tname = selftest\n\temail = selftest@example.com\n[core]\n\thooksPath = /dev/null\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' > "$FD/gitconfig"
+fdinit() { (cd "$FD" && GIT_CONFIG_GLOBAL="$FD/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" "$1"); }
+fdup() { local d="$1"; shift; (cd "$FD/$d" && GIT_CONFIG_GLOBAL="$FD/gitconfig" GIT_CONFIG_NOSYSTEM=1 node "$HERE/bob-upgrade.mjs" --today 2031-04-01 "$@"); }
+fdtree() { (cd "$1" && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '%s ' "$f"; cksum < "$f"; done); }
+FD_BOB="$(cd "$HERE/.." && pwd -P)"; [[ "$FD_BOB" == "$HOME"/* ]] && FD_BOB="~${FD_BOB#"$HOME"}"
+FD_LINE="Build method: Bob (Rule 34, front door and helpers) — $FD_BOB/rules.md"
+if python3 -c 'import tomllib' 2>/dev/null; then FD_TOML=1; else FD_TOML=0; fi
+# toml <file> <python expression on d> — reads the file as TOML (Codex's own format) and prints the expression
+toml() { python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb")); print(eval(sys.argv[2]))' "$1" "$2"; }
+fdinit fd-new >/dev/null 2>&1
+N="$FD/fd-new"
+expect "init: .bob/tabs.md names the project and lists the front door first" 0 "" -- bash -c "grep -q '^# Tabs — fd-new' '$N/.bob/tabs.md' && grep -m1 '^| [a-z]' '$N/.bob/tabs.md' | grep -q '^| front door |'"
+expect "init: .bob/tabs.md says the owner never pastes into the tabs" 0 "never pastes into them" -- cat "$N/.bob/tabs.md"
+expect "init: .bob/grants.md says every tab reads it, and settings still need the owner's paste" 0 "" -- bash -c "grep -q 'Every tab and helper reads this file' '$N/.bob/grants.md' && grep -q \"still needs the owner's own paste\" '$N/.bob/grants.md' && grep -q '^| Owner.s words | Date | Scope | Expires |' '$N/.bob/grants.md'"
+expect "init: AGENTS.md carries the Bob line once, in its marked block" 0 "" -- bash -c "[ \"\$(grep -cxF '$FD_LINE' '$N/AGENTS.md')\" = 1 ] && grep -q '<!-- bob:pointer' '$N/AGENTS.md' && grep -q '<!-- /bob:pointer -->' '$N/AGENTS.md'"
+expect "init: CLAUDE.md is the one line @AGENTS.md" 0 "" -- bash -c "[ \"\$(cat '$N/CLAUDE.md')\" = '@AGENTS.md' ]"
+expect "init: .codex/config.toml holds Bob's merge-guard block" 0 "" -- bash -c "grep -q '^# >>> Bob merge guard' '$N/.codex/config.toml' && grep -q '^# <<< Bob merge guard <<<' '$N/.codex/config.toml'"
+if [[ "$FD_TOML" == 1 ]]; then
+  expect "init: Codex reads it as one Bash PreToolUse hook that runs the merge guard" 0 "^\\^Bash\\$ True$" -- \
+    toml "$N/.codex/config.toml" 'd["hooks"]["PreToolUse"][0]["matcher"] + " " + str("merge-guard.mjs" in d["hooks"]["PreToolUse"][0]["hooks"][0]["command"])'
+  # The hook command itself, fed what Codex sends (tool_input.command, cwd), run from the project folder as Codex does.
+  FD_CMD="$(toml "$N/.codex/config.toml" 'd["hooks"]["PreToolUse"][0]["hooks"][0]["command"]')"
+  fdhook() { (cd "$N" && printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s"},"cwd":"%s"}' "$1" "$N" | bash -c "$FD_CMD"); }
+  expect "Codex hook: an ordinary command goes ahead" 0 "" -- fdhook "ls -la"
+  expect "Codex hook: gh pr merge with no CI listed -> goes ahead with the merge guard's notice" 0 "no required checks are listed yet" -- fdhook "gh pr merge 5 --squash"
+  mv "$N/.claude/required-checks.json" "$N/rc.off"
+  expect "Codex hook: gh pr merge with the required-checks list gone -> REFUSED (exit 2)" 2 "BLOCKED \\(merge guard\\)" -- fdhook "gh pr merge 5 --squash"
+  mv "$N/rc.off" "$N/.claude/required-checks.json"; mv "$N/.claude/hooks/merge-guard.mjs" "$N/mg.off"
+  expect "Codex hook: the guard file missing -> REFUSED, fails closed" 2 "merge-guard.mjs not found" -- fdhook "gh pr merge 5"
+  mv "$N/mg.off" "$N/.claude/hooks/merge-guard.mjs"
+else
+  echo "  SKIP  reading .codex/config.toml as TOML (python3 has no tomllib; needs 3.11+)"
+fi
+expect "UPGRADE on a fresh init: all five R-TS-1 items up to date or present" 0 "" -- bash -c "out=\$(cd '$N' && GIT_CONFIG_GLOBAL='$FD/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-04-01); for i in agents-pointer codex-merge-guard; do grep -A1 '^Up to date' <<<\"\$out\" | grep -q \"\$i\" || exit 1; done; grep -A1 '^Present — this project' <<<\"\$out\" | grep -q 'tabs-list, standing-grants' && grep -A1 '^Present (' <<<\"\$out\" | grep -q claude-import"
+# init on a folder that already has the project's own files: AGENTS.md gains the block once; .codex/config.toml is never rewritten.
+mkdir -p "$FD/fd-own/.codex" "$FD/fd-own/.bob"
+printf '# fd-own\n\nOur own instructions.\n' > "$FD/fd-own/AGENTS.md"
+printf 'model = "some-model"\n' > "$FD/fd-own/.codex/config.toml"
+printf '# our own tabs\n' > "$FD/fd-own/.bob/tabs.md"
+expect "init on an existing .codex/config.toml: printed, not rewritten" 0 "does not rewrite it" -- fdinit fd-own
+expect "... its config.toml is byte-for-byte the project's" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-own/.codex/config.toml')\" = 'model = \"some-model\"' ]"
+expect "... its own .bob/tabs.md is kept" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-own/.bob/tabs.md')\" = '# our own tabs' ]"
+expect "... AGENTS.md keeps its text and gains the Bob line" 0 "" -- bash -c "grep -q 'Our own instructions.' '$FD/fd-own/AGENTS.md' && grep -qxF '$FD_LINE' '$FD/fd-own/AGENTS.md'"
+fd_before="$(fdtree "$FD/fd-own")"; fdinit fd-own >/dev/null 2>&1
+expect "init run twice: nothing changes the second time" 0 "" -- bash -c "[ \"\$1\" = \"\$2\" ]" _ "$fd_before" "$(fdtree "$FD/fd-own")"
+# UPGRADE on a project Bob never set up: adds what is missing, keeps the rest, then changes nothing on a second run.
+mkdir -p "$FD/fd-up/.codex" "$FD/fd-up/.bob"; git -C "$FD/fd-up" init -q
+printf '# fd-up\n\nProject facts.\n' > "$FD/fd-up/AGENTS.md"
+printf 'model = "some-model"\napproval_policy = "on-request"\n\n[[hooks.PostToolUse]]\nmatcher = "^Bash$"\n\n[[hooks.PostToolUse.hooks]]\ntype = "command"\ncommand = "echo done"\n\n[features]\nweb_search = true\n' > "$FD/fd-up/.codex/config.toml"
+cp "$FD/fd-up/.codex/config.toml" "$FD/fd-up-config.orig"
+printf '# our grants\n' > "$FD/fd-up/.bob/grants.md"
+expect "UPGRADE report: the missing R-TS-1 items are named" 0 "" -- bash -c "out=\$(cd '$FD/fd-up' && GIT_CONFIG_GLOBAL='$FD/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-04-01); for i in tabs-list agents-pointer claude-import codex-merge-guard; do grep -q \"\\[\$i\\]\" <<<\"\$out\" || exit 1; done; grep -q 'type /hooks in Codex' <<<\"\$out\""
+fdup fd-up --apply all >/dev/null
+expect "UPGRADE --apply all: .bob/tabs.md written from the template" 0 "^# Tabs — fd-up" -- head -1 "$FD/fd-up/.bob/tabs.md"
+expect "... the project's own .bob/grants.md is not overwritten" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-up/.bob/grants.md')\" = '# our grants' ]"
+expect "... AGENTS.md keeps its text and gains the Bob line once" 0 "" -- bash -c "grep -q 'Project facts.' '$FD/fd-up/AGENTS.md' && [ \"\$(grep -cxF '$FD_LINE' '$FD/fd-up/AGENTS.md')\" = 1 ]"
+expect "... CLAUDE.md created as @AGENTS.md" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-up/CLAUDE.md')\" = '@AGENTS.md' ]"
+expect "... .codex/config.toml: every original line is still there, in order, with Bob's block after them" 0 "" -- bash -c "head -n \$(wc -l < '$FD/fd-up-config.orig') '$FD/fd-up/.codex/config.toml' | cmp -s - '$FD/fd-up-config.orig' && grep -q '^# >>> Bob merge guard' '$FD/fd-up/.codex/config.toml'"
+[[ "$FD_TOML" == 1 ]] && expect "... and Codex still reads it: its own settings and hooks plus the merge guard" 0 "^some-model on-request True \\^Bash\\$ echo done True$" -- \
+  toml "$FD/fd-up/.codex/config.toml" 'd["model"]+" "+d["approval_policy"]+" "+str(d["features"]["web_search"])+" "+d["hooks"]["PreToolUse"][0]["matcher"]+" "+d["hooks"]["PostToolUse"][0]["hooks"][0]["command"]+" "+str("merge-guard.mjs" in d["hooks"]["PreToolUse"][0]["hooks"][0]["command"])'
+fd_before="$(fdtree "$FD/fd-up")"; fdup fd-up --apply all >/dev/null
+expect "UPGRADE --apply all twice: nothing changes the second time" 0 "" -- bash -c "[ \"\$1\" = \"\$2\" ]" _ "$fd_before" "$(fdtree "$FD/fd-up")"
+expect "... and the report then calls all five up to date or present" 0 "" -- bash -c "! (cd '$FD/fd-up' && GIT_CONFIG_GLOBAL='$FD/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-04-01) | sed -n '/^Missing/,/^\$/p' | grep -Eq 'tabs-list|standing-grants|agents-pointer|claude-import|codex-merge-guard'"
+# Bob's block changes: only the text between the markers is replaced.
+sed -i.bak 's/^statusMessage = .*/statusMessage = "an older Bob"/' "$FD/fd-up/.codex/config.toml" && rm "$FD/fd-up/.codex/config.toml.bak"
+node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f));const t=fs.readFileSync(process.argv[2],"utf8");const b=t.slice(t.indexOf("# >>> Bob merge guard"),t.indexOf("# <<< Bob merge guard <<<")+25);m.pieces["codex-merge-guard"].sha256=require("crypto").createHash("sha256").update(b).digest("hex");fs.writeFileSync(f,JSON.stringify(m,null,2))' "$FD/fd-up/.bob/installed.json" "$FD/fd-up/.codex/config.toml"
+expect "UPGRADE: an older Bob block -> Bob has a newer version" 0 "\\[codex-merge-guard\\]" -- bash -c "cd '$FD/fd-up' && GIT_CONFIG_GLOBAL='$FD/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-04-01 | sed -n '/^Bob has a newer version/,/^\$/p'"
+fdup fd-up --apply codex-merge-guard >/dev/null
+expect "... --apply replaces only the block: the original lines are untouched and the block is Bob's again" 0 "" -- bash -c "head -n \$(wc -l < '$FD/fd-up-config.orig') '$FD/fd-up/.codex/config.toml' | cmp -s - '$FD/fd-up-config.orig' && grep -q '^statusMessage = \"Bob merge guard\"' '$FD/fd-up/.codex/config.toml' && [ \"\$(grep -c '^# >>> Bob merge guard' '$FD/fd-up/.codex/config.toml')\" = 1 ]"
+# Where an added block could clash, or the project lists it as a deliberate difference, nothing is written.
+mkdir -p "$FD/fd-clash/.codex" "$FD/fd-json/.codex" "$FD/fd-half/.codex" "$FD/fd-diff/.codex" "$FD/fd-diff/.bob"
+git -C "$FD/fd-clash" init -q; git -C "$FD/fd-json" init -q; git -C "$FD/fd-half" init -q; git -C "$FD/fd-diff" init -q
+printf '[hooks]\nPreToolUse = []\n' > "$FD/fd-clash/.codex/config.toml"
+printf '{"hooks":{"PostToolUse":[]}}\n' > "$FD/fd-json/.codex/hooks.json"
+printf 'model = "m"\n# >>> Bob merge guard (cut short)\n' > "$FD/fd-half/.codex/config.toml"
+printf 'model = "m"\n' > "$FD/fd-diff/.codex/config.toml"
+printf -- '- codex-merge-guard: this project runs Codex only for reading\n- tabs-list: one tab only, kept in the README\n' > "$FD/fd-diff/.bob/differences.md"
+for d in fd-clash fd-json fd-half fd-diff; do fdtree "$FD/$d/.codex" > "$FD/$d.before"; fdup "$d" --apply all > "$FD/$d.out" 2>&1 || true; done
+expect "a [hooks] table already there: config.toml untouched" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-clash/.codex/config.toml')\" = \"\$(printf '[hooks]\\nPreToolUse = []')\" ]"
+expect "... and the lines to add are printed instead" 0 "could clash" -- cat "$FD/fd-clash.out"
+expect "hooks kept in .codex/hooks.json: no config.toml written, the JSON entry printed" 0 "\"matcher\": \"\\^Bash\\$\"" -- bash -c "[ ! -e '$FD/fd-json/.codex/config.toml' ] && cat '$FD/fd-json.out'"
+expect "a half block (start, no end): untouched, said why" 0 "but not its end" -- bash -c "fdtree() { (cd \"\$1\" && find . -type f | LC_ALL=C sort | while read -r f; do printf '%s ' \"\$f\"; cksum < \"\$f\"; done); }; [ \"\$(fdtree '$FD/fd-half/.codex')\" = \"\$(cat '$FD/fd-half.before')\" ] && cat '$FD/fd-half.out'"
+expect "listed in .bob/differences.md: config.toml and tabs left alone" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-diff/.codex/config.toml')\" = 'model = \"m\"' ] && [ ! -e '$FD/fd-diff/.bob/tabs.md' ] && [ -e '$FD/fd-diff/.bob/grants.md' ]"
+fdinit fd-diff >/dev/null 2>&1
+expect "init respects .bob/differences.md too" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-diff/.codex/config.toml')\" = 'model = \"m\"' ] && [ ! -e '$FD/fd-diff/.bob/tabs.md' ]"
 
 echo
 echo "selftest-gate-scripts: $PASS passed, $FAIL failed"
