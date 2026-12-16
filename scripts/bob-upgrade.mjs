@@ -7,7 +7,7 @@
 //   node "$(realpath ~/.claude/skills/bob/..)/scripts/bob-upgrade.mjs" --apply merge-guard,reviewer-agent
 //   node "$(realpath ~/.claude/skills/bob/..)/scripts/bob-upgrade.mjs" --interactive   # ask yes/no per item
 //   node "$(realpath ~/.claude/skills/bob/..)/scripts/bob-upgrade.mjs" --enforce guard-settings-block-no-verify
-//   (bob-init calls it with --record-install; you never need to.)
+//   (bob-init calls it with --record-install and --list-differences; you never need to.)
 //
 // What it looks at — ONLY the pieces Bob installs into a project (the list is PIECES below):
 // the hooks and helper in .claude/hooks/, their entries in .claude/settings.json, the reviewer in
@@ -52,7 +52,7 @@ const FORMAT = 1;
 
 // ── Arguments ────────────────────────────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
-const opt = { project: process.cwd(), apply: null, enforce: null, interactive: false, record: false, today: null };
+const opt = { project: process.cwd(), apply: null, enforce: null, interactive: false, record: false, today: null, listDiffs: false };
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--project") opt.project = resolve(argv[++i] || ".");
@@ -60,6 +60,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--enforce") opt.enforce = (argv[++i] || "").split(",").map((s) => s.trim()).filter(Boolean);
   else if (a === "--interactive" || a === "-i") opt.interactive = true;
   else if (a === "--record-install") opt.record = true;
+  else if (a === "--list-differences") opt.listDiffs = true;
   else if (a === "--today") opt.today = argv[++i];
   else if (a === "--help" || a === "-h") { usage(); process.exit(0); }
   else { console.error(`bob-upgrade: unknown option "${a}"`); usage(); process.exit(2); }
@@ -210,7 +211,7 @@ const PIECES = [
   { id: "optional-pointers", kind: "owned", path: ".bob-optional-pointers", decisions: ["D-018"],
     what: "files CLAUDE.md may name before they exist (read by the document check)" },
   { id: "bob-pointer", kind: "pointer", path: "CLAUDE.md", decisions: ["D-019"],
-    what: "a line in CLAUDE.md (or AGENTS.md) that tells every session this project follows Bob" },
+    what: "a section in AGENTS.md (or, where a project keeps its instructions only there, CLAUDE.md) that tells every session this project follows Bob" },
   { id: "open-loops", kind: "optional", path: "docs/open-loops.md", template: "templates/open-loops.md", decisions: ["D-018"],
     what: "optional: the one open-items list, for when several sessions work at once" },
   { id: "deferred-actions", kind: "optional", path: "docs/deferred-actions.md", template: "templates/deferred-actions.md", decisions: ["D-018"],
@@ -247,7 +248,8 @@ const hadManifest = !!manifest;
 
 function readDifferences() {
   const out = {};
-  const text = (read(pj(".bob/differences.md")) || "").replace(/<!--[\s\S]*?-->/g, "");
+  // A comment never closed hides everything after it, as it would on the rendered page.
+  const text = (read(pj(".bob/differences.md")) || "").replace(/<!--[\s\S]*?-->/g, "").replace(/<!--[\s\S]*$/, "");
   for (const line of text.split("\n")) {
     const m = /^\s*[-*]\s+`?([A-Za-z0-9_./|-]+)`?\s*(?::|—|–| - )\s*(.*)$/.exec(line);
     if (!m) continue;
@@ -261,6 +263,8 @@ function readDifferences() {
   return out;
 }
 const DIFFS = readDifferences();
+// bob-init reads the list through here (one reader for .bob/differences.md): each listed item's name, one per line.
+if (opt.listDiffs) { for (const id of Object.keys(DIFFS)) console.log(id); process.exit(0); }
 
 // ── Settings helpers ─────────────────────────────────────────────────────────────────────────────
 function loadSettings(dir) {
@@ -710,15 +714,11 @@ function applyBlueprint() {
   return "created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)";
 }
 let blueprintNote = null;
-// CLAUDE.md that only imports AGENTS.md ("@AGENTS.md") is a pointer: the pointer to Bob belongs in AGENTS.md.
-function claudeOnlyImportsAgents() {
-  const t = read(pj("CLAUDE.md"));
-  if (t === null || !existsSync(pj("AGENTS.md"))) return false;
-  const lines = t.replace(/<!--[\s\S]*?-->/g, "").split("\n").map((l) => l.trim()).filter((l) => l && !/^#\s/.test(l));
-  return lines.length > 0 && lines.every((l) => /^@\S+$/.test(l)) && lines.some((l) => /^@(\.\/)?AGENTS\.md$/i.test(l));
-}
+// The Bob section goes in AGENTS.md, the file every AI reads (D-025), whenever AGENTS.md exists or neither file does;
+// claude-import then makes CLAUDE.md the one line @AGENTS.md, so the two files never disagree. Only a project that keeps
+// its instructions in CLAUDE.md alone gets the section there.
 function applyPointer() {
-  const target = claudeOnlyImportsAgents() ? "AGENTS.md" : existsSync(pj("CLAUDE.md")) ? "CLAUDE.md" : existsSync(pj("AGENTS.md")) ? "AGENTS.md" : "CLAUDE.md";
+  const target = existsSync(pj("AGENTS.md")) || !existsSync(pj("CLAUDE.md")) ? "AGENTS.md" : "CLAUDE.md";
   const before = read(pj(target)) || `# ${PROJECT_NAME}\n`;
   const add = `\n## Build protocol\n\nThis project follows the **Bob the Builder** protocol — load \`~/.claude/skills/bob/../build-protocol-core.md\` at session start. Bob is the one current method; this file holds only facts about this project and its deliberate differences from Bob (listed, with reasons, in \`.bob/differences.md\`). Bring Bob's newer improvements in with \`/bob UPGRADE\`.\n`;
   writeProject(target, before.replace(/\s*$/, "\n") + add);

@@ -70,22 +70,23 @@ BOB_POINTER_BLOCK="<!-- bob:pointer (written by Bob; /bob UPGRADE keeps it curre
 Build method: Bob (Rule 34, front door and helpers) — ~/.claude/skills/bob/../rules.md
 <!-- /bob:pointer -->"
 
-# Is <item> (or its <path>) listed in the project's .bob/differences.md? Then this script leaves it alone, as
-# /bob UPGRADE does (D-019). Text inside <!-- --> comments (one line or several) does not count. Plain awk, so it
-# needs nothing beyond what every Mac and Linux has.
+# Is <item> listed in the project's .bob/differences.md? Then this script leaves it alone, as /bob UPGRADE does
+# (D-019). The file has ONE reader, bob-upgrade.mjs's (--list-differences prints the item names it finds, a file path
+# read as its item), so setup and UPGRADE can never disagree about what is listed. Read once, on first need. A file that
+# exists but cannot be read stops setup rather than overwrite something the owner kept on purpose.
+BOB_DIFFS=""; BOB_DIFFS_READ=""
 bob_listed() {
   [[ -f .bob/differences.md ]] || return 1
-  local path_re="${2//./\\.}" body
-  body="$(awk '{
-    line = $0; out = ""
-    while (1) {
-      if (inc) { i = index(line, "-->"); if (!i) { line = ""; break }; line = substr(line, i + 3); inc = 0 }
-      i = index(line, "<!--"); if (!i) { out = out line; break }
-      out = out substr(line, 1, i - 1); line = substr(line, i + 4); inc = 1
-    }
-    print out
-  }' .bob/differences.md)" || { echo "bob-init: could not read .bob/differences.md" >&2; exit 1; }
-  grep -Eq "^[[:space:]]*[-*][[:space:]]+\`?($1|$path_re)\`?[[:space:]]*(:|—|–| - )" <<<"$body"
+  if [[ -z "$BOB_DIFFS_READ" ]]; then
+    if ! command -v node >/dev/null 2>&1; then
+      echo "bob-init: .bob/differences.md is here but Node is not installed, so it cannot be read. Install Node 18 or newer and re-run." >&2
+      exit 1
+    fi
+    BOB_DIFFS="$(node "$BOB_ROOT/scripts/bob-upgrade.mjs" --list-differences --project "$PWD")" \
+      || { echo "bob-init: could not read .bob/differences.md (see the message above)." >&2; exit 1; }
+    BOB_DIFFS_READ=1
+  fi
+  grep -qxF "$1" <<<"$BOB_DIFFS"
 }
 
 PROJECT_DIR="$PWD/$PROJECT_NAME"
@@ -180,7 +181,7 @@ When compacting, always preserve: current build phase, list of modified files, p
 EOF
 elif grep -q '<!-- bob:pointer' AGENTS.md; then
   echo "✓ AGENTS.md already exists and has the Bob line — leaving it alone."
-elif bob_listed agents-pointer AGENTS.md; then
+elif bob_listed agents-pointer; then
   echo "✓ AGENTS.md already exists; its Bob line is listed in .bob/differences.md — leaving it alone."
 else
   echo "📝 AGENTS.md already exists — adding the one Bob line (a marked block at its end; nothing else changes)."
@@ -188,7 +189,7 @@ else
 fi
 # A project that keeps its instructions only in CLAUDE.md still gets an AGENTS.md holding the Bob line, because
 # Codex, Cursor and other AIs read AGENTS.md and never CLAUDE.md. Its CLAUDE.md is left alone.
-if [[ ! -f AGENTS.md ]] && ! bob_listed agents-pointer AGENTS.md; then
+if [[ ! -f AGENTS.md ]] && ! bob_listed agents-pointer; then
   echo "📝 Writing AGENTS.md with only the Bob line (CLAUDE.md is left alone)..."
   printf '# %s\n\n%s\n' "$PROJECT_NAME" "$BOB_POINTER_BLOCK" > AGENTS.md
 fi
@@ -422,7 +423,7 @@ fi
 #     rewritten here: if it lacks the guard, the lines to add are printed
 #     (/bob UPGRADE adds them itself when nothing in the file could clash).
 # ──────────────────────────────────────────────────────────────────────
-if bob_listed codex-merge-guard .codex/config.toml; then
+if bob_listed codex-merge-guard; then
   echo "✓ The Codex merge guard is listed in .bob/differences.md — leaving .codex/ alone."
 elif [[ -f .codex/config.toml ]] && grep -q 'merge-guard' .codex/config.toml; then
   echo "✓ .codex/config.toml already runs the merge guard — leaving it alone."
@@ -506,12 +507,13 @@ fi
 #     from then on: written once, never overwritten.
 # ──────────────────────────────────────────────────────────────────────
 mkdir -p .bob
-for entry in "tabs-list|.bob/tabs.md|bob-tabs.md" "standing-grants|.bob/grants.md|bob-grants.md"; do
-  IFS='|' read -r item dest tpl <<<"$entry"
-  if [[ -f "$dest" ]] || bob_listed "$item" "$dest"; then continue; fi
+for entry in "tabs-list|.bob/tabs.md|bob-tabs.md|how to restart each long-lived tab, front door first" \
+             "standing-grants|.bob/grants.md|bob-grants.md|the owner's standing grants"; do
+  IFS='|' read -r item dest tpl about <<<"$entry"
+  if [[ -f "$dest" ]] || bob_listed "$item"; then continue; fi
   sed "s/{project-name}/$PROJECT_NAME/" "$BOB_ROOT/templates/$tpl" > "$dest"
+  echo "🚪 Writing $dest ($about)."
 done
-echo "🚪 Front-door lists in .bob/: tabs.md (how to restart each long-lived tab, front door first) and grants.md (the owner's standing grants)."
 
 # ──────────────────────────────────────────────────────────────────────
 # 4. .gitignore
