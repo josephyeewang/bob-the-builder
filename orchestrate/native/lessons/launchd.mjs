@@ -22,11 +22,18 @@ export const LABEL = 'local.bob.lessons';
 export const WHEN = Object.freeze({ weekday: 1, hour: 8, minute: 0 }); // Monday 8:00
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'lessons.mjs');
 
+/** A launchd StartCalendarInterval for a weekly ({ weekday }) or monthly ({ day }) time. One definition for every Bob
+ *  job printed by a calendar (the weekly lessons list, the scorecard's monthly and weekly runs). */
+export function calendarWhen({ weekday, day, hour, minute = 0 }) {
+  const on = weekday !== undefined ? `<key>Weekday</key><integer>${weekday}</integer>` : `<key>Day</key><integer>${day}</integer>`;
+  return `  <key>StartCalendarInterval</key>\n  <dict>${on}<key>Hour</key><integer>${hour}</integer><key>Minute</key><integer>${minute}</integer></dict>`;
+}
+
 export function plist({ argv = [], home = homedir(), node = stableNode(process.execPath), claude = findClaude({ home }).dir } = {}) {
   parseArgs(argv); // a bad option is refused now, not on Monday morning
   // The same PATH as the review timer: your own claude's folder first, so an older copy never answers.
   const path = jobPath({ home, claude });
-  const when = `  <key>StartCalendarInterval</key>\n  <dict><key>Weekday</key><integer>${WHEN.weekday}</integer><key>Hour</key><integer>${WHEN.hour}</integer><key>Minute</key><integer>${WHEN.minute}</integer></dict>`;
+  const when = calendarWhen(WHEN);
   return plistXml({ label: LABEL, args: [node, SCRIPT, ...argv], when, env: [['PATH', path], ['HOME', home]], log: join(outDir(home), 'lessons.log') });
 }
 

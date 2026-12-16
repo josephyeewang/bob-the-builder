@@ -22,6 +22,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { plistXml, stableNode } from '../../ao/gate/launchd.mjs';
 import { jobPath } from '../review/launchd.mjs';
+import { calendarWhen } from '../lessons/launchd.mjs';
 import { parseOptions } from './common.mjs';
 import { measuresDir } from './touches.mjs';
 
@@ -44,9 +45,7 @@ export function plist({ argv = [], home = homedir(), node = stableNode(process.e
   const weekly = argv.includes('--weekly');
   const args = jobArgs(argv.filter((a) => a !== '--weekly'), weekly);
   const w = weekly ? WHEN.weekly : WHEN.monthly;
-  const when = weekly
-    ? `  <key>StartCalendarInterval</key>\n  <dict><key>Weekday</key><integer>${w.weekday}</integer><key>Hour</key><integer>${w.hour}</integer><key>Minute</key><integer>${w.minute}</integer></dict>`
-    : `  <key>StartCalendarInterval</key>\n  <dict><key>Day</key><integer>${w.day}</integer><key>Hour</key><integer>${w.hour}</integer><key>Minute</key><integer>${w.minute}</integer></dict>`;
+  const when = calendarWhen(w);
   return plistXml({ label: weekly ? LABELS.weekly : LABELS.monthly, args: [node, SCRIPT, ...args], when, env: [['PATH', path], ['HOME', home]], log: join(measuresDir(home), 'scorecard.log') });
 }
 
