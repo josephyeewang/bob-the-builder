@@ -11,6 +11,7 @@ import { FakeGitHub, REPO, sha, green, fakeIo } from '../../ao/gate/fake-world.t
 import { failedDescription } from '../../ao/review/review.mjs';
 import { main, mayMerge, mergeOne, parseArgs, approvalComment, mergeBody, rowsNamed, tickAfterMerge, rowClaim, rowProblem, tickFilesProblem, tickMergeBody, NO_ROW_MIN } from './merge-pr.mjs';
 import { tickBranch, tickNoRow, isPushRefused } from './tick-pr.mjs';
+import { READY_SCRIPT } from './ready-next.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 import { passedDescription } from './pr.mjs';
 
@@ -718,17 +719,17 @@ test('R-RG-2: --tick skips the review only for a pull request that changes nothi
 test('after a merge, ready.mjs (when Bob has it) runs on the product checkout and its output is printed under "Ready next"', async () => {
   const w = world();
   const runs = [];
-  const next = { exists: () => true, here: () => '/x/app', run: async (script, args) => { runs.push([script, ...args]); return { code: 0, stdout: 'R-M2-1 is ready: its inputs merged.\n', stderr: '' }; } };
+  const next = { exists: () => true, here: () => '/x/app', run: async (checkoutDir) => { runs.push(checkoutDir); return { code: 0, stdout: 'R-M2-1 is ready: its inputs merged.\n', stderr: '' }; } };
   assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, next }), 0, w.out.join('\n'));
   assert.deepEqual(w.out.slice(-2), ['Ready next', 'R-M2-1 is ready: its inputs merged.']);
-  assert.match(runs[0][0], /orchestrate\/native\/next\/ready\.mjs$/);
-  assert.equal(runs[0][1], '/x/app');
+  assert.deepEqual(runs, ['/x/app']);
   // --path wins over the folder this runs in.
   const p = world();
   const seen = [];
-  await mergeOne({ io: p.io, repo: REPO, n: 1, path: '/given', print: p.print, next: { ...next, run: async (s, a) => { seen.push(a[0]); return { code: 0, stdout: 'x', stderr: '' }; } } });
+  await mergeOne({ io: p.io, repo: REPO, n: 1, path: '/given', print: p.print, next: { ...next, run: async (checkoutDir) => { seen.push(checkoutDir); return { code: 0, stdout: 'x', stderr: '' }; } } });
   assert.deepEqual(seen, ['/given']);
   // No ready.mjs: nothing printed. No checkout known: one line.
+  assert.match(READY_SCRIPT, /orchestrate\/native\/next\/ready\.mjs$/);
   const quiet = world();
   await mergeOne({ io: quiet.io, repo: REPO, n: 1, print: quiet.print, next: { exists: () => false } });
   assert.ok(!quiet.out.some((l) => /Ready next/.test(l)));
