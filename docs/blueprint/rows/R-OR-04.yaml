@@ -12,5 +12,5 @@ done_when: "usage bands pace new helpers"
 value: "2"
 size: M
 status: dropped
-why: "the owner dropped it on 15 Dec 2026 and the code was removed (D-050)"
+why: "the owner dropped it on 15 Dec 2026, and its code was removed, D-050"
 receipts: ["#711"]

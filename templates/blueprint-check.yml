@@ -18,6 +18,8 @@ name: Blueprint checks
 # pull request commit (once for the push, once for the pull request), and CI minutes are billed. A project whose default
 # branch has another name adds it below. To run it only when Blueprint files change, add the same paths list to both
 # triggers (docs/blueprint/**, scripts/blueprint/**, this file), then the freshness warning shows only on those changes.
+# With a paths list, do NOT make "Blueprint checks" a required check: a pull request outside those paths never gets it
+# and GitHub would hold that pull request forever.
 on:
   pull_request:
   push:

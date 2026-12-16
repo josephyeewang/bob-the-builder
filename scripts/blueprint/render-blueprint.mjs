@@ -168,6 +168,10 @@ function estimateText(ms) {
   return `no date yet: ${cond}${str(ms.estimate).trim() === NO_DATE ? '' : ' (estimate not filled in)'}`;
 }
 const isParked = (r) => str(r.status) === 'parked';
+// Parked, dropped and not-done rows are shelved: a card's Next list names them as such, never as a dated step.
+const SHELVED = { parked: 'Parked', dropped: 'Dropped', 'not done': 'Not done' };
+const shelf = (r) => SHELVED[str(r.status)] || '';
+const shelvedLine = (r, fmt, wrap) => `${wrap(`${shelf(r)}:`)} ${fmt(r.what)}${r.why ? ` (${fmt(r.why)})` : ''}`;
 const statusText = (r) => (isParked(r) ? `Parked: ${str(r.why)}` : str(r.status));
 
 function buildModel(data, opts) {
@@ -393,8 +397,8 @@ function renderPhone(m) {
     if (mod.parts.length) L.push(...table(['Part', 'Light', 'In one line'], mod.parts.map((p) => [md(p?.name), chipMd(worstPart([p])), md(p?.line)])), '');
     L.push(`<a id="${mod.anchor}-next"></a>`, '', '**7 · Next**', '');
     L.push(`- **Usable on:** ${isDay(mod.stage.usable_on) ? md(fmtDay(mod.stage.usable_on)) : 'no date yet'} · **Green on:** ${isDay(mod.stage.green_on) ? md(fmtDay(mod.stage.green_on)) : 'no date yet'}${mod.reads.length ? `, once ${mod.reads.map(code).join(', ')} ${mod.reads.length > 1 ? 'are' : 'is'} green` : ''}`);
-    for (const r of s.dated) L.push(isParked(r) ? `- ${code('Parked:')} ${md(r.what)} (${md(r.why)}) ${code(r.id)}` : `- ${code(`${str(r.status) === 'done' ? 'Done ' : ''}${fmtDay(r.date)}:`)} ${md(r.what)} ${code(r.id)}`);
-    for (const r of s.undated) if (isParked(r)) L.push(`- ${code('Parked:')} ${md(r.what)} (${md(r.why)}) ${code(r.id)}`); else L.push(`- ${code('After that · No date yet:')} ${md(r.what)}${r.trigger ? ` (when: ${md(r.trigger)})` : ''} ${code(r.id)}`);
+    for (const r of s.dated) L.push(shelf(r) ? `- ${shelvedLine(r, md, code)} ${code(r.id)}` : `- ${code(`${str(r.status) === 'done' ? 'Done ' : ''}${fmtDay(r.date)}:`)} ${md(r.what)} ${code(r.id)}`);
+    for (const r of s.undated) if (shelf(r)) L.push(`- ${shelvedLine(r, md, code)} ${code(r.id)}`); else L.push(`- ${code('After that · No date yet:')} ${md(r.what)}${r.trigger ? ` (when: ${md(r.trigger)})` : ''} ${code(r.id)}`);
     if (!s.dated.length && !s.undated.length) L.push('- No roadmap rows for this module yet.');
     L.push('', '<details><summary>8 · More detail</summary>', '');
     L.push(`- **Capabilities this module delivers:** ${caps.length ? caps.map((c) => `${code(c.id)} ${md(c.name)} · ${md(c.maturity)}`).join(' · ') : 'none listed'}`);
@@ -620,8 +624,8 @@ function renderIndex(m, tokens) {
     B.push(`<p><b>5 · Health:</b> ${chip(mod.light)}${mod.parts.length ? ` · ${partCounts(mod)}` : ' (no parts listed yet)'}</p>`);
     if (mod.parts.length) B.push(htable(['Part', 'Light', 'In one line'], mod.parts.map((p) => [esc(p?.name), chip(worstPart([p])), esc(p?.line)])));
     B.push(`<h4 id="${esc(mod.anchor)}-next">7 · Next</h4><ul><li><b>Usable on:</b> ${isDay(mod.stage.usable_on) ? esc(fmtDay(mod.stage.usable_on)) : 'no date yet'} · <b>Green on:</b> ${isDay(mod.stage.green_on) ? esc(fmtDay(mod.stage.green_on)) : 'no date yet'}${mod.reads.length ? `, once ${mod.reads.map(rid).join(', ')} ${mod.reads.length > 1 ? 'are' : 'is'} green` : ''}</li>`);
-    for (const r of s.dated) B.push(isParked(r) ? `<li><code>Parked:</code> ${esc(r.what)} (${esc(r.why)}) ${rid(r.id)}</li>` : `<li><code>${esc(`${str(r.status) === 'done' ? 'Done ' : ''}${fmtDay(r.date)}:`)}</code> ${esc(r.what)} ${rid(r.id)}</li>`);
-    for (const r of s.undated) if (isParked(r)) B.push(`<li><code>Parked:</code> ${esc(r.what)} (${esc(r.why)}) ${rid(r.id)}</li>`); else B.push(`<li><code>After that · No date yet:</code> ${esc(r.what)}${r.trigger ? ` (when: ${esc(r.trigger)})` : ''} ${rid(r.id)}</li>`);
+    for (const r of s.dated) B.push(shelf(r) ? `<li>${shelvedLine(r, esc, (t) => `<code>${t}</code>`)} ${rid(r.id)}</li>` : `<li><code>${esc(`${str(r.status) === 'done' ? 'Done ' : ''}${fmtDay(r.date)}:`)}</code> ${esc(r.what)} ${rid(r.id)}</li>`);
+    for (const r of s.undated) if (shelf(r)) B.push(`<li>${shelvedLine(r, esc, (t) => `<code>${t}</code>`)} ${rid(r.id)}</li>`); else B.push(`<li><code>After that · No date yet:</code> ${esc(r.what)}${r.trigger ? ` (when: ${esc(r.trigger)})` : ''} ${rid(r.id)}</li>`);
     if (!s.dated.length && !s.undated.length) B.push('<li>No roadmap rows for this module yet.</li>');
     B.push('</ul><details><summary>8 · More detail</summary><ul>');
     B.push(`<li><b>Capabilities this module delivers:</b> ${caps.length ? caps.map((c) => `${rid(c.id)} ${esc(c.name)} · ${esc(c.maturity)}`).join(' · ') : 'none listed'}</li>`);

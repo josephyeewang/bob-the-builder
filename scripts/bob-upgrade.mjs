@@ -36,7 +36,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync, chmodSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -74,12 +74,14 @@ const fail = (msg) => { console.error(`bob-upgrade: ${msg}`); process.exit(2); }
 const PROJ = resolve(opt.project);
 if (!existsSync(PROJ) || !statSync(PROJ).isDirectory()) fail(`${PROJ} is not a folder.`);
 if (PROJ === BOB_ROOT) fail("run this from your project's folder, not from Bob's own folder.");
-// The project's name: its main checkout's folder name, so a run from a worktree (.claude/worktrees/<card>) does not
-// name the product after the card. Falls back to PROJ's own folder name outside git or when git can't answer.
+// The project's name. When PROJ is the top of a linked worktree (.claude/worktrees/<card>), the main checkout's folder
+// name, so a helper's run does not name the product after the card. Otherwise, including a project folder that sits
+// inside some other repository, PROJ's own folder name, as before.
 const PROJECT_NAME = (() => {
-  const r = spawnSync("git", ["-C", PROJ, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" });
-  const common = r.status === 0 ? r.stdout.trim() : "";
-  return common && basename(common) === ".git" ? basename(dirname(common)) : basename(PROJ);
+  const r = spawnSync("git", ["-C", PROJ, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"], { encoding: "utf8" });
+  const [top, gitDir, common] = r.status === 0 ? r.stdout.trim().split("\n") : [];
+  const linkedTop = top && common && gitDir !== common && realpathSync(top) === realpathSync(PROJ) && basename(common) === ".git";
+  return linkedTop ? basename(dirname(common)) : basename(PROJ);
 })();
 const TODAY = opt.today || (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })();
 

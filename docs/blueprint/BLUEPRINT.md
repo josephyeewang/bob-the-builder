@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-15, built from `894bf01bd5c3`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-15, built from `17b0b7060918`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)
 
@@ -116,7 +116,7 @@ flowchart TB
 - `Done Tue 1 Dec 2026:` Park the heavy setup: the earlier engine and the AO layer, kept and not run `R-OR-01`
 - `Parked:` Any AI as a helper: a Codex card runner (a Codex run cannot yet stop its own leftover programs, so the runner was closed unmerged) `R-OR-05`
 - `Done Thu 3 Dec 2026:` Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge `R-OR-02`
-- `Thu 3 Dec 2026:` Usage slow-down `R-OR-04`
+- `Dropped:` Usage slow-down (the owner dropped it on 15 Dec 2026, and its code was removed, D-050) `R-OR-04`
 - `Done Thu 3 Dec 2026:` First real use: a personal site's downloads, links and descriptions `R-OR-07`
 
 <details><summary>8 · More detail</summary>
@@ -525,4 +525,4 @@ No research entries yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-15, built from `894bf01bd5c3`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-15, built from `17b0b7060918`. Never deleted: the research library and history keep every entry._
