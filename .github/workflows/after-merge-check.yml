@@ -48,7 +48,7 @@ jobs:
           # Whose bob/review success counts: the owner's login, from the repository variable.
           REVIEW_LOGINS: ${{ vars.BOB_REVIEW_LOGINS }}
           # The files tick-row-native.mjs writes after a merge; a direct push changing only these is not flagged.
-          TICK_PATHS: docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md
+          TICK_PATHS: docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md docs/blueprint/BLUEPRINT-deck.html
           # The labels that make a pull request Tier 1, needing the auditor's pass (review-pr.mjs's tier1Labels).
           TIER1_LABELS: tier-1
         run: node orchestrate/native/review/after-merge-check.mjs
