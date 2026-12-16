@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-15, built from `203ca5965c79`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-15, built from `894bf01bd5c3`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r)
 
@@ -489,7 +489,7 @@ Open rows ranked by value (1 to 5) for size (S counts 1, M 2, L 4); ties go to t
 | `R-OR-06` | Lessons become checks: a weekly list of repeated problems | `LS` | — | ORCHESTRATE lead | Fri 4 Dec 2026 | the weekly list proposes a check for each repeated problem | done | #721, #722, #723 |
 | `R-OR-07` | First real use: a personal site's downloads, links and descriptions | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | a real product change ran the whole loop | done | — |
 | `R-OR-08` | Live re-check of shown numbers, per product | `LC` | — | ORCHESTRATE lead | when: a product shows numbers people act on | a product's shown numbers are re-checked against their live source | planned | — |
-| `R-OR-09` | Make M8 real: the Blueprint wired into every project | `BP` | — | ORCHESTRATE lead | Mon 7 Dec 2026 | every Bob project has a Blueprint its checks keep true, Bob's own first | building | — |
+| `R-OR-09` | Make M8 real: the Blueprint wired into every project | `BP` | — | ORCHESTRATE lead | Mon 7 Dec 2026 | every Bob project has a Blueprint its checks keep true, Bob's own first | building | #726, #727, #728 |
 
 </details>
 
@@ -525,4 +525,4 @@ No research entries yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-15, built from `203ca5965c79`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-15, built from `894bf01bd5c3`. Never deleted: the research library and history keep every entry._

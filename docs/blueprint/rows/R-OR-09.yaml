@@ -12,4 +12,4 @@ done_when: "every Bob project has a Blueprint its checks keep true, Bob's own fi
 value: "5"
 size: L
 status: building
-receipts: []
+receipts: ["#726", "#727", "#728"]
