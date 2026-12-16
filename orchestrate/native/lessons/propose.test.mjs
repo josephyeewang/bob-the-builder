@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { rowPath, rowYaml } from '../../ao/blueprint/rows.mjs';
-import { findTicked, newlyTicked, proposeTicked, recordFile, rowFields } from './propose.mjs';
+import { findTicked, newlyTicked, proposeTicked, recordFile, rowFields, target } from './propose.mjs';
 import { tickedClasses, tickedLines } from './ticks.mjs';
 import { run as lessons } from './lessons.mjs';
 
@@ -25,32 +25,34 @@ function lessonsHome({ md = '1. [x] a change shipped without a test — seen on 
   return home;
 }
 
-/** Fake git, gh and node: answers like the real ones and records every call. */
+/** Fake git and gh, and a fake add-row-native: answers like the real ones and records every call. */
 function fakeWorld({ visibility = 'PUBLIC', fail = null } = {}) {
   const root = tempDir('orch-propose-repo-');
   const calls = [];
+  const rows = [];
   const run = async (cmd, args, opts = {}) => {
-    calls.push({ cmd, args, input: opts.input });
+    calls.push({ cmd, args, cwd: opts.cwd, input: opts.input });
     const a = args.join(' ');
     const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' });
     if (fail && a.includes(fail)) return { code: 1, stdout: '', stderr: `${fail} refused` };
-    if (cmd === 'git' && a.includes('rev-parse --show-toplevel')) return ok(`${root}\n`);
-    if (cmd === 'git' && a.includes('remote get-url origin')) return ok('https://github.com/o/demo-app.git\n');
-    if (cmd === 'git' && a.includes('symbolic-ref')) return ok('origin/main\n');
+    if (cmd === 'git' && a === 'rev-parse --show-toplevel') return ok(`${root}\n`);
+    if (cmd === 'git' && a === 'remote get-url origin') return ok('https://github.com/o/demo-app.git\n');
+    if (cmd === 'git' && a.startsWith('symbolic-ref')) return ok('origin/main\n');
     if (cmd === 'gh' && args[0] === 'repo') return ok(`${visibility}\n`);
-    if (cmd === 'git' && args.includes('worktree') && args.includes('add')) { mkdirSync(args[args.length - 2], { recursive: true }); return ok(); }
-    if (cmd === process.execPath) {
-      const wt = args[1];
-      const id = 'R-LS-1';
-      const row = { id, what: args[args.indexOf('--title') + 1], module: 'LS', milestone: null, capability: null, owner: 'owner', date: null, trigger: 'the owner said go on 2026-12-14', done_when: args[args.indexOf('--done-when') + 1], status: 'planned', receipts: [] };
-      mkdirSync(join(wt, 'docs', 'blueprint', 'rows'), { recursive: true });
-      writeFileSync(rowPath(wt, id), rowYaml(row));
-      return ok(JSON.stringify({ ok: true, id, changed: [rowPath(wt, id), join(wt, 'docs', 'blueprint', 'BLUEPRINT.md')] }));
-    }
-    if (cmd === 'gh' && args[0] === 'pr') return ok('https://github.com/o/demo-app/pull/7\n');
+    if (cmd === 'git' && args[0] === 'worktree' && args[1] === 'add') { mkdirSync(join(opts.cwd, args[4]), { recursive: true }); return ok(); }
+    if (cmd === 'gh' && args[0] === 'api') return ok(JSON.stringify({ number: 7, html_url: 'https://github.com/o/demo-app/pull/7' }));
     return ok();
   };
-  return { root, calls, run, refresh: () => ({ ok: true, problems: [], notes: [] }) };
+  // add-row-native's path mode, as addRowNative answers: it writes the row with a go already given.
+  const addRow = ({ root: wt, title, pass, module, now }) => {
+    rows.push({ wt, title, pass, module, now });
+    const id = 'R-LS-1';
+    const row = { id, what: title, module, milestone: null, capability: null, owner: 'owner', date: null, trigger: 'the owner said go on 2026-12-14', done_when: pass, status: 'planned', receipts: [] };
+    mkdirSync(join(wt, 'docs', 'blueprint', 'rows'), { recursive: true });
+    writeFileSync(rowPath(wt, id), rowYaml(row));
+    return { ok: true, id, changed: [rowPath(wt, id), join(wt, 'docs', 'blueprint', 'BLUEPRINT.md')] };
+  };
+  return { root, calls, rows, run, addRow, refresh: () => ({ ok: true, problems: [], notes: [] }) };
 }
 
 test('ticks: one reader for the proposer and the scorecard', () => {
@@ -89,25 +91,33 @@ test('propose: --dry-run says what it would open and runs nothing', async () => 
 test('propose: a ticked lesson opens one pull request adding a planned row that needs your go; it is recorded and not proposed again', async () => {
   const home = lessonsHome();
   const w = fakeWorld({ visibility: 'PUBLIC' });
-  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, privateWords: [] });
+  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow, privateWords: [] });
   assert.equal(r.code, 0, r.lines.join('\n'));
-  const seq = w.calls.map((c) => (c.cmd === process.execPath ? 'node add-row' : `${c.cmd} ${c.args.filter((a) => !a.startsWith('/') && a !== '-C')[0]}`));
-  assert.deepEqual(seq, ['git rev-parse', 'git remote', 'git symbolic-ref', 'gh repo', 'git fetch', 'git worktree', 'node add-row', 'git add', 'git commit', 'git push', 'gh pr', 'git worktree']);
-  const add = w.calls.find((c) => c.cmd === process.execPath);
-  const wt = add.args[1];
-  assert.equal(wt, join(w.root, '.claude', 'worktrees', 'lesson-missing-test-20261214'));
-  assert.deepEqual(add.args.slice(2, 4), ['--title', GROUPS[0].proposal]);
-  assert.deepEqual(add.args.slice(6, 8), ['--module', 'LS']);
-  assert.match(add.args[add.args.indexOf('--done-when') + 1], /^the check catches a repeat of the problem of lesson 2026-12-07#1/);
+  const seq = w.calls.map((c) => `${c.cmd} ${c.args[0]}`);
+  assert.deepEqual(seq, ['git rev-parse', 'git remote', 'git symbolic-ref', 'gh repo', 'git fetch', 'git worktree', 'git add', 'git commit', 'git push', 'gh api', 'git worktree']);
+  // Nothing from the lessons list is on a command line: only fixed words, the worktree's path and the branch.
+  for (const c of w.calls) assert.equal(c.args.some((x) => /check|lesson 2026|test beside/.test(x)), false, c.args.join(' '));
+  const wt = join(w.root, '.claude', 'worktrees', 'lesson-missing-test-20261214');
+  assert.deepEqual(w.rows.map((x) => [x.wt, x.title, x.module]), [[wt, GROUPS[0].proposal, 'LS']]);
+  assert.match(w.rows[0].pass, /^the check catches a repeat of the problem of lesson 2026-12-07#1/);
   // The row says it needs the owner's go (add-row-native writes a go already given).
   const row = readFileSync(rowPath(wt, 'R-LS-1'), 'utf8');
   assert.match(row, /trigger: "needs your go: proposed from lesson 2026-12-07#1"/);
   assert.match(row, /status: "planned"/);
-  const worktreeAdd = w.calls.find((c) => c.args.includes('worktree') && c.args.includes('add'));
-  assert.deepEqual(worktreeAdd.args.slice(-4), ['-b', 'lesson/missing-test-20261214', wt, 'origin/main']);
-  const pr = w.calls.find((c) => c.cmd === 'gh' && c.args[0] === 'pr');
-  assert.ok(pr.input.startsWith('No row: proposed check from lesson 2026-12-07#1\n'), pr.input);
-  assert.ok(!pr.args.includes('--draft') && pr.args.includes('--base') && pr.args[pr.args.indexOf('--base') + 1] === 'main');
+  const worktreeAdd = w.calls.find((c) => c.args[0] === 'worktree' && c.args[1] === 'add');
+  assert.deepEqual(worktreeAdd.args, ['worktree', 'add', '-b', 'lesson/missing-test-20261214', join('.claude', 'worktrees', 'lesson-missing-test-20261214'), 'origin/HEAD']);
+  assert.equal(worktreeAdd.cwd, w.root);
+  const commit = w.calls.find((c) => c.args[0] === 'commit');
+  assert.equal(commit.cwd, wt);
+  assert.match(commit.input, /No row: proposed check from lesson 2026-12-07#1/);
+  const push = w.calls.find((c) => c.args[0] === 'push');
+  assert.deepEqual(push.args, ['push', '-q', '-u', 'origin', 'HEAD']);
+  const prCall = w.calls.find((c) => c.cmd === 'gh' && c.args[0] === 'api');
+  const pr = JSON.parse(prCall.input);
+  assert.equal(pr.head, 'lesson/missing-test-20261214');
+  assert.equal(pr.base, 'main');
+  assert.ok(pr.body.startsWith('No row: proposed check from lesson 2026-12-07#1\n'), pr.body);
+  pr.input = pr.body;
   // Public repository: the problem's own words never leave this Mac.
   assert.equal(pr.input.includes(PRIVATE_NAME), false);
   assert.equal(row.includes(PRIVATE_NAME), false);
@@ -116,7 +126,7 @@ test('propose: a ticked lesson opens one pull request adding a planned row that 
   assert.deepEqual(rec.proposed['missing-test'], { lesson: '2026-12-07#1', repo: 'o/demo-app', branch: 'lesson/missing-test-20261214', row: 'R-LS-1', pr: 'https://github.com/o/demo-app/pull/7', at: NOW.toISOString() });
   // The next run proposes nothing new.
   const again = fakeWorld();
-  const r2 = await proposeTicked({ home, to: again.root, run: again.run, now: NOW, refresh: again.refresh });
+  const r2 = await proposeTicked({ home, to: again.root, run: again.run, now: NOW, refresh: again.refresh, addRow: again.addRow });
   assert.equal(r2.code, 0);
   assert.equal(again.calls.length, 0);
   assert.match(r2.lines.join('\n'), /no newly ticked lesson to propose \(1 ticked, 1 proposed before\)/);
@@ -125,37 +135,41 @@ test('propose: a ticked lesson opens one pull request adding a planned row that 
 test('propose: a private repository gets the problem\'s words; a public one refuses a proposal holding a private word', async () => {
   const priv = fakeWorld({ visibility: 'PRIVATE' });
   const h1 = lessonsHome();
-  assert.equal((await proposeTicked({ home: h1, to: priv.root, run: priv.run, now: NOW, refresh: priv.refresh })).code, 0);
-  assert.match(priv.calls.find((c) => c.cmd === 'gh' && c.args[0] === 'pr').input, /Repeated problem: a change shipped without a test for Acmecorp/);
+  assert.equal((await proposeTicked({ home: h1, to: priv.root, run: priv.run, now: NOW, refresh: priv.refresh, addRow: priv.addRow })).code, 0);
+  assert.match(JSON.parse(priv.calls.find((c) => c.cmd === 'gh' && c.args[0] === 'api').input).body, /Repeated problem: a change shipped without a test for Acmecorp/);
 
   const groups = [{ ...GROUPS[0], proposal: `a check for the ${PRIVATE_NAME} importer` }, GROUPS[1]];
   const h2 = lessonsHome({ groups });
   const pub = fakeWorld({ visibility: 'PUBLIC' });
-  const r = await proposeTicked({ home: h2, to: pub.root, run: pub.run, now: NOW, refresh: pub.refresh, privateWords: ['acmecorp'] });
+  const r = await proposeTicked({ home: h2, to: pub.root, run: pub.run, now: NOW, refresh: pub.refresh, addRow: pub.addRow, privateWords: ['acmecorp'] });
   assert.equal(r.code, 1);
   assert.match(r.lines.join('\n'), /names one of your private words \("acmecorp"\) and o\/demo-app is public/);
-  assert.equal(pub.calls.some((c) => c.args.includes('push')), false);
+  assert.equal(pub.calls.some((c) => c.args[0] === 'push'), false);
   assert.equal(existsSync(recordFile(h2)), false);
-  // Visibility that can't be read counts as public.
   const t = { lesson: 'x#1', class: 'k', group: GROUPS[0] };
-  assert.equal(rowFields(t, { isPublic: true }).pass.includes(PRIVATE_NAME), false);
+  assert.equal(rowFields(t, { isPublic: true }).doneWhen.includes(PRIVATE_NAME), false);
+  // Visibility that can't be read counts as public.
+  const blind = fakeWorld({ fail: 'repo view' });
+  const tg = await target(blind.root, blind.run);
+  assert.equal(tg.ok, true);
+  assert.equal(tg.isPublic, true);
 });
 
 test('propose: a failed push is reported, the worktree is removed, and the lesson is tried again next run', async () => {
   const home = lessonsHome();
   const w = fakeWorld({ fail: 'push' });
-  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh });
+  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow });
   assert.equal(r.code, 1);
   assert.match(r.lines.join('\n'), /could not propose lesson 2026-12-07#1 \(`missing-test`\): pushing the branch failed/);
   const last = w.calls[w.calls.length - 1];
-  assert.deepEqual(last.args.slice(2, 5), ['worktree', 'remove', '--force']);
+  assert.deepEqual(last.args.slice(0, 3), ['worktree', 'remove', '--force']);
   assert.equal(existsSync(recordFile(home)), false);
   // A Blueprint check that fails stops it before anything is committed.
   const bad = fakeWorld();
-  const r2 = await proposeTicked({ home, to: bad.root, run: bad.run, now: NOW, refresh: () => ({ ok: false, problems: ['schema says no'] }) });
+  const r2 = await proposeTicked({ home, to: bad.root, run: bad.run, now: NOW, addRow: bad.addRow, refresh: () => ({ ok: false, problems: ['schema says no'] }) });
   assert.equal(r2.code, 1);
   assert.match(r2.lines.join('\n'), /the Blueprint checks fail with the row: schema says no/);
-  assert.equal(bad.calls.some((c) => c.args.includes('commit')), false);
+  assert.equal(bad.calls.some((c) => c.args[0] === 'commit'), false);
 });
 
 test('lessons run: proposes after writing the list, keeps stdout to the path, and notes the proposals in the list', async () => {
