@@ -7,7 +7,7 @@ as_of: "<YYYY-MM-DD: when the judgment fields were last reviewed>"
 summary:                 # the judgment fields of the executive summary, written by the daily roadmap change
   risk: "<the biggest risk, one line>"
   read: "<the one-line read: what this all means>"
-  # waiting: "<where the live list of things waiting on the owner is>"   optional; default: the project's digest or status page
+  # waiting: "<where asks that are not roadmap rows are kept>"   optional; the page lists Waiting on you from the rows and, when this is set, points here too
 chapters:                # point each at a file this project has and remove the rest; the fact-twice check warns about a missing one
   - name: Product
     path: docs/product-spec.md

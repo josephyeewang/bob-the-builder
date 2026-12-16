@@ -159,10 +159,13 @@ function main() {
   const rowsDir = path.join(bp, 'rows');
   const rowFiles = fs.existsSync(rowsDir) ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')).sort() : [];
   const rowIds = new Set(rowFiles.map((n) => n.slice(0, -'.yaml'.length)));
+  const statusOf = new Map();
+  const warnings = [];
   for (const n of rowFiles) {
     const where = `docs/blueprint/rows/${n}`;
     const row = read(path.join(rowsDir, n));
     checkShape(row, SCHEMA.row, where, out);
+    if (row && typeof row === 'object') statusOf.set(String(row.id), { where, row });
     if (row && typeof row.id === 'string' && `${row.id}.yaml` !== n) out.push(`${where}: its id "${row.id}" must match its file name`);
     if (row && typeof row.status === 'string' && !STATUS.has(row.status)) out.push(`${where}: status "${row.status}" is not one of ${[...STATUS].join(', ')}`);
     if (row && empty(row.date) && empty(row.trigger)) out.push(`${where}: needs a date or a named trigger`);
@@ -176,6 +179,15 @@ function main() {
     }
     if (row && !empty(row.waiting_on_owner) && typeof row.waiting_on_owner !== 'string') out.push(`${where}: "waiting_on_owner" must be a short text`);
   }
+  // A warning, not a finding: a row waiting on a row that will never be done is held until the owner decides.
+  for (const { where, row } of statusOf.values()) {
+    if (['done', 'dropped', 'not done'].includes(row.status)) continue;
+    for (const id of afterOf(row)) {
+      const st = statusOf.get(id)?.row.status;
+      if (['dropped', 'parked', 'not done'].includes(st)) warnings.push(`${where}: "after" names ${id}, which is ${st}; the row waits forever until you decide (the page lists it under Waiting on you)`);
+    }
+  }
+  for (const w of warnings) console.log(`schema-check: warning: ${w}`);
   if (out.length) {
     console.log(`schema-check: ${out.length} problem(s):`);
     for (const f of out) console.log(`  ${f}`);

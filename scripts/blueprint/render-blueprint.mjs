@@ -25,7 +25,8 @@
 // and that wait on nothing from the owner; "Needs your go" holds the planned rows (not approved yet). Each is ranked
 // by value (1-5) for size (S, M, L; S counts 1, M 2, L 4), ties broken by date; rows without both are listed after,
 // as "not yet sized". A LATE row (a date before the as-of day, still open) is marked late and ranks first. WAITING
-// ON YOU is generated: every planned row plus every row with `waiting_on_owner`; summary.waiting, when written,
+// ON YOU is generated: every planned row, every row with `waiting_on_owner`, and every row whose `after:` names a
+// dropped, parked or not-done row ("needs your call", since it would wait forever); summary.waiting, when written,
 // still points to a live list kept elsewhere. OLDER ROWS: done and dropped rows whose newest date is more than 30
 // days before the as-of day fold into one line per module and are listed once, under "Older rows" (the phone view)
 // and on the history page; nothing is deleted from the fact files. The footer gives the page's weight. PARKED rows show
@@ -49,7 +50,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { CLOSED, ISO as ISO_DAY, NO_DATE, OLDER_THAN_DAYS, SIZE_WEIGHT, VALUE, afterOf, isPlaceholder } from './rules.mjs';
+import { CLOSED, NO_DATE, OLDER_THAN_DAYS, afterOf, isPlaceholder, isDay, byDateThenId, byDateUndatedLast, sizeOf, valueOf, scoreOf, byValueForSize } from './rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STALE_MS = 2 * 60 * 60 * 1000;
@@ -146,7 +147,6 @@ const LIGHTS = {
 };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const isDay = (s) => typeof s === 'string' && ISO_DAY.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`));
 function fmtDay(s) {
   if (!isDay(s)) return str(s);
   const d = new Date(`${s}T00:00:00Z`);
@@ -156,16 +156,6 @@ function fmtTime(iso) {
   if (!iso) return null;
   return `${new Date(iso).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 }
-const byDateThenId = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : str(a.id) < str(b.id) ? -1 : str(a.id) > str(b.id) ? 1 : 0);
-// Dated rows first, earliest first; undated rows after them; then by ID.
-const byDateUndatedLast = (a, b) => {
-  const da = isDay(a.date), db = isDay(b.date);
-  if (da !== db) return da ? -1 : 1;
-  return da ? byDateThenId(a, b) : (str(a.id) < str(b.id) ? -1 : str(a.id) > str(b.id) ? 1 : 0);
-};
-// Value for size: a row's value (1-5) divided by its size's weight. Bigger is better value for the effort.
-const sizeOf = (r) => { const z = str(r.size).trim(); return z in SIZE_WEIGHT ? z : null; };
-const valueOf = (r) => { const v = str(r.value).trim(); return VALUE.test(v) ? Number(v) : null; };
 // A milestone's estimate as the page says it: a day, or "no date yet: <condition>" (estimate: none on purpose, or
 // the template's placeholder not filled in yet; the second says so).
 function estimateText(ms) {
@@ -185,11 +175,6 @@ const dayNum = (s) => Math.round(Date.parse(`${s}T00:00:00Z`) / 86400000);
 const filled = (v) => { const t = str(v).trim(); return t && !isPlaceholder(t) ? t : ''; };
 // A row's newest date: its own date or a YYYY-MM-DD written inside a receipt, whichever is later.
 const newestDay = (r) => [r.date, ...list(r.receipts).flatMap((x) => str(x).match(/\d{4}-\d{2}-\d{2}/g) || [])].filter(isDay).sort().pop() || null;
-// Value-for-size order, shared by both Next lists and Waiting on you: late rows first, then sized rows by score,
-// then rows not yet sized; ties go to the earlier date, then the ID.
-const scoreOf = (r) => (sizeOf(r) && valueOf(r) ? valueOf(r) / SIZE_WEIGHT[sizeOf(r)] : null);
-const byValueForSize = (a, b) => (b.late - a.late) || ((scoreOf(b) !== null) - (scoreOf(a) !== null))
-  || ((scoreOf(b) || 0) - (scoreOf(a) || 0)) || byDateUndatedLast(a, b);
 
 function buildModel(data, opts) {
   const { decided, blueprint, exitTests, rows } = data;
@@ -248,7 +233,11 @@ function buildModel(data, opts) {
   };
   // Next, in two lists. A building row is held (not ready) while a row in its after: list is not done, or while it
   // waits on the owner; a held row is named under Ready with what it waits on.
-  const tag = (r) => ({ ...r, late: lateIds.has(str(r.id)) ? 1 : 0 });
+  // A row in after: that is dropped, parked or not done will never be done, so the row waiting on it would be held
+  // forever; it is named as needing the owner's call, and the row is listed under Waiting on you.
+  const stuckOn = (r) => afterOf(r).filter((id) => ['dropped', 'parked', 'not done'].includes(str(rowById.get(id)?.status)));
+  const stuckText = (r) => (stuckOn(r).length ? `waits on ${stuckOn(r).map((id) => `${id}, which is ${str(rowById.get(id).status)}`).join('; ')} — needs your call` : '');
+  const tag = (r) => ({ ...r, late: lateIds.has(str(r.id)) ? 1 : 0, stuck: stuckText(r) });
   const waitsOn = (r) => afterOf(r).filter((id) => str(rowById.get(id)?.status) !== 'done');
   const building = open.filter((r) => str(r.status) === 'building').map(tag);
   const readyAll = building.filter((r) => !waitsOn(r).length && !filled(r.waiting_on_owner)).sort(byValueForSize);
@@ -258,10 +247,10 @@ function buildModel(data, opts) {
   const ready = split(readyAll);
   const go = split(goAll);
   const held = building.filter((r) => !readyAll.some((x) => x.id === r.id)).sort(byValueForSize)
-    .map((r) => ({ ...r, waitsOn: waitsOn(r), ownerAsk: filled(r.waiting_on_owner) }));
+    .map((r) => ({ ...r, waitsOn: waitsOn(r).filter((id) => !stuckOn(r).includes(id)), ownerAsk: filled(r.waiting_on_owner) }));
   // Waiting on you: every planned row (it needs the owner's go) and every other row that names what the owner must
   // give, unless it is finished (done, dropped, not done).
-  const waitingRows = rows.filter((r) => str(r.status) === 'planned' || (filled(r.waiting_on_owner) && !['done', 'dropped', 'not done'].includes(str(r.status))))
+  const waitingRows = rows.filter((r) => str(r.status) === 'planned' || ((filled(r.waiting_on_owner) || stuckText(r)) && !['done', 'dropped', 'not done'].includes(str(r.status))))
     .map(tag).sort(byValueForSize);
   const late = rows.filter((r) => lateIds.has(str(r.id))).map(tag).sort(byValueForSize);
   const recentlyShipped = done.filter((r) => isDay(r.date) && !isOlder(r)).sort(byDateThenId).reverse().slice(0, 3);
@@ -291,8 +280,8 @@ function buildModel(data, opts) {
     forWhom: str(decided.for_whom),
     objectives: list(decided.objectives),
     notDoing: list(decided.not_doing),
-    modules, planes, capabilities, rows, open, done, milestones, plan, strip, recentlyShipped, rowsOf, chapterFor, loop,
-    ready, go, held, waitingRows, late, older, shown, lateIds,
+    modules, planes, capabilities, open, done, milestones, plan, strip, recentlyShipped, rowsOf, chapterFor, loop,
+    ready, go, held, waitingRows, late, older, shown,
     risk: str(blueprint.summary?.risk),
     read: str(blueprint.summary?.read),
     waiting: filled(blueprint.summary?.waiting),
@@ -347,13 +336,13 @@ const researchFields = (r) => (r && typeof r === 'object' && !Array.isArray(r)
 const rowWhen = (r) => (isParked(r) ? (r.trigger ? `parked; revisit when: ${str(r.trigger)}` : 'parked') : isDay(r.date) ? fmtDay(r.date) : r.trigger ? `when: ${str(r.trigger)}` : str(r.date));
 const sizedText = (r) => `value ${valueOf(r)}, size ${sizeOf(r)}`;
 const sizeOrNot = (r) => (scoreOf(r) !== null ? sizedText(r) : 'not yet sized');
-const ownerAskText = (r) => filled(r.waiting_on_owner) || 'needs your go to start (planned, not yet approved)';
-const heldText = (r) => [r.waitsOn.length ? `after ${r.waitsOn.join(', ')}` : '', r.ownerAsk ? `waits on you: ${r.ownerAsk}` : ''].filter(Boolean).join('; ');
+const ownerAskText = (r) => [filled(r.waiting_on_owner), r.stuck].filter(Boolean).join('; ') || 'needs your go to start (planned, not yet approved)';
+const heldText = (r) => [r.waitsOn.length ? `after ${r.waitsOn.join(', ')}` : '', r.stuck, r.ownerAsk ? `waits on you: ${r.ownerAsk}` : ''].filter(Boolean).join('; ');
 const OLDER_WORDS = `done or dropped more than ${OLDER_THAN_DAYS} days before the as-of day`;
 // Intros, written once for both pages; a word in backticks is shown as code on each.
 const READY_INTRO = 'Approved rows (status `building`) with every row in their `after:` list done and nothing asked of you, ranked by value (1 to 5) for size (S counts 1, M 2, L 4). Late rows come first; ties go to the earlier date.';
 const GO_INTRO = 'Rows not yet approved (status `planned`), in the same order. Your go moves a row to `building`.';
-const WAITING_INTRO = 'Generated from the row files: every row not yet approved (status `planned`) and every row that names what you must give (`waiting_on_owner`). Late rows first.';
+const WAITING_INTRO = 'Generated from the row files: every row not yet approved (status `planned`), every row that names what you must give (`waiting_on_owner`), and every row waiting on a row that was dropped, parked or not done. Late rows first.';
 const pageWeight = (m, lines) => `Page weight: ${lines} lines, ${m.shown.length} rows shown, ${m.older.length} collapsed`;
 const healthCounts = (m) => {
   const c = { green: 0, amber: 0, red: 0, none: 0 };
@@ -395,7 +384,7 @@ function renderPhone(m) {
   L.push('     "generated means generated". Change the fact files and rebuild instead. -->');
   L.push('', '<a id="s-0"></a>', `# ${md(m.title)}: Blueprint & Roadmap`, '');
   L.push(`**As of ${md(m.asOf)}, built from ${code(m.commit)}.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.`, '');
-  L.push(`[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-h)${m.hasHistory ? ' · [History & evidence](history/)' : ''}`, '');
+  L.push(`[Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)${m.hasHistory ? ' · [History & evidence](history/)' : ''}`, '');
 
   L.push('<a id="s-1"></a>', '## 1 · Executive summary', '');
   L.push(`- **One-line purpose:** ${md(m.goal)}`);
@@ -456,7 +445,7 @@ function renderPhone(m) {
     L.push(`- **Usable on:** ${isDay(mod.stage.usable_on) ? md(fmtDay(mod.stage.usable_on)) : 'no date yet'} · **Green on:** ${isDay(mod.stage.green_on) ? md(fmtDay(mod.stage.green_on)) : 'no date yet'}${mod.reads.length ? `, once ${mod.reads.map(code).join(', ')} ${mod.reads.length > 1 ? 'are' : 'is'} green` : ''}`);
     for (const r of s.dated) L.push(shelf(r) ? `- ${shelvedLine(r, md, code)} ${code(r.id)}` : `- ${code(`${str(r.status) === 'done' ? 'Done ' : ''}${fmtDay(r.date)}:`)} ${md(r.what)} ${code(r.id)}`);
     for (const r of s.undated) if (shelf(r)) L.push(`- ${shelvedLine(r, md, code)} ${code(r.id)}`); else L.push(`- ${code(undatedLabel(r))} ${md(r.what)}${r.trigger ? ` (when: ${md(r.trigger)})` : ''} ${code(r.id)}`);
-    if (s.older) L.push(`- ${code(`${s.older} older row${s.older === 1 ? '' : 's'}`)} ${OLDER_WORDS}: [Older rows](#s-h)`);
+    if (s.older) L.push(`- ${code(`${s.older} older row${s.older === 1 ? '' : 's'}`)} ${OLDER_WORDS}: [Older rows](#s-older)`);
     if (!s.dated.length && !s.undated.length && !s.older) L.push('- No roadmap rows for this module yet.');
     L.push('', '<details><summary>8 · More detail</summary>', '');
     L.push(`- **Capabilities this module delivers:** ${caps.length ? caps.map((c) => `${code(c.id)} ${md(c.name)} · ${md(c.maturity)}`).join(' · ') : 'none listed'}`);
@@ -498,11 +487,11 @@ function renderPhone(m) {
     L.push(`- **Estimate:** ${isDay(ms.estimate) ? `${md(fmtDay(ms.estimate))}${ms.condition ? `, ${md(ms.condition)}` : ''}` : md(estimateText(ms))}`);
     L.push(`- **Slip history:** ${ms.slips.length ? ms.slips.map((sl) => `${md(fmtDay(sl?.from))} → ${md(fmtDay(sl?.to))}: ${md(sl?.reason)}`).join(' · ') : 'no slips'}`, '');
     L.push(...rowsFoldMd(`Rows under ${str(ms.id)}`, m.rowsUnder(ms)));
-    if (m.olderUnder(ms)) L.push(`Plus ${m.olderUnder(ms)} under [Older rows](#s-h).`, '');
+    if (m.olderUnder(ms)) L.push(`Plus ${m.olderUnder(ms)} under [Older rows](#s-older).`, '');
   }
   if (m.rowsUnplaced.length || m.olderUnplaced) {
     L.push('#### Rows under no milestone', '', ...rowsFoldMd('Rows', m.rowsUnplaced));
-    if (m.olderUnplaced) L.push(`Plus ${m.olderUnplaced} under [Older rows](#s-h).`, '');
+    if (m.olderUnplaced) L.push(`Plus ${m.olderUnplaced} under [Older rows](#s-older).`, '');
   }
   L.push('"A milestone ends when its test passes, never because a date arrived."', '');
   L.push('### The dated plan table', '');
@@ -534,7 +523,7 @@ function renderPhone(m) {
   L.push(...(m.research.length ? table(['Date', 'One-line finding', 'Module or row it informs', 'Link', 'Superseded by'],
     m.research.map((r) => { const f = researchFields(r); return [md(f.date) || NOT_IN_DATA, md(f.finding), md(f.informs) || NOT_IN_DATA, f.link ? code(f.link) : NOT_IN_DATA, md(f.superseded) || NOT_IN_DATA]; }))
     : ['No research entries yet.']), '');
-  L.push('<a id="s-h"></a>', '## H · Older rows', '');
+  L.push('<a id="s-older"></a>', '## Older rows', '');
   L.push(`Rows ${md(OLDER_WORDS)} (${md(m.asOf)}), by their newest date: the row's date or a date in a receipt. They stay in the row files; here they are folded, so the page stays short.`, '');
   L.push(...rowsFoldMd('Older rows', m.older));
   L.push('---', '', `_Generated from the fact files as of ${md(m.asOf)}, built from ${code(m.commit)}. Never deleted: the research library and history keep every entry._`, '');

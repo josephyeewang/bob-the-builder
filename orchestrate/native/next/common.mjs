@@ -1,0 +1,80 @@
+// What ready.mjs and restart.mjs share: their arguments, the repository's GitHub name, the open pull requests with
+// their descriptions, and the outside world they read (gh and git through ao/review/io.mjs, the files through node).
+// Neither script starts, merges, pushes or writes anything: they read and report, and the front door acts (Rule 34).
+//
+//   parseArgs(argv, { values }) → { root, json, values } | { error }
+//   githubRepo(io, root)        → 'owner/repo' | null   from the checkout's origin remote
+//   openPrsWithBodies(io, repo) → [{ number, head, branch, base, draft, title, labels, checks, body, author }]
+//   localDay(date)              → YYYY-MM-DD in the Mac's own time zone
+//   realFs                      → { exists, read, list, isDir, real }
+
+import { existsSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { openPrs, json } from '../../ao/gate/github.mjs';
+import { REPO } from '../review/config.mjs';
+
+/** The commands realIo (ao/review/io.mjs) runs; these scripts use only gh and git. */
+export const GH_GIT = Object.freeze({ ghPath: 'gh', gitPath: 'git', claudePath: 'claude' });
+
+/**
+ * argv → { root, json, values, switches } | { error }. `values` names the flags that take one value (e.g.
+ * ['--handoff']); `switches` the flags that take none (e.g. ['--allow-no-checks']).
+ */
+export function parseArgs(argv, usage, { values = [], switches = [] } = {}) {
+  const out = { root: null, json: false, values: {}, switches: {} };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    if (a === '--json') out.json = true;
+    else if (switches.includes(a)) out.switches[a] = true;
+    else if (values.includes(a)) {
+      const v = argv[i + 1];
+      if (v === undefined || v.startsWith('--')) return { error: `${a} needs a value\n${usage}` };
+      out.values[a] = v;
+      i += 1;
+    } else if (a.startsWith('--')) return { error: `unknown option ${a}\n${usage}` };
+    else if (out.root === null) out.root = resolve(a);
+    else return { error: `one repository path only\n${usage}` };
+  }
+  if (out.root === null) return { error: usage };
+  return out;
+}
+
+/** What the report says when githubRepo finds no GitHub repository. */
+export const NO_REMOTE = 'this checkout has no GitHub origin remote';
+
+/** The checkout's GitHub repository, from its origin remote's address. → 'owner/repo' | null */
+export async function githubRepo(io, root) {
+  const r = await io.git(['-C', root, 'remote', 'get-url', 'origin']);
+  if (r.code !== 0) return null;
+  const m = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?\s*$/.exec(String(r.stdout).trim());
+  const repo = m ? `${m[1]}/${m[2]}` : null;
+  return repo && REPO.test(repo) ? repo : null;
+}
+
+/**
+ * Every open pull request (gh lists at most 100; `cut` says when that many came back), in the gate's own shape
+ * (ao/gate/github.mjs openPrs) with its description and author added from one more listing.
+ */
+export async function openPrsWithBodies(io, repo) {
+  const prs = await openPrs(io, repo);
+  const extra = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '100', '--json', 'number,body,author']), `list the descriptions of ${repo}`);
+  const by = new Map((Array.isArray(extra) ? extra : []).map((p) => [p.number, p]));
+  return {
+    cut: prs.length >= 100,
+    prs: prs.map((p) => ({ ...p, body: String(by.get(p.number)?.body ?? ''), author: String(by.get(p.number)?.author?.login ?? '') })),
+  };
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+export const localDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+/** A short reason from an error, for one line of a report. */
+export const reason = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 200);
+
+export const realFs = {
+  exists: (p) => existsSync(p),
+  read: (p) => readFileSync(p, 'utf8'),
+  list: (p) => readdirSync(p),
+  isDir: (p) => { try { return statSync(p).isDirectory(); } catch { return false; } },
+  real: (p) => { try { return realpathSync(p); } catch { return p; } },
+};
