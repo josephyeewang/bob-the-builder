@@ -352,7 +352,7 @@ else bad "a <script> in a row's text was not escaped"; fi
 if grep -q '<mark>late</mark>' "$TMP/full.html"; then ok "a building row past its date is marked late"; else bad "the late row is not marked"; fi
 if grep -q '<span class="big">1</span><span class="small">needs your go' "$TMP/full.html"; then ok "where we are counts the one planned row as needing your go"; else bad "the needs-your-go count is wrong"; fi
 if grep -q 'Held, not ready yet.*Retry a failed sync.*after R-M2-1' "$TMP/full.html"; then ok "a building row waiting on an unfinished row is held, with what it waits on"; else bad "the held row is not shown"; fi
-if grep -q 'Show sync status</b></td><td>M2 · Sync</td><td>Your go to start' "$TMP/full.html"; then ok "waiting on you lists the planned row and asks for your go"; else bad "the planned row is not under waiting on you"; fi
+if grep -q 'Show sync status</b></td><td>M2 · Sync</td><td>needs your go to start' "$TMP/full.html"; then ok "waiting on you lists the planned row and asks for your go"; else bad "the planned row is not under waiting on you"; fi
 if grep -q '1 older row, closed more than 30 days' "$TMP/full.html" && ! grep -q 'Pick the editor' "$TMP/full.html"; then ok "a row closed long ago folds into its module's older-rows line"; else bad "the older row is not folded"; fi
 if grep -q '<svg' "$TMP/full.html" && [[ "$(grep -o '<svg' "$TMP/full.html" | wc -l | tr -d ' ')" == 3 ]]; then ok "the journey, structure and loop are SVG diagrams"
 else bad "expected 3 SVG diagrams (journey, structure, loop)"; fi
@@ -402,6 +402,28 @@ cp -R "$TMP/full" "$TMP/oddscope"
 printf 'extra: "x"\n' >>"$TMP/oddscope/docs/blueprint/scoping.yaml"
 expect "an unknown field in scoping.yaml fails" 1 'unknown field "extra"' -- node "$HERE/schema-check.mjs" "$TMP/oddscope"
 expect "the full made-up product passes the schema check" 0 "every fact file has its shape" -- node "$HERE/schema-check.mjs" "$TMP/full"
+
+cp -R "$TMP/full" "$TMP/badcover"
+sed -i.bak 's/does: \[C1\]/does: [C9]/' "$TMP/badcover/docs/blueprint/blueprint.yaml"
+expect "a competitor's does naming no capability fails" 1 '"does" names "C9", which is not a capability ID' -- node "$HERE/schema-check.mjs" "$TMP/badcover"
+cp -R "$TMP/full" "$TMP/scalarcover"
+sed -i.bak 's/partly: \[C2\]/partly: C2/' "$TMP/scalarcover/docs/blueprint/blueprint.yaml"
+expect "a competitor's partly that is not a list fails" 1 '"partly" must be a list of capability IDs' -- node "$HERE/schema-check.mjs" "$TMP/scalarcover"
+cp -R "$TMP/full" "$TMP/placekind"
+sed -i.bak 's/kind: add/kind: "<fix or add>"/' "$TMP/placekind/docs/blueprint/scoping.yaml"
+expect "once the ask is filled in, a fix whose kind is still the placeholder fails" 1 'kind "<fix or add>" is not fix or add' -- node "$HERE/schema-check.mjs" "$TMP/placekind"
+
+echo "a fresh project's deck draws no template text"
+mkdir -p "$TMP/fresh/docs"
+cp -R "$BOB/templates/blueprint-roadmap" "$TMP/fresh/docs/blueprint"
+sed -i.bak 's/^product: .*/product: "Fresh"/' "$TMP/fresh/docs/blueprint/blueprint.yaml"
+expect "the copied template passes the schema check" 0 "every fact file has its shape" -- node "$HERE/schema-check.mjs" "$TMP/fresh"
+render "$TMP/fresh" "$TMP/fresh.html"
+set +e; got="$(sheets_of "$TMP/fresh.html" 2>&1)"; code=$?; set -e
+if [[ "$code" == 0 && "$got" == "Cover" ]]; then ok "the copied template draws the cover only"; else bad "the copied template drew more than the cover" "$got"; fi
+if ! grep -q '&lt;' "$TMP/fresh.html"; then ok "no placeholder text in angle brackets on any sheet"; else bad "placeholder text reached the deck" "$(grep -o '&lt;[^&]*&gt;' "$TMP/fresh.html" | head -5)"; fi
+if grep -q 'Sync it</b></td><td>M2 · Sync</td><td>M1 · Capture' "$TMP/full.html" && grep -q '<b>Sync queue</b></td><td>Waits for signal</td><td>P3' "$TMP/full.html"; then ok "the loop and structure diagrams come with a table of their steps and parts"
+else bad "a diagram's table is missing"; fi
 
 echo "Bob's own deck (Rule 33)"
 expect "Bob's Blueprint renders as a deck" 0 "sheets" -- node "$DECK" "$BOB" --out "$TMP/bob.html"

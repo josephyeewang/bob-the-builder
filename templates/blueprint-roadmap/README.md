@@ -103,7 +103,10 @@ each with a header row, corner marks and a title block (product, sheet name, as-
 only when its data exists, in this order: cover; where we are (done, building, needs your go, late); what's next;
 waiting on you; the scoping sheets; the loop (a diagram); the modules, one card each with its light; the roadmap by
 module; objectives and rules; not doing; competitors; the gap matrix ("out there vs missing vs planned", when
-competitors list the capability IDs they cover under `does` and `partly`); research; exit tests.
+competitors list the capability IDs they cover under `does` and `partly`); research; exit tests. Text still in the
+template's angle brackets is never drawn, so a fresh copy's deck is the cover alone. The row tools (add a row, tick a row)
+rebuild the deck with the phone view after every row change; the schema check makes sure `does` and
+`partly` name capability IDs that `blueprint.yaml` defines.
 
 **Scoping sheets.** When `scoping.yaml` is filled in (its `ask` is no longer the placeholder), the deck adds, after
 "waiting on you": the journey as a diagram with its step table; where each piece comes from; what we fix and add;

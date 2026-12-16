@@ -131,13 +131,29 @@ function main() {
         }
       });
     }
+    // A competitor's does / partly: lists of capability IDs this file defines (the deck's gap matrix reads them).
+    if (name === 'blueprint.yaml' && data && Array.isArray(data.competitors)) {
+      const caps = new Set((Array.isArray(data.capabilities) ? data.capabilities : []).map((c) => String(c?.id ?? '').trim()));
+      data.competitors.forEach((c, i) => {
+        for (const key of ['does', 'partly']) {
+          if (!c || empty(c[key])) continue;
+          const where = `docs/blueprint/blueprint.yaml competitors[${i}]${c.id ? ` (${c.id})` : ''}`;
+          if (!Array.isArray(c[key])) { out.push(`${where}: "${key}" must be a list of capability IDs`); continue; }
+          for (const id of c[key]) if (!caps.has(String(id).trim())) out.push(`${where}: "${key}" names "${id}", which is not a capability ID in this file`);
+        }
+      });
+    }
   }
   const scoping = path.join(bp, 'scoping.yaml');
   if (fs.existsSync(scoping)) {
     const data = read(scoping);
     checkShape(data, SCHEMA['scoping.yaml'], 'docs/blueprint/scoping.yaml', out);
+    // Once the ask is filled in, the scoping is in use: a fix's kind must then be fix or add, never the placeholder.
+    // While the ask is still the placeholder (the template as copied), the deck draws none of it, so it is not checked.
+    const inUse = data && typeof data.ask === 'string' && !isPlaceholder(data.ask) && data.ask.trim();
     (Array.isArray(data?.fixes) ? data.fixes : []).forEach((f, i) => {
-      if (f && typeof f.kind === 'string' && !isPlaceholder(f.kind) && !['fix', 'add'].includes(f.kind.trim())) out.push(`docs/blueprint/scoping.yaml fixes[${i}]: kind "${f.kind}" is not fix or add`);
+      if (!f || typeof f.kind !== 'string' || (!inUse && isPlaceholder(f.kind))) return;
+      if (!['fix', 'add'].includes(f.kind.trim())) out.push(`docs/blueprint/scoping.yaml fixes[${i}]: kind "${f.kind}" is not fix or add`);
     });
   }
   const rowsDir = path.join(bp, 'rows');

@@ -4,7 +4,8 @@
 // shows and scripts/blueprint/schema-check.mjs SCHEMA.row owns. Rows are read with Bob's own YAML reader
 // (scripts/blueprint/yaml-lite.mjs) and checked by the schema check's rules before they are written. After a change,
 // refreshBlueprint runs the Blueprint scripts as they are run anywhere else: render-blueprint.mjs (which runs
-// schema-check.mjs first, so the schema check itself has the last word), then fact-twice-check.mjs.
+// schema-check.mjs first, so the schema check itself has the last word), render-deck.mjs (the saved deck), then
+// fact-twice-check.mjs.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -35,6 +36,10 @@ export function blueprintScripts(from = dirname(fileURLToPath(import.meta.url)))
 }
 
 export const blueprintDir = (root) => join(root, 'docs', 'blueprint');
+// The generated pages saved in the repo, rebuilt by refreshBlueprint after every row change: the phone view and the
+// deck. A change that writes a row commits these with it (after-merge-check.mjs DEFAULT_TICK_PATHS lists them too).
+export const BLUEPRINT_PAGES = Object.freeze(['BLUEPRINT.md', 'BLUEPRINT-deck.html']);
+export const pagePaths = (root) => BLUEPRINT_PAGES.map((n) => join(blueprintDir(root), n));
 export const rowPath = (root, id) => join(blueprintDir(root), 'rows', `${id}.yaml`);
 export const hasBlueprint = (root, fs) => fs.exists(join(blueprintDir(root), 'blueprint.yaml'));
 
@@ -126,6 +131,10 @@ export function refreshBlueprint({ root, commit = null, now, run = runScript, fa
   if (commit) args.push('--commit', commit);
   const rendered = run('render-blueprint.mjs', args);
   if (rendered.status !== 0) problems.push(`the Blueprint page couldn't be rebuilt (render-blueprint exit ${rendered.status}):\n${tail(rendered)}`);
+  else {
+    const deck = run('render-deck.mjs', [root]);
+    if (deck.status !== 0) problems.push(`the Blueprint deck couldn't be rebuilt (render-deck exit ${deck.status}):\n${tail(deck)}`);
+  }
   const facts = run('fact-twice-check.mjs', [root]);
   if (facts.status !== 0) {
     if (factTwiceBefore && factTwiceBefore.status !== 0) problems.push(`note: the "fact written once" check was already failing before this change:\n${tail(facts)}`);
@@ -200,5 +209,5 @@ export function markRowDone({ repo, number, sha, root, rowId, now, fs, run = run
     refreshBlueprint({ root, commit: sha.slice(0, 12), now, run, factTwiceBefore: before });
     return { state: 'broke', problems: checked.problems };
   }
-  return { state: 'done', changed: [file, join(blueprintDir(root), 'BLUEPRINT.md')], receipt, on, notes: checked.notes };
+  return { state: 'done', changed: [file, ...pagePaths(root)], receipt, on, notes: checked.notes };
 }

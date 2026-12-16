@@ -38,12 +38,12 @@ test('tick-row marks the row done with the merge date and receipt, then a second
   const r = await tickRow({ repo: 'acme/shop', number: 12, sha: SHA, root: ROOT, stateDir: config.stateDir, fs, ao, now: NOW, run });
   assert.equal(r.ok, true, r.text);
   assert.match(r.text, /Row R-M1-csv-export-C-1 \(card csv-export\/C-1\) is done: merged acme\/shop#12 at a1b2c3d4e5f6, 2026-11-30/);
-  assert.deepEqual(r.changed, [`${ROOT}/docs/blueprint/rows/R-M1-csv-export-C-1.yaml`, `${ROOT}/docs/blueprint/BLUEPRINT.md`]);
+  assert.deepEqual(r.changed, [`${ROOT}/docs/blueprint/rows/R-M1-csv-export-C-1.yaml`, `${ROOT}/docs/blueprint/BLUEPRINT.md`, `${ROOT}/docs/blueprint/BLUEPRINT-deck.html`]);
   const row = readRow(ROOT, 'R-M1-csv-export-C-1', fs).row;
   assert.equal(row.status, 'done');
   assert.equal(row.date, '2026-11-30');
   assert.deepEqual(row.receipts, [receiptFor('acme/shop', 12, SHA)]);
-  assert.deepEqual(runs.map((x) => x[0]), ['fact-twice-check.mjs', 'render-blueprint.mjs', 'fact-twice-check.mjs']);
+  assert.deepEqual(runs.map((x) => x[0]), ['fact-twice-check.mjs', 'render-blueprint.mjs', 'render-deck.mjs', 'fact-twice-check.mjs']);
   assert.ok(runs[1].includes('--commit') && runs[1].includes('a1b2c3d4e5f6'));
   const card = JSON.parse(fs.read(ideaPath(config.stateDir, 'acme/shop', 'csv-export'))).cards['C-1'].doc;
   assert.equal(card.state, 'merged');

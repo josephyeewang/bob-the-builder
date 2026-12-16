@@ -30,7 +30,7 @@ import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
 import { OLDER_THAN_DAYS, isPlaceholder } from './rules.mjs';
 import {
   loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen,
-  sizedText, statusText,
+  statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText,
 } from './render-blueprint.mjs';
 
 function setupError(msg) {
@@ -201,34 +201,37 @@ function layered(parts, label, mid) {
 // contents need the numbers).
 function sheets(m, data, scoping) {
   const S = [];
-  const asOfDay = isDay(m.asOf) ? m.asOf : null;
   // Ready, needs your go, held, waiting on you and late come from the page builder's model, so both pages agree.
   const late = list(m.late);
   const lateIds = m.lateIds instanceof Set ? m.lateIds : new Set(late.map((r) => str(r.id)));
-  const goCount = list(m.go?.ranked).length + list(m.go?.unsized).length;
+  const goCount = [...list(m.go?.ranked), ...list(m.go?.unsized)].filter((r) => filled(r.what)).length;
   const modName = new Map(m.modules.map((mod) => [str(mod.id), str(mod.name)]));
   const who = (id) => (modName.has(id) ? `${id} · ${modName.get(id)}` : id);
-  const sized = (r) => /^[1-5]$/.test(str(r.value).trim()) && ['S', 'M', 'L'].includes(str(r.size).trim());
+  // Template text still in angle brackets is not data yet: a fresh project's deck draws none of it.
+  const real = (xs, key) => list(xs).filter((x) => x && typeof x === 'object' && filled(x[key]));
+  const rows = real(m.rows, 'what');
+  const steps = real(m.loop, 'name');
+  const modules = real(m.modules, 'name');
   const lateTag = (r) => (lateIds.has(str(r.id)) ? '<mark>Late</mark> ' : '');
-  const filledText = (v) => (str(v).trim() && !isPlaceholder(v) ? str(v).trim() : '');
 
   // 1 · cover
   S.push({
     section: 'Cover', name: 'Cover', cover: true, title: m.title,
-    sub: m.read,
+    sub: filled(m.read),
     body: (all) => {
       const B = [];
       if (scoping) B.push(`<p class="ask">${esc(scoping.ask)}</p>`);
       B.push('<div class="cols c2">');
-      B.push(`<div>${lab('Goal')}<p>${esc(m.goal)}</p>${m.forWhom ? `${lab('For whom')}<p>${esc(m.forWhom)}</p>` : ''}</div>`);
-      B.push(`<div>${lab('Biggest risk')}<p>${esc(m.risk)}</p>${lab('Sheets')}${ul(all.slice(1).map((s) => `<a href="#p-${pad(s.n)}">${pad(s.n)}</a> ${esc(s.name)}`))}</div>`);
+      const said = (label, v) => (filled(v) ? `${lab(label)}<p>${esc(filled(v))}</p>` : '');
+      B.push(`<div>${said('Goal', m.goal)}${said('For whom', m.forWhom)}</div>`);
+      B.push(`<div>${said('Biggest risk', m.risk)}${lab('Sheets')}${ul(all.slice(1).map((s) => `<a href="#p-${pad(s.n)}">${pad(s.n)}</a> ${esc(s.name)}`))}</div>`);
       B.push('</div>');
       return B.join('');
     },
   });
 
   // 2 · where we are
-  if (m.rows.length) {
+  if (rows.length) {
     const h = healthCounts(m);
     const building = m.open.filter((r) => str(r.status) === 'building').sort(byId);
     const cell = (n, what, hl) => `<div${hl && n ? ' class="hl"' : ''}><span class="big">${n}</span><span class="small">${esc(what)}</span></div>`;
@@ -248,33 +251,32 @@ function sheets(m, data, scoping) {
   }
 
   // 3 · what's next: ready to build, ranked (late first), then the rows held back
-  const ready = { ranked: list(m.ready?.ranked), unsized: list(m.ready?.unsized) };
-  const held = list(m.held);
+  const ready = { ranked: real(m.ready?.ranked, 'what'), unsized: real(m.ready?.unsized, 'what') };
+  const held = real(m.held, 'what');
   if (ready.ranked.length || ready.unsized.length || held.length) {
     const B = [];
     if (ready.ranked.length) {
       B.push(tbl(['#', 'Ready to build', 'ID', 'Module', 'Value · size', 'When'], ready.ranked.map((r, i) => tr([
-        num(String(i + 1)), `${lateTag(r)}<b>${esc(r.what)}</b>`, num(esc(r.id)), esc(who(str(r.module))), num(esc(sized(r) ? sizedText(r) : 'not yet sized')), esc(rowWhen(r)),
+        num(String(i + 1)), `${lateTag(r)}<b>${esc(r.what)}</b>`, num(esc(r.id)), esc(who(str(r.module))), num(esc(sizeOrNot(r))), esc(rowWhen(r)),
       ]))));
-    } else B.push('<p class="small">Nothing is ready to build.</p>');
+    } else if (!ready.unsized.length) B.push('<p class="small">Nothing is ready to build.</p>');
     const side = [];
     if (ready.unsized.length) side.push(`<div>${lab('Ready, not yet sized')}${ul(ready.unsized.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)}</span>`))}</div>`);
     if (held.length) {
-      const why = (r) => [list(r.waitsOn).length ? `after ${list(r.waitsOn).join(', ')}` : '', r.ownerAsk ? `waits on you: ${r.ownerAsk}` : ''].filter(Boolean).join('; ');
-      side.push(`<div>${lab('Held, not ready yet')}${ul(held.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)}</span>${why(r) ? ` <span class="small">${esc(why(r))}</span>` : ''}`))}</div>`);
+      side.push(`<div>${lab('Held, not ready yet')}${ul(held.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)}</span>${heldText(r) ? ` <span class="small">${esc(heldText(r))}</span>` : ''}`))}</div>`);
     }
     if (side.length) B.push(`<div class="cols c${side.length}">${side.join('')}</div>`);
     S.push({ section: 'Next', name: "What's next", title: "What's next", sub: 'Ready rows by value for size: S counts 1, M 2, L 4. Late first.', body: B.join('') });
   }
 
   // 4 · waiting on you: every row not yet approved, and every row that names what you must give
-  const waitingRows = list(m.waitingRows);
-  const live = filledText(m.waiting);
+  const waitingRows = real(m.waitingRows, 'what');
+  const live = filled(m.waiting);
   if (waitingRows.length || live) {
     const B = [];
     if (waitingRows.length) {
       B.push(tbl(['ID', 'Waiting on you', 'Module', 'What you give'], waitingRows.map((r) => tr([
-        num(esc(r.id)), `${lateTag(r)}<b>${esc(r.what)}</b>`, esc(who(str(r.module))), esc(filledText(r.waiting_on_owner) || 'Your go to start'),
+        num(esc(r.id)), `${lateTag(r)}<b>${esc(r.what)}</b>`, esc(who(str(r.module))), esc(ownerAskText(r)),
       ]))));
     }
     if (live) B.push(`<p class="note">Live list: ${esc(live)}</p>`);
@@ -317,7 +319,8 @@ function sheets(m, data, scoping) {
     if (scoping.structure.length) {
       S.push({
         section: 'Scoping: structure', name: 'Structure', title: 'How the parts connect', sub: 'Each arrow: what a part hands on.',
-        body: layered(scoping.structure, 'The main parts and what each feeds', 'arrow-structure'),
+        body: layered(scoping.structure, 'The main parts and what each feeds', 'arrow-structure')
+          + tbl(['ID', 'Part', 'What it does', 'Feeds'], scoping.structure.map((p) => tr([num(esc(p.id)), `<b>${esc(p.name)}</b>`, esc(p.line), esc(list(p.feeds).join(', ') || '—')])), 'gapt'),
       });
     }
     if (scoping.questions.length) {
@@ -329,22 +332,23 @@ function sheets(m, data, scoping) {
   }
 
   // 6 · the loop
-  if (m.loop.length) {
+  if (steps.length) {
     S.push({
-      section: 'The loop', name: 'The loop', title: `${count(m.loop.length)} step${m.loop.length === 1 ? '' : 's'}, every time`, sub: 'Each step is owned by one module.',
-      body: flow(m.loop.map((st) => ({ n: st.n, name: st.name, sub: `${who(st.owner)}${st.supports.length ? `; with ${st.supports.join(', ')}` : ''}` })), 'The loop, step by step', 'arrow-loop'),
+      section: 'The loop', name: 'The loop', title: `${count(steps.length)} step${steps.length === 1 ? '' : 's'}, every time`, sub: 'Each step is owned by one module.',
+      body: flow(steps.map((st) => ({ n: st.n, name: st.name, sub: who(st.owner) })), 'The loop, step by step', 'arrow-loop')
+        + tbl(['Step', 'Name', 'Owned by', 'Supported by'], steps.map((st) => tr([num(esc(st.n)), `<b>${esc(st.name)}</b>`, esc(who(st.owner)), esc(st.supports.map(who).join(', ') || '—')])), 'gapt'),
     });
   }
 
   // 7 · modules map
-  if (m.modules.length) {
+  if (modules.length) {
     const B = [];
     for (const plane of m.planes) {
-      B.push(lab(plane), '<div class="mods">');
-      for (const mod of m.modules.filter((x) => str(x.plane) === plane)) {
-        const c = { green: 0, amber: 0, red: 0 };
-        for (const p of mod.parts) { const k = str(p?.light).trim(); if (k in c) c[k]++; }
-        const parts = mod.parts.length ? `${mod.parts.length} part${mod.parts.length === 1 ? '' : 's'}: ${c.green} green, ${c.amber} amber, ${c.red} red` : 'No parts listed yet';
+      const mine = modules.filter((x) => str(x.plane) === plane);
+      if (!mine.length) continue;
+      B.push(lab(filled(plane) || 'Modules'), '<div class="mods">');
+      for (const mod of mine) {
+        const parts = mod.parts.length ? `${mod.parts.length} part${mod.parts.length === 1 ? '' : 's'}: ${partCounts(mod)}` : 'No parts listed yet';
         B.push(`<div class="mod"><div class="mh"><span>${esc(mod.id)}</span><span>${chip(mod.light)}</span></div><b>${esc(mod.name)}</b><p class="small">${esc(mod.role)}</p><p class="small">${esc(parts)}</p></div>`);
       }
       B.push('</div>');
@@ -354,12 +358,12 @@ function sheets(m, data, scoping) {
   }
 
   // 8 · roadmap by module: the rows the page shows; rows closed long ago fold into one line per module, as there
-  const shown = Array.isArray(m.shown) ? m.shown : m.rows;
-  const older = list(m.older);
-  if (m.rows.length) {
-    const groups = [...m.modules.map((mod) => ({ id: str(mod.id), label: `${str(mod.id)} · ${str(mod.name)}` }))];
+  const shown = real(Array.isArray(m.shown) ? m.shown : m.rows, 'what');
+  const older = real(m.older, 'what');
+  if (rows.length) {
+    const groups = [...modules.map((mod) => ({ id: str(mod.id), label: `${str(mod.id)} · ${str(mod.name)}` }))];
     const known = new Set(groups.map((g) => g.id));
-    const others = [...new Set(m.rows.map((r) => str(r.module)).filter((id) => !known.has(id)))].sort();
+    const others = [...new Set(rows.map((r) => str(r.module)).filter((id) => !known.has(id)))].sort();
     for (const id of others) groups.push({ id, label: id });
     const R = [];
     for (const g of groups) {
@@ -369,7 +373,7 @@ function sheets(m, data, scoping) {
       R.push(`<tr class="g"><td colspan="5">${esc(g.label)}</td></tr>`);
       for (const r of rs) {
         const lateMark = lateIds.has(str(r.id)) ? ' <mark>late</mark>' : '';
-        R.push(tr([num(esc(r.id)), `<b>${esc(r.what)}</b>`, `${esc(statusText(r))}${lateMark}`, esc(rowWhen(r)), num(sized(r) ? esc(sizedText(r)) : '—')]));
+        R.push(tr([num(esc(r.id)), `<b>${esc(r.what)}</b>`, `${esc(statusText(r))}${lateMark}`, esc(rowWhen(r)), num(esc(sizeOrNot(r)))]));
       }
       if (folded) R.push(`<tr><td></td><td colspan="4" class="small">${folded} older row${folded === 1 ? '' : 's'}, closed more than ${OLDER_THAN_DAYS} days before the as-of day</td></tr>`);
     }
@@ -377,30 +381,32 @@ function sheets(m, data, scoping) {
   }
 
   // 9 · objectives and rules
-  const rules = list(data.decided.rules);
-  if (m.objectives.length || rules.length) {
+  const rules = real(data.decided.rules, 'name');
+  const objectives = real(m.objectives, 'name');
+  if (objectives.length || rules.length) {
     const B = [];
-    if (m.objectives.length) B.push(tbl(['ID', 'Objective', 'Promise', 'Target', 'Measured by'], m.objectives.map((o) => tr([num(esc(o.id)), `<b>${esc(o.name)}</b>`, esc(o.promise), esc(o.target), esc(o.measured_by)]))));
+    if (objectives.length) B.push(tbl(['ID', 'Objective', 'Promise', 'Target', 'Measured by'], objectives.map((o) => tr([num(esc(o.id)), `<b>${esc(o.name)}</b>`, esc(o.promise), esc(o.target), esc(o.measured_by)]))));
     if (rules.length) B.push(`<div class="cols c1">${lab('Rules')}${ul(rules.map((r) => `<b>${esc(r.name)}</b> ${esc(r.text)} <span class="id">${esc(r.id)}</span>`))}</div>`);
-    S.push({ section: 'Decided', name: 'Objectives and rules', title: 'Objectives and rules', sub: m.goal, body: B.join('') });
+    S.push({ section: 'Decided', name: 'Objectives and rules', title: 'Objectives and rules', sub: filled(m.goal), body: B.join('') });
   }
 
   // 10 · not doing
-  if (m.notDoing.length) {
+  const notDoing = real(m.notDoing, 'what');
+  if (notDoing.length) {
     S.push({
       section: 'Decided', name: 'Not doing', title: 'Not doing', sub: 'Ruled out on purpose, and what would reopen each.',
-      body: tbl(['What', 'Why', 'Revisit if'], m.notDoing.map((n) => tr([`<b>${esc(n.what)}</b>`, esc(n.why), esc(n.revisit_if)]))),
+      body: tbl(['What', 'Why', 'Revisit if'], notDoing.map((n) => tr([`<b>${esc(n.what)}</b>`, esc(n.why), esc(n.revisit_if)]))),
     });
   }
 
   // 11 · competitors, then the gap matrix
-  const comps = list(data.blueprint.competitors).filter((c) => c && typeof c === 'object');
+  const comps = real(data.blueprint.competitors, 'name');
   if (comps.length) {
     S.push({
       section: 'Landscape', name: 'Competitors', title: 'Who else is out there', sub: '',
       body: tbl(['Name', 'Group', 'What they do', 'Last checked', 'Recheck by'], comps.map((c) => tr([`<b>${esc(c.name)}</b>`, esc(c.group), esc(c.one_liner), num(esc(fmtDay(c.last_checked))), num(esc(fmtDay(c.recheck_by)))]))),
     });
-    const caps = m.capabilities;
+    const caps = real(m.capabilities, 'name');
     const stated = comps.filter((c) => list(c.does).length || list(c.partly).length);
     if (caps.length && stated.length) {
       const groups = [...new Set(comps.map((c) => str(c.group)))];
@@ -425,10 +431,11 @@ function sheets(m, data, scoping) {
   }
 
   // 12 · research
-  if (m.research.length) {
+  const research = list(m.research).filter((r) => filled(researchFields(r).finding));
+  if (research.length) {
     S.push({
       section: 'Research', name: 'Research and sources', title: 'Research and sources', sub: 'Never deleted; a newer finding names the one it replaces.',
-      body: tbl(['Date', 'Finding', 'Informs', 'Where', 'Superseded by'], m.research.map((r) => {
+      body: tbl(['Date', 'Finding', 'Informs', 'Where', 'Superseded by'], research.map((r) => {
         const f = researchFields(r);
         return tr([num(esc(f.date ? fmtDay(f.date) : '—')), `<b>${esc(f.finding)}</b>`, esc(f.informs || '—'), esc(f.link || '—'), esc(f.superseded || '—')]);
       })),
@@ -436,7 +443,7 @@ function sheets(m, data, scoping) {
   }
 
   // 13 · exit tests
-  const tests = list(data.exitTests.exit_tests);
+  const tests = real(data.exitTests.exit_tests, 'passes_when');
   if (tests.length) {
     const msName = new Map(m.milestones.map((ms) => [str(ms.id), str(ms.name)]));
     S.push({
@@ -517,7 +524,7 @@ svg text{font-family:Inter,-apple-system,"Helvetica Neue",Helvetica,Arial,sans-s
 
 function sheetHtml(s, total, m, all) {
   const body = typeof s.body === 'function' ? s.body(all) : s.body;
-  const asOf = isDay(m.asOf) ? fmtDay(m.asOf) : m.asOf;
+  const asOf = isDay(m.asOf) ? fmtDay(m.asOf) : filled(m.asOf) || 'not reviewed yet';
   return `<section class="sheet" id="p-${pad(s.n)}"><i class="rm"></i>
 <div class="hdr"><span>§ ${pad(s.n)} — ${esc(s.section)}</span><span>P. ${pad(s.n)}</span></div>
 ${s.cover ? `<p class="lab">${esc(m.title)} · Blueprint &amp; Roadmap</p><h1>${esc(s.title)}</h1>` : `<h2>${esc(s.title)}</h2>`}

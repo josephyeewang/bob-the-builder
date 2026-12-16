@@ -44,7 +44,7 @@ export const CONTEXT = 'bob/review'; // ao/review/stamp.mjs STATUS_CONTEXT; this
 const MATERIAL = /^\d+ Material finding\(s\); see the comment$/;
 export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})(?: ask=([a-z0-9,-]{1,120}))?$/;
 export const DEFAULT_TIER1_LABELS = 'tier-1';
-export const DEFAULT_TICK_PATHS = 'docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md';
+export const DEFAULT_TICK_PATHS = 'docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md docs/blueprint/BLUEPRINT-deck.html';
 export const LOOKUPS = 3;
 // The most one reading shows: a compare's commits, a commit's files, a page of statuses.
 export const COMMITS_MAX = 250;

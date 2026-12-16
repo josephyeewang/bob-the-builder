@@ -502,7 +502,7 @@ test('tick on merge: a "Row: R-…" line in the description marks that row done 
   assert.match(row, /^date: "2026-12-07"$/m);
   assert.ok(row.includes(`- "merged acme/app#1 at ${MERGED.slice(0, 12)}"`), row);
   const changed = (await sh(['-C', w.bare, 'diff', '--name-only', w.before, 'main'])).split('\n').sort();
-  assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-1.yaml'], 'only the files after-merge-check lets through (TICK_PATHS)');
+  assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT-deck.html', 'docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-1.yaml'], 'only the files after-merge-check lets through (TICK_PATHS)');
   assert.equal(await sh(['-C', w.bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: R-M1-1 done (acme/app#1)');
   // Ticking the same pull request again changes nothing.
   const again = [];

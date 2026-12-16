@@ -24,7 +24,7 @@ import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { REPO_NAME, nodeFs } from '../../ao/front-door/config.mjs';
-import { blueprintDir, blueprintModules, hasBlueprint, readFlags, refreshBlueprint, runScript, writeRow } from '../../ao/blueprint/rows.mjs';
+import { blueprintDir, blueprintModules, hasBlueprint, pagePaths, readFlags, refreshBlueprint, runScript, writeRow } from '../../ao/blueprint/rows.mjs';
 
 const MODULE = /^[A-Za-z0-9._-]{1,60}$/;
 const refuse = (reason) => ({ ok: false, reason, text: `No row added: ${reason}.` });
@@ -72,7 +72,7 @@ export function addRowNative({ root, title, plan = '', pass, module, owner, mile
     refreshBlueprint({ root, commit, now, run });
     return refuse(`adding row ${id} broke a Blueprint check, so it was taken out again: ${checked.problems.join(' ')}`);
   }
-  const changed = [w.path, path.join(blueprintDir(root), 'BLUEPRINT.md')];
+  const changed = [w.path, ...pagePaths(root)];
   return { ok: true, id, changed, notes: checked.notes, text: [`Row ${id} added (planned): ${row.what}. Put "Row: ${id}" in the helper's brief; its pull request's description carries that line.`, ...checked.notes].join('\n') };
 }
 
