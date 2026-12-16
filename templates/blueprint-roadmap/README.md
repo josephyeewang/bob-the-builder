@@ -57,7 +57,7 @@ Two checks keep it true. They are copied into the project too; run them from the
 - `node scripts/blueprint/schema-check.mjs .`: every file has its fields.
 - `node scripts/blueprint/fact-twice-check.mjs .`: no owned fact is typed again in a chapter or card. Besides
   `docs/blueprint/cards/`, it reads only the files `blueprint.yaml` lists under `chapters` and `handwritten`, so list the
-  project's real documents there. It warns about a listed path that doesn't exist.
+  project's real documents there. It warns about a listed path that gives it nothing to read.
 
 A third keeps it fresh, and only warns, so it never holds back an urgent fix:
 
