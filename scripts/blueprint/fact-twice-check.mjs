@@ -39,7 +39,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, isPlaceholder } from './rules.mjs';
+import { ISO, isPlaceholder, escapeNote } from './rules.mjs';
 
 const root = path.resolve(process.argv[2] || '.');
 const bp = path.join(root, 'docs', 'blueprint');
@@ -209,8 +209,6 @@ for (const file of [...targets].sort()) {
   });
 }
 
-// GitHub reads %, CR and LF in a note's text as its own codes, so they are escaped there.
-const escapeNote = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 const notes = [];
 if (unread.length) notes.push(`${unread.length} path(s) listed in docs/blueprint/blueprint.yaml gave nothing to check: ${unread.join(', ')}. Point each at a real .md file or a folder of them, or remove it.`);
 if (targets.size === 0) notes.push('no hand-written file was read, so this check proves nothing yet. List the project\'s real documents under chapters or handwritten in docs/blueprint/blueprint.yaml.');

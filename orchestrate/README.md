@@ -4,7 +4,7 @@ ORCHESTRATE runs a Bob product through one loop: talk, roadmap, build, check, ba
 
 **Status:** what is running, parked or dropped, and every date, is on [the Blueprint](../docs/blueprint/BLUEPRINT.md), the one status page.
 
-**What it is (D-041):** ORCHESTRATE is Bob's Rule 34. It builds on the native tools (helpers, worktrees, background runs, tab-to-tab messages) and adds only what they lack, in `native/`: the review before merge and the roadmap tick. The other folders (`modules/`, `setup/`, `wiring/`, and `ao/` apart from the rules, reviewer and roadmap pieces `native/` reuses) hold the earlier engine, which is kept but not run.
+**What it is (D-041):** ORCHESTRATE is Bob's Rule 34. It builds on the native tools (helpers, worktrees, background runs, tab-to-tab messages) and adds only what they lack, in `native/`: the review before merge and the roadmap tick. The other folders (`modules/`, `setup/`, `wiring/`, and `ao/` apart from the rules, reviewer and roadmap pieces `native/` reuses) hold the earlier engine.
 
 ## Rules for this folder
 - **Code:** plain Node with **no dependencies**, written as ES modules (`.mjs`). Tests sit beside the code as `*.test.mjs`. Run them with `node --test $(find orchestrate -name '*.test.mjs')`.

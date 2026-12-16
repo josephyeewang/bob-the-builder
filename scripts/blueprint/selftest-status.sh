@@ -70,7 +70,10 @@ sed -i.bak 's/^what: .*/what: "Ship the first screen"/' "$TMP/b5/docs/blueprint/
 (cd "$TMP/b5" && git init -q -b main && git add -A && GIT_COMMITTER_DATE=2031-03-01T12:00:00Z GIT_AUTHOR_DATE=2031-03-01T12:00:00Z git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm init && git branch "rel%1") >/dev/null 2>&1
 expect "the stale note escapes a % in its text as %25" 0 "^::warning title=Blueprint as-of date is stale::.*newest change on rel%251 " -- env GITHUB_ACTIONS=true node "$AC" "$TMP/b5" --ref "rel%1"
 refuse "... and leaves no raw % behind in the note" "^::warning title=Blueprint as-of date is stale::.*rel%1 " -- env GITHUB_ACTIONS=true node "$AC" "$TMP/b5" --ref "rel%1"
-expect "the note escape turns %, CR and LF into %25, %0D and %0A" 0 '^"a%25b%0D%0Ac"$' -- node -e 'import(process.argv[1]).then((m) => console.log(JSON.stringify(m.escapeNote("a%b\r\nc"))))' "$AC"
+expect "the note escape turns %, CR and LF into %25, %0D and %0A" 0 '^"a%25b%0D%0Ac"$' -- node -e 'import(process.argv[1]).then((m) => console.log(JSON.stringify(m.escapeNote("a%b\r\nc"))))' "$HERE/rules.mjs"
+blank "$TMP/b6"; printf 'id: R-M1-1\nwhat: x\n\tbad: tab\n' > "$TMP/b6/docs/blueprint/rows/R-M1-1.yaml"
+expect "a row that does not parse is left to schema-check: the as-of check still runs and warns" 0 "not filled in yet: as_of is still the placeholder\." -- node "$AC" "$TMP/b6"
+expect "the note escape is written once, in rules.mjs, and imported by all three checks" 0 "" -- bash -c "cd '$HERE' && ! grep -l 'escapeNote = ' as-of-check.mjs fact-twice-check.mjs status-twice-check.mjs && for f in as-of-check.mjs fact-twice-check.mjs status-twice-check.mjs; do grep -qE \"^import .*escapeNote.* from './rules\\.mjs';\" \"\$f\" || { echo \"\$f does not import it\"; exit 1; }; done"
 refuse "Bob's own Blueprint is filled in (no not-filled warning)" "not filled in yet" -- node "$AC" "$BOB"
 
 echo "status-twice-check.mjs — status lives only on the Blueprint"

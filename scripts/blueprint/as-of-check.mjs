@@ -32,7 +32,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, isPlaceholder } from './rules.mjs';
+import { ISO, isPlaceholder, escapeNote } from './rules.mjs';
 
 const DAY_MS = 86400000;
 
@@ -103,14 +103,14 @@ function templateSigns(root, bp) {
   const rows = fs.existsSync(rowsDir) ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')) : [];
   if (rows.length === 1) {
     let row = null;
-    try { row = parseYaml(fs.readFileSync(path.join(rowsDir, rows[0]), 'utf8'), `docs/blueprint/rows/${rows[0]}`); } catch { /* schema-check reports it */ }
+    try { row = parseYaml(fs.readFileSync(path.join(rowsDir, rows[0]), 'utf8'), `docs/blueprint/rows/${rows[0]}`); } catch (e) {
+      if (!(e instanceof YamlLiteError)) throw e; // a row that does not parse is schema-check.mjs's to report
+    }
     if (row && isPlaceholder(row.what)) signs.push(`the only roadmap row is the template's example (${row.id ?? rows[0]})`);
   }
   return signs;
 }
 
-// GitHub reads %, CR and LF in a note's text as its own codes, so they are escaped there.
-export const escapeNote = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 
 function main() {
   const o = parseArgs(process.argv.slice(2));

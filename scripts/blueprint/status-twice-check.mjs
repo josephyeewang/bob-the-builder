@@ -28,7 +28,7 @@
 // WHAT IT REPORTS: every other such section, as path:line and its heading.
 // WARNS BY DEFAULT (exit 0; on GitHub Actions also a warning note per section), so a project that just took the check
 //   is shown its copies without being blocked. --strict exits 1 on any finding, for a project that has cleaned up.
-// Needs yaml-lite.mjs beside it (to read the handwritten: list). With no docs/blueprint/blueprint.yaml it still reads
+// Needs yaml-lite.mjs (to read the handwritten: list) and rules.mjs (the note escape) beside it. With no blueprint.yaml it still reads
 //   the fixed files above.
 // LIMIT, said plainly: it finds status sections by their labels. Status written under another heading, or in plain
 //   prose, is not caught; the review checks for that.
@@ -41,6 +41,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
+import { escapeNote } from './rules.mjs';
 
 // "What's next" with a straight or curly apostrophe, or none.
 const STATUS_RE = /\b(where we are|current status|next steps|what['’]?s next|open items|current continuation)\b/i;
@@ -212,8 +213,7 @@ function main() {
     for (const s of findStatusSections(fs.readFileSync(file, 'utf8'))) findings.push({ rel, ...s });
   }
 
-  // GitHub reads %, CR and LF in a note's text (and also , and : in its properties) as its own codes.
-  const escapeNote = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  // A note property (file=…) also reads , and : as its own codes, so they are escaped there too.
   const escapeProp = (s) => escapeNote(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
   const onGitHub = process.env.GITHUB_ACTIONS === 'true';
   const notes = [];

@@ -191,7 +191,7 @@ const PIECES = [
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
     what: "the Blueprint's freshness check: warns when the as-of date is more than 7 days behind the newest merge" },
   { id: "blueprint-status-twice-check", kind: "file", path: "scripts/blueprint/status-twice-check.mjs", source: "scripts/blueprint/status-twice-check.mjs", decisions: ["D-043"], with: "blueprint",
-    needs: ["blueprint-yaml-reader"],
+    needs: ["blueprint-rules", "blueprint-yaml-reader"],
     what: "the Blueprint's status check: warns when AGENTS.md, README.md or docs/ keep their own status section instead of a pointer to the Blueprint" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the small file reader the four Blueprint checks use" },

@@ -1270,6 +1270,8 @@ expect "bob-init: the project's own schema check passes on it" 0 "every fact fil
 expect "bob-init: the project's own fact-twice check passes on it" 0 "no owned fact typed twice" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/fact-twice-check.mjs ."
 expect "bob-init: its workflow runs both checks" 0 "" -- bash -c "grep -q 'node scripts/blueprint/schema-check.mjs' '$BP/bp-new/.github/workflows/blueprint-check.yml' && grep -q 'node scripts/blueprint/fact-twice-check.mjs' '$BP/bp-new/.github/workflows/blueprint-check.yml'"
 expect "bob-init: the as-of check is copied in and skips the fresh placeholder (D-046)" 0 "placeholder.*skipped" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/as-of-check.mjs ."
+expect "bob-init: the status check is copied in, and the scaffold it wrote keeps no status outside the Blueprint (--strict)" 0 "no status section outside the Blueprint" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/status-twice-check.mjs . --strict"
+expect "bob-init: its workflow runs the status check" 0 "" -- grep -q 'node scripts/blueprint/status-twice-check.mjs' "$BP/bp-new/.github/workflows/blueprint-check.yml"
 expect "bob-init: the Blueprint is in the first commit" 0 "docs/blueprint/decided.yaml" -- git -C "$BP/bp-new" ls-files docs/blueprint/decided.yaml
 expect "bob-init + UPGRADE: a fresh project has nothing to update" 0 "Nothing is out of date" -- bpup bp-new
 sed -i.bak 's/^goal: .*/goal: "Our own goal, already written."/' "$BP/bp-new/docs/blueprint/decided.yaml"; rm "$BP/bp-new/docs/blueprint/decided.yaml.bak"
@@ -1347,7 +1349,7 @@ bpinit prefact
 rm "$BP/prefact/scripts/blueprint/fact-twice-check.mjs" "$BP/prefact/scripts/blueprint/rules.mjs"
 expect "project with no rules file: --apply blueprint-fact-twice-check brings it" 0 "\[blueprint-rules\]: .*needed by blueprint-fact-twice-check" -- bpup prefact --apply blueprint-fact-twice-check
 expect "... and the fact-twice check loads and runs" 0 "no owned fact typed twice" -- bash -c "cd '$BP/prefact' && node scripts/blueprint/fact-twice-check.mjs ."
-for bpid in blueprint-schema-check blueprint-fact-twice-check blueprint-as-of-check blueprint-check-workflow; do
+for bpid in blueprint-schema-check blueprint-fact-twice-check blueprint-as-of-check blueprint-status-twice-check blueprint-check-workflow; do
   expect "$bpid declares the shared rules file as a need" 0 '"blueprint-rules"' -- awk -v id="id: \"$bpid\"" 'index($0, id) { getline; print }' "$HERE/bob-upgrade.mjs"
 done
 # The installer itself: refuses to write into an existing folder, and refuses a bad date.

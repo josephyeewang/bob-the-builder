@@ -495,7 +495,9 @@ if [[ ! -f README.md ]]; then
 
 ## Status
 
-Built using the [Bob the Builder](https://github.com/josephyeewang/bob-the-builder) protocol. Current phase: see \`docs/build-manifest.md\`.
+See [the Blueprint](docs/blueprint/BLUEPRINT.md), the one status page.
+
+Built using the [Bob the Builder](https://github.com/josephyeewang/bob-the-builder) protocol.
 EOF
 else
   echo "✓ README.md already exists — leaving it alone."
