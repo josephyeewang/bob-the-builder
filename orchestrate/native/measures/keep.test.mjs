@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, utimesS
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { runCmd } from '../../ao/review/io.mjs';
-import { countTouches, isoWeek, ownerTurn, projectOf, readClaude, readCodex, readWeek, run as touches, saveWeeks, summary, textCounts, weekly } from './touches.mjs';
+import { countTouches, githubComments, isoWeek, ownerTurn, projectOf, readClaude, readCodex, readWeek, run as touches, saveWeeks, summary, textCounts, weekly } from './touches.mjs';
 import { findingDay, findingRepeats, readFindings } from './findings.mjs';
 import { readSaved, savedBase, trendLines } from './saved.mjs';
 import { jobArgs, LABELS, plist } from './launchd.mjs';
@@ -190,7 +190,7 @@ function fakeGh({ comments = [], prs = [] } = {}) {
       gh: async (args) => {
         calls.push(args);
         if (args[0] === 'api' && args[1] === 'user') return { code: 0, stdout: 'owner-login\n', stderr: '' };
-        if (args[0] === 'api' && args[1] === '--paginate') return { code: 0, stdout: comments.map(([who, at]) => `${who}\t${at}`).join('\n'), stderr: '' };
+        if (args[0] === 'api' && args[1] === '--paginate') return { code: 0, stdout: comments.map(([who, at, body = 'thanks, go ahead']) => JSON.stringify({ who, at, body })).join('\n'), stderr: '' };
         if (args[0] === 'pr') return { code: 0, stdout: JSON.stringify(prs), stderr: '' };
         return { code: 1, stdout: '', stderr: 'unexpected' };
       },
@@ -213,7 +213,12 @@ test('scorecard: the weekly light run covers the week just ended (Monday to Sund
   writeFileSync(findings, `${JSON.stringify({ repo: 'o/r', pr: 1, sha: 'a', date: '2026-12-01', severity: 'material', kind: 'missing-test' })}\n`);
   const argv = ['--dir', dir, '--repo', 'o/r', '--light', '--save'];
   // Monday 7 Dec: the week just ended is W49 (30 Nov to 6 Dec).
-  const gh1 = fakeGh({ comments: [['owner-login', '2026-12-02T10:00:00Z'], ['someone-else', '2026-12-02T11:00:00Z'], ['owner-login', '2026-12-07T09:00:00Z']] });
+  // Under the owner's name: one comment he typed, and three Bob's tools posted (a review, an approval record, an alert).
+  const gh1 = fakeGh({ comments: [
+    ['owner-login', '2026-12-03T09:00:00Z', '**Bob review: 1 Material finding(s) on `abc1234`.** This pull request does not merge until…'],
+    ['owner-login', '2026-12-03T10:00:00Z', '**Owner approval recorded for an ask-first change** on `abc123456789`…'],
+    ['owner-login', '2026-12-04T10:00:00Z', '@owner-login the gate is stuck\n\n<sub>key: gate-stuck · 2026-12-04T10:00:00.000Z · sent at most once a day per key</sub>\n'],
+    ['owner-login', '2026-12-02T10:00:00Z'], ['someone-else', '2026-12-02T11:00:00Z'], ['owner-login', '2026-12-07T09:00:00Z']] });
   const first = capture();
   assert.equal(await scorecard({ argv, io: gh1.io, now: new Date(2026, 11, 7, 8, 30), home, countTouchesFn: touchesOf(4, new Date(2026, 11, 1), dir), ...first }), 0);
   const t1 = first.lines.join('\n');
@@ -223,8 +228,8 @@ test('scorecard: the weekly light run covers the week just ended (Monday to Sund
   assert.match(t1, /Source used: the review findings file .*findings\.jsonl\./);
   assert.match(t1, /Review findings: \*\*0\*\* kinds of Material finding came back within 30 days in the week/);
   assert.doesNotMatch(t1, /Audit ledger:/, 'the findings file, when it holds this repository, replaces the ledger');
-  assert.match(t1, /\*\*4\*\* messages typed .* You wrote \*\*1\*\* comment on o\/r's pull requests and issues\./);
-  assert.match(t1, /\| 2026-W49 \| 4 \| 0 \| 2, 2 \| 2 \| 1 \|/);
+  assert.match(t1, /- Your own comments on GitHub: not counted: needs a way to tell the comments the owner typed from those AI tabs write .* \(this week: 4 comments under your name on o\/r's pull requests and issues, 3 of them from Bob's tools, 1 with no marker\)\./);
+  assert.match(t1, /\| 2026-W49 \| 4 \| 0 \| 2, 2 \| 2 \|\n/);
   assert.match(t1, /No earlier saved light weekly scorecard/);
   assert.ok(existsSync(join(kept(home), 'scorecard-2026-12-07-light.md')));
   assert.ok(existsSync(join(kept(home), 'touches-2026-W49.json')));
@@ -241,7 +246,7 @@ test('scorecard: the weekly light run covers the week just ended (Monday to Sund
   assert.doesNotMatch(t2, /Repeats in the audit ledger/, 'only the source the page used');
   assert.match(t2, /- Owner messages: 4 → 10 \(up 6\)\./);
   assert.match(t2, /- Owner messages outside the front door: 2 → 5 \(up 3\)\./);
-  assert.match(t2, /- Owner comments on GitHub: 1 → 0 \(down 1\)\./);
+  assert.doesNotMatch(t2, /comments on GitHub: \d+ →/, 'not a touch count, so no trend');
   assert.doesNotMatch(t2, /Rework rate: |Merge wait \(median\)/, 'rework and merge wait trend only month against month');
   const k = JSON.parse(readFileSync(join(kept(home), 'scorecard-2026-12-14-light.json'), 'utf8'));
   assert.equal(k.measures.findingRepeats, 1);
@@ -309,7 +314,7 @@ test('scorecard: more than 10 messages outside the front door in a week says "co
   assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light'], io: ghDown, now: new Date(2026, 11, 14, 8), home, countTouchesFn: touchesOf(24, new Date(2026, 11, 9), dir), ...out }), 1);
   const t = out.lines.join('\n');
   assert.match(t, /\*\*Consider fewer, larger cards:\*\* 2026-W50 had 12 messages outside the front door \(more than 10 in a week\)/);
-  assert.match(t, /Your comments on GitHub: not counted \(your GitHub login could not be read/);
+  assert.match(t, /- Your own comments on GitHub: not counted: .*\(the comments could not be read: your GitHub login could not be read/);
   assert.match(t, /Source used: the audit ledger, because the review findings file .* is not there; it is used when present, and the review does not write it yet\./);
   const few = capture();
   await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light'], io: fakeGh().io, now: new Date(2026, 11, 14, 8), home, countTouchesFn: touchesOf(20, new Date(2026, 11, 9), dir), ...few });
@@ -411,6 +416,26 @@ test('trend: the repeat count is compared only when both pages used the same sou
   const prev = { measures: { ledgerRepeats: 1, findingRepeats: null } };
   assert.deepEqual(trendLines(prev, { ledgerRepeats: null, findingRepeats: 2 }), []);
   assert.deepEqual(trendLines(prev, { ledgerRepeats: 3, findingRepeats: null }), ['Repeats in the audit ledger: 1 → 3 (up 2).']);
+});
+
+test('github comments: only what the owner typed counts; every kind of comment Bob\'s tools post under his name is left out', async () => {
+  const { findingsComment } = await import('../../ao/review/review.mjs');
+  const { approvalComment } = await import('../review/merge-pr.mjs');
+  const mine = 'looks good, merge when green';
+  const bob = [
+    findingsComment({ head: 'a'.repeat(40), role: 'reviewer', material: 1, notes: [{ level: 'material', says: 'x' }] }),
+    findingsComment({ head: 'b'.repeat(40), role: 'auditor', material: 2, notes: [] }),
+    approvalComment({ words: 'yes', head: 'c'.repeat(40), date: '2026-12-03', reason: 'touches money' }),
+    '@owner-login stuck\n\n<sub>key: k · 2026-12-03T00:00:00.000Z · sent at most once a day per key</sub>\n',
+    'Still failing since 2026-12-01.',
+    'Cleared: the check passes again.',
+    'a later tool\n<!-- bob:tick -->',
+  ];
+  const lines = [[mine, '2026-12-02T09:00:00Z'], ...bob.map((b) => [b, '2026-12-03T09:00:00Z']), ['Bob review: mentioned mid-sentence is still mine', '2026-12-09T09:00:00Z']];
+  const io = { gh: async (args) => (args[1] === 'user' ? { code: 0, stdout: 'owner-login\n' } : { code: 0, stdout: lines.map(([body, at]) => JSON.stringify({ who: 'owner-login', at, body })).join('\n') }) };
+  const r = await githubComments({ io, repo: 'o/r', from: new Date(2026, 11, 1), to: new Date(2026, 11, 14) });
+  assert.deepEqual([r.total, r.byBob], [2, bob.length]);
+  assert.deepEqual(r.byWeek, { '2026-W49': 1, '2026-W50': 1 });
 });
 
 // ---------- the printed jobs ----------

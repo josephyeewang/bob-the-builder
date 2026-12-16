@@ -40,6 +40,7 @@ import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { addDays, localDay } from './common.mjs';
+import { isBobComment } from '../../ao/review/review.mjs';
 
 /** Claude Code's default cleanup period: chat records older than this many days may be gone. */
 export const CHAT_KEEP_DAYS = 30;
@@ -275,26 +276,31 @@ export async function countTouches({ home = homedir(), since, read = { claude: r
 
 /**
  * The owner's own comments on a repository's pull requests and issues (GitHub's issue-comments list holds both), from
- * `from` to `to`: one gh call for the owner's login and one for the repository's comments. Only the author and the time
- * of each comment are read, never its text. Review comments on a pull request's lines are not in that list, so they
- * are not counted. → { login, total, byWeek: { 'YYYY-Www': n } }; throws a plain reason when gh fails.
+ * `from` to `to`: one gh call for the owner's GitHub name and one for the repository's comments. Bob's own tools post
+ * under the owner's name too, so a comment carrying one of their markers (BOB_COMMENT_MARKERS, ao/review/review.mjs) is
+ * left out: each comment's text is tested against them in memory and never printed or kept. Comments an AI tab writes
+ * by hand under the owner's name carry no marker and are counted. Review comments on a pull request's lines are not in
+ * that list. → { login, total, byBob, byWeek: { 'YYYY-Www': n } }; throws a plain reason when gh fails.
  */
 export async function githubComments({ io, repo, from, to }) {
   const me = await io.gh(['api', 'user', '--jq', '.login']);
   const login = me.code === 0 ? me.stdout.trim() : '';
   if (!login) throw new Error(`your GitHub login could not be read (gh ${me.code})`);
-  const r = await io.gh(['api', '--paginate', `repos/${repo}/issues/comments?since=${from.toISOString()}&per_page=100`, '--jq', '.[] | [.user.login, .created_at] | @tsv']);
+  const r = await io.gh(['api', '--paginate', `repos/${repo}/issues/comments?since=${from.toISOString()}&per_page=100`, '--jq', '.[] | {who: .user.login, at: .created_at, body: .body}']);
   if (r.code !== 0) throw new Error(`the comments of ${repo} could not be read (gh ${r.code})`);
   const byWeek = {};
   let total = 0;
+  let byBob = 0;
   for (const line of r.stdout.split('\n')) {
-    const [who, when] = line.split('\t');
-    const at = new Date(when);
-    if (who !== login || Number.isNaN(at.getTime()) || at < from || at >= to) continue;
+    let c;
+    try { c = JSON.parse(line); } catch { continue; }
+    const at = new Date(c?.at);
+    if (c?.who !== login || Number.isNaN(at.getTime()) || at < from || at >= to) continue;
+    if (isBobComment(c.body)) { byBob += 1; continue; }
     total += 1;
     byWeek[isoWeek(at)] = (byWeek[isoWeek(at)] ?? 0) + 1;
   }
-  return { login, total, byWeek };
+  return { login, total, byBob, byWeek };
 }
 
 const weekFile = (home, w) => join(measuresDir(home), `touches-${w}.json`);

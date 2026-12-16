@@ -81,6 +81,8 @@ export const NOT_COUNTED = Object.freeze([
   ['Allowance per finished card', "usage per card; only the account's 5-hour and weekly percentages are saved"],
   ['Time from go to live', "the time of the owner's go on each card; a go isn't recorded with a time yet"],
 ]);
+/** Why the owner's own GitHub comments are not a touch count yet (shown with the window's raw figures). */
+export const GITHUB_COMMENTS_NEED = "a way to tell the comments the owner typed from those AI tabs write under his GitHub name: Bob's tools mark theirs and are left out, but a tab writing a comment by hand (fix notes, \"landed through…\", fresh reviews) carries no marker, and nearly every remaining comment is one of those";
 
 /** The month to report: { from, to (exclusive), label, toDate }. `month` is 'YYYY-MM' or undefined (last full month). */
 export function monthWindow(month, now) {
@@ -370,18 +372,16 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   if (!touches) out.push('Not counted: the chat records could not be read (see below).');
   else {
     const t = touches.total;
-    const gh = touches.github;
-    const ghText = gh.error ? ` Your comments on GitHub: not counted (${gh.error}).` : ` You wrote **${gh.total}** comment${gh.total === 1 ? '' : 's'} on ${repo}'s pull requests and issues.`;
     const cv = touches.coverage;
     out.push(`Days counted: ${cv.days - cv.missing.length} of ${cv.days} (${cv.fromSaved} from saved weekly counts, ${cv.fromLive} from chat records).`);
-    if (cv.missing.length) out.push(`**Incomplete:** ${cv.missing.length} day${cv.missing.length === 1 ? '' : 's'} (${dayRanges(cv.missing)}) ${cv.missing.length === 1 ? 'has' : 'have'} no saved weekly count and ${cv.missing.length === 1 ? 'is' : 'are'} older than the ${CHAT_KEEP_DAYS} days Claude Code keeps chat records, so ${cv.missing.length === 1 ? 'it is' : 'they are'} left out. The message, paste and outside-the-front-door numbers below and their trend are incomplete (the GitHub comments, read from GitHub, are not). The weekly job saves each week's counts so this does not happen.`);
+    if (cv.missing.length) out.push(`**Incomplete:** ${cv.missing.length} day${cv.missing.length === 1 ? '' : 's'} (${dayRanges(cv.missing)}) ${cv.missing.length === 1 ? 'has' : 'have'} no saved weekly count and ${cv.missing.length === 1 ? 'is' : 'are'} older than the ${CHAT_KEEP_DAYS} days Claude Code keeps chat records, so ${cv.missing.length === 1 ? 'it is' : 'they are'} left out. The numbers below and their trend are incomplete. The weekly job saves each week's counts so this does not happen.`);
     out.push('');
-    out.push(`**${t.messages}** message${t.messages === 1 ? '' : 's'} typed by the owner in this project over ${t.activeDays} active day${t.activeDays === 1 ? '' : 's'} (${t.perActiveDay} a day), **${t.outside}** of them outside the front door, and ${t.pastes} paste${t.pastes === 1 ? '' : 's'}.${ghText}`);
-    out.push('', '| Week | Messages | Pastes | Tabs typed in per day (mean, most) | Outside the front door | Your GitHub comments |', '|---|---|---|---|---|---|');
-    for (const w of touches.weeks) out.push(`| ${w.week}${w.unfinished ? ' (not over)' : w.partial ? ' (part)' : ''}${w.missing ? ` (${w.missing} day${w.missing === 1 ? '' : 's'} missing)` : ''} | ${w.messages} | ${w.pastes} | ${w.tabsPerDayMean}, ${w.tabsPerDayMost} | ${w.outside} | ${gh.error ? '—' : (gh.byWeek[w.week] ?? 0)} |`);
+    out.push(`**${t.messages}** message${t.messages === 1 ? '' : 's'} typed by the owner in this project over ${t.activeDays} active day${t.activeDays === 1 ? '' : 's'} (${t.perActiveDay} a day), **${t.outside}** of them outside the front door, and ${t.pastes} paste${t.pastes === 1 ? '' : 's'}.`);
+    out.push('', '| Week | Messages | Pastes | Tabs typed in per day (mean, most) | Outside the front door |', '|---|---|---|---|---|');
+    for (const w of touches.weeks) out.push(`| ${w.week}${w.unfinished ? ' (not over)' : w.partial ? ' (part)' : ''}${w.missing ? ` (${w.missing} day${w.missing === 1 ? '' : 's'} missing)` : ''} | ${w.messages} | ${w.pastes} | ${w.tabsPerDayMean}, ${w.tabsPerDayMost} | ${w.outside} |`);
     const busy = touches.weeks.filter((w) => w.outside > LARGER_CARDS_OVER);
     if (busy.length) out.push('', `**Consider fewer, larger cards:** ${busy.map((w) => `${w.week} had ${w.outside} messages outside the front door`).join('; ')} (more than ${LARGER_CARDS_OVER} in a week). Larger cards mean fewer tabs to step into.`);
-    out.push('', `How it is counted: messages the owner typed in Claude Code tabs whose folder is ${touches.project} (or one of its worktrees), and in Codex sessions run there; tool results, system and hook text, compaction summaries, messages from other sessions or agents, and pasted blocks are left out; pastes are counted on their own. Weeks are ISO weeks (Monday to Sunday); a week the ${unit} covers only in part is marked "(part)" ("(not over)" while it runs) and counts only its days inside the ${unit}. ${HEURISTIC[0].toUpperCase()}${HEURISTIC.slice(1)}. GitHub comments are the comments your login wrote on the repository's pull requests and issues (not review comments on a pull request's lines). Only counts are read out; no message text.`);
+    out.push('', `How it is counted: messages the owner typed in Claude Code tabs whose folder is ${touches.project} (or one of its worktrees), and in Codex sessions run there; tool results, system and hook text, compaction summaries, messages from other sessions or agents, and pasted blocks are left out; pastes are counted on their own. Weeks are ISO weeks (Monday to Sunday); a week the ${unit} covers only in part is marked "(part)" ("(not over)" while it runs) and counts only its days inside the ${unit}. ${HEURISTIC[0].toUpperCase()}${HEURISTIC.slice(1)}. Only counts are read out; no message text.`);
   }
   out.push('');
 
@@ -399,6 +399,9 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
 
   out.push('## Not counted yet', '');
   for (const [m, needs] of NOT_COUNTED) out.push(`- ${m}: not counted: needs ${needs}.`);
+  const gh = touches?.github;
+  const raw = !gh ? '' : gh.error ? ` (the comments could not be read: ${gh.error})` : ` (this ${unit}: ${gh.total + gh.byBob} comments under your name on ${repo}'s pull requests and issues, ${gh.byBob} of them from Bob's tools, ${gh.total} with no marker)`;
+  out.push(`- Your own comments on GitHub: not counted: needs ${GITHUB_COMMENTS_NEED}${raw}.`);
   out.push('');
   out.push('## What was read', '');
   for (const n of notes) out.push(`- ${n}`);
@@ -556,7 +559,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     let github;
     try {
       github = await githubComments({ io: theIo, repo, from: win.from, to: win.to });
-      notes.push(`your comments on ${repo}'s pull requests and issues (as ${github.login}): ${github.total}`);
+      notes.push(`comments under ${github.login} on ${repo}'s pull requests and issues: ${github.total} counted, ${github.byBob} posted by Bob's tools left out`);
     } catch (e) { failed = true; github = { error: e.message, byWeek: {} }; notes.push(`your GitHub comments on ${repo}: FAILED (${e.message})`); }
     touches = { project, weeks, github, coverage, total: { ...total, perActiveDay: total.activeDays ? Math.round((10 * total.messages) / total.activeDays) / 10 : 0 } };
     for (const n of counted.notes) notes.push(n);
@@ -572,7 +575,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     lessonRepeats: lessons.result ? lessons.result.repeats.length : null,
     mergeWaitMedianMs: wait?.count ? wait.median : null,
     intoChecks: intoChecks?.classes?.length ? { part: intoChecks.classes.filter((c) => c.check).length, whole: intoChecks.classes.length } : null,
-    touches: touches ? { messages: touches.total.messages, outside: touches.total.outside, pastes: touches.total.pastes, perActiveDay: touches.total.perActiveDay, githubComments: touches.github.error ? null : touches.github.total, complete: !touches.coverage.missing.length, daysMissing: touches.coverage.missing.length } : null,
+    touches: touches ? { messages: touches.total.messages, outside: touches.total.outside, pastes: touches.total.pastes, perActiveDay: touches.total.perActiveDay, complete: !touches.coverage.missing.length, daysMissing: touches.coverage.missing.length } : null,
   };
   const save = flags.has('--save');
   const keptDir = measuresDir(home);

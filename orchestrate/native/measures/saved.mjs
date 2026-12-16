@@ -81,7 +81,6 @@ export function trendLines(prev, cur) {
     num('Owner messages per active day', p.touches.perActiveDay, c.touches.perActiveDay);
     num('Owner messages outside the front door', p.touches.outside, c.touches.outside);
     num('Pastes', p.touches.pastes, c.touches.pastes);
-    num('Owner comments on GitHub', p.touches.githubComments, c.touches.githubComments);
   }
   return out;
 }
