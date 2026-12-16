@@ -19,3 +19,15 @@ export const NO_DATE = 'none';
 // value divided by the size's weight.
 export const VALUE = /^[1-5]$/;
 export const SIZE_WEIGHT = Object.freeze({ S: 1, M: 2, L: 4 });
+
+// What a row's status means for the owner: `planned` is not approved yet (it needs the owner's go); `building` is
+// approved, ready or in progress. The closed statuses never show as due, late or ready.
+export const CLOSED = Object.freeze(['done', 'dropped', 'not done', 'parked']);
+
+// A row's optional `after:` lists the row ids it waits on; it is ready only when every one of them is done. Read here
+// once, so the page builder and any script that looks for ready work agree on what the field holds.
+export const afterOf = (row) => (row && Array.isArray(row.after) ? row.after.map((x) => String(x).trim()).filter(Boolean) : []);
+
+// Done and dropped rows whose newest date (the row's date, or a YYYY-MM-DD inside a receipt) is more than this many
+// days before the as-of day fold into one "older rows" line per module, so the page stays short as a project ages.
+export const OLDER_THAN_DAYS = 30;

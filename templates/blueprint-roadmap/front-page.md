@@ -400,11 +400,14 @@ Rows:
 ### The ranked "next" list
 
 <!-- generated -->
-<!-- from: rows/*.yaml (value, size, status) -->
-The ready rows ranked by value for their size, inside the priority
-rule. The lead takes the top one or writes one line on why not.
+<!-- from: rows/*.yaml (value, size, status, after, date) -->
+Two lists. **Ready to build:** approved rows (`building`) whose
+`after:` rows are all done, ranked by value for their size inside
+the priority rule; late rows first. The lead takes the top one or
+writes one line on why not. Held rows are named with what they
+wait on. **Needs your go:** rows not yet approved (`planned`).
 
-1. <row> · value <n> · size <S/M/L>
+1. <Late ·> <row> · value <n> · size <S/M/L>
 
 **Shipped vs planned** (weekly line): <n> shipped of <n> planned
 <!-- /generated -->
@@ -413,11 +416,11 @@ rule. The lead takes the top one or writes one line on why not.
 ## 5d · Waiting on you [C]
 
 <!-- generated -->
-<!-- Generated: the first five sub-lists from the record (the one
-     home of live asks), the last from the decision log. The GitHub
-     phone view can't read the record, so its copy says "as of
-     [date]; live list: the
-     digest issue or the intake". Fixed sub-lists in fixed order. -->
+<!-- Generated from the row files: every row not yet approved
+     (`planned`) and every row with `waiting_on_owner`, late rows
+     first. A project that keeps live asks elsewhere names that list
+     in blueprint.yaml summary.waiting, and the page points to it.
+     The sub-lists below are the fuller layout for such a record. -->
 1. **Needed now** (what's needed: a click, a word or a decision ·
    date · receipt): <ask> · <date> · `<receipt>`
 2. **For your review:** <item>
