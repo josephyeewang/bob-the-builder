@@ -463,6 +463,7 @@ const LABEL = {
   "pointer-missing": "Missing — CLAUDE.md / AGENTS.md does not mention Bob",
   "import-missing": "Missing — AGENTS.md has no CLAUDE.md beside it, so Claude Code does not load it",
   "import-present": "Present",
+  "import-unlinked": "CLAUDE.md exists but does not import AGENTS.md — a hand edit (Bob never rewrites your CLAUDE.md)",
   "block-hand": "Needs a hand edit — Bob will not merge its lines into this file by itself",
   "optional-present": "Present",
   "blueprint-present": "Present",
@@ -517,7 +518,8 @@ function codexJsonEntry(piece) {
   const b = bobContent(piece);
   const command = /^command = '''(.*)'''$/m.exec(b)?.[1];
   const matcher = /^matcher = "(.*)"$/m.exec(b)?.[1];
-  return JSON.stringify({ hooks: { PreToolUse: [{ matcher, hooks: [{ type: "command", command, timeout: 30, statusMessage: "Bob merge guard" }] }] } }, null, 2);
+  const timeout = Number(/^timeout = (\d+)$/m.exec(b)?.[1]);
+  return JSON.stringify({ hooks: { PreToolUse: [{ matcher, hooks: [{ type: "command", command, timeout, statusMessage: "Bob merge guard" }] }] } }, null, 2);
 }
 function blockNeedsHand(piece) {
   const text = read(pj(piece.path));
@@ -537,8 +539,13 @@ let settingsWarn = false;
 function statusOf(piece, { runChecks = true } = {}) {
   const rec = manifest?.pieces?.[piece.id];
   if (piece.kind === "import") {
-    if (!existsSync(pj("AGENTS.md")) || existsSync(pj("CLAUDE.md"))) return { status: existsSync(pj("CLAUDE.md")) ? "import-present" : "hidden" };
-    return { status: DIFFS[piece.id] !== undefined ? "purpose" : "import-missing" };
+    if (!existsSync(pj("AGENTS.md"))) return { status: "hidden" };
+    if (DIFFS[piece.id] !== undefined) return { status: "purpose" };
+    const claude = read(pj("CLAUDE.md"));
+    if (claude === null) return { status: "import-missing" };
+    // Present only when CLAUDE.md really imports AGENTS.md. A CLAUDE.md without the import is the owner's file: Bob says
+    // what to add and never rewrites it.
+    return { status: /^\s*@(\.\/)?AGENTS\.md\s*$/im.test(claude) ? "import-present" : "import-unlinked" };
   }
   if (piece.kind === "block" && projectContent(piece) === null && DIFFS[piece.id] === undefined) {
     const hand = blockNeedsHand(piece);
@@ -739,6 +746,7 @@ function applyImport() {
   writeProject("CLAUDE.md", "@AGENTS.md\n");
   return "created CLAUDE.md as the one line @AGENTS.md";
 }
+const IMPORT_HAND = "CLAUDE.md exists but does not import AGENTS.md; add the line @AGENTS.md to it, so Claude Code loads the same instructions as every other AI. Or keep it out on purpose: add \"- claude-import: <why>\" to .bob/differences.md.";
 const indentLines = (text, pad) => String(text).split("\n").map((l) => pad + l).join("\n");
 function applySweep() {
   if (!existsSync(pj("docs/build-manifest.md"))) return "skipped — this project has no docs/build-manifest.md, so the check never runs here";
@@ -757,6 +765,7 @@ function applyOne(piece, st, { explicit }) {
   if (st.status === "blueprint-present") return explicit ? "already present — left alone (Bob never overwrites a Blueprint)" : null;
   if (UP_TO_DATE.has(st.status)) return explicit ? "already up to date" : null;
   if (st.status === "own" && !explicit) return null;
+  if (st.status === "import-unlinked") return explicit ? `not changed — ${IMPORT_HAND}` : null;
   if (st.status === "block-hand") return explicit ? `not changed — ${st.why}:\n${indentLines(st.lines, "        ")}` : null;
   if (st.status === "needs-testcmd" && (!explicit || piece.kind === "setting")) return explicit ? `not switched on — ${NEEDS_TESTCMD}` : null;
   if (!explicit && !SAFE_FOR_ALL.has(st.status)) return null;
@@ -881,6 +890,7 @@ if (opt.apply || opt.interactive) {
     if (res) { console.log(`  ${named(p)}: ${res}`); n++; }
     else if (st.status === "own") notApplied.push(`${named(p)}: ${OWN_NOTE(st.own)}`);
     else if (st.status === "needs-testcmd") notApplied.push(`${named(p)}: ${p.kind === "setting" ? NEEDS_TESTCMD : NEEDS_TESTCMD_FILE}`);
+    else if (st.status === "import-unlinked") notApplied.push(`${named(p)}: ${IMPORT_HAND}`);
     else if (st.status === "block-hand") notApplied.push(`${named(p)}: ${st.why}:\n${indentLines(st.lines, "    ")}`);
     else if (st.status === "owned-damaged") notApplied.push(`${named(p)}: damaged (${st.why}) — restore Bob's starting list with ${CMD} --apply ${p.id}`);
   }
@@ -915,7 +925,7 @@ const reasonless = Object.entries(DIFFS).filter(([, r]) => !r).map(([id]) => id)
 if (reasonless.length) console.log(`⚠ .bob/differences.md lists ${reasonless.join(", ")} with no reason — add one line saying why.`);
 console.log("(\"Safety checks\" below are small programs Claude Code runs automatically before or after Claude acts [hooks]. Names in [brackets] are what you type to apply one.)");
 
-const GROUPS = ["owned-damaged", "newer", "missing", "removed", "owned-missing", "pointer-missing", "import-missing", "blueprint-missing", "needs-testcmd", "hand-needed", "hand-newer", "block-hand", "own", "changed", "differs", "hand-changed", "purpose", "sweep-failing", "sweep-ready", "sweep-block", "optional-absent", "current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "hand-done", "sweep-na", "hand-na"];
+const GROUPS = ["owned-damaged", "newer", "missing", "removed", "owned-missing", "pointer-missing", "import-missing", "blueprint-missing", "needs-testcmd", "hand-needed", "hand-newer", "block-hand", "import-unlinked", "own", "changed", "differs", "hand-changed", "purpose", "sweep-failing", "sweep-ready", "sweep-block", "optional-absent", "current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "hand-done", "sweep-na", "hand-na"];
 const QUIET = new Set(["current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "hand-done", "sweep-na", "hand-na"]);
 // Groups that share a heading (two kinds of "Present") print as one.
 const byLabel = new Map();
@@ -945,6 +955,8 @@ for (const [label, rows] of byLabel) {
       const note = roadmapDocsNote("      ");
       if (note) console.log(note);
       console.log(FIRST_DATE_NOTE("      "));
+    } else if (g === "import-unlinked") {
+      console.log(`      ${IMPORT_HAND}`);
     } else if (g === "block-hand") {
       console.log(`      ${st.why}:`);
       console.log(indentLines(st.lines, "        "));

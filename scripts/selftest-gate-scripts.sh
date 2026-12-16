@@ -1424,8 +1424,8 @@ printf '[user]\n\tname = selftest\n\temail = selftest@example.com\n[core]\n\thoo
 fdinit() { (cd "$FD" && GIT_CONFIG_GLOBAL="$FD/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" "$1"); }
 fdup() { local d="$1"; shift; (cd "$FD/$d" && GIT_CONFIG_GLOBAL="$FD/gitconfig" GIT_CONFIG_NOSYSTEM=1 node "$HERE/bob-upgrade.mjs" --today 2031-04-01 "$@"); }
 fdtree() { (cd "$1" && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '%s ' "$f"; cksum < "$f"; done); }
-FD_BOB="$(cd "$HERE/.." && pwd -P)"; [[ "$FD_BOB" == "$HOME"/* ]] && FD_BOB="~${FD_BOB#"$HOME"}"
-FD_LINE="Build method: Bob (Rule 34, front door and helpers) — $FD_BOB/rules.md"
+# The same text on every machine: Bob named through the skill link, never this machine's folder.
+FD_LINE="Build method: Bob (Rule 34, front door and helpers) — ~/.claude/skills/bob/../rules.md"
 if python3 -c 'import tomllib' 2>/dev/null; then FD_TOML=1; else FD_TOML=0; fi
 # toml <file> <python expression on d> — reads the file as TOML (Codex's own format) and prints the expression
 toml() { python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb")); print(eval(sys.argv[2]))' "$1" "$2"; }
@@ -1438,6 +1438,24 @@ expect "init: .bob/grants.md says every tab reads it, and settings still need th
 expect "init: AGENTS.md carries the Bob line once, in its marked block" 0 "" -- bash -c "[ \"\$(grep -cxF '$FD_LINE' '$N/AGENTS.md')\" = 1 ] && grep -q '<!-- bob:pointer' '$N/AGENTS.md' && grep -q '<!-- /bob:pointer -->' '$N/AGENTS.md'"
 expect "init: CLAUDE.md is the one line @AGENTS.md" 0 "" -- bash -c "[ \"\$(cat '$N/CLAUDE.md')\" = '@AGENTS.md' ]"
 expect "init: .codex/config.toml holds Bob's merge-guard block" 0 "" -- bash -c "grep -q '^# >>> Bob merge guard' '$N/.codex/config.toml' && grep -q '^# <<< Bob merge guard <<<' '$N/.codex/config.toml'"
+# A hook that times out does not block, so the Codex hook's timeout must outlast the guard's own GitHub budget
+# (GH_BUDGET_MS, read from the guard's source, not typed here).
+expect "init: the Codex hook's timeout is longer than the merge guard's GitHub budget" 0 "^ok " -- node --input-type=module -e '
+  const { GH_BUDGET_MS } = await import(process.argv[1]);
+  const { readFileSync } = await import("node:fs");
+  const t = Number(/^timeout = (\d+)$/m.exec(readFileSync(process.argv[2], "utf8"))?.[1]);
+  console.log(t > GH_BUDGET_MS / 1000 ? `ok ${t}s > ${GH_BUDGET_MS / 1000}s` : `too short: ${t}s, budget ${GH_BUDGET_MS / 1000}s`);
+  process.exit(t > GH_BUDGET_MS / 1000 ? 0 : 1);' "$HERE/hooks/lib/merge-guard.mjs" "$N/.codex/config.toml"
+# The shell prefilter (which commands reach the guard at all) is typed in three places: the two Claude Code entries
+# bob-init writes and the Codex hook. They must be one list, or a word added to one leaves the others unguarded.
+expect "init: the Claude Code (Bash, Monitor) and Codex hooks use the same prefilter word list" 0 "^same: merg" -- node -e '
+  const fs = require("node:fs");
+  const words = (cmd) => /grep -Eiq \x27([^\x27]+)\x27/.exec(cmd)?.[1];
+  const s = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  const lists = (s.hooks.PreToolUse || []).flatMap((e) => e.hooks).filter((h) => h.command.includes("merge-guard.mjs")).map((h) => words(h.command));
+  lists.push(words(/^command = \x27\x27\x27(.*)\x27\x27\x27$/m.exec(fs.readFileSync(process.argv[2], "utf8"))[1]));
+  const ok = lists.length === 3 && lists.every((l) => l && l === lists[0]);
+  console.log(ok ? `same: ${lists[0]}` : `differ: ${JSON.stringify(lists)}`); process.exit(ok ? 0 : 1);' "$N/.claude/settings.json" "$N/.codex/config.toml"
 if [[ "$FD_TOML" == 1 ]]; then
   expect "init: Codex reads it as one Bash PreToolUse hook that runs the merge guard" 0 "^\\^Bash\\$ True$" -- \
     toml "$N/.codex/config.toml" 'd["hooks"]["PreToolUse"][0]["matcher"] + " " + str("merge-guard.mjs" in d["hooks"]["PreToolUse"][0]["hooks"][0]["command"])'
@@ -1506,6 +1524,19 @@ expect "a half block (start, no end): untouched, said why" 0 "but not its end" -
 expect "listed in .bob/differences.md: config.toml and tabs left alone" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-diff/.codex/config.toml')\" = 'model = \"m\"' ] && [ ! -e '$FD/fd-diff/.bob/tabs.md' ] && [ -e '$FD/fd-diff/.bob/grants.md' ]"
 fdinit fd-diff >/dev/null 2>&1
 expect "init respects .bob/differences.md too" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-diff/.codex/config.toml')\" = 'model = \"m\"' ] && [ ! -e '$FD/fd-diff/.bob/tabs.md' ]"
+# A line inside a <!-- --> comment, even one spread over several lines, is not a listed difference.
+mkdir -p "$FD/fd-cmt/.bob"; printf '# Differences\n<!-- examples:\n- standing-grants: an example only\n-->\n' > "$FD/fd-cmt/.bob/differences.md"
+fdinit fd-cmt >/dev/null 2>&1
+expect "init: a difference written inside a comment does not count" 0 "^# Standing grants — fd-cmt" -- head -1 "$FD/fd-cmt/.bob/grants.md"
+# A CLAUDE.md of the owner's own that does not import AGENTS.md: named, with the line to add, and never rewritten.
+mkdir -p "$FD/fd-cl"; git -C "$FD/fd-cl" init -q
+# (Its AGENTS.md already names Bob, so the older bob-pointer item, which appends a section to CLAUDE.md, has nothing to add.)
+printf '# fd-cl\n\nThis project follows Bob the Builder.\n' > "$FD/fd-cl/AGENTS.md"; printf '# Our own Claude notes\n' > "$FD/fd-cl/CLAUDE.md"
+expect "UPGRADE: a CLAUDE.md without @AGENTS.md is not called present" 0 "CLAUDE.md exists but does not import AGENTS.md; add the line @AGENTS.md" -- bash -c "cd '$FD/fd-cl' && GIT_CONFIG_GLOBAL='$FD/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-04-01"
+fdup fd-cl --apply all >/dev/null; fdup fd-cl --apply claude-import >/dev/null
+expect "... --apply all and naming it leave the owner's CLAUDE.md as it was" 0 "" -- bash -c "[ \"\$(cat '$FD/fd-cl/CLAUDE.md')\" = '# Our own Claude notes' ]"
+printf '# Our own Claude notes\n@AGENTS.md\n' > "$FD/fd-cl/CLAUDE.md"
+expect "... once it imports AGENTS.md, it is present" 0 "" -- bash -c "(cd '$FD/fd-cl' && GIT_CONFIG_GLOBAL='$FD/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-04-01) | grep -A1 '^Present (' | grep -q claude-import"
 
 echo
 echo "selftest-gate-scripts: $PASS passed, $FAIL failed"

@@ -63,20 +63,28 @@ else
 fi
 
 # The Bob pointer line in the project's AGENTS.md (R-TS-1), so an AI that reads only the project's own file finds Bob.
-# Built from Bob's PHYSICAL folder (the one bob-upgrade.mjs runs from), so a project set up through the skill's
-# symlink and its later /bob UPGRADE write the same line. One marked block; bob-upgrade.mjs reads it from here.
-BOB_ROOT_REAL="$( cd "$BOB_ROOT" && pwd -P )"
-if [[ "$BOB_ROOT_REAL" == "$HOME"/* ]]; then BOB_REAL_DISPLAY="~${BOB_ROOT_REAL#"$HOME"}"; else BOB_REAL_DISPLAY="$BOB_ROOT_REAL"; fi
+# It names Bob through the skill link (~/.claude/skills/bob/..), the machine-independent form the rules use, so every
+# machine writes the same text and the line never flips between machines. One marked block; bob-upgrade.mjs reads it
+# from a reference copy of this script's output.
 BOB_POINTER_BLOCK="<!-- bob:pointer (written by Bob; /bob UPGRADE keeps it current) -->
-Build method: Bob (Rule 34, front door and helpers) — $BOB_REAL_DISPLAY/rules.md
+Build method: Bob (Rule 34, front door and helpers) — ~/.claude/skills/bob/../rules.md
 <!-- /bob:pointer -->"
 
 # Is <item> (or its <path>) listed in the project's .bob/differences.md? Then this script leaves it alone, as
-# /bob UPGRADE does (D-019). Lines inside <!-- --> comments do not count.
+# /bob UPGRADE does (D-019). Text inside <!-- --> comments (one line or several) does not count. Plain awk, so it
+# needs nothing beyond what every Mac and Linux has.
 bob_listed() {
   [[ -f .bob/differences.md ]] || return 1
   local path_re="${2//./\\.}" body
-  body="$(perl -0pe 's/<!--.*?-->//gs' .bob/differences.md)"
+  body="$(awk '{
+    line = $0; out = ""
+    while (1) {
+      if (inc) { i = index(line, "-->"); if (!i) { line = ""; break }; line = substr(line, i + 3); inc = 0 }
+      i = index(line, "<!--"); if (!i) { out = out line; break }
+      out = out substr(line, 1, i - 1); line = substr(line, i + 4); inc = 1
+    }
+    print out
+  }' .bob/differences.md)" || { echo "bob-init: could not read .bob/differences.md" >&2; exit 1; }
   grep -Eq "^[[:space:]]*[-*][[:space:]]+\`?($1|$path_re)\`?[[:space:]]*(:|—|–| - )" <<<"$body"
 }
 
