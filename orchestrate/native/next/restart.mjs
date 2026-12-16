@@ -11,11 +11,13 @@
 //   - worktrees under <repo>/.claude/worktrees with uncommitted changes, or with commits on no remote branch: work a
 //     cleanup could lose;
 //   - one line telling the front door to run Claude's own restart (`claude agents`, then respawn or attach);
-//   - the long-lived tabs in <repo>/.bob/tabs.md (a markdown table with name, role, AI, folder and start-line columns),
-//     each with its role and start line, for a tab that is not among Claude's running sessions;
+//   - the tabs you may want to reopen, from <repo>/.bob/tabs.md (a markdown table with name, role, AI, folder and
+//     start-line columns), each with its role and start line, for a tab that is not among Claude's running sessions.
+//     They are never counted as work in flight: every project's file lists at least its front door;
 //   - with --handoff <file>, that saved handoff note's first heading block (at most 20 lines). Bob names no default
 //     handoff location: where a note lives is the project's own choice.
-// It ends "Nothing in flight." when there is no pull request, worktree or tab to pick up. GitHub that can't be read is
+// It ends "Nothing in flight." when there is no open pull request and no worktree at risk, and "Couldn't check
+// everything: <why>" instead when GitHub or the worktree list could not be read. GitHub that can't be read is
 // said plainly, and the local parts still stand. Exit 0 with a report; 1 for a wrong argument.
 
 import { realpathSync } from 'node:fs';
@@ -95,7 +97,9 @@ export async function riskyWorktrees(io, root, fs = realFs) {
 // <id>|--all` restarts one or all, `attach <id|name>` opens one that waits on a prompt). Bob keeps no list of its own.
 export const NATIVE_RESTART = 'Claude sessions: run `claude agents` to see them; restart a failed one with `claude respawn <id>` (or `claude respawn --all`), and open one that needs input with `claude attach <id|name>`.';
 
-const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim().replace(/^`(.*)`$/, '$1'));
+// A cell's code marks come off in matched pairs, so "`claude` in the project folder, then `/bob`" reads as words, not
+// as one span from the first mark to the last.
+const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim().replace(/`([^`]*)`/g, '$1'));
 /** The tabs table in .bob/tabs.md → [{ name, role, ai, folder, start }]; columns found by their header words. */
 export function parseTabs(text) {
   const lines = String(text).split('\n').filter((l) => l.trim().startsWith('|'));
@@ -136,8 +140,12 @@ export async function restart({ root, io, fs = realFs, handoff = null }) {
     if (!fs.exists(handoff)) note = { path: handoff, text: null, why: 'no file there' };
     else { try { note = { path: handoff, text: firstHeadingBlock(fs.read(handoff)) }; } catch (e) { note = { path: handoff, text: null, why: reason(e) }; } }
   }
-  const nothing = !github.prs.length && !worktrees.atRisk.length && !tabs.length;
-  return { repo: github.repo, github, worktrees, native: NATIVE_RESTART, tabs, tabsWhy, handoff: note, nothing };
+  // Only open pull requests and worktrees at risk are work in flight. tabs.md always lists at least the front door
+  // (the template's first row), so its tabs are ones you may want to reopen, never work in flight.
+  const nothing = !github.prs.length && !worktrees.atRisk.length;
+  // What could not be read: then finding nothing is not "nothing in flight".
+  const unchecked = [github.reachable ? null : `GitHub (${github.why ?? 'not reachable'})`, worktrees.why ? `worktrees (${worktrees.why})` : null].filter(Boolean);
+  return { repo: github.repo, github, worktrees, native: NATIVE_RESTART, tabs, tabsWhy, handoff: note, nothing, unchecked };
 }
 
 /** The report in plain lines. */
@@ -162,7 +170,7 @@ export function render(r) {
   L.push('CLAUDE SESSIONS', `  ${r.native}`, '');
 
   if (r.tabs.length || r.tabsWhy) {
-    L.push('LONG-LIVED TABS (.bob/tabs.md): start any that `claude agents` does not list');
+    L.push('TABS YOU MAY WANT TO REOPEN (.bob/tabs.md): start any that `claude agents` does not list');
     if (r.tabsWhy) L.push(`  .bob/tabs.md could not be read (${r.tabsWhy})`);
     for (const t of r.tabs) L.push(`  ${t.name}${t.role ? ` (${t.role}${t.ai ? `, ${t.ai}` : ''})` : ''}${t.folder ? ` in ${t.folder}` : ''}: ${t.start || 'no start line'}`);
     L.push('');
@@ -175,7 +183,8 @@ export function render(r) {
     L.push('');
   }
 
-  if (r.nothing) L.push(r.github.reachable ? 'Nothing in flight.' : 'Nothing in flight on this Mac; GitHub could not be read, so open pull requests are unknown.');
+  if (r.unchecked.length) L.push(`Couldn't check everything: ${r.unchecked.join('; ')}.`);
+  else if (r.nothing) L.push('Nothing in flight.');
   return L;
 }
 

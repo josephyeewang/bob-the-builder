@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../../shared/test-tmp.mjs';
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseWorktrees, parseTabs, firstHeadingBlock, restart, render, main, HANDOFF_LINES, NATIVE_RESTART } from './restart.mjs';
 import { fakeIo, tempCheckout, SHA, RUNNING } from './fake.test-helper.mjs';
 
 const NOW = new Date('2026-12-16T12:00:00Z');
+const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 test('parseWorktrees reads git porcelain output', () => {
   const w = parseWorktrees(`worktree /r\nHEAD ${SHA('1')}\nbranch refs/heads/main\n\nworktree /r/.claude/worktrees/x\nHEAD ${SHA('2')}\ndetached\n\nworktree /r/.claude/worktrees/y\nHEAD ${SHA('3')}\nbranch refs/heads/feat/y\nprunable gitdir file points to non-existent location\n`);
@@ -24,6 +26,27 @@ test('parseTabs finds the columns by their header words and skips the divider', 
     { name: 'lane 2', role: 'helper', ai: 'Codex', folder: '~/Desktop/sample/.claude/worktrees/l2', start: 'codex resume l2' },
   ]);
   assert.deepEqual(parseTabs('no table here'), []);
+});
+
+test('parseTabs reads the template\'s own front door row: code marks come off in pairs, not as one span', () => {
+  const template = readFileSync(join(BOB, 'templates', 'bob-tabs.md'), 'utf8');
+  const [front] = parseTabs(template);
+  assert.equal(front.name, 'front door');
+  assert.equal(front.ai, 'Claude Code');
+  assert.equal(front.folder, '.');
+  assert.equal(front.start, 'claude in the project folder, then /bob');
+});
+
+test('tabs.md rows are tabs you may want to reopen, never work in flight', async () => {
+  const root = tempCheckout();
+  mkdirSync(join(root, '.bob'), { recursive: true });
+  writeFileSync(join(root, '.bob', 'tabs.md'), readFileSync(join(BOB, 'templates', 'bob-tabs.md'), 'utf8'));
+  const r = await restart({ root, io: fakeIo({ now: NOW }) });
+  assert.equal(r.tabs.length, 1);
+  assert.equal(r.nothing, true);
+  const text = render(r).join('\n');
+  assert.match(text, /TABS YOU MAY WANT TO REOPEN \(\.bob\/tabs\.md\).*\n {2}front door \(.*\) in \.: claude in the project folder, then \/bob/);
+  assert.equal(render(r).at(-1), 'Nothing in flight.');
 });
 
 test('firstHeadingBlock: the first heading to the next, at most 20 lines', () => {
@@ -72,27 +95,35 @@ test('restart: pull requests, risky worktrees, the native restart line, tabs and
   assert.match(text, /dirty\): 2 uncommitted change\(s\)/);
   assert.match(text, /ahead\): 2 commit\(s\) on no remote branch/);
   assert.match(text, /CLAUDE SESSIONS\n {2}Claude sessions: run `claude agents`.*`claude respawn <id>`.*`claude attach <id\|name>`/);
-  assert.match(text, /LONG-LIVED TABS.*\n {2}main \(front door, Claude\) in ~\/Desktop\/sample: claude -n main/);
+  assert.match(text, /TABS YOU MAY WANT TO REOPEN.*\n {2}main \(front door, Claude\) in ~\/Desktop\/sample: claude -n main/);
   assert.match(text, /LAST HANDOFF .*\n {2}# 16 Dec\n {2}Doing R-A\./);
   assert.doesNotMatch(text, /Nothing in flight/);
 });
 
-test('restart: nothing at all says "Nothing in flight."; GitHub down says so instead', async () => {
+test('restart: nothing at all says "Nothing in flight."; GitHub down says it couldn\'t check everything instead', async () => {
   const root = tempCheckout();
   const empty = await restart({ root, io: fakeIo({ now: NOW }) });
   assert.equal(empty.nothing, true);
+  assert.deepEqual(empty.unchecked, []);
   assert.equal(render(empty).at(-1), 'Nothing in flight.');
   const down = await restart({ root, io: fakeIo({ ghDown: true, now: NOW }), handoff: join(root, 'missing.md') });
   const text = render(down).join('\n');
   assert.match(text, /GitHub not reachable \(/);
   assert.match(text, /no file there/);
-  assert.match(text, /Nothing in flight on this Mac; GitHub could not be read/);
+  assert.match(render(down).at(-1), /^Couldn't check everything: GitHub \(.*error connecting.*\)\.$/);
+  assert.doesNotMatch(text, /Nothing in flight/);
 });
 
-test('restart: git that cannot list worktrees is said, not thrown', async () => {
+test('restart: git that cannot list worktrees is said, not thrown, and is never "Nothing in flight."', async () => {
   const root = tempCheckout();
   const r = await restart({ root, io: fakeIo({ worktrees: null, now: NOW }) });
   assert.match(r.worktrees.why, /could not list the worktrees/);
+  assert.equal(r.nothing, true);
+  const last = render(r).at(-1);
+  assert.match(last, /^Couldn't check everything: worktrees \(git could not list the worktrees \(fatal: not a git repository\)\)\.$/);
+  // Both unread: both named.
+  const both = await restart({ root, io: fakeIo({ worktrees: null, ghDown: true, now: NOW }) });
+  assert.match(render(both).at(-1), /^Couldn't check everything: GitHub \(.*\); worktrees \(.*\)\.$/);
 });
 
 test('main: --json, and wrong arguments', async () => {

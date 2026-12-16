@@ -340,6 +340,34 @@ export async function tickAfterMerge({ io, repo, n, into, print, tick = {} }) {
 }
 
 /**
+/**
+ * One decision on one reading of the pull request (a readPr view): its head commit's message, its head's review,
+ * drift, checks, expected Actions run and description, read here, then mayMerge on them. `into` is the branch it must
+ * target, `login` the owner. mergeOne decides with it, and next/ready.mjs too, so "ready to merge" is the merge's own
+ * call. body: the description when the caller has it already (ready.mjs's listing); otherwise it is read. tickPr: a
+ * roadmap tick pull request (merge-pr --tick), judged on its changed files with no review pass.
+ * → mayMerge's answer; throws when unread.
+ */
+export async function decideMerge(io, repo, v, { into, login, allowNoChecks = false, ownerApproved = null, tickPr = false, body = undefined }) {
+  const hex = HEX40.test(v.head ?? '');
+  const message = hex ? (await headCommit(io, repo, v.head)).message : null;
+  const review = hex ? await latestReview(io, repo, v.head) : null;
+  const noChecks = !v.checks.some((c) => !isStampStatus(c));
+  const ci = allowNoChecks && noChecks && hex ? await ciPresent(io, repo, { head: v.head, base: v.base }) : null;
+  const drift = v.base === into && review && !passProblem(review, { login, base: v.base }) ? await baseDrift(io, repo, { review, base: v.base, head: v.head }) : null;
+  const sameRepo = String(v.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
+  const actions = hex && v.base === into && actionsToRead(v) ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo, headRepo: v.headRepo }) : null;
+  const comments = await changeComments(io, repo, v);
+  // merge-pr refuses a description that names no roadmap row (rowProblem).
+  const text = typeof body === 'string' ? body : await prBody(io, repo, v.number);
+  let tickFiles = null;
+  if (tickPr) { try { tickFiles = await removedAndPaths(io, repo, v.number); } catch { tickFiles = null; } }
+  // A roadmap tick has no review pass to read ask-first kinds from: only its labels, paths and removed files count.
+  const ask = !hex ? null : tickPr ? await tickAskOf(io, repo, v, tickFiles) : review ? await askFirstOf(io, repo, v, review) : null;
+  return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved, body: text, tickPr, tickFiles, repo });
+}
+
+/**
  * One merge through the gate. tickPr: merge a roadmap tick pull request (changes only the tick's files) on green
  * checks without a review pass, and run nothing after it. path: the product's checkout, for "Ready next". tick, next:
  * test hooks for the steps after the merge (tickAfterMerge, ready-next.mjs).
@@ -349,30 +377,10 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
   let view;
   let into;
   let login;
-  let message;
-  // One decision on one reading of the pull request: its head's review, drift, checks and expected Actions run.
-  const decide = async (v) => {
-    const hex = HEX40.test(v.head ?? '');
-    const review = hex ? await latestReview(io, repo, v.head) : null;
-    const noChecks = !v.checks.some((c) => !isStampStatus(c));
-    const ci = allowNoChecks && noChecks && hex ? await ciPresent(io, repo, { head: v.head, base: v.base }) : null;
-    const drift = v.base === into && review && !passProblem(review, { login, base: v.base }) ? await baseDrift(io, repo, { review, base: v.base, head: v.head }) : null;
-    const sameRepo = String(v.headOwner ?? '').toLowerCase() === repo.split('/')[0].toLowerCase();
-    const actions = hex && v.base === into && actionsToRead(v) ? await actionsExpected(io, repo, { head: v.head, base: v.base, branch: v.branch, sameRepo, headRepo: v.headRepo }) : null;
-    const comments = await changeComments(io, repo, v);
-    const body = await prBody(io, repo, v.number);
-    let tickFiles = null;
-    if (tickPr) { try { tickFiles = await removedAndPaths(io, repo, v.number); } catch { tickFiles = null; } }
-    // A roadmap tick has no review pass to read ask-first kinds from: only its labels, paths and removed files count.
-    const ask = !hex ? null : tickPr ? await tickAskOf(io, repo, v, tickFiles) : review ? await askFirstOf(io, repo, v, review) : null;
-    return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved, body, tickPr, tickFiles, repo });
-  };
+  const decide = (v) => decideMerge(io, repo, v, { into, login, allowNoChecks, ownerApproved, tickPr });
   try {
     view = await readPr(io, repo, n);
-    const hex = HEX40.test(view.head ?? '');
-    let commit;
-    [into, login, commit] = await Promise.all([base ?? defaultBranch(io, repo), ownerLogin(io), hex ? headCommit(io, repo, view.head) : null]);
-    message = commit?.message ?? null;
+    [into, login] = await Promise.all([base ?? defaultBranch(io, repo), ownerLogin(io)]);
     d = await decide(view);
   } catch (e) { print(`Not merged: ${e.message}`); return 1; }
   if (!d.merge) { print(`Not merged: ${repo}#${n}: ${d.why}.`); return 1; }
