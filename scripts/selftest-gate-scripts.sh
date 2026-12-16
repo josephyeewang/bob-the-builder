@@ -1554,6 +1554,18 @@ printf '[user]\n\tname = selftest\n\temail = selftest@example.com\n[core]\n\thoo
 (cd "$F2" && GIT_CONFIG_GLOBAL="$F2/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" cmt > "$F2/cmt.out" 2>&1)
 expect "init reads the same list: tabs.md skipped, grants.md written" 0 "" -- bash -c "[ ! -e '$F2/cmt/.bob/tabs.md' ] && [ -e '$F2/cmt/.bob/grants.md' ]"
 expect "init announces only the front-door file it wrote" 0 "" -- bash -c "grep -q 'Writing .bob/grants.md' '$F2/cmt.out' && ! grep -q 'tabs.md' '$F2/cmt.out'"
+# Both files, and the owner's CLAUDE.md does not import AGENTS.md: the section stays in CLAUDE.md so Claude Code still
+# sees it, AGENTS.md still gets the one Bob line, and the hand step is still named. (Review follow-up for #750.)
+mkdir -p "$F2/both"; git -C "$F2/both" init -q
+printf '# both\n\nAgent facts.\n' > "$F2/both/AGENTS.md"; printf '# Our own Claude notes\n' > "$F2/both/CLAUDE.md"
+(cd "$F2/both" && node "$HERE/bob-upgrade.mjs" --today 2031-05-01 --apply all > "$F2/both.out" 2>&1)
+expect "both files, CLAUDE.md unlinked: the Build protocol section goes into CLAUDE.md" 0 "" -- bash -c "head -1 '$F2/both/CLAUDE.md' | grep -qx '# Our own Claude notes' && grep -q '^## Build protocol' '$F2/both/CLAUDE.md'"
+expect "... AGENTS.md gets the Bob line, not a second section" 0 "" -- bash -c "grep -q '^Build method: Bob' '$F2/both/AGENTS.md' && ! grep -q '^## Build protocol' '$F2/both/AGENTS.md'"
+expect "... and the hand step to add @AGENTS.md is still named" 0 "add the line @AGENTS.md" -- cat "$F2/both.out"
+mkdir -p "$F2/linked"; git -C "$F2/linked" init -q
+printf '# linked\n\nAgent facts.\n' > "$F2/linked/AGENTS.md"; printf '# Notes\n@AGENTS.md\n' > "$F2/linked/CLAUDE.md"
+(cd "$F2/linked" && node "$HERE/bob-upgrade.mjs" --today 2031-05-01 --apply all >/dev/null 2>&1)
+expect "both files, CLAUDE.md imports AGENTS.md: the section goes into AGENTS.md, CLAUDE.md untouched" 0 "" -- bash -c "grep -q '^## Build protocol' '$F2/linked/AGENTS.md' && [ \"\$(cat '$F2/linked/CLAUDE.md')\" = \"\$(printf '# Notes\\n@AGENTS.md')\" ]"
 
 echo
 echo "selftest-gate-scripts: $PASS passed, $FAIL failed"

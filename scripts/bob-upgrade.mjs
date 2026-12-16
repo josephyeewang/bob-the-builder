@@ -93,6 +93,8 @@ const TODAY = opt.today || (() => { const d = new Date(); return `${d.getFullYea
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const read = (p) => (existsSync(p) ? readFileSync(p, "utf8") : null);
 const pj = (rel) => join(PROJ, rel);
+// Does this CLAUDE.md text import AGENTS.md (a line that is only "@AGENTS.md")? Read by claude-import and bob-pointer.
+const importsAgents = (text) => /^\s*@(\.\/)?AGENTS\.md\s*$/im.test(text);
 function git(...args) {
   const r = spawnSync("git", ["-C", BOB_ROOT, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return r.status === 0 ? r.stdout : null;
@@ -211,7 +213,7 @@ const PIECES = [
   { id: "optional-pointers", kind: "owned", path: ".bob-optional-pointers", decisions: ["D-018"],
     what: "files CLAUDE.md may name before they exist (read by the document check)" },
   { id: "bob-pointer", kind: "pointer", path: "CLAUDE.md", decisions: ["D-019"],
-    what: "a section in AGENTS.md (or, where a project keeps its instructions only there, CLAUDE.md) that tells every session this project follows Bob" },
+    what: "a section in AGENTS.md (or in CLAUDE.md, when the project's own CLAUDE.md does not import AGENTS.md) that tells every session this project follows Bob" },
   { id: "open-loops", kind: "optional", path: "docs/open-loops.md", template: "templates/open-loops.md", decisions: ["D-018"],
     what: "optional: the one open-items list, for when several sessions work at once" },
   { id: "deferred-actions", kind: "optional", path: "docs/deferred-actions.md", template: "templates/deferred-actions.md", decisions: ["D-018"],
@@ -549,7 +551,7 @@ function statusOf(piece, { runChecks = true } = {}) {
     if (claude === null) return { status: "import-missing" };
     // Present only when CLAUDE.md really imports AGENTS.md. A CLAUDE.md without the import is the owner's file: Bob says
     // what to add and never rewrites it.
-    return { status: /^\s*@(\.\/)?AGENTS\.md\s*$/im.test(claude) ? "import-present" : "import-unlinked" };
+    return { status: importsAgents(claude) ? "import-present" : "import-unlinked" };
   }
   if (piece.kind === "block" && projectContent(piece) === null && DIFFS[piece.id] === undefined) {
     const hand = blockNeedsHand(piece);
@@ -714,11 +716,13 @@ function applyBlueprint() {
   return "created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)";
 }
 let blueprintNote = null;
-// The Bob section goes in AGENTS.md, the file every AI reads (D-025), whenever AGENTS.md exists or neither file does;
-// claude-import then makes CLAUDE.md the one line @AGENTS.md, so the two files never disagree. Only a project that keeps
-// its instructions in CLAUDE.md alone gets the section there.
+// The Bob section goes in AGENTS.md, the file every AI reads (D-025), when there is no CLAUDE.md (claude-import then
+// makes it the one line @AGENTS.md) or CLAUDE.md already imports AGENTS.md, so the two files never disagree. A CLAUDE.md
+// of the owner's own that does not import AGENTS.md gets the section itself, so Claude Code still sees it; AGENTS.md
+// still gets the one Bob line (agents-pointer), and claude-import still names the hand step.
 function applyPointer() {
-  const target = existsSync(pj("AGENTS.md")) || !existsSync(pj("CLAUDE.md")) ? "AGENTS.md" : "CLAUDE.md";
+  const claude = read(pj("CLAUDE.md"));
+  const target = claude === null || importsAgents(claude) ? "AGENTS.md" : "CLAUDE.md";
   const before = read(pj(target)) || `# ${PROJECT_NAME}\n`;
   const add = `\n## Build protocol\n\nThis project follows the **Bob the Builder** protocol — load \`~/.claude/skills/bob/../build-protocol-core.md\` at session start. Bob is the one current method; this file holds only facts about this project and its deliberate differences from Bob (listed, with reasons, in \`.bob/differences.md\`). Bring Bob's newer improvements in with \`/bob UPGRADE\`.\n`;
   writeProject(target, before.replace(/\s*$/, "\n") + add);
