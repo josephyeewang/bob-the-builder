@@ -73,6 +73,7 @@ clean() {
   mkdir -p "$d/docs/blueprint/history" "$d/docs/guides"
   printf 'product: "Made-up"\nas_of: "2031-01-15"\nhandwritten: []\n' > "$d/docs/blueprint/blueprint.yaml"
   printf '# Made-up\n\n## Where we are\nSee [the Blueprint](docs/blueprint/BLUEPRINT.md).\n\n## How to run\nnpm start\n' > "$d/AGENTS.md"
+  # shellcheck disable=SC2016  # the backticks are literal markdown, written on purpose
   printf '# Made-up\n\nA tool.\n\n```md\n## Next steps\n- an example inside a code block\n- not a section\n- at all\n- really\n```\n' > "$d/README.md"
   printf '# Guide\n\n<!-- frozen -->\n## Current status\nOld history, kept as it was.\nmore\nmore\nmore\n<!-- /frozen -->\n' > "$d/docs/guides/guide.md"
   # The Blueprint's own folder is never read: its page and history are where status belongs.
@@ -100,6 +101,7 @@ clean "$TMP/s4"
 printf '# Made-up\n\n## Open items\n\n### The import\nhalf done\n\n### The export\nnot started\n' > "$TMP/s4/AGENTS.md"
 expect "subheadings under a status heading are part of its section" 1 "AGENTS\.md:3: \"Open items\"" -- node "$ST" "$TMP/s4" --strict
 clean "$TMP/s5"
+# shellcheck disable=SC1112  # the curly apostrophe is the case under test
 printf '# Made-up\n\n## What’s Next for the editor\n- one\n- two\n- three\n- four\n' > "$TMP/s5/CLAUDE.md"
 printf '## WHATS NEXT\none\ntwo\nthree\nfour\n' > "$TMP/s5/docs/guides/later.md"
 expect "any case, curly or no apostrophe; CLAUDE.md and docs/ subfolders are read" 1 "CLAUDE\.md:3: \"What’s Next for the editor\"" -- node "$ST" "$TMP/s5" --strict
