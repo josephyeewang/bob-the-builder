@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, utimesS
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { runCmd } from '../../ao/review/io.mjs';
-import { countTouches, isoWeek, ownerTurn, projectOf, readClaude, readCodex, run as touches, summary, textCounts, weekly } from './touches.mjs';
+import { countTouches, isoWeek, ownerTurn, projectOf, readClaude, readCodex, readWeek, run as touches, saveWeeks, summary, textCounts, weekly } from './touches.mjs';
 import { findingDay, findingRepeats, readFindings } from './findings.mjs';
 import { readSaved, savedBase, trendLines } from './saved.mjs';
 import { jobArgs, LABELS, plist } from './launchd.mjs';
@@ -138,7 +138,7 @@ test('touches: the command prints and saves counts only, never message text', as
   const out = capture();
   assert.equal(await touches({ argv: ['--weeks', '2', '--save'], home, now: NOW, ...out }), 0);
   const text = out.lines.join('\n');
-  assert.match(text, /2026-W51 {2}demo-app/);
+  assert.match(text, /2026-W51\* demo-app/, 'the week not over yet is marked');
   assert.match(text, /heuristic/);
   assert.equal(text.includes(SECRET), false);
   const saved = readdirSync(join(home, '.bob', 'measures'));
@@ -238,6 +238,7 @@ test('scorecard: the weekly light run covers the week just ended (Monday to Sund
   assert.match(t2, /`missing-test`: #1 on 2026-12-01, then #2 on 2026-12-08\./);
   assert.match(t2, /## Change since the last light weekly scorecard\n\nAgainst week 2026-W49 \(2026-11-30 to 2026-12-06\) \(saved 2026-12-07\)\./);
   assert.match(t2, /- Repeats in review findings: 0 → 1 \(up 1\)\./);
+  assert.doesNotMatch(t2, /Repeats in the audit ledger/, 'only the source the page used');
   assert.match(t2, /- Owner messages: 4 → 10 \(up 6\)\./);
   assert.match(t2, /- Owner messages outside the front door: 2 → 5 \(up 3\)\./);
   assert.match(t2, /- Owner comments on GitHub: 1 → 0 \(down 1\)\./);
@@ -324,6 +325,92 @@ test('week window: the last whole ISO week by default, a named week, and refusal
   assert.match(weekWindow('2026-W51', new Date(2026, 11, 16, 12)).label, /to date \(2026-12-16\)/);
   assert.throws(() => weekWindow('2026-51', new Date()), /--week needs/);
   assert.throws(() => weekWindow('2027-W05', new Date(2026, 11, 16)), /not started/);
+});
+
+// ---------- saved days, coverage and copies ----------
+
+test('touches: a record copied into a resumed or forked session is counted once and adds no tab', async () => {
+  const home = tempDir('orch-keep-home-');
+  const dir = join(home, '.claude', 'projects', 'demo');
+  mkdirSync(dir, { recursive: true });
+  const a = [human({ uuid: 'u1', sessionId: 's1', timestamp: at(14, 9) }), human({ uuid: 'u2', sessionId: 's1', timestamp: at(14, 10) })];
+  // The resumed session's file starts with copies of the earlier records (same ids, its own session), then one new turn.
+  const b = [...a.map((o) => ({ ...o, sessionId: 's2' })), human({ uuid: 'u3', sessionId: 's2', timestamp: at(14, 11) })];
+  writeFileSync(join(dir, 's1.jsonl'), a.map((o) => JSON.stringify(o)).join('\n'));
+  writeFileSync(join(dir, 's2.jsonl'), b.map((o) => JSON.stringify(o)).join('\n'));
+  const r = await readClaude({ home, since: new Date(2026, 11, 14) });
+  assert.equal(r.turns.length, 3);
+  assert.equal(r.copies, 2);
+  const c = weekly(r.turns)['2026-W51']['/work/demo-app'];
+  assert.equal(c.messages, 3);
+  const s = summary(c);
+  assert.equal(s.tabsPerDayMost, 2, 'two real tabs, not three');
+});
+
+const turnsOn = (project, counts) => Object.entries(counts).flatMap(([day, n]) => Array.from({ length: n }, (_, i) => ({ session: i % 3 ? 'a' : 'b', at: new Date(2026, 11, Number(day), 9, i), project, typed: true, pastes: i === 0 ? 1 : 0, source: 'claude' })));
+
+test('touches: weekly saves hold per-day counts; a week not over is partial and unfinished; a later save never drops a covered day', () => {
+  const home = tempDir('orch-keep-home-');
+  const all = turnsOn('/work/demo-app', { 1: 3, 2: 2, 3: 4, 8: 1 });
+  // Saved on Wednesday 9 Dec: W49 is whole; W50 has two days over (7, 8) and is not over.
+  saveWeeks(home, weekly(all.filter((t) => t.at < new Date(2026, 11, 9))), { now: new Date(2026, 11, 9, 9), since: new Date(2026, 10, 30) });
+  const w49 = readWeek(home, '2026-W49');
+  assert.equal(w49.covered.length, 7);
+  assert.deepEqual([w49.partial, w49.unfinished], [false, false]);
+  assert.deepEqual(w49.projects['/work/demo-app'].days['2026-12-01'], { tabs: 2, messages: 3, outside: 1, pastes: 1, pasteOnly: 0 });
+  assert.equal(w49.projects['/work/demo-app'].messages, 9);
+  const w50 = readWeek(home, '2026-W50');
+  assert.deepEqual(w50.covered, ['2026-12-07', '2026-12-08']);
+  assert.deepEqual([w50.partial, w50.unfinished], [true, true]);
+  // A month later the chat records no longer hold 1 and 2 December; a new save keeps what the first one covered.
+  saveWeeks(home, weekly(all.filter((t) => t.at >= new Date(2026, 11, 3))), { now: new Date(2027, 0, 1, 8), since: new Date(2026, 10, 30) });
+  const again = readWeek(home, '2026-W49');
+  assert.equal(again.covered.length, 7);
+  assert.equal(again.projects['/work/demo-app'].days['2026-12-01'].messages, 3);
+  assert.equal(again.projects['/work/demo-app'].messages, 9);
+});
+
+test('scorecard: a month whose first days\' chat records are gone is counted from the weekly saves; without them it says so and is marked incomplete', async () => {
+  const dir = repo();
+  const project = realpathSync(dir);
+  const all = turnsOn(project, { 1: 3, 2: 2, 3: 4, 20: 5 });
+  const live = async () => { const turns = all.filter((t) => t.at >= new Date(2026, 11, 3)); return { weeks: weekly(turns), turns, notes: ['fake records'], partial: false }; };
+  const jan1 = new Date(2027, 0, 1, 8, 0); // the monthly job: 1 and 2 December are past what Claude Code keeps
+
+  // With the weekly saves (the Monday job saved W49 on 7 December).
+  const home = tempDir('orch-keep-home-');
+  saveWeeks(home, weekly(all.filter((t) => t.at < new Date(2026, 11, 7))), { now: new Date(2026, 11, 7, 8, 30), since: new Date(2026, 10, 30) });
+  const out = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r'], io: fakeGh().io, now: jan1, home, countTouchesFn: live, ...out });
+  const t = out.lines.join('\n');
+  assert.match(t, /Days counted: 31 of 31 \(6 from saved weekly counts, 25 from chat records\)\./);
+  assert.doesNotMatch(t, /Incomplete/);
+  assert.match(t, /\*\*14\*\* messages typed by the owner/);
+  assert.match(t, /\| 2026-W49 \(part\) \| 9 \|/);
+  assert.match(t, /\| 2026-W51 \| 5 \|/);
+
+  // Without them: 1 and 2 December are named and left out, and the numbers are marked incomplete.
+  const bare = tempDir('orch-keep-home-');
+  const out2 = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--save'], io: fakeGh().io, now: jan1, home: bare, countTouchesFn: live, ...out2 });
+  const t2 = out2.lines.join('\n');
+  assert.match(t2, /Days counted: 29 of 31 \(0 from saved weekly counts, 29 from chat records\)\./);
+  assert.match(t2, /\*\*Incomplete:\*\* 2 days \(2026-12-01 to 2026-12-02\) have no saved weekly count and are older than the 30 days Claude Code keeps chat records/);
+  assert.match(t2, /\*\*9\*\* messages typed by the owner/);
+  assert.match(t2, /\| 2026-W49 \(part\) \(2 days missing\) \| 4 \|/);
+  const kept = JSON.parse(readFileSync(join(bare, '.bob', 'measures', 'scorecard-2027-01-01-full.json'), 'utf8'));
+  assert.deepEqual([kept.measures.touches.complete, kept.measures.touches.daysMissing], [false, 2]);
+
+  // The next month's page compares with it and says its touch lines are incomplete.
+  const feb = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r'], io: fakeGh().io, now: new Date(2027, 1, 1, 8), home: bare, countTouchesFn: async () => ({ weeks: {}, turns: [], notes: [], partial: false }), ...feb });
+  assert.match(feb.lines.join('\n'), /The touch lines are incomplete: the earlier page left out 2 days/);
+});
+
+test('trend: the repeat count is compared only when both pages used the same source', () => {
+  const prev = { measures: { ledgerRepeats: 1, findingRepeats: null } };
+  assert.deepEqual(trendLines(prev, { ledgerRepeats: null, findingRepeats: 2 }), []);
+  assert.deepEqual(trendLines(prev, { ledgerRepeats: 3, findingRepeats: null }), ['Repeats in the audit ledger: 1 → 3 (up 2).']);
 });
 
 // ---------- the printed jobs ----------

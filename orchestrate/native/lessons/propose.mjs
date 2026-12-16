@@ -15,10 +15,12 @@
 // (gh api). The worktree is removed afterwards. It never merges and never pushes to the default branch.
 //
 // A lesson is proposed once: ~/.bob/lessons/proposed.json records each class. The entry is written as "opening" just
-// before the pull request is asked for and becomes "opened" with its address after, so a run that stops in between
-// can't open a second one: the next run names it for the owner to check instead. A class already there is not
-// proposed again, from any later list. A proposal that fails is not recorded and its local branch is deleted, so the
-// next run (or a retry the same day) starts clean.
+// before the pull request is asked for and becomes "opened" with its address after. When GitHub answers with an error
+// (or not at all), the run first asks whether a pull request for the branch is open: if one is, it is recorded as
+// opened; if GitHub says none, the entry is removed; if GitHub can't be asked, the entry stays "opening" and the next
+// run names it for the owner to check, never opening a second one. A class already there is not proposed again, from
+// any later list. A proposal that fails is not recorded and its local branch is deleted; a retry the same day whose
+// branch is already on origin reuses that branch (and its row) instead of failing on it.
 //
 // Privacy: the lessons list is personal. When the target repository is public, the row and pull request carry only
 // the proposed check, the class and the lesson id (never the problem's words or where it was seen), and a proposal
@@ -162,7 +164,25 @@ const must = (r, what) => {
  * worktree's add and remove and the branch's removal name a path or the branch (lesson/<kebab class>-<date>); every other
  * call has fixed words. mark(entry | null) writes this class's entry in proposed.json ("opening", then "opened").
  */
-export async function proposeOne({ t, tg, run, now, refresh = refreshBlueprint, factTwice = (root) => runScript('fact-twice-check.mjs', [root]), fs = nodeFs, addRow = addRowNative, mark = () => {}, privateWords = [] }) {
+/** The open pull request whose head is `branch`, if any. → url | '' (none) | null (GitHub could not be asked) */
+async function openPrFor(run, branch, cwd) {
+  const r = await run('gh', ['pr', 'list', '--head', branch, '--json', 'url', '--jq', '.[0].url // empty'], { cwd }).catch(() => ({ code: 1 }));
+  return r.code === 0 ? String(r.stdout ?? '').trim() : null;
+}
+
+/** The row in `wt` that a proposal of this lesson already wrote (its trigger names the lesson), if any. → id | null */
+function rowWithTrigger(wt, trigger, fs, listRows) {
+  let ids = [];
+  try { ids = listRows(wt); } catch { return null; }
+  for (const id of ids) {
+    const r = readRow(wt, id, fs);
+    if (r.ok && r.row.trigger === trigger) return id;
+  }
+  return null;
+}
+const rowIds = (wt) => readdirSync(join(wt, 'docs', 'blueprint', 'rows')).filter((n) => n.endsWith('.yaml')).map((n) => n.slice(0, -'.yaml'.length));
+
+export async function proposeOne({ t, tg, run, now, refresh = refreshBlueprint, factTwice = (root) => runScript('fact-twice-check.mjs', [root]), fs = nodeFs, addRow = addRowNative, listRows = rowIds, mark = () => {}, privateWords = [] }) {
   const fields = rowFields(t, tg);
   if (tg.isPublic) {
     const hit = privateHit(`${fields.title} ${fields.doneWhen} ${t.class}`, privateWords);
@@ -174,44 +194,64 @@ export async function proposeOne({ t, tg, run, now, refresh = refreshBlueprint, 
   const wt = join(tg.root, rel);
   let made = false;
   let done = false;
-  let asked = false; // the pull request was asked for: from here a failure may still have opened it
+  let asked = false; // the pull request was asked for and GitHub could not say whether it exists
   try {
     must(await run('git', ['fetch', '-q', 'origin'], { cwd: tg.root }), 'fetching the default branch');
-    must(await run('git', ['worktree', 'add', '-b', branch, rel, 'origin/HEAD'], { cwd: tg.root }), 'making a fresh worktree');
+    // A same-day retry: the branch was pushed before. An open pull request for it is recorded as it is; otherwise the
+    // pushed branch is reused (its row too, when it has one), never pushed over.
+    const onOrigin = (await run('git', ['ls-remote', '--exit-code', '--heads', 'origin', branch], { cwd: tg.root })).code === 0;
+    if (onOrigin) {
+      const open = await openPrFor(run, branch, tg.root);
+      if (open) {
+        mark({ state: 'opened', lesson: t.lesson, repo: tg.repo, branch, row: null, at: now.toISOString(), pr: open });
+        done = true;
+        return { ok: true, branch, row: null, pr: open, reused: true };
+      }
+    }
+    must(await run('git', onOrigin ? ['worktree', 'add', '-B', branch, rel, `origin/${branch}`] : ['worktree', 'add', '-b', branch, rel, 'origin/HEAD'], { cwd: tg.root }), 'making a fresh worktree');
     made = true;
-    // The "fact written once" check as it stands before the row, so a failure already there is not blamed on the row.
-    const before = factTwice(wt);
-    const r = addRow({ root: wt, title: fields.title, plan: '', pass: fields.doneWhen, module: MODULE, owner: 'owner', now: now.toISOString(), fs });
-    if (!r?.ok) throw new Error(`add-row-native refused: ${clip(r?.reason, 300)}`);
-    // add-row-native writes the trigger for a go already given; this row still needs the owner's go.
-    const read = readRow(wt, r.id, fs);
-    if (!read.ok) throw new Error(read.reason);
-    const w = writeRow(wt, { ...read.row, trigger: fields.trigger }, fs);
-    if (!w.ok) throw new Error(`the row ${r.id} can't be rewritten (${w.reason})`);
-    const checked = refresh({ root: wt, now: now.toISOString(), factTwiceBefore: before });
-    if (!checked.ok) throw new Error(`the Blueprint checks fail with the row: ${checked.problems.join(' ')}`);
-    must(await run('git', ['add', '--', 'docs/blueprint'], { cwd: wt }), 'staging the row');
-    must(await run('git', ['commit', '-q', '-F', '-'], { cwd: wt, input: `Roadmap: proposed check from lesson ${t.lesson} (needs your go)\n\nNo row: proposed check from lesson ${t.lesson}\n` }), 'committing the row');
-    must(await run('git', ['push', '-q', '-u', 'origin', 'HEAD'], { cwd: wt }), 'pushing the branch');
-    const body = { title: `Proposed check from lesson ${t.lesson}: ${clip(fields.title, 70)}`, head: branch, base: tg.base, body: prBody(t, { row: r.id, isPublic: tg.isPublic, fields }) };
-    const entry = { state: 'opening', lesson: t.lesson, repo: tg.repo, branch, row: r.id, at: now.toISOString() };
+    let rowId = onOrigin ? rowWithTrigger(wt, fields.trigger, fs, listRows) : null;
+    if (!rowId) {
+      // The "fact written once" check as it stands before the row, so a failure already there is not blamed on the row.
+      const before = factTwice(wt);
+      const r = addRow({ root: wt, title: fields.title, plan: '', pass: fields.doneWhen, module: MODULE, owner: 'owner', now: now.toISOString(), fs });
+      if (!r?.ok) throw new Error(`add-row-native refused: ${clip(r?.reason, 300)}`);
+      rowId = r.id;
+      // add-row-native writes the trigger for a go already given; this row still needs the owner's go.
+      const read = readRow(wt, rowId, fs);
+      if (!read.ok) throw new Error(read.reason);
+      const w = writeRow(wt, { ...read.row, trigger: fields.trigger }, fs);
+      if (!w.ok) throw new Error(`the row ${rowId} can't be rewritten (${w.reason})`);
+      const checked = refresh({ root: wt, now: now.toISOString(), factTwiceBefore: before });
+      if (!checked.ok) throw new Error(`the Blueprint checks fail with the row: ${checked.problems.join(' ')}`);
+      must(await run('git', ['add', '--', 'docs/blueprint'], { cwd: wt }), 'staging the row');
+      must(await run('git', ['commit', '-q', '-F', '-'], { cwd: wt, input: `Roadmap: proposed check from lesson ${t.lesson} (needs your go)\n\nNo row: proposed check from lesson ${t.lesson}\n` }), 'committing the row');
+      must(await run('git', ['push', '-q', '-u', 'origin', 'HEAD'], { cwd: wt }), 'pushing the branch');
+    }
+    const body = { title: `Proposed check from lesson ${t.lesson}: ${clip(fields.title, 70)}`, head: branch, base: tg.base, body: prBody(t, { row: rowId, isPublic: tg.isPublic, fields }) };
+    const entry = { state: 'opening', lesson: t.lesson, repo: tg.repo, branch, row: rowId, at: now.toISOString() };
     mark(entry); // recorded before the ask, so a run that stops now can't open a second one next time
-    asked = true;
-    const pr = await run('gh', ['api', 'repos/{owner}/{repo}/pulls', '--method', 'POST', '--input', '-'], { cwd: wt, input: JSON.stringify(body) });
-    if (pr.code !== 0) { asked = false; mark(null); throw new Error(`opening the pull request failed (exit ${pr.code}): ${clip(pr.stderr || pr.stdout, 300)}`); }
-    let url;
-    try { url = JSON.parse(pr.stdout).html_url; } catch { url = null; }
-    if (!url) throw new Error('the pull request was asked for, but GitHub gave back no address; look for it on GitHub, then mark its entry in proposed.json');
+    let pr;
+    try { pr = await run('gh', ['api', 'repos/{owner}/{repo}/pulls', '--method', 'POST', '--input', '-'], { cwd: wt, input: JSON.stringify(body) }); } catch (e) { pr = { code: null, stderr: String(e?.message ?? e) }; }
+    let url = null;
+    if (pr.code === 0) { try { url = JSON.parse(pr.stdout).html_url; } catch { url = null; } }
+    if (!url) {
+      // GitHub may have opened it even so: look before clearing the entry.
+      const open = await openPrFor(run, branch, wt);
+      if (open) url = open;
+      else if (open === null) { asked = true; throw new Error(`the pull request was asked for, but whether it opened can't be told (${clip(pr.stderr || pr.stdout || 'no answer', 200)}); look for it on GitHub, then mark its entry in proposed.json`); }
+      else { mark(null); throw new Error(`opening the pull request failed (exit ${pr.code}): ${clip(pr.stderr || pr.stdout, 300)}`); }
+    }
     mark({ ...entry, state: 'opened', pr: url });
     done = true;
-    return { ok: true, branch, row: r.id, pr: url };
+    return { ok: true, branch, row: rowId, pr: url };
   } catch (e) {
     return { ok: false, reason: String(e?.message ?? e), unsure: asked };
   } finally {
-    // The worktree goes either way. A failed proposal's local branch goes too, so a retry starts clean; once the pull
-    // request was asked for, the branch stays (it may be what an open pull request shows).
+    // The worktree goes either way. A failed proposal's local branch goes too, so a retry starts clean (a branch already
+    // pushed stays on origin and the retry reuses it).
     if (made) await run('git', ['worktree', 'remove', '--force', rel], { cwd: tg.root });
-    if (made && !done && !asked) await run('git', ['branch', '-D', branch], { cwd: tg.root });
+    if (made && !done) await run('git', ['branch', '-D', branch], { cwd: tg.root });
   }
 }
 
@@ -248,7 +288,7 @@ export async function proposeTicked({ home = homedir(), to = null, dryRun = fals
     const r = await proposeOne({ t, tg, run, now, privateWords, mark, ...(refresh ? { refresh } : {}), ...(factTwice ? { factTwice } : {}), ...(fs ? { fs } : {}), ...(addRow ? { addRow } : {}) });
     if (r.ok) {
       proposed.push({ ...t, ...r });
-      lines.push(`proposed lesson ${t.lesson} (\`${t.class}\`): row ${r.row}, ${r.pr}`);
+      lines.push(`proposed lesson ${t.lesson} (\`${t.class}\`): ${r.row ? `row ${r.row}, ` : ''}${r.pr}${r.reused ? ' (it was already open)' : ''}`);
     } else {
       failed.push({ ...t, reason: r.reason });
       lines.push(`could not propose lesson ${t.lesson} (\`${t.class}\`): ${r.reason}${r.unsure ? ' (it stays recorded as "opening": check GitHub before proposing it again)' : ''}`);

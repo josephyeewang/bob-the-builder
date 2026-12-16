@@ -26,7 +26,11 @@ function lessonsHome({ md = '1. [x] a change shipped without a test — seen on 
 }
 
 /** Fake git and gh, and a fake add-row-native: answers like the real ones and records every call. */
-function fakeWorld({ visibility = 'PUBLIC', fail = null, ghThrows = false, onAsk = () => {} } = {}) {
+/**
+ * onOrigin: the lesson's branch is already on origin (a same-day retry); its pushed commit holds the row when
+ * originRow. prList: what `gh pr list --head` answers: '' none open, a url, or null when GitHub can't be asked.
+ */
+function fakeWorld({ visibility = 'PUBLIC', fail = null, ghThrows = false, onAsk = () => {}, onOrigin = false, originRow = true, prList = '' } = {}) {
   const root = tempDir('orch-propose-repo-');
   const calls = [];
   const rows = [];
@@ -39,7 +43,18 @@ function fakeWorld({ visibility = 'PUBLIC', fail = null, ghThrows = false, onAsk
     if (cmd === 'git' && a === 'remote get-url origin') return ok('https://github.com/o/demo-app.git\n');
     if (cmd === 'git' && a.startsWith('symbolic-ref')) return ok('origin/main\n');
     if (cmd === 'gh' && args[0] === 'repo') return ok(`${visibility}\n`);
-    if (cmd === 'git' && args[0] === 'worktree' && args[1] === 'add') { mkdirSync(join(opts.cwd, args[4]), { recursive: true }); return ok(); }
+    if (cmd === 'git' && args[0] === 'ls-remote') return onOrigin ? ok(`abc\trefs/heads/${args[4]}\n`) : { code: 2, stdout: '', stderr: '' };
+    if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'list') return prList === null ? { code: 1, stdout: '', stderr: 'offline' } : ok(prList ? `${prList}\n` : '');
+    if (cmd === 'git' && args[0] === 'worktree' && args[1] === 'add') {
+      const wt = join(opts.cwd, args[4]);
+      mkdirSync(wt, { recursive: true });
+      if (String(args[5]).startsWith('origin/lesson/') && originRow) {
+        // The branch pushed earlier: its commit holds the row, trigger already set.
+        mkdirSync(join(wt, 'docs', 'blueprint', 'rows'), { recursive: true });
+        writeFileSync(rowPath(wt, 'R-LS-1'), rowYaml({ id: 'R-LS-1', what: 'x', module: 'LS', milestone: null, capability: null, owner: 'owner', date: null, trigger: 'needs your go: proposed from lesson 2026-12-07#1', done_when: 'y', status: 'planned', receipts: [] }));
+      }
+      return ok();
+    }
     if (cmd === 'gh' && args[0] === 'api') { onAsk(); if (ghThrows) throw new Error('the run stopped'); return ok(JSON.stringify({ number: 7, html_url: 'https://github.com/o/demo-app/pull/7' })); }
     return ok();
   };
@@ -97,7 +112,7 @@ test('propose: a ticked lesson opens one pull request adding a planned row that 
   const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow, factTwice: w.factTwice, privateWords: [] });
   assert.equal(r.code, 0, r.lines.join('\n'));
   const seq = w.calls.map((c) => `${c.cmd} ${c.args[0]}`);
-  assert.deepEqual(seq, ['git rev-parse', 'git remote', 'git symbolic-ref', 'gh repo', 'git fetch', 'git worktree', 'git add', 'git commit', 'git push', 'gh api', 'git worktree']);
+  assert.deepEqual(seq, ['git rev-parse', 'git remote', 'git symbolic-ref', 'gh repo', 'git fetch', 'git ls-remote', 'git worktree', 'git add', 'git commit', 'git push', 'gh api', 'git worktree']);
   // Nothing from the lessons list is on a command line: only fixed words, the worktree's path and the branch.
   for (const c of w.calls) assert.equal(c.args.some((x) => /check|lesson 2026|test beside/.test(x)), false, c.args.join(' '));
   const wt = join(w.root, '.claude', 'worktrees', 'lesson-missing-test-20261214');
@@ -192,15 +207,14 @@ test('propose: proposed.json says "opening" before the pull request is asked for
   assert.deepEqual(states, ['opening']);
   assert.equal(JSON.parse(readFileSync(recordFile(home), 'utf8')).proposed['missing-test'].state, 'opened');
 
-  // The ask itself stops (the outcome is unknown): the entry stays "opening", the branch stays, and the next run asks
-  // the owner to check instead of opening a second pull request.
+  // The ask itself stops and GitHub can't then be asked either (the outcome is unknown): the entry stays "opening" and
+  // the next run asks the owner to check instead of opening a second pull request.
   const h2 = lessonsHome();
-  const stop = fakeWorld({ ghThrows: true });
+  const stop = fakeWorld({ ghThrows: true, prList: null });
   const r = await proposeTicked({ home: h2, to: stop.root, run: stop.run, now: NOW, refresh: stop.refresh, addRow: stop.addRow, factTwice: stop.factTwice });
   assert.equal(r.code, 1);
   assert.match(r.lines.join('\n'), /it stays recorded as "opening": check GitHub before proposing it again/);
   assert.equal(JSON.parse(readFileSync(recordFile(h2), 'utf8')).proposed['missing-test'].state, 'opening');
-  assert.equal(stop.calls.some((c) => c.args[0] === 'branch'), false, 'the branch an open pull request may show is kept');
   const next = fakeWorld();
   const r2 = await proposeTicked({ home: h2, to: next.root, run: next.run, now: NOW, refresh: next.refresh, addRow: next.addRow, factTwice: next.factTwice });
   assert.equal(next.calls.length, 0, 'nothing is opened again');
@@ -211,6 +225,45 @@ test('propose: proposed.json says "opening" before the pull request is asked for
   const no = fakeWorld({ fail: 'pulls' });
   assert.equal((await proposeTicked({ home: h3, to: no.root, run: no.run, now: NOW, refresh: no.refresh, addRow: no.addRow, factTwice: no.factTwice })).code, 1);
   assert.deepEqual(JSON.parse(readFileSync(recordFile(h3), 'utf8')).proposed, {});
+  assert.ok(no.calls.some((c) => c.cmd === 'gh' && c.args[0] === 'pr' && c.args[1] === 'list'), 'GitHub is asked before the entry is cleared');
+});
+
+test('propose: GitHub errors but did open the pull request: it is found by its branch and recorded as opened', async () => {
+  for (const opts of [{ fail: 'pulls' }, { ghThrows: true }]) {
+    const home = lessonsHome();
+    const w = fakeWorld({ ...opts, prList: 'https://github.com/o/demo-app/pull/9' });
+    const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow, factTwice: w.factTwice });
+    assert.equal(r.code, 0, JSON.stringify(opts));
+    const e = JSON.parse(readFileSync(recordFile(home), 'utf8')).proposed['missing-test'];
+    assert.equal(e.state, 'opened');
+    assert.equal(e.pr, 'https://github.com/o/demo-app/pull/9');
+  }
+});
+
+test('propose: a same-day retry whose branch is already on origin reuses it instead of failing', async () => {
+  // Pushed before, no pull request open: the pushed branch and its row are reused; nothing new is committed or pushed.
+  const home = lessonsHome();
+  const w = fakeWorld({ onOrigin: true });
+  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow, factTwice: w.factTwice });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  const add = w.calls.find((c) => c.args[0] === 'worktree' && c.args[1] === 'add');
+  assert.deepEqual(add.args, ['worktree', 'add', '-B', 'lesson/missing-test-20261214', join('.claude', 'worktrees', 'lesson-missing-test-20261214'), 'origin/lesson/missing-test-20261214']);
+  assert.equal(w.rows.length, 0, 'no second row');
+  assert.equal(w.calls.some((c) => c.args[0] === 'push' || c.args[0] === 'commit'), false);
+  const e = JSON.parse(readFileSync(recordFile(home), 'utf8')).proposed['missing-test'];
+  assert.deepEqual([e.state, e.row], ['opened', 'R-LS-1']);
+  // Pushed before without the row (it stopped mid-way): the row is added on top and pushed, a fast-forward.
+  const bare = fakeWorld({ onOrigin: true, originRow: false });
+  assert.equal((await proposeTicked({ home: lessonsHome(), to: bare.root, run: bare.run, now: NOW, refresh: bare.refresh, addRow: bare.addRow, factTwice: bare.factTwice })).code, 0);
+  assert.equal(bare.rows.length, 1);
+  assert.ok(bare.calls.some((c) => c.args[0] === 'push'));
+  // Pushed and its pull request already open: recorded, nothing else done.
+  const h3 = lessonsHome();
+  const open = fakeWorld({ onOrigin: true, prList: 'https://github.com/o/demo-app/pull/8' });
+  const r3 = await proposeTicked({ home: h3, to: open.root, run: open.run, now: NOW, refresh: open.refresh, addRow: open.addRow, factTwice: open.factTwice });
+  assert.match(r3.lines.join('\n'), /pull\/8 \(it was already open\)/);
+  assert.equal(open.calls.some((c) => c.args[0] === 'worktree'), false);
+  assert.equal(JSON.parse(readFileSync(recordFile(h3), 'utf8')).proposed['missing-test'].state, 'opened');
 });
 
 test('lessons run: proposes after writing the list, keeps stdout to the path, and notes the proposals in the list', async () => {

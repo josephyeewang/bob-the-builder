@@ -38,7 +38,10 @@
 //                      that has a check: the list confirmed an existing check, or a fix commit in --dir names the class
 //                      on a Class: line closed at rung 2 or higher (a check, a fresh review or the mistake made
 //                      impossible). Lines ticked in the lists are counted beside it.
-//   Touches            how often the owner stepped in (touches.mjs): per ISO week, messages typed, pastes, tabs
+//   Touches            how often the owner stepped in (touches.mjs), built day by day: a day a weekly save covers
+//                      (touches-<week>.json) is read from it, any other day from the chat records while they still hold
+//                      it (Claude Code deletes records after 30 days by default); a day neither holds is named, and the
+//                      touch numbers and their trend are marked incomplete. Per ISO week: messages typed, pastes, tabs
 //                      typed in per day, messages outside the day's busiest tab (a heuristic, named on the page) and
 //                      the owner's own comments on the repository's pull requests and issues. A week with more than 10
 //                      messages outside the front door says "consider fewer, larger cards".
@@ -57,7 +60,7 @@ import { pastTime } from '../../shared/still-waiting.mjs';
 import { fixCommits, logArgs } from '../lessons/fix-commits.mjs';
 import { addDays, dayStart, DAY_MS, duration, localDay, median, parseOptions, percent, repoOf, SEARCH_CAP, searchAll } from './common.mjs';
 import { tickedClasses } from '../lessons/ticks.mjs';
-import { countTouches, githubComments, HEURISTIC, isoWeek, measuresDir, projectOf, saveWeeks, summary, weekly, weekStart } from './touches.mjs';
+import { CHAT_KEEP_DAYS, countTouches, fromDays, githubComments, HEURISTIC, isoWeek, liveHolds, measuresDir, mondayOf, projectOf, readWeek, saveWeeks, summary, weekly, weekStart } from './touches.mjs';
 import { findingRepeats, findingsFile, readFindings } from './findings.mjs';
 import { readSaved, savedBase, saveScorecard, trendLines } from './saved.mjs';
 
@@ -369,12 +372,16 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
     const t = touches.total;
     const gh = touches.github;
     const ghText = gh.error ? ` Your comments on GitHub: not counted (${gh.error}).` : ` You wrote **${gh.total}** comment${gh.total === 1 ? '' : 's'} on ${repo}'s pull requests and issues.`;
+    const cv = touches.coverage;
+    out.push(`Days counted: ${cv.days - cv.missing.length} of ${cv.days} (${cv.fromSaved} from saved weekly counts, ${cv.fromLive} from chat records).`);
+    if (cv.missing.length) out.push(`**Incomplete:** ${cv.missing.length} day${cv.missing.length === 1 ? '' : 's'} (${dayRanges(cv.missing)}) ${cv.missing.length === 1 ? 'has' : 'have'} no saved weekly count and ${cv.missing.length === 1 ? 'is' : 'are'} older than the ${CHAT_KEEP_DAYS} days Claude Code keeps chat records, so ${cv.missing.length === 1 ? 'it is' : 'they are'} left out. The message, paste and outside-the-front-door numbers below and their trend are incomplete (the GitHub comments, read from GitHub, are not). The weekly job saves each week's counts so this does not happen.`);
+    out.push('');
     out.push(`**${t.messages}** message${t.messages === 1 ? '' : 's'} typed by the owner in this project over ${t.activeDays} active day${t.activeDays === 1 ? '' : 's'} (${t.perActiveDay} a day), **${t.outside}** of them outside the front door, and ${t.pastes} paste${t.pastes === 1 ? '' : 's'}.${ghText}`);
     out.push('', '| Week | Messages | Pastes | Tabs typed in per day (mean, most) | Outside the front door | Your GitHub comments |', '|---|---|---|---|---|---|');
-    for (const w of touches.weeks) out.push(`| ${w.week}${w.partial ? ' (part)' : ''} | ${w.messages} | ${w.pastes} | ${w.tabsPerDayMean}, ${w.tabsPerDayMost} | ${w.outside} | ${gh.error ? '—' : (gh.byWeek[w.week] ?? 0)} |`);
+    for (const w of touches.weeks) out.push(`| ${w.week}${w.unfinished ? ' (not over)' : w.partial ? ' (part)' : ''}${w.missing ? ` (${w.missing} day${w.missing === 1 ? '' : 's'} missing)` : ''} | ${w.messages} | ${w.pastes} | ${w.tabsPerDayMean}, ${w.tabsPerDayMost} | ${w.outside} | ${gh.error ? '—' : (gh.byWeek[w.week] ?? 0)} |`);
     const busy = touches.weeks.filter((w) => w.outside > LARGER_CARDS_OVER);
     if (busy.length) out.push('', `**Consider fewer, larger cards:** ${busy.map((w) => `${w.week} had ${w.outside} messages outside the front door`).join('; ')} (more than ${LARGER_CARDS_OVER} in a week). Larger cards mean fewer tabs to step into.`);
-    out.push('', `How it is counted: messages the owner typed in Claude Code tabs whose folder is ${touches.project} (or one of its worktrees), and in Codex sessions run there; tool results, system and hook text, compaction summaries, messages from other sessions or agents, and pasted blocks are left out; pastes are counted on their own. Weeks are ISO weeks (Monday to Sunday); a week the ${unit} covers only in part is marked "(part)" and counts only its days inside the ${unit}. ${HEURISTIC[0].toUpperCase()}${HEURISTIC.slice(1)}. GitHub comments are the comments your login wrote on the repository's pull requests and issues (not review comments on a pull request's lines). Only counts are read out; no message text.`);
+    out.push('', `How it is counted: messages the owner typed in Claude Code tabs whose folder is ${touches.project} (or one of its worktrees), and in Codex sessions run there; tool results, system and hook text, compaction summaries, messages from other sessions or agents, and pasted blocks are left out; pastes are counted on their own. Weeks are ISO weeks (Monday to Sunday); a week the ${unit} covers only in part is marked "(part)" ("(not over)" while it runs) and counts only its days inside the ${unit}. ${HEURISTIC[0].toUpperCase()}${HEURISTIC.slice(1)}. GitHub comments are the comments your login wrote on the repository's pull requests and issues (not review comments on a pull request's lines). Only counts are read out; no message text.`);
   }
   out.push('');
 
@@ -383,6 +390,7 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
     if (!trend.prev) out.push(`No earlier saved ${light ? 'light weekly' : 'full monthly'} scorecard of this repository covering a whole ${unit} before this one, so there is no trend yet. A ${light ? 'weekly' : 'monthly'} page is compared only with an earlier ${light ? 'weekly' : 'monthly'} page.`);
     else {
       out.push(`Against ${trend.prev.label} (saved ${trend.prev.made.slice(0, 10)}).${win.toDate ? ` This page covers the ${unit} only to date, so its totals are for fewer days; the shares and the per-day figure compare fairly.` : ''}`, '');
+      if (trend.incomplete) out.push(`The touch lines are incomplete: ${trend.incomplete}.`, '');
       if (!trend.lines.length) out.push('No measure was counted on both.');
       for (const l of trend.lines) out.push(`- ${l}`);
     }
@@ -399,12 +407,25 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
 
 // ---------- the command ----------
 
-function mergeCell(acc, c) {
-  acc.messages += c.messages; acc.pastes += c.pastes; acc.pasteOnly += c.pasteOnly; acc.outside += c.outside;
-  Object.assign(acc.days, c.days);
+const dayStartOf = (day) => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d); };
+
+/** The local days the window covers (a to-date window includes today). */
+function daysIn(win) {
+  const out = [];
+  for (let d = new Date(win.from); d < win.to; d = addDays(d, 1)) out.push(localDay(d));
+  return out;
 }
 
-const mondayOf = (w) => { const [y, n] = w.split('-W').map(Number); return addDays(weekStart(new Date(y, 0, 4)), 7 * (n - 1)); };
+/** Days as short ranges: 2026-12-01 to 2026-12-03, 2026-12-09. */
+function dayRanges(days) {
+  const out = [];
+  for (const day of [...days].sort()) {
+    const last = out[out.length - 1];
+    if (last && localDay(addDays(dayStartOf(last.to), 1)) === day) last.to = day;
+    else out.push({ from: day, to: day });
+  }
+  return out.map((r) => (r.from === r.to ? r.from : `${r.from} to ${r.to}`)).join(', ');
+}
 
 /** Whether the whole ISO week `w` ('YYYY-Www') lies inside the window. */
 function wholeWeekIn(w, win) {
@@ -512,42 +533,61 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     try { project = realpathSync(root); } catch { /* as given */ }
     project = projectOf(project);
     counted = await countTouchesFn({ home, since: weekStart(win.from) });
-    const inWin = weekly(counted.turns.filter((t) => t.project === project && t.at >= win.from && t.at < win.to));
-    const acc = { messages: 0, pastes: 0, pasteOnly: 0, outside: 0, days: {} };
-    for (const w of Object.values(inWin)) for (const c of Object.values(w)) mergeCell(acc, c);
-    const total = summary(acc);
-    const weeks = weeksIn(win).map((w) => ({ week: w, partial: !wholeWeekIn(w, win), ...summary(inWin[w]?.[project]) }));
+    // Day by day: a saved weekly count when one covers the day, else the chat records while they still hold it.
+    const live = {};
+    for (const ps of Object.values(weekly(counted.turns.filter((t) => t.project === project)))) Object.assign(live, ps[project]?.days ?? {});
+    const saved = {};
+    for (const w of weeksIn(win)) {
+      const f = readWeek(home, w, readFile);
+      if (f) for (const day of f.covered) saved[day] = f.projects?.[project]?.days?.[day] ?? null;
+    }
+    const coverage = { days: 0, fromSaved: 0, fromLive: 0, missing: [] };
+    const used = {};
+    const missingByWeek = {};
+    for (const day of daysIn(win)) {
+      coverage.days += 1;
+      if (day in saved) { coverage.fromSaved += 1; if (saved[day]) used[day] = saved[day]; } else if (liveHolds(day, now)) { coverage.fromLive += 1; if (live[day]) used[day] = live[day]; } else { coverage.missing.push(day); missingByWeek[isoWeek(dayStartOf(day))] = (missingByWeek[isoWeek(dayStartOf(day))] ?? 0) + 1; }
+    }
+    const total = summary(fromDays(used));
+    const weeks = weeksIn(win).map((w) => {
+      const ds = Object.fromEntries(Object.entries(used).filter(([day]) => isoWeek(dayStartOf(day)) === w));
+      return { week: w, partial: !wholeWeekIn(w, win), unfinished: addDays(mondayOf(w), 7) > now, missing: missingByWeek[w] ?? 0, ...summary(fromDays(ds)) };
+    });
     let github;
     try {
       github = await githubComments({ io: theIo, repo, from: win.from, to: win.to });
       notes.push(`your comments on ${repo}'s pull requests and issues (as ${github.login}): ${github.total}`);
     } catch (e) { failed = true; github = { error: e.message, byWeek: {} }; notes.push(`your GitHub comments on ${repo}: FAILED (${e.message})`); }
-    touches = { project, weeks, github, total: { ...total, perActiveDay: total.activeDays ? Math.round((10 * total.messages) / total.activeDays) / 10 : 0 } };
+    touches = { project, weeks, github, coverage, total: { ...total, perActiveDay: total.activeDays ? Math.round((10 * total.messages) / total.activeDays) / 10 : 0 } };
     for (const n of counted.notes) notes.push(n);
     if (counted.partial) failed = true;
   } catch (e) { failed = true; notes.push(`chat records: FAILED (${e.message})`); }
 
+  const useFindings = Boolean(found && !found.missing && found.result.forRepo);
   const measures = {
     rework: rw && rw.merges ? { part: rw.readings.wordsAndFile, whole: rw.merges } : null,
-    findingRepeats: found && !found.missing ? found.result.repeats.length : null,
-    ledgerRepeats: ledger.result ? ledger.result.repeats.length : null,
+    // Only the source the page used, so the trend never compares a source this page did not use.
+    findingRepeats: useFindings ? found.result.repeats.length : null,
+    ledgerRepeats: !useFindings && ledger.result ? ledger.result.repeats.length : null,
     lessonRepeats: lessons.result ? lessons.result.repeats.length : null,
     mergeWaitMedianMs: wait?.count ? wait.median : null,
     intoChecks: intoChecks?.classes?.length ? { part: intoChecks.classes.filter((c) => c.check).length, whole: intoChecks.classes.length } : null,
-    touches: touches ? { messages: touches.total.messages, outside: touches.total.outside, pastes: touches.total.pastes, perActiveDay: touches.total.perActiveDay, githubComments: touches.github.error ? null : touches.github.total } : null,
+    touches: touches ? { messages: touches.total.messages, outside: touches.total.outside, pastes: touches.total.pastes, perActiveDay: touches.total.perActiveDay, githubComments: touches.github.error ? null : touches.github.total, complete: !touches.coverage.missing.length, daysMissing: touches.coverage.missing.length } : null,
   };
   const save = flags.has('--save');
   const keptDir = measuresDir(home);
   const base = savedBase(keptDir, repo, localDay(now), light, readFile);
   const prev = readSaved(keptDir, repo, { light, from: win.from, exceptBase: save ? base : null, readDir, readFile });
-  const trend = { prev, lines: prev ? trendLines(prev, measures) : [] };
+  const short = (x, when) => (x && x.complete === false ? `${when} left out ${x.daysMissing} day${x.daysMissing === 1 ? '' : 's'}` : null);
+  const gaps = prev ? [short(prev.measures?.touches, 'the earlier page'), short(measures.touches, 'this page')].filter(Boolean) : [];
+  const trend = { prev, lines: prev ? trendLines(prev, measures) : [], incomplete: gaps.length && prev?.measures?.touches && measures.touches ? gaps.join('; ') : null };
   const page = render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light, found, touches, trend }).trimEnd();
   print(page);
   if (save) {
     try {
       const kept = saveScorecard(keptDir, base, { repo, win, light, measures, now, page });
       warn(`scorecard: saved ${kept.md}`);
-      if (counted) for (const f of saveWeeks(home, counted.weeks, { now })) warn(`scorecard: saved ${f}`);
+      if (counted) for (const f of saveWeeks(home, counted.weeks, { now, since: counted.since ?? weekStart(win.from), readFile })) warn(`scorecard: saved ${f}`);
     } catch (e) { warn(`scorecard: could not save: ${e.message}`); return 2; }
   }
   return failed ? 1 : 0;
