@@ -156,7 +156,7 @@ test('go: only the read-back plan starts; wave 1 starts with explicit settings, 
   assert.equal(r2.done_when, 'A test compares each CSV cell with the table.');
   assert.equal(r2.trigger, 'started from the idea csv-export');
   assert.equal(r2.owner, 'Owner');
-  assert.deepEqual(runs.map((x) => x[0]), ['render-blueprint.mjs', 'render-deck.mjs', 'fact-twice-check.mjs']);
+  assert.deepEqual(runs.map((x) => x[0]), ['render-blueprint.mjs', 'fact-twice-check.mjs']);
   const st = stateOf(fs);
   assert.equal(st.cards['C-1'].doc.state, 'started');
   assert.equal(st.cards['C-1'].doc.session, 'ao-1');

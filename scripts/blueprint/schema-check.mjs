@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, NO_DATE, SIZE_WEIGHT, VALUE, afterOf, isPlaceholder } from './rules.mjs';
+import { ISO, NO_DATE, SIZE_WEIGHT, VALUE, afterOf, isFilledItem, isPlaceholder } from './rules.mjs';
 
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required).
@@ -148,11 +148,10 @@ function main() {
   if (fs.existsSync(scoping)) {
     const data = read(scoping);
     checkShape(data, SCHEMA['scoping.yaml'], 'docs/blueprint/scoping.yaml', out);
-    // Once the ask is filled in, the scoping is in use: a fix's kind must then be fix or add, never the placeholder.
-    // While the ask is still the placeholder (the template as copied), the deck draws none of it, so it is not checked.
-    const inUse = data && typeof data.ask === 'string' && !isPlaceholder(data.ask) && data.ask.trim();
+    // A fix someone has written (rules.mjs isFilledItem, the deck's own rule) must say fix or add. An item still all
+    // placeholders is skipped, as the deck skips it, so filling the ask first never blocks the roadmap tools.
     (Array.isArray(data?.fixes) ? data.fixes : []).forEach((f, i) => {
-      if (!f || typeof f.kind !== 'string' || (!inUse && isPlaceholder(f.kind))) return;
+      if (!f || typeof f.kind !== 'string' || !isFilledItem(f)) return;
       if (!['fix', 'add'].includes(f.kind.trim())) out.push(`docs/blueprint/scoping.yaml fixes[${i}]: kind "${f.kind}" is not fix or add`);
     });
   }

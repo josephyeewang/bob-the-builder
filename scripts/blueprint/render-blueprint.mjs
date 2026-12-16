@@ -34,6 +34,8 @@
 // template's placeholder still unfilled) shows "no date yet: <condition>". Not yet in the data, said plainly:
 // checkpoints held and "where you touch it" (those card lines say so).
 //
+// Writes docs/blueprint/BLUEPRINT.md and the slide deck docs/blueprint/BLUEPRINT-deck.html (render-deck.mjs's
+// buildDeck), both saved in the repo, and the rich page under --out.
 // Usage:  node scripts/blueprint/render-blueprint.mjs <product-root> [--commit <sha>] [--now <ISO time>]
 //                [--built-at <ISO time>] [--out <dir>]
 //   --commit    the commit the data was read at (default: git HEAD of the product, "+uncommitted" when the
@@ -50,6 +52,9 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
+// The two import each other: the deck draws this file's model, and this file writes the deck. Neither uses the other's
+// names until main() runs, after both have loaded.
+import { buildDeck, deckPath } from './render-deck.mjs';
 import { CLOSED, NO_DATE, OLDER_THAN_DAYS, afterOf, isPlaceholder, isDay, byDateThenId, byDateUndatedLast, sizeOf, valueOf, scoreOf, byValueForSize } from './rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -845,11 +850,14 @@ function main() {
   model.phoneLines = phone.split('\n').length - 1; // the rich page's footer gives the phone view's weight
   const index = renderIndex(model, tokens);
   const history = renderHistory(model, tokens);
+  // The saved slide deck is built here too, so every rebuild (a row tool or a hand edit) keeps both saved pages in step.
+  const deck = buildDeck(opts.root);
   fs.writeFileSync(path.join(opts.root, 'docs', 'blueprint', 'BLUEPRINT.md'), phone);
+  fs.writeFileSync(deckPath(opts.root), deck.html);
   fs.mkdirSync(opts.out, { recursive: true });
   fs.writeFileSync(path.join(opts.out, 'index.html'), index);
   fs.writeFileSync(path.join(opts.out, 'history.html'), history);
-  console.log(`render-blueprint: wrote docs/blueprint/BLUEPRINT.md, ${path.join(opts.out, 'index.html')} and history.html (as of ${model.asOf}, built from ${model.commit}${model.stale ? '; stamp stale → red header' : ''})`);
+  console.log(`render-blueprint: wrote docs/blueprint/BLUEPRINT.md, docs/blueprint/BLUEPRINT-deck.html (${deck.sheets} sheets), ${path.join(opts.out, 'index.html')} and history.html (as of ${model.asOf}, built from ${model.commit}${model.stale ? '; stamp stale → red header' : ''})`);
 }
 
 // Compared as real paths: run through a linked folder (macOS temp folders are), the two differ otherwise, and the

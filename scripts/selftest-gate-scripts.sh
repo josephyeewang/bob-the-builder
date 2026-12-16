@@ -1270,6 +1270,7 @@ expect "bob-init: the project's own schema check passes on it" 0 "every fact fil
 expect "bob-init: the project's own fact-twice check passes on it" 0 "no owned fact typed twice" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/fact-twice-check.mjs ."
 expect "bob-init: its workflow runs both checks" 0 "" -- bash -c "grep -q 'node scripts/blueprint/schema-check.mjs' '$BP/bp-new/.github/workflows/blueprint-check.yml' && grep -q 'node scripts/blueprint/fact-twice-check.mjs' '$BP/bp-new/.github/workflows/blueprint-check.yml'"
 expect "bob-init: the as-of check is copied in and skips the fresh placeholder (D-046)" 0 "placeholder.*skipped" -- bash -c "cd '$BP/bp-new' && node scripts/blueprint/as-of-check.mjs ."
+expect "bob-init: the deck check is copied in, and its workflow runs it" 0 "deck-check: " -- bash -c "cd '$BP/bp-new' && grep -q 'node scripts/blueprint/deck-check.mjs' .github/workflows/blueprint-check.yml && node scripts/blueprint/deck-check.mjs ."
 expect "bob-init: the Blueprint is in the first commit" 0 "docs/blueprint/decided.yaml" -- git -C "$BP/bp-new" ls-files docs/blueprint/decided.yaml
 expect "bob-init + UPGRADE: a fresh project has nothing to update" 0 "Nothing is out of date" -- bpup bp-new
 sed -i.bak 's/^goal: .*/goal: "Our own goal, already written."/' "$BP/bp-new/docs/blueprint/decided.yaml"; rm "$BP/bp-new/docs/blueprint/decided.yaml.bak"
@@ -1289,6 +1290,7 @@ expect "... with the product name filled in" 0 '^product: "old"$' -- grep -E '^p
 expect "... and the as-of date left for the owner's first fill" 0 '^as_of: "<YYYY-MM-DD' -- grep -E '^as_of:' "$BP/old/docs/blueprint/blueprint.yaml"
 expect "... and the same checks, which pass on it" 0 "every fact file has its shape" -- bash -c "cd '$BP/old' && node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs . && test -f .github/workflows/blueprint-check.yml"
 expect "... and the as-of freshness check, which its workflow runs (D-046)" 0 "as-of-check: " -- bash -c "cd '$BP/old' && grep -q 'node scripts/blueprint/as-of-check.mjs' .github/workflows/blueprint-check.yml && node scripts/blueprint/as-of-check.mjs ."
+expect "... and the deck check, which its workflow runs" 0 "deck-check: " -- bash -c "cd '$BP/old' && grep -q 'node scripts/blueprint/deck-check.mjs' .github/workflows/blueprint-check.yml && node scripts/blueprint/deck-check.mjs ."
 expect "... and the older roadmap is untouched" 0 "" -- cmp "$BP/old-roadmap.md" "$BP/old/docs/plans/roadmap.md"
 expect "after applying, the Blueprint is no longer missing" 0 "Nothing is out of date" -- bpup old
 # Run from a worktree (a helper's card copy), the product is named after the main checkout, not the card's folder.

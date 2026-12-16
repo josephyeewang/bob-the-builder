@@ -27,7 +27,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { OLDER_THAN_DAYS, isPlaceholder } from './rules.mjs';
+import { OLDER_THAN_DAYS, isFilledItem, isPlaceholder } from './rules.mjs';
+import { MARK, stampDeck } from './deck-check.mjs';
 import {
   loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen,
   statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText,
@@ -51,7 +52,7 @@ function parseArgs(argv) {
   }
   if (!opts.root) setupError('usage: render-deck.mjs <product-root> [--out <file>]');
   opts.root = path.resolve(opts.root);
-  opts.out = path.resolve(opts.out || path.join(opts.root, 'docs', 'blueprint', 'BLUEPRINT-deck.html'));
+  opts.out = path.resolve(opts.out || deckPath(opts.root));
   return opts;
 }
 
@@ -66,9 +67,7 @@ function loadScoping(root) {
   }
   if (!s || typeof s !== 'object' || !str(s.ask).trim() || isPlaceholder(s.ask)) return null;
   // A list item still holding the template's placeholders is not drawn.
-  const filled = (item) => item && typeof item === 'object' && Object.values(item).some((v) => typeof v === 'string' && v.trim() && !isPlaceholder(v)
-    && !/^(P|Q)\d+$|^\d+$/.test(v.trim()));
-  const keep = (k) => list(s[k]).filter(filled);
+  const keep = (k) => list(s[k]).filter(isFilledItem);
   return {
     ask: str(s.ask), journey: keep('journey'), buildFrom: keep('build_from'), fixes: keep('fixes'),
     mistakes: keep('mistakes'), structure: keep('structure'), questions: keep('questions'),
@@ -160,28 +159,37 @@ function layered(parts, label, mid) {
     }
     if (!moved) break;
   }
-  const cols = Math.max(...level.values()) + 1;
-  const W = 1060, GAP = 60, VGAP = 20;
+  // At most MAXC columns; a longer chain wraps onto a new band of columns below, so boxes never get too narrow.
+  const MAXC = 5;
+  const cols = Math.min(MAXC, Math.max(...level.values()) + 1);
+  const W = 1060, GAP = 60, VGAP = 20, BANDGAP = 40;
   const w = Math.min(240, (W - (cols - 1) * GAP) / cols);
   const chars = Math.max(10, Math.floor((w - 24) / 7.2));
   const boxes = parts.map((p) => ({ p, id: str(p.id), name: wrap(p.name, chars, 2), line: wrap(p.line, chars + 4, 2) }));
   const h = 22 + 17 * Math.max(...boxes.map((b) => b.name.length)) + 15 * Math.max(0, ...boxes.map((b) => b.line.length)) + 10;
   const slot = new Map();
-  const perCol = Array(cols).fill(0);
   const span = cols > 1 ? (W - w) / (cols - 1) : 0;
+  const bandOf = (b) => Math.floor(level.get(b.id) / MAXC);
+  const bands = Math.max(...boxes.map(bandOf)) + 1;
+  const deep = Array.from({ length: bands }, () => Array(cols).fill(0)); // how many boxes each band's column holds
+  for (const b of boxes) deep[bandOf(b)][level.get(b.id) % MAXC]++;
+  const bandTop = [0];
+  for (let k = 1; k < bands; k++) bandTop.push(bandTop[k - 1] + Math.max(...deep[k - 1]) * (h + VGAP) - VGAP + BANDGAP);
+  const placed = Array.from({ length: bands }, () => Array(cols).fill(0));
   for (const b of boxes) {
-    const c = level.get(b.id);
-    slot.set(b.id, { x: c * span, y: 1 + perCol[c] * (h + VGAP), c });
-    perCol[c]++;
+    const band = bandOf(b), col = level.get(b.id) % MAXC;
+    slot.set(b.id, { x: col * span, y: 1 + bandTop[band] + placed[band][col] * (h + VGAP), c: level.get(b.id), band });
+    placed[band][col]++;
   }
-  const H = Math.max(...perCol) * (h + VGAP) - VGAP + 2;
+  const H = bandTop[bands - 1] + Math.max(...deep[bands - 1]) * (h + VGAP) - VGAP + 2;
   const out = [`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(label)}">${arrow(mid)}`];
   for (const b of boxes) {
     const s = slot.get(b.id);
     for (const f of list(b.p.feeds).map(str)) {
       const t = slot.get(f);
       if (!t || f === b.id) continue;
-      if (t.c > s.c) out.push(`<line x1="${f1(s.x + w)}" y1="${f1(s.y + h / 2)}" x2="${f1(t.x - 3)}" y2="${f1(t.y + h / 2)}" stroke="#1A1A1A" marker-end="url(#${mid})"/>`);
+      if (t.c > s.c && t.band !== s.band) out.push(`<line x1="${f1(s.x + w / 2)}" y1="${f1(s.y + h)}" x2="${f1(t.x + w / 2)}" y2="${f1(t.y - 3)}" stroke="#1A1A1A" marker-end="url(#${mid})"/>`);
+      else if (t.c > s.c) out.push(`<line x1="${f1(s.x + w)}" y1="${f1(s.y + h / 2)}" x2="${f1(t.x - 3)}" y2="${f1(t.y + h / 2)}" stroke="#1A1A1A" marker-end="url(#${mid})"/>`);
       else out.push(`<line x1="${f1(s.x + w / 2)}" y1="${f1(s.y + h)}" x2="${f1(t.x + w / 2)}" y2="${f1(t.y + h + 3)}" stroke="#1A1A1A" stroke-dasharray="4 3" marker-end="url(#${mid})"/>`);
     }
   }
@@ -541,6 +549,7 @@ export function renderDeck(m, data, scoping) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+${MARK('', '')}
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; base-uri 'none'; form-action 'none'">
 <title>${esc(m.title)}: Blueprint deck</title>
 <style>${CSS}</style>
@@ -557,23 +566,35 @@ ${all.map((s) => sheetHtml(s, all.length, m, all)).join('\n\n')}
 
 const MODEL_FIELDS = ['title', 'asOf', 'goal', 'forWhom', 'risk', 'read', 'waiting', 'objectives', 'notDoing', 'modules', 'planes', 'capabilities', 'open', 'done', 'loop', 'milestones', 'research', 'recentlyShipped', 'ready', 'go', 'held', 'waitingRows', 'late', 'shown', 'older'];
 
-function main() {
-  const opts = parseArgs(process.argv.slice(2));
-  if (!fs.existsSync(path.join(opts.root, 'docs', 'blueprint'))) setupError(`no docs/blueprint/ under ${opts.root}`);
-  const data = loadData(opts.root);
+// The saved deck's path under a product root; render-blueprint.mjs writes it there on every build.
+export const deckPath = (root) => path.join(root, 'docs', 'blueprint', 'BLUEPRINT-deck.html');
+
+/**
+ * The deck for a product, as text, from its fact files read fresh (render-blueprint.mjs calls this on every build,
+ * so the two pages never drift; it reads the files again rather than share the page's model, which carries a clock
+ * and a commit). → { html, sheets, asOf }.
+ */
+export function buildDeck(root) {
+  const data = loadData(root);
   // No clock and no commit: the deck is byte-identical for the same fact files, so it can be saved in the repo.
-  const model = buildModel(data, { root: opts.root, commit: 'none', now: null, builtAt: null });
+  const model = buildModel(data, { root, commit: 'none', now: null, builtAt: null });
   // The deck reads these from the page builder's model. If one is renamed or removed there, stop loudly: a missing
   // list would otherwise read as empty, and whole sheets would vanish without a word.
   const missing = MODEL_FIELDS.filter((k) => model[k] === undefined);
   if (missing.length) setupError(`render-blueprint.mjs's model no longer has ${missing.join(', ')}; update render-deck.mjs to match`);
-  const scoping = loadScoping(opts.root);
-  const html = renderDeck(model, data, scoping);
+  // The fingerprint lets deck-check.mjs, copied into the project, tell when the facts or the page changed since.
+  const html = stampDeck(renderDeck(model, data, loadScoping(root)), root);
+  return { html, sheets: (html.match(/<section class="sheet"/g) || []).length, asOf: model.asOf };
+}
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (!fs.existsSync(path.join(opts.root, 'docs', 'blueprint'))) setupError(`no docs/blueprint/ under ${opts.root}`);
+  const { html, sheets, asOf } = buildDeck(opts.root);
   fs.mkdirSync(path.dirname(opts.out), { recursive: true });
   fs.writeFileSync(opts.out, html);
-  const n = (html.match(/<section class="sheet"/g) || []).length;
   const rel = path.relative(process.cwd(), opts.out);
-  console.log(`render-deck: wrote ${rel && !rel.startsWith('..') ? rel : opts.out} (${n} sheets, as of ${model.asOf})`);
+  console.log(`render-deck: wrote ${rel && !rel.startsWith('..') ? rel : opts.out} (${sheets} sheets, as of ${asOf})`);
 }
 
 if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]))) main();

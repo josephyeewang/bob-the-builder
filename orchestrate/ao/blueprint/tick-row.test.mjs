@@ -43,7 +43,7 @@ test('tick-row marks the row done with the merge date and receipt, then a second
   assert.equal(row.status, 'done');
   assert.equal(row.date, '2026-11-30');
   assert.deepEqual(row.receipts, [receiptFor('acme/shop', 12, SHA)]);
-  assert.deepEqual(runs.map((x) => x[0]), ['fact-twice-check.mjs', 'render-blueprint.mjs', 'render-deck.mjs', 'fact-twice-check.mjs']);
+  assert.deepEqual(runs.map((x) => x[0]), ['fact-twice-check.mjs', 'render-blueprint.mjs', 'fact-twice-check.mjs']);
   assert.ok(runs[1].includes('--commit') && runs[1].includes('a1b2c3d4e5f6'));
   const card = JSON.parse(fs.read(ideaPath(config.stateDir, 'acme/shop', 'csv-export'))).cards['C-1'].doc;
   assert.equal(card.state, 'merged');

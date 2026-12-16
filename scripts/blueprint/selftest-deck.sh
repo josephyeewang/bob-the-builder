@@ -411,7 +411,32 @@ sed -i.bak 's/partly: \[C2\]/partly: C2/' "$TMP/scalarcover/docs/blueprint/bluep
 expect "a competitor's partly that is not a list fails" 1 '"partly" must be a list of capability IDs' -- node "$HERE/schema-check.mjs" "$TMP/scalarcover"
 cp -R "$TMP/full" "$TMP/placekind"
 sed -i.bak 's/kind: add/kind: "<fix or add>"/' "$TMP/placekind/docs/blueprint/scoping.yaml"
-expect "once the ask is filled in, a fix whose kind is still the placeholder fails" 1 'kind "<fix or add>" is not fix or add' -- node "$HERE/schema-check.mjs" "$TMP/placekind"
+expect "a written fix whose kind is still the placeholder fails" 1 'kind "<fix or add>" is not fix or add' -- node "$HERE/schema-check.mjs" "$TMP/placekind"
+# The natural order: the ask filled in first, a fix still the template's placeholders. It is skipped, not failed.
+cp -R "$TMP/full" "$TMP/halfscope"
+# (awk, not sed: a newline in sed's replacement text is GNU-only.)
+awk '{ print } /^fixes:$/ { print "  - what: \"<what we fix or add>\""; print "    kind: \"<fix or add>\""; print "    why: \"<why>\"" }' \
+  "$TMP/full/docs/blueprint/scoping.yaml" >"$TMP/halfscope/docs/blueprint/scoping.yaml"
+expect "the placeholder fix is in the file" 0 'kind: "<fix or add>"' -- cat "$TMP/halfscope/docs/blueprint/scoping.yaml"
+expect "a fix still all placeholders is skipped: the schema check passes" 0 "every fact file has its shape" -- node "$HERE/schema-check.mjs" "$TMP/halfscope"
+render "$TMP/halfscope" "$TMP/halfscope.html"
+if [[ "$(sheets_of "$TMP/halfscope.html" 2>&1)" == "$FULL_SHEETS" ]] && ! grep -q 'what we fix or add' "$TMP/halfscope.html"; then ok "... and the deck skips it too: same sheets, no placeholder text"
+else bad "a placeholder fix was not skipped by the deck" "$(sheets_of "$TMP/halfscope.html" 2>&1; grep -o 'what we fix or add' "$TMP/halfscope.html")"; fi
+
+echo "the structure diagram wraps a long chain"
+cp -R "$TMP/full" "$TMP/longchain"
+{
+  echo 'structure:'
+  for i in $(seq 1 14); do printf '  - id: P%s\n    name: "Part number %s"\n    line: "Step %s"\n    feeds: [P%s]\n' "$i" "$i" "$i" "$((i + 1))"; done
+  printf '  - id: P15\n    name: "Last part"\n    line: "Then back"\n    feeds: [P1]\n'
+} >"$TMP/longchain.structure"
+node "$TMP/blank.mjs" "$TMP/longchain/docs/blueprint/scoping.yaml" structure
+sed -i.bak '/^structure: \[\]$/d' "$TMP/longchain/docs/blueprint/scoping.yaml"
+cat "$TMP/longchain.structure" >>"$TMP/longchain/docs/blueprint/scoping.yaml"
+render "$TMP/longchain" "$TMP/longchain.html"
+narrowest="$(grep -o '<rect x="[^"]*" y="[^"]*" width="[^"]*"' "$TMP/longchain.html" | sed 's/.*width="//; s/"//' | sort -n | head -1)"
+if [[ -n "$narrowest" ]] && awk -v w="$narrowest" 'BEGIN { exit !(w >= 150) }' && [[ "$(sheets_of "$TMP/longchain.html" 2>&1)" == "$FULL_SHEETS" ]]; then ok "a 15-part chain with a loop back keeps boxes at least 150 wide (narrowest $narrowest)"
+else bad "the structure diagram broke on a long chain" "narrowest box: ${narrowest:-none}"; fi
 
 echo "a fresh project's deck draws no template text"
 mkdir -p "$TMP/fresh/docs"
@@ -425,11 +450,42 @@ if ! grep -q '&lt;' "$TMP/fresh.html"; then ok "no placeholder text in angle bra
 if grep -q 'Sync it</b></td><td>M2 · Sync</td><td>M1 · Capture' "$TMP/full.html" && grep -q '<b>Sync queue</b></td><td>Waits for signal</td><td>P3' "$TMP/full.html"; then ok "the loop and structure diagrams come with a table of their steps and parts"
 else bad "a diagram's table is missing"; fi
 
+echo "one builder: render-blueprint.mjs writes the deck too"
+cp -R "$TMP/full" "$TMP/onebuild"
+rm "$TMP/onebuild/docs/blueprint/BLUEPRINT-deck.html"
+expect "the page builder names the deck it wrote" 0 "BLUEPRINT-deck.html \(19 sheets\)" -- node "$HERE/render-blueprint.mjs" "$TMP/onebuild" --out "$TMP/onebuild-pages"
+if cmp -s "$TMP/full.html" "$TMP/onebuild/docs/blueprint/BLUEPRINT-deck.html"; then ok "... byte-identical to the deck render-deck.mjs draws"
+else bad "the page builder's deck differs from render-deck.mjs's"; fi
+
+echo "deck-check.mjs: the saved deck matches its fact files (warns, never blocks)"
+# Without GITHUB_ACTIONS, so the planted stale decks print no warning notes on the CI run itself.
+DCN=(env -u GITHUB_ACTIONS node "$HERE/deck-check.mjs")
+expect "a fresh deck is in step" 0 "matches the fact files" -- "${DCN[@]}" "$TMP/onebuild"
+cp -R "$TMP/onebuild" "$TMP/dc-facts"
+printf '# a hand edit\n' >>"$TMP/dc-facts/docs/blueprint/decided.yaml"
+expect "a fact file changed without a rebuild: warns, exit 0" 0 "warning \(does not block\).*fact files in docs/blueprint/ changed" -- "${DCN[@]}" "$TMP/dc-facts"
+expect "... and fails with --strict" 1 "STALE" -- "${DCN[@]}" "$TMP/dc-facts" --strict
+cp -R "$TMP/onebuild" "$TMP/dc-row"
+printf '# a hand edit\n' >>"$TMP/dc-row/docs/blueprint/rows/R-M2-2.yaml"
+expect "a row changed without a rebuild: warns" 0 "fact files in docs/blueprint/ changed" -- "${DCN[@]}" "$TMP/dc-row"
+cp -R "$TMP/onebuild" "$TMP/dc-hand"
+sed -i.bak 's|<title>|<title>Edited |' "$TMP/dc-hand/docs/blueprint/BLUEPRINT-deck.html"
+expect "the deck edited by hand: warns" 0 "was edited by hand" -- "${DCN[@]}" "$TMP/dc-hand"
+cp -R "$TMP/onebuild" "$TMP/dc-old"
+sed -i.bak '/<meta name="bob-deck"/d' "$TMP/dc-old/docs/blueprint/BLUEPRINT-deck.html"
+expect "a deck with no fingerprint (an older Bob drew it): warns" 0 "has no fingerprint" -- "${DCN[@]}" "$TMP/dc-old"
+cp -R "$TMP/onebuild" "$TMP/dc-crlf"
+for f in "$TMP"/dc-crlf/docs/blueprint/*.yaml "$TMP"/dc-crlf/docs/blueprint/rows/*.yaml; do awk '{ printf "%s\r\n", $0 }' "$f" >"$f.crlf" && mv "$f.crlf" "$f"; done
+expect "a checkout with CRLF line endings is still in step" 0 "matches the fact files" -- "${DCN[@]}" "$TMP/dc-crlf"
+expect "no deck yet: skipped, saying so" 0 "no docs/blueprint/BLUEPRINT-deck.html yet.*skipped" -- "${DCN[@]}" "$TMP/fresh"
+expect "no docs/blueprint/: skipped, saying so" 0 "no docs/blueprint/.*skipped" -- "${DCN[@]}" "$TMP"
+expect "Bob's own saved deck is in step with Bob's fact files" 0 "matches the fact files" -- "${DCN[@]}" "$BOB"
+
 echo "Bob's own deck (Rule 33)"
 expect "Bob's Blueprint renders as a deck" 0 "sheets" -- node "$DECK" "$BOB" --out "$TMP/bob.html"
 expect "Bob's deck passes the deck checks" 0 "" -- node "$TMP/check.mjs" "$TMP/bob.html"
 if cmp -s "$TMP/bob.html" "$BOB/docs/blueprint/BLUEPRINT-deck.html"; then ok "docs/blueprint/BLUEPRINT-deck.html is current: rebuilt, it is byte-identical"
-else bad "docs/blueprint/BLUEPRINT-deck.html is stale or hand-edited: run node scripts/blueprint/render-deck.mjs ."; fi
+else bad "docs/blueprint/BLUEPRINT-deck.html is stale or hand-edited: run node scripts/blueprint/render-blueprint.mjs ."; fi
 
 echo
 echo "selftest-deck: $PASS passed, $FAIL failed"

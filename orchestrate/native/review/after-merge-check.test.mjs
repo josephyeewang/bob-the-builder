@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CONTEXT, COMMITS_MAX, DEFAULT_TICK_PATHS, FILES_MAX, LOOKUPS, PASSED, STATUS_MAX,
-  check, commitVerdict, issueFor, onlyTickFiles, pushProblem, reviewProblem,
+  check, commitVerdict, issueFor, onlyTickFiles, pushProblem, reviewProblem, tickPathsFrom,
 } from './after-merge-check.mjs';
 import { STATUS_CONTEXT } from '../../ao/review/stamp.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
@@ -113,6 +113,20 @@ test('check: a reviewed merge, then a roadmap tick, is fine; the pull request he
   assert.deepEqual(f.created(), []);
   assert.ok(f.calls.some((c) => c[2] === `repos/acme/app/compare/${BEFORE}...${TICK}`));
   assert.ok(f.calls.some((c) => c[2] === `repos/acme/app/commits/${HEAD}/statuses?per_page=100`));
+});
+
+test('Material: a product\'s older workflow copy setting TICK_PATHS to the two old paths still lets a tick that writes the deck through', () => {
+  const OLD = 'docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md';
+  assert.equal(tickPathsFrom(OLD), DEFAULT_TICK_PATHS, 'the defaults stay; the old list adds nothing');
+  assert.equal(tickPathsFrom(''), DEFAULT_TICK_PATHS);
+  assert.equal(tickPathsFrom('docs/extra.md'), `${DEFAULT_TICK_PATHS} docs/extra.md`, 'TICK_PATHS adds to the defaults');
+  const withDeck = [...TICK_FILES, 'docs/blueprint/BLUEPRINT-deck.html'];
+  const f = fakeRun({ commits: [C(TICK)], pulls: {}, files: { [TICK]: withDeck } });
+  assert.equal(check({ ...ENV, CHECK_SHA: TICK, TICK_PATHS: OLD }, { run: f.run, wait: () => {} }), 0);
+  assert.deepEqual(f.created(), [], 'no false skipped-review issue');
+  const g = fakeRun({ commits: [C(TICK)], pulls: {}, files: { [TICK]: [...withDeck, 'src/app.js'] } });
+  check({ ...ENV, CHECK_SHA: TICK, TICK_PATHS: OLD }, { run: g.run, wait: () => {} });
+  assert.equal(g.created().length, 1, 'code beside the tick files is still flagged');
 });
 
 test('Material: code pushed straight to main and then a roadmap tick is flagged, naming the code commit, not passed on the last one', () => {

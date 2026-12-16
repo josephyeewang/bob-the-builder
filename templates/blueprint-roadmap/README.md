@@ -83,30 +83,36 @@ Two checks keep it true. They are copied into the project too; run them from the
   `docs/blueprint/cards/`, it reads only the files `blueprint.yaml` lists under `chapters` and `handwritten`, so list the
   project's real documents there. It warns about a listed path that gives it nothing to read.
 
-A third keeps it fresh, and only warns, so it never holds back an urgent fix:
+Two more keep it fresh, and only warn, so they never hold back an urgent fix:
 
 - `node scripts/blueprint/as-of-check.mjs .`: warns when `blueprint.yaml`'s `as_of` is more than 7 days older than
   the newest change on the default branch (skipped while `as_of` is still the placeholder). `--strict` makes it fail.
+- `node scripts/blueprint/deck-check.mjs .`: warns when the saved deck no longer matches the fact files it was built
+  from, or was edited by hand (skipped while there is no deck yet). `--strict` makes it fail.
 
-All three run on GitHub through the project's `.github/workflows/blueprint-check.yml`. The checks' own tests stay in Bob
+All four run on GitHub through the project's `.github/workflows/blueprint-check.yml`. The checks' own tests stay in Bob
 (`<bob>/scripts/blueprint/selftest-blueprint.sh`); `/bob UPGRADE` brings newer versions of the checks.
 
 The page builder stays in Bob. It makes the pages from these files and refuses data that fails the schema check:
 `node <bob>/scripts/blueprint/render-blueprint.mjs . --commit <sha> --now <ISO time> --out <dir>` writes the phone
-view (`docs/blueprint/BLUEPRINT.md`, saved in the repo, never hand-edited) and the rich page (`<dir>/index.html`,
-`<dir>/history.html`, built, not saved in the repo). Same input, byte-identical output.
+view (`docs/blueprint/BLUEPRINT.md`) and the deck (`docs/blueprint/BLUEPRINT-deck.html`), both saved in the repo and
+never hand-edited, and the rich page (`<dir>/index.html`, `<dir>/history.html`, built, not saved in the repo). Same
+input, byte-identical output. It is the one builder: any rebuild, after a row tool or a hand edit to a fact file,
+keeps both saved pages in step.
 
-**The deck: the page to open.** `node <bob>/scripts/blueprint/render-deck.mjs .` draws the same fact files as a
-numbered slide deck in the owner's design, `docs/blueprint/BLUEPRINT-deck.html`, saved in the repo (it reads no clock
+**The deck: the page to open.** The page builder draws the same fact files as a numbered slide deck (to draw only
+the deck, `node <bob>/scripts/blueprint/render-deck.mjs .`) in the owner's design, `docs/blueprint/BLUEPRINT-deck.html`, saved in the repo (it reads no clock
 and names no commit, so the same files give the same bytes; never hand-edited). White numbered sheets on graph paper,
 each with a header row, corner marks and a title block (product, sheet name, as-of, sheet n / N). Each sheet is drawn
 only when its data exists, in this order: cover; where we are (done, building, needs your go, late); what's next;
 waiting on you; the scoping sheets; the loop (a diagram); the modules, one card each with its light; the roadmap by
 module; objectives and rules; not doing; competitors; the gap matrix ("out there vs missing vs planned", when
 competitors list the capability IDs they cover under `does` and `partly`); research; exit tests. Text still in the
-template's angle brackets is never drawn, so a fresh copy's deck is the cover alone. The row tools (add a row, tick a row)
-rebuild the deck with the phone view after every row change; the schema check makes sure `does` and
-`partly` name capability IDs that `blueprint.yaml` defines.
+template's angle brackets is never drawn, so a fresh copy's deck is the cover alone. The deck carries a fingerprint
+of the fact files it was drawn from and of its own text, and `scripts/blueprint/deck-check.mjs` (copied in with the
+other checks, run by `blueprint-check.yml`) warns, never fails, when a fact file changed without a rebuild or the deck
+was edited by hand; the schema check makes sure `does` and `partly` name
+capability IDs that `blueprint.yaml` defines.
 
 **Scoping sheets.** When `scoping.yaml` is filled in (its `ask` is no longer the placeholder), the deck adds, after
 "waiting on you": the journey as a diagram with its step table; where each piece comes from; what we fix and add;
