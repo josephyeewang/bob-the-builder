@@ -50,7 +50,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { CLOSED, ISO as ISO_DAY, NO_DATE, OLDER_THAN_DAYS, SIZE_WEIGHT, VALUE, afterOf, isPlaceholder } from './rules.mjs';
+import { CLOSED, NO_DATE, OLDER_THAN_DAYS, afterOf, isPlaceholder, isDay, byDateThenId, byDateUndatedLast, sizeOf, valueOf, scoreOf, byValueForSize } from './rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STALE_MS = 2 * 60 * 60 * 1000;
@@ -147,7 +147,6 @@ const LIGHTS = {
 };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const isDay = (s) => typeof s === 'string' && ISO_DAY.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`));
 function fmtDay(s) {
   if (!isDay(s)) return str(s);
   const d = new Date(`${s}T00:00:00Z`);
@@ -157,16 +156,6 @@ function fmtTime(iso) {
   if (!iso) return null;
   return `${new Date(iso).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 }
-const byDateThenId = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : str(a.id) < str(b.id) ? -1 : str(a.id) > str(b.id) ? 1 : 0);
-// Dated rows first, earliest first; undated rows after them; then by ID.
-const byDateUndatedLast = (a, b) => {
-  const da = isDay(a.date), db = isDay(b.date);
-  if (da !== db) return da ? -1 : 1;
-  return da ? byDateThenId(a, b) : (str(a.id) < str(b.id) ? -1 : str(a.id) > str(b.id) ? 1 : 0);
-};
-// Value for size: a row's value (1-5) divided by its size's weight. Bigger is better value for the effort.
-const sizeOf = (r) => { const z = str(r.size).trim(); return z in SIZE_WEIGHT ? z : null; };
-const valueOf = (r) => { const v = str(r.value).trim(); return VALUE.test(v) ? Number(v) : null; };
 // A milestone's estimate as the page says it: a day, or "no date yet: <condition>" (estimate: none on purpose, or
 // the template's placeholder not filled in yet; the second says so).
 function estimateText(ms) {
@@ -186,11 +175,6 @@ const dayNum = (s) => Math.round(Date.parse(`${s}T00:00:00Z`) / 86400000);
 const filled = (v) => { const t = str(v).trim(); return t && !isPlaceholder(t) ? t : ''; };
 // A row's newest date: its own date or a YYYY-MM-DD written inside a receipt, whichever is later.
 const newestDay = (r) => [r.date, ...list(r.receipts).flatMap((x) => str(x).match(/\d{4}-\d{2}-\d{2}/g) || [])].filter(isDay).sort().pop() || null;
-// Value-for-size order, shared by both Next lists and Waiting on you: late rows first, then sized rows by score,
-// then rows not yet sized; ties go to the earlier date, then the ID.
-const scoreOf = (r) => (sizeOf(r) && valueOf(r) ? valueOf(r) / SIZE_WEIGHT[sizeOf(r)] : null);
-const byValueForSize = (a, b) => (b.late - a.late) || ((scoreOf(b) !== null) - (scoreOf(a) !== null))
-  || ((scoreOf(b) || 0) - (scoreOf(a) || 0)) || byDateUndatedLast(a, b);
 
 function buildModel(data, opts) {
   const { decided, blueprint, exitTests, rows } = data;
