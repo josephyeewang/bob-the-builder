@@ -30,6 +30,7 @@ import { isStampStatus, json } from '../../ao/gate/github.mjs';
 import { MATERIAL_FAILURE } from '../../ao/review/review.mjs';
 import { STATUS_CONTEXT } from '../../ao/review/stamp.mjs';
 import { DEFAULT_ASK_TYPES } from '../../ao/review/config.mjs';
+import { STILL } from '../../ao/review/findings-log.mjs';
 import { REPO, BRANCH } from './config.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
@@ -124,8 +125,9 @@ const COMMENT_HEAD = /^\*\*Bob (?:review|audit): (\d+) Material finding\(s\) on 
 const COMMENT_ITEM = /^\d+\. \*\*(\w+)\*\*(?: `([^`]*)`)?: (.*)$/;
 // What findingsComment writes under a finding that is not its words: a quote of the code, or a note on that quote.
 const COMMENT_UNDER = /^ {3}(?:> |_\()/;
-/** How a finding an earlier one restates ("E<n> not resolved: ...") is written: the original's words first. */
-export const STILL = ' — still not resolved: ';
+/** How a finding an earlier one restates ("E<n> not resolved: ...") is written: the original's words first. Its one
+ * home is ao/review/findings-log.mjs, whose finding id reads it too. */
+export { STILL };
 
 /**
  * The Material findings earlier commits got: from the findings comments the owner's login posted (review-pr.mjs's

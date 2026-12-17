@@ -28,6 +28,7 @@ import { withLock } from '../gate/lock.mjs';
 import { findCard } from '../blueprint/tick-row.mjs';
 import { nodeFs } from '../front-door/config.mjs';
 import { appendFindings } from './findings-log.mjs';
+import { findCredentials } from '../../modules/M12-sensors/mask.mjs';
 
 export const REVIEW_TOOLS = 'Read,Grep,Glob';
 const short = (sha) => sha.slice(0, 7);
@@ -78,19 +79,51 @@ export function claudeUnavailable(out) {
 /** Who reviewed, as findingsComment, the status and the printed verdict say it. */
 export const reviewerLabel = (reviewer) => (reviewer?.name === 'codex' ? `reviewer: Codex (Claude unavailable: ${reviewer.why})` : 'reviewer: Claude');
 
+/** The words a review that stopped on a secret-like answer gives; nothing Codex wrote is posted or kept. */
+export const CODEX_SECRET_REASON = 'the backup reviewer\'s answer looked like it contained a secret; nothing was posted';
+
+/**
+ * Whether the pull request's head is in the repository itself (not a fork), from readPr's headRepo. Unknown is not
+ * the same repository: the Codex fallback runs only on what the repository's own writers pushed.
+ */
+export const sameRepoHead = (repo, pr) => typeof pr?.headRepo === 'string' && pr.headRepo.toLowerCase() === String(repo).toLowerCase();
+
+/**
+ * Where the answer holds something shaped like a credential (M12 mask.mjs findCredentials: known key shapes, a value
+ * after a secret-sounding name, long high-entropy strings, and the exact values of this process's own secret-named
+ * environment variables). → [{ line, kind }], never the value.
+ */
+export function secretSpots(text, env = process.env) {
+  const s = String(text ?? '');
+  return findCredentials(s, { env }).map(({ kind, at }) => ({ line: s.slice(0, at).split('\n').length, kind }));
+}
+
 /**
  * Runs the second reviewer. → { ok: true, text } | { ok: false, reason }. An io with no codex (a test's, say) is the
- * same as Codex not installed.
+ * same as Codex not installed. The boundary, in layers (Codex can read files outside the copy, unlike the Claude
+ * reviewer's Read/Grep/Glob): it runs only for a head in the repository itself (sameRepoHead); io.mjs starts it with a
+ * minimal environment (codexEnv), so no secret-named variable reaches it; and its whole answer is scanned (secretSpots)
+ * before any of it is read: on a hit nothing it wrote is posted, kept or recorded, and the review could not finish.
+ * Its time is what is left of 1.75 × the reviewer's limit, so Claude's timeout plus Codex stays inside the per-head
+ * claim (2 × the limit) and an overlapping pass never takes the head over.
  */
-async function codexReview({ cfg, io, copy, root, prompt }) {
+async function codexReview({ cfg, io, repo, pr, copy, root, prompt, startedAt }) {
   if (typeof io.codex !== 'function') return { ok: false, reason: 'Codex is not installed' };
+  if (!sameRepoHead(repo, pr)) return { ok: false, reason: `the backup reviewer runs only on a pull request whose head is in ${repo} itself, and this one's head is ${pr?.headRepo ? `in ${pr.headRepo}` : 'in a repository that could not be told'}` };
+  const left = 1.75 * cfg.reviewer.timeoutMin * 60_000 - (io.now().getTime() - startedAt);
+  if (left < 60_000) return { ok: false, reason: 'no time was left for it within the review\'s time limit' };
   const answerFile = join(root, 'codex-answer.txt');
-  const out = await io.codex(codexArgs(copy, answerFile), { cwd: copy, input: prompt, timeoutMs: cfg.reviewer.timeoutMin * 60_000 });
+  const out = await io.codex(codexArgs(copy, answerFile), { cwd: copy, input: prompt, timeoutMs: Math.min(cfg.reviewer.timeoutMin * 60_000, left) });
   if (out.code === -1 && /^could not start /.test(String(out.stderr))) return { ok: false, reason: 'Codex is not installed' };
-  if (out.code !== 0) return { ok: false, reason: `Codex stopped (${out.code}): ${String(out.stderr).trim().slice(-200)}` };
+  if (out.code !== 0) return { ok: false, reason: `Codex stopped (${out.code})${secretSpots(out.stderr).length ? '' : `: ${String(out.stderr).trim().slice(-200)}`}` };
   let text;
   try { text = readFileSync(answerFile, 'utf8'); } catch { text = String(out.stdout ?? ''); }
   if (!text.trim()) return { ok: false, reason: 'Codex gave no answer' };
+  const spots = secretSpots(text);
+  if (spots.length) {
+    io.log(`the Codex answer was not used: something shaped like a secret at ${spots.slice(0, 10).map((x) => `line ${x.line} (${x.kind})`).join(', ')}`);
+    return { ok: false, secret: true, reason: `${CODEX_SECRET_REASON} (at ${spots.slice(0, 10).map((x) => `line ${x.line}, ${x.kind}`).join('; ')})` };
+  }
   return { ok: true, text };
 }
 
@@ -145,6 +178,7 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
   const { number: n, head, base, title, labels } = pr;
   if (!HEX40.test(head ?? '')) return { outcome: 'error', reason: 'the head is not a 40-hex commit' };
   const role = roleOf(cfg, labels);
+  const startedAt = io.now().getTime();
   const root = mkdtempSync(join(io.tmpdir(), 'ao-review-'));
   try {
     const copy = join(root, 'copy');
@@ -172,7 +206,8 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
     let modelsUsed;
     let reviewer = { name: 'claude' };
     if (gone) {
-      const cx = await codexReview({ cfg, io, copy, root, prompt });
+      const cx = await codexReview({ cfg, io, repo, pr, copy, root, prompt, startedAt });
+      if (cx.secret) return { outcome: 'error', reason: `the Claude reviewer is unavailable (${gone}); ${cx.reason}` };
       if (!cx.ok) return { outcome: 'error', reason: `the Claude reviewer is unavailable (${gone}) and the Codex fallback could not run: ${cx.reason}` };
       text = cx.text;
       modelsUsed = ['codex'];
@@ -336,7 +371,7 @@ export async function reviewPass({ cfg, io, onStamp = null }) {
         if (view.head !== p.head || view.state !== 'OPEN' || view.draft) continue;
         if (!checksGreen(view.checks, { allowNoChecks: rc.allowNoChecks }).green) continue;
         tried.add(key);
-        const pr = { number: p.number, head: view.head, branch: view.branch, base: view.base, title: view.title, labels: view.labels };
+        const pr = { number: p.number, head: view.head, branch: view.branch, base: view.base, title: view.title, labels: view.labels, headRepo: view.headRepo };
         const job = reviewOne(rc, pr).catch((e) => { said.push(`review of ${rc.repo}#${p.number}: ${e.message}`); }).finally(() => running.delete(job));
         running.add(job);
       }

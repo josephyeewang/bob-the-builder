@@ -63,7 +63,7 @@ import { fixCommits, logArgs } from '../lessons/fix-commits.mjs';
 import { addDays, dayStart, DAY_MS, duration, localDay, median, parseOptions, percent, repoOf, SEARCH_CAP, searchAll } from './common.mjs';
 import { tickedClasses } from '../lessons/ticks.mjs';
 import { CHAT_KEEP_DAYS, countTouches, fromDays, githubComments, HEURISTIC, isoWeek, liveHolds, measuresDir, mondayOf, projectOf, readWeek, saveWeeks, summary, weekly, weekStart } from './touches.mjs';
-import { findingRepeats, findingsFile, readFindings } from './findings.mjs';
+import { findingRepeats, findingsCover, findingsFile, readFindings } from './findings.mjs';
 import { readSaved, savedBase, saveScorecard, trendLines, windowKey } from './saved.mjs';
 
 export const USAGE = 'usage: scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM|current | --light [--week YYYY-Www]] [--ledger <audit-ledger.json>] [--lessons <folder>] [--findings <findings.jsonl>] [--save]';
@@ -325,7 +325,8 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   out.push('');
 
   out.push(`## Repeats: the same kind of Material finding within ${REPEAT_DAYS} days`, '');
-  const useLedger = !found || found.missing || !found.result.forRepo;
+  const cover = found && !found.missing ? findingsCover(found.result, win) : { use: false, firstDay: null };
+  const useLedger = !cover.use;
   if (found && !found.missing && !useLedger) {
     const r = found.result;
     out.push(`Source used: the review findings file ${found.file}.`);
@@ -333,7 +334,9 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
     out.push(`How it is counted: grouped by each finding's kind; one pull request is one occasion of a kind, and a kind counts when a second pull request has it within ${REPEAT_DAYS} days of an earlier one, the later in the ${unit}.${found.bad ? ` ${found.bad} line${found.bad === 1 ? '' : 's'} of the file could not be read and ${found.bad === 1 ? 'was' : 'were'} left out.` : ''}`);
   }
   if (useLedger) {
-    const why = !found || found.missing ? `the review findings file (${found?.file ?? 'none named'}) is not there yet; every finished review writes it, and it is used when present` : `the review findings file ${found.file} holds nothing for ${repo}`;
+    const why = !found || found.missing ? `the review findings file (${found?.file ?? 'none named'}) is not there yet; every finished review writes it, and it is used when present`
+      : cover.firstDay ? `the review's findings record for ${repo} starts on ${cover.firstDay}, after this ${unit} began (${found.file}); earlier days come from the audit ledger, so the whole ${unit} is counted from it`
+        : `the review findings file ${found.file} holds nothing for ${repo}`;
     out.push(`Source used: the audit ledger, because ${why}.`);
   }
   if (!useLedger) { /* the findings file is the measure; the ledger's coarse stand-in is not shown */ } else if (ledger.missing) out.push(`Audit ledger: not counted: needs an audit-ledger.json (${ledger.missing}).`);
@@ -569,7 +572,8 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     if (counted.partial) failed = true;
   } catch (e) { failed = true; notes.push(`chat records: FAILED (${e.message})`); }
 
-  const useFindings = Boolean(found && !found.missing && found.result.forRepo);
+  // The same choice the page makes (findingsCover): the file only when it covers the whole window.
+  const useFindings = Boolean(found && !found.missing && findingsCover(found.result, win).use);
   const measures = {
     rework: rw && rw.merges ? { part: rw.readings.wordsAndFile, whole: rw.merges } : null,
     // Only the source the page used, so the trend never compares a source this page did not use.

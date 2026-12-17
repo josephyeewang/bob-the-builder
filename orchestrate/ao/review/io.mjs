@@ -50,12 +50,22 @@ export function gitEnv(extra = {}) {
   return { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', ...extra };
 }
 
+/**
+ * The backup reviewer's environment (review.mjs codexReview): only what Codex needs to start and find its own login,
+ * none of this process's other variables, so no token or key held in the environment reaches it or the change's own
+ * code it may run.
+ */
+export const CODEX_ENV_KEYS = Object.freeze(['PATH', 'HOME', 'CODEX_HOME', 'LANG', 'TMPDIR']);
+export function codexEnv(from = process.env) {
+  return Object.fromEntries(CODEX_ENV_KEYS.filter((k) => typeof from[k] === 'string' && from[k]).map((k) => [k, from[k]]));
+}
+
 export function realIo(cfg) {
   return {
     gh: (args, { input, env } = {}) => runCmd(cfg.ghPath, args, { input, env: ghEnv(env), timeoutMs: 5 * 60_000 }),
     git: (args, { env, input } = {}) => runCmd(cfg.gitPath, args, { input, env: gitEnv(env), timeoutMs: 10 * 60_000 }),
     claude: (args, { cwd, input, timeoutMs }) => runCmd(cfg.claudePath, args, { cwd, input, env: process.env, timeoutMs }),
-    codex: (args, { cwd, input, timeoutMs }) => runCmd(cfg.codexPath ?? 'codex', args, { cwd, input, env: process.env, timeoutMs }),
+    codex: (args, { cwd, input, timeoutMs }) => runCmd(cfg.codexPath ?? 'codex', args, { cwd, input, env: codexEnv(), timeoutMs }),
     fetch: (url, init) => globalThis.fetch(url, init),
     launchctl: (args) => runCmd('/bin/launchctl', args, { env: process.env, timeoutMs: 15_000 }),
     now: () => new Date(),

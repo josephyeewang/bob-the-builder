@@ -14,7 +14,8 @@ export { FINDING_LEVELS };
  * What kind of problem a finding is (roadmap row R-RG-3): the reviewer names one of these on each finding, and every
  * finished review writes it to the findings file (ao/review/findings-log.mjs), where the scorecard counts a kind of
  * Material finding that comes back within 30 days. A small fixed list, kebab-case, so the same problem is counted as
- * one kind; "other" is for what fits none. A finding without a kind is still read (it is written as "unsorted").
+ * one kind; "other" is for what fits none. A finding with no kind, or one off the list, is still read: a near-miss
+ * ("Security", "performance") is mapped to its kind, anything else is written as "unsorted" (findings-log.mjs kindOf).
  */
 export const FINDING_KINDS = Object.freeze([
   'wrong-result', // it does not do what it sets out to do, or does what it should not
@@ -44,7 +45,8 @@ export function verdictFileName(sessionId) {
 export function findingProblem(f) {
   if (!f || typeof f !== 'object' || Array.isArray(f)) return 'a finding is an object';
   if (!FINDING_LEVELS.includes(f.level)) return `a finding's level is one of ${FINDING_LEVELS.join(', ')}`;
-  if (f.kind !== undefined && !FINDING_KINDS.includes(f.kind)) return `a finding's kind is one of ${FINDING_KINDS.join(', ')}`;
+  // `kind` is bookkeeping (the findings file, ao/review/findings-log.mjs kindOf): any value, or none, never makes a
+  // verdict unreadable. A near-miss is mapped to its kind there, and anything else is written as "unsorted".
   if (typeof f.says !== 'string' || !f.says.trim()) return 'a finding says what is wrong';
   if (f.file !== undefined && (typeof f.file !== 'string' || !f.file || f.file.startsWith('/') || f.file.split('/').includes('..'))) return 'a finding\'s file is a path inside the change';
   if (f.line !== undefined && !(Number.isInteger(f.line) && f.line > 0)) return 'a finding\'s line is a whole number from 1';

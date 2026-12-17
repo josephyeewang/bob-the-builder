@@ -2,7 +2,7 @@
 // name is "unsorted" and never a repeat; the reviewer's format asks for a kind from one fixed list.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FINDING_LINE_FIELDS, KIND, UNSORTED_KIND, appendFindings, findingLines, findingsFile, kindOf, lineProblem } from './findings-log.mjs';
+import { FINDING_LINE_FIELDS, KIND, STILL, UNSORTED_KIND, appendFindings, findingId, findingLines, findingsFile, kindOf, lineProblem } from './findings-log.mjs';
 import { FINDING_KINDS, findingProblem, verdictFormat } from '../../modules/M5-review-audit/verdict-file.mjs';
 import { findingRepeats, findingsFile as readerFile, readFindings } from '../../native/measures/findings.mjs';
 
@@ -17,13 +17,28 @@ test('FINDING_KINDS: a small fixed list of kebab-case kinds, "other" among them,
   assert.ok(Object.isFrozen(FINDING_KINDS));
 });
 
-test('the reviewer is asked for a kind; a finding with an unknown kind is refused, one with none is still read', () => {
+test('the reviewer is asked for a kind; any kind, or none, never makes a finding unreadable', () => {
   const text = verdictFormat({ role: 'reviewer', card: 'pr-1', head: SHA });
   assert.match(text, /"kind":"wrong-result"/);
   for (const k of FINDING_KINDS) assert.ok(text.includes(k), k);
-  assert.equal(findingProblem({ level: 'minor', says: 'x', kind: 'security' }), null);
-  assert.equal(findingProblem({ level: 'minor', says: 'x' }), null);
-  assert.match(findingProblem({ level: 'minor', says: 'x', kind: 'Security' }), /kind is one of/);
+  for (const kind of ['security', 'Security', 'performance', 'logic', 'made up', 7, undefined]) assert.equal(findingProblem({ level: 'material', says: 'x', kind }), null, String(kind));
+});
+
+test('kindOf: a listed kind in any case or spacing, a plain near-miss mapped, anything else "unsorted"', () => {
+  const k = (kind) => kindOf({ kind });
+  assert.deepEqual(['Security', ' WRONG_RESULT ', 'dead or duplicate code', 'performance', 'logic', 'tests', 'a11y', 'made-up', 7].map(k),
+    ['security', 'wrong-result', 'dead-or-duplicate-code', 'speed', 'wrong-result', 'missing-test', 'accessibility', UNSORTED_KIND, UNSORTED_KIND]);
+});
+
+test('findingId: a finding restated as still not resolved on a later head keeps its id, so it counts once in the month', () => {
+  const first = { level: 'material', kind: 'security', says: 'the key is logged' };
+  const again = { level: 'material', kind: 'security', says: `the key is logged${STILL}the new head still logs it` };
+  assert.equal(findingId(again), findingId(first));
+  assert.notEqual(findingId({ says: 'another problem' }), findingId(first));
+  const line = (sha, day, f) => findingLines({ repo: 'acme/app', pr: 3, sha, date: day, reviewer: 'claude', notes: [f] })[0];
+  const text = [line('a'.repeat(40), '2026-12-02', first), line('b'.repeat(40), '2026-12-05', again)].map((l) => JSON.stringify(l)).join('\n');
+  const { findings } = readFindings('/f', () => text);
+  assert.equal(findingRepeats(findings, { repo: 'acme/app', from: new Date(2026, 11, 1), to: new Date(2027, 0, 1).getTime() }).inMonth, 1);
 });
 
 test('findingLines: one line per finding, fields in order, the kind as named or "unsorted"', () => {

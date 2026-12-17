@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FakeGitHub, REPO, tempRoot, fakeIo, fakeClaude, verdictAnswer, localRemote, makeCfg } from '../../ao/gate/fake-world.test-helper.mjs';
-import { claudeUnavailable, codexArgs, failedDescription, MATERIAL_FAILURE, reviewPass, CLAUDE_UNAVAILABLE } from '../../ao/review/review.mjs';
+import { claudeUnavailable, codexArgs, failedDescription, MATERIAL_FAILURE, reviewPass, CLAUDE_UNAVAILABLE, CODEX_SECRET_REASON, secretSpots, sameRepoHead } from '../../ao/review/review.mjs';
+import { codexEnv, CODEX_ENV_KEYS, runCmd } from '../../ao/review/io.mjs';
 import { listStamps } from '../../ao/review/stamp.mjs';
 import { FINDING_LINE_FIELDS } from '../../ao/review/findings-log.mjs';
 import { readFindings } from '../measures/findings.mjs';
@@ -41,12 +42,12 @@ function fakeCodex(answer) {
   return { codex, seen };
 }
 
-async function world(claudeOut, codexAnswer) {
+async function world(claudeOut, codexAnswer, { headOwner = 'acme' } = {}) {
   const t = tempRoot();
   const remote = await localRemote(t.root);
   const cfg = { ...nativeConfig({ home: t.root, readFile: () => { const e = new Error('none'); e.code = 'ENOENT'; throw e; } }), gitUrl: remote.gitUrl };
   const github = new FakeGitHub();
-  const p = github.addPr(REPO, { head: remote.head });
+  const p = github.addPr(REPO, { head: remote.head, headOwner });
   const claude = fakeClaude(() => claudeOut);
   const io = fakeIo({ github, claude: claude.claude });
   const cx = codexAnswer ? fakeCodex(codexAnswer) : null;
@@ -99,7 +100,8 @@ test('Claude unavailable (each reason): Codex reviews with the same prompt; 0 Ma
       const lines = findingLines(w.cfg);
       assert.equal(lines.length, 1);
       assert.deepEqual(Object.keys(lines[0]), [...FINDING_LINE_FIELDS]);
-      assert.deepEqual({ ...lines[0], date: 'x' }, { repo: REPO, pr: 1, sha: w.remote.head, date: 'x', severity: 'minor', kind: 'unsorted', reviewer: 'codex' });
+      assert.deepEqual({ ...lines[0], date: 'x', id: 'x' }, { repo: REPO, pr: 1, sha: w.remote.head, date: 'x', severity: 'minor', kind: 'unsorted', reviewer: 'codex', id: 'x' });
+      assert.match(lines[0].id, /^[0-9a-f]{12}$/);
     } finally { w.t.done(); }
   }
 });
@@ -183,7 +185,7 @@ test('the AO reviewer: the same fallback; its findings comment names Codex, its 
     const remote = await localRemote(t.root);
     const cfg = makeCfg(t.root, { gitUrl: remote.gitUrl });
     const github = new FakeGitHub();
-    github.addPr(REPO, { head: remote.head });
+    github.addPr(REPO, { head: remote.head, headOwner: 'acme' });
     const io = fakeIo({ github, claude: fakeClaude(() => CLAUDE_GONE['not installed']).claude });
     let h2 = null;
     const cx = fakeCodex((prompt) => (/pull request 1,/.test(prompt)
@@ -197,9 +199,100 @@ test('the AO reviewer: the same fallback; its findings comment names Codex, its 
     assert.deepEqual(findingLines(cfg).map((l) => [l.severity, l.kind, l.reviewer]), [['minor', 'unclear-copy', 'codex']]);
     // A Material verdict from Codex: the findings comment says who reviewed, and the finding's kind is recorded.
     h2 = await remote.addPr(2);
-    github.addPr(REPO, { number: 2, head: h2 });
+    github.addPr(REPO, { number: 2, head: h2, headOwner: 'acme' });
     await reviewPass({ cfg, io });
     assert.match(github.pr(REPO, 2).comments[0].body, /_reviewer: Codex \(Claude unavailable: not installed\)/);
     assert.deepEqual(findingLines(cfg).map((l) => [l.pr, l.severity, l.kind]), [[1, 'minor', 'unclear-copy'], [2, 'material', 'wrong-result']]);
   } finally { t.done(); }
+});
+
+// ── audit of 8a6e7c9 ──
+
+test('a kind off the list never makes a verdict unreadable: Material with kind "logic" still blocks, and is recorded as its near kind', async () => {
+  const w = await world(undefined);
+  try {
+    w.io.claude = fakeClaude(() => verdictAnswer({ head: w.remote.head, pass: false, notes: [{ ...MATERIAL, kind: 'logic' }, { ...MINOR, kind: 'Security' }, { ...MINOR, says: 'another', kind: 'made-up thing' }] })).claude;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.deepEqual(w.github.statuses.map((x) => [x.state, x.description]), [['failure', failedDescription(1)]]);
+    assert.equal(w.p.comments.length, 1);
+    assert.deepEqual(findingLines(w.cfg).map((l) => [l.severity, l.kind]), [['material', 'wrong-result'], ['minor', 'security'], ['minor', 'unsorted']]);
+  } finally { w.t.done(); }
+});
+
+test('layer (a): Codex starts with only PATH, HOME, CODEX_HOME, LANG and TMPDIR from the environment', () => {
+  const from = { PATH: '/bin', HOME: '/h', CODEX_HOME: '/h/.codex', LANG: 'en_US.UTF-8', TMPDIR: '/t', GH_TOKEN: 'x'.repeat(20), ANTHROPIC_API_KEY: 'y'.repeat(20), AWS_PROFILE: 'p', EMPTY: '' };
+  assert.deepEqual(codexEnv(from), { PATH: '/bin', HOME: '/h', CODEX_HOME: '/h/.codex', LANG: 'en_US.UTF-8', TMPDIR: '/t' });
+  assert.deepEqual(codexEnv({ PATH: '/bin' }), { PATH: '/bin' }, 'a missing one is left out, not made up');
+  assert.deepEqual([...CODEX_ENV_KEYS], ['PATH', 'HOME', 'CODEX_HOME', 'LANG', 'TMPDIR']);
+});
+
+test('layer (b): an answer that looks like it holds a secret posts nothing, records nothing, and says where (never what)', async () => {
+  // Made at run time, so no key-shaped text sits in the source: an exact value of a secret-named variable of this
+  // process, and a value after a secret-sounding name.
+  const value = `v${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}Q7`;
+  const name = ['RG3', 'FAKE', 'TOKEN'].join('_');
+  process.env[name] = value;
+  try {
+    for (const leak of [value, `${['pass', 'word'].join('')}=${value}Z`]) {
+      const w = await world(CLAUDE_GONE['usage limit'], () => verdictAnswer({ head: w.remote.head, pass: false, notes: [{ ...MATERIAL, says: `found it: ${leak}` }] }));
+      const logged = w.io.lines;
+      try {
+        assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+        const said = w.out.join('\n');
+        assert.ok(said.includes(CODEX_SECRET_REASON), said);
+        assert.match(said, /at line \d+, /);
+        assert.ok(!said.includes(value) && !logged.join('\n').includes(value), 'the value is never printed');
+        assert.match(logged.join('\n'), /not used: something shaped like a secret at line \d+/);
+        assert.equal(w.github.statuses.length, 0);
+        assert.equal(w.p.comments.length, 0);
+        assert.throws(() => readFileSync(w.cfg.findingsFile, 'utf8'), /ENOENT/);
+      } finally { w.t.done(); }
+    }
+  } finally { delete process.env[name]; }
+  // An ordinary verdict, with a 40-hex head and file paths in it, is not taken for a secret.
+  assert.deepEqual(secretSpots(verdictAnswer({ head: 'a'.repeat(40), pass: false, notes: [MATERIAL] }), {}), []);
+});
+
+test('layer (c): never for a pull request from a fork, or whose head repository can\'t be told', async () => {
+  for (const headOwner of ['someone-else', '']) {
+    const w = await world(CLAUDE_GONE['signed out'], () => verdictAnswer({ head: w.remote.head }), { headOwner });
+    try {
+      assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+      assert.match(w.out.join('\n'), /the Codex fallback could not run: the backup reviewer runs only on a pull request whose head is in acme\/app itself/);
+      assert.equal(w.cx.seen.length, 0, 'Codex never started');
+      assert.equal(w.github.statuses.length, 0);
+    } finally { w.t.done(); }
+  }
+  assert.equal(sameRepoHead('Acme/App', { headRepo: 'acme/app' }), true);
+  assert.equal(sameRepoHead('acme/app', {}), false);
+});
+
+test('Codex gets only what is left of the review\'s time, so the per-head claim (2 × the limit) is never outlived', async () => {
+  const w = await world(CLAUDE_GONE['timed out'], () => verdictAnswer({ head: w.remote.head }));
+  try {
+    // Claude ran its whole limit (30 min): Codex gets the rest of 1.75 × 30 min, 22.5 min.
+    const claude = w.io.claude;
+    w.io.claude = async (...a) => { w.io.clock.t += 30 * 60_000; return claude(...a); };
+    let gave;
+    const codex = w.io.codex;
+    w.io.codex = (args, o) => { gave = o.timeoutMs; return codex(args, o); };
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+    assert.equal(gave, 22.5 * 60_000);
+    // Nothing left: no Codex, and the review could not finish.
+    const v = await world(CLAUDE_GONE['timed out'], () => verdictAnswer({ head: v.remote.head }));
+    try {
+      const c2 = v.io.claude;
+      v.io.claude = async (...a) => { v.io.clock.t += 52 * 60_000; return c2(...a); };
+      assert.equal(await reviewOne({ cfg: v.cfg, io: v.io, repo: REPO, n: 1, print: v.print }), 1);
+      assert.match(v.out.join('\n'), /no time was left for it/);
+      assert.equal(v.cx.seen.length, 0);
+    } finally { v.t.done(); }
+  } finally { w.t.done(); }
+});
+
+test('the real codex CLI, when installed, knows every flag codexArgs passes (its help only; no review is run)', { skip: !process.env.PATH?.split(':').some((d) => { try { readFileSync(join(d, 'codex')); return true; } catch { return false; } }) && 'codex is not installed here' }, async () => {
+  const r = await runCmd('codex', ['exec', '--help'], { env: codexEnv(), timeoutMs: 30_000 });
+  assert.equal(r.code, 0, r.stderr);
+  for (const flag of codexArgs('/c', '/a').filter((a) => a.startsWith('--'))) assert.ok(r.stdout.includes(flag), `codex exec does not list ${flag}`);
+  assert.match(r.stdout, /read-only/);
 });

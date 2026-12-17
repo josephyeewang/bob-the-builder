@@ -36,7 +36,7 @@ export function readFindings(file, readFile = (f) => readFileSync(f, 'utf8')) {
     try { o = JSON.parse(line); } catch { bad += 1; continue; }
     const day = findingDay(o?.date);
     if (lineProblem(o) || !day) { bad += 1; continue; }
-    findings.push({ repo: o.repo, pr: Number(o.pr), day, severity: o.severity, kind: o.kind });
+    findings.push({ repo: o.repo, pr: Number(o.pr), day, severity: o.severity, kind: o.kind, ...(typeof o.id === 'string' ? { id: o.id } : {}) });
   }
   return { findings, bad };
 }
@@ -66,5 +66,26 @@ export function findingRepeats(findings, { repo, from, to, days = 30 }) {
       if (near) { repeats.push({ kind, first: near, second: list[j] }); break; }
     }
   }
-  return { forRepo: mine.length, inMonth: material.filter((f) => inWin(f.day)).length, kinds: occ.size, repeats };
+  // One problem once: a finding restated as still not resolved on a later head of the same pull request carries the
+  // same id (findings-log.mjs findingId), so it counts once in the month, not once per round. Lines with no id count each.
+  const seen = new Set();
+  const inMonth = material.filter((f) => inWin(f.day)).filter((f) => {
+    if (!f.id) return true;
+    const key = `${f.pr} ${f.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).length;
+  const firstDay = mine.reduce((d, f) => (!d || f.day < d ? f.day : d), null);
+  return { forRepo: mine.length, inMonth, kinds: occ.size, repeats, firstDay };
+}
+
+/**
+ * Whether the findings file covers the whole window for this repository: it holds lines for it, and its first one is on
+ * or before the window's first day. A window that starts earlier is counted from the audit ledger instead, so a number
+ * is never built from days the file never saw. → { use, firstDay }
+ */
+export function findingsCover(result, { from }) {
+  if (!result?.forRepo) return { use: false, firstDay: null };
+  return { use: result.firstDay <= localDay(from), firstDay: result.firstDay };
 }

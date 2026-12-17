@@ -210,7 +210,8 @@ test('scorecard: the weekly light run covers the week just ended (Monday to Sund
   const home = tempDir('orch-keep-home-');
   const findings = join(home, '.bob', 'review', 'findings.jsonl');
   mkdirSync(join(home, '.bob', 'review'), { recursive: true });
-  writeFileSync(findings, `${JSON.stringify({ repo: 'o/r', pr: 1, sha: 'a', date: '2026-12-01', severity: 'material', kind: 'missing-test' })}\n`);
+  // The file's first line for o/r is on the week's first day, so the file covers the whole week.
+  writeFileSync(findings, `${JSON.stringify({ repo: 'o/r', pr: 9, sha: 'c', date: '2026-11-30', severity: 'minor', kind: 'unclear-copy' })}\n${JSON.stringify({ repo: 'o/r', pr: 1, sha: 'a', date: '2026-12-01', severity: 'material', kind: 'missing-test' })}\n`);
   const argv = ['--dir', dir, '--repo', 'o/r', '--light', '--save'];
   // Monday 7 Dec: the week just ended is W49 (30 Nov to 6 Dec).
   // Under the owner's name: one comment he typed, and three Bob's tools posted (a review, an approval record, an alert).
@@ -252,6 +253,28 @@ test('scorecard: the weekly light run covers the week just ended (Monday to Sund
   assert.equal(k.measures.findingRepeats, 1);
   assert.equal(k.measures.touches.messages, 10);
   assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light', '--month', '2026-11'], io: fakeGh().io, now: new Date(2026, 11, 14), home, ...capture() }), 2);
+});
+
+test('scorecard: a window that starts before the findings file does is counted from the audit ledger, and says when the file starts', async () => {
+  const dir = repo();
+  const home = tempDir('orch-keep-home-');
+  const findings = join(home, '.bob', 'review', 'findings.jsonl');
+  mkdirSync(join(home, '.bob', 'review'), { recursive: true });
+  // The review started writing the file on 17 Dec: the December page must not count its first 16 days from it.
+  writeFileSync(findings, [
+    { repo: 'o/r', pr: 1, sha: 'a', date: '2026-12-17', severity: 'material', kind: 'missing-test', id: 'aaaaaaaaaaa1' },
+    { repo: 'o/r', pr: 2, sha: 'b', date: '2026-12-20', severity: 'material', kind: 'missing-test', id: 'aaaaaaaaaaa2' },
+  ].map((o) => `${JSON.stringify(o)}\n`).join(''));
+  const out = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light', '--week', '2026-W52'], io: fakeGh().io, now: new Date(2027, 0, 4, 8), home, countTouchesFn: touchesOf(1, new Date(2026, 11, 21), dir), ...out });
+  // The week of 21 Dec starts after the file does: the file is used.
+  const week = out.lines.join('\n');
+  assert.match(week, /Source used: the review findings file /);
+  const month = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--month', '2026-12'], io: fakeGh().io, now: new Date(2027, 0, 4, 8), home, countTouchesFn: touchesOf(1, new Date(2026, 11, 21), dir), ...month });
+  const t = month.lines.join('\n');
+  assert.match(t, /Source used: the audit ledger, because the review's findings record for o\/r starts on 2026-12-17, after this month began \(.*findings\.jsonl\); earlier days come from the audit ledger, so the whole month is counted from it\./);
+  assert.doesNotMatch(t, /Review findings: \*\*/);
 });
 
 test('scorecard: on a Monday the 1st the monthly and the weekly pages are kept apart, and each trends only against its own kind', async () => {
