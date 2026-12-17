@@ -53,9 +53,10 @@ async function world(claudeOut, codexAnswer, { headOwner = 'acme' } = {}) {
   const cx = codexAnswer ? fakeCodex(codexAnswer) : null;
   if (cx) io.codex = cx.codex;
   const mb = (await io.git(['-C', remote.dir, 'merge-base', 'main', remote.head])).stdout.trim();
-  io.gh = nativeGh(github, { body: 'Adds the total.', mergeBases: { main: mb } }).gh;
+  const n = nativeGh(github, { body: 'Adds the total.', mergeBases: { main: mb } });
+  io.gh = n.gh;
   const out = [];
-  return { t, cfg, github, io, p, remote, claude, cx, out, print: (l) => out.push(l) };
+  return { t, cfg, github, io, p, remote, claude, cx, n, out, print: (l) => out.push(l) };
 }
 
 const findingLines = (cfg) => readFileSync(cfg.findingsFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -258,6 +259,43 @@ test('Codex\'s words never leave this Mac: a planted secret-like string and a pa
     w.github.statuses.length = 0;
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
     assert.ok(w.p.comments.length === 1 && !w.p.comments[0].body.includes(planted) && w.p.comments[0].body.includes('**material** `app.js:1`: kind security'));
+  } finally { w.t.done(); }
+});
+
+test('across two rounds (Codex, then Claude saying "E1 not resolved"), no posted text ever holds Codex\'s words', async () => {
+  const planted = ['PLANTED', 'round', 'one', '5120'].join('-');
+  const codexNotes = [
+    { ...MATERIAL, kind: 'security', says: `${planted} is in app.js`, file: 'app.js', line: 1 },
+    { level: 'material', kind: 'logic', says: `${planted} again`, file: 'not/in/the/change.txt', line: 4 },
+  ];
+  const w = await world(CLAUDE_GONE['usage limit'], () => verdictAnswer({ head: w.github.pr(REPO, 1).head, pass: false, notes: codexNotes }));
+  const prompts = [];
+  try {
+    // Round 1: Codex, Material.
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    const mark = JSON.parse(readFileSync(join(w.cfg.stateDir, 'material', 'acme', 'app', `${w.remote.head}.json`), 'utf8'));
+    assert.ok(!JSON.stringify(mark).includes(planted), 'the mark keeps no words of Codex\'s');
+    assert.deepEqual(mark.notes.map((f) => [f.kind, f.file ?? null, typeof f.says]), [['security', 'app.js', 'undefined'], ['wrong-result', null, 'undefined']]);
+    // Round 2: a new head; Claude reviews and says neither earlier finding is resolved.
+    const h2 = await w.remote.addPr(2);
+    await w.io.git(['-C', w.remote.dir, 'update-ref', 'refs/pull/1/head', h2]);
+    w.github.pr(REPO, 1).head = h2;
+    w.n.set.mergeBases.main = (await w.io.git(['-C', w.remote.dir, 'merge-base', 'main', h2])).stdout.trim();
+    w.io.claude = fakeClaude((prompt) => { prompts.push(prompt); return verdictAnswer({ head: h2, pass: false, notes: [
+      { level: 'material', says: 'E1 not resolved: still wrong' }, { level: 'material', says: 'E2 not resolved: still there' },
+    ] }); }).claude;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.equal(w.cx.seen.length, 1, 'round 2 was Claude\'s');
+    // The brief Claude got: structured fields and the local log, not Codex's words; and Codex's comment is not read back.
+    assert.ok(!prompts[0].includes(planted));
+    assert.match(prompts[0], /E1 \(on [0-9a-f]{7}, app\.js:1\): "an earlier Codex review found a Material problem of kind security at app\.js:1/);
+    assert.match(prompts[0], /E2 \(on [0-9a-f]{7}\): "an earlier Codex review found a Material problem of kind wrong-result \(its place is withheld\)/);
+    assert.ok(!/\nE3 \(on /.test(prompts[0]), 'Codex\'s own comment is not read back as more earlier findings');
+    // Every text posted to GitHub in both rounds: comments and statuses, and every gh call's words.
+    assert.equal(w.p.comments.length, 2);
+    assert.match(w.p.comments[1].body, /still not resolved: still wrong/);
+    const posted = [...w.p.comments.map((c) => c.body), ...w.github.statuses.map((s) => s.description), ...w.github.calls.map((a) => JSON.stringify(a))].join('\n');
+    for (const bad of [planted, 'not/in/the/change.txt']) assert.ok(!posted.includes(bad), bad);
   } finally { w.t.done(); }
 });
 

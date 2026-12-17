@@ -287,9 +287,12 @@ const shownAt = (f, changed) => (f.file && changed.includes(f.file) ? ` \`${f.fi
 /**
  * The findings comment of a review Codex gave (R-RG-3: Codex's own words never leave this Mac). Only fixed words: the
  * counts, each finding's level, its kind from the fixed list (findings-log.mjs kindOf), its place when the change
- * touches that file, the reviewer label and where the local log is. Items keep findingsComment's shape, so pr.mjs
- * earlierFindings still reads each one back for the next review's brief.
+ * touches that file, the reviewer label and where the local log is. pr.mjs earlierFindings never reads it back
+ * (CODEX_COMMENT): the next review's earlier findings come from this Mac's mark, which holds no words of Codex's either.
  */
+/** How a Codex review's findings comment is told from any other (native/review/pr.mjs earlierFindings skips it). */
+export const CODEX_COMMENT = /^_reviewer: Codex \(Claude unavailable: [a-z ]{1,40}\)\. Codex's own words stay on this Mac/m;
+
 function codexFindingsComment({ head, role, material, notes, scoped, reviewer, changed = [], localLog = null }) {
   const count = (level) => notes.filter((f) => f.level === level).length;
   const lines = [`**Bob ${role === 'auditor' ? 'audit' : 'review'}: ${material} Material finding(s) on \`${short(head)}\`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.`, ''];

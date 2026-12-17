@@ -57,6 +57,7 @@ import { reviewPr, findingsComment, failedDescription, recordFindings, reviewerL
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { writeStamp, ownerDir, HEX40 } from '../../ao/review/stamp.mjs';
 import { realIo } from '../../ao/review/io.mjs';
+import { findingId, kindOf } from '../../ao/review/findings-log.mjs';
 import { readPr, openPrs, checksGreen, checkState, postStatus, isStampStatus } from '../../ao/gate/github.mjs';
 import { withLock } from '../../ao/gate/lock.mjs';
 import { nativeConfig, readRepos } from './config.mjs';
@@ -253,10 +254,14 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, 
   }
   if (res.outcome === 'blocked') {
     // Kept here first, so a red status that fails to post can't let the same commit be reviewed again.
-    const notes = res.notes.filter((f) => f.level === 'material').map((f) => ({ ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), ...(f.kind !== undefined ? { kind: f.kind } : {}), says: String(f.says).slice(0, 400) }));
-    // A Codex verdict keeps who gave it, its log and which finding files the change touches, so a repost shows the
-    // same fixed-word comment and never Codex's words.
-    const codexMark = codex ? { reviewer: res.reviewer, localLog: res.localLog ?? null, changed: notes.map((f) => f.file).filter((f) => f && (res.changed ?? []).includes(f)) } : {};
+    // A Codex verdict's mark keeps no words of Codex's: each finding's level, kind from the fixed list, its place when
+    // the change touches that file, and its id. Its words are only in the local review log. So neither a repost nor the
+    // next review's earlier findings (pr.mjs earlierFindings, restated) can carry them to GitHub.
+    const onChange = (f) => Boolean(f.file) && (res.changed ?? []).includes(f.file);
+    const notes = res.notes.filter((f) => f.level === 'material').map((f) => (codex
+      ? { level: 'material', kind: kindOf(f), ...(onChange(f) ? { file: f.file, ...(f.line ? { line: f.line } : {}) } : {}), id: findingId(f) }
+      : { ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), ...(f.kind !== undefined ? { kind: f.kind } : {}), says: String(f.says).slice(0, 400) }));
+    const codexMark = codex ? { reviewer: res.reviewer, localLog: res.localLog ?? null, changed: notes.map((f) => f.file).filter(Boolean) } : {};
     writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, branch, headOwner, tree, patchId, role: res.role, material: res.material, notes, ...codexMark, time: now.toISOString() });
     const text = findingsComment({ head, ...res, scoped: true });
     const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: text });

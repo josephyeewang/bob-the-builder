@@ -27,10 +27,10 @@
 
 import { readFileSync } from 'node:fs';
 import { isStampStatus, json } from '../../ao/gate/github.mjs';
-import { MATERIAL_FAILURE } from '../../ao/review/review.mjs';
+import { MATERIAL_FAILURE, CODEX_COMMENT } from '../../ao/review/review.mjs';
 import { STATUS_CONTEXT } from '../../ao/review/stamp.mjs';
 import { DEFAULT_ASK_TYPES } from '../../ao/review/config.mjs';
-import { STILL } from '../../ao/review/findings-log.mjs';
+import { STILL, kindOf } from '../../ao/review/findings-log.mjs';
 import { REPO, BRANCH } from './config.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
@@ -151,6 +151,8 @@ export function earlierFindings({ comments = [], login, marks = [] }) {
     const lines = String(c.body ?? '').split('\n');
     const h = COMMENT_HEAD.exec(lines[0] ?? '');
     if (!h) continue;
+    // A Codex review's comment holds fixed words only; its findings come from this Mac's mark, never read back here.
+    if (CODEX_COMMENT.test(String(c.body ?? ''))) continue;
     // A finding's words may run over several lines, and over paragraphs (findingsComment writes them as the reviewer
     // gave them, blank lines and all): every line up to the next finding or the quote under it is kept. Lines after a
     // blank line are held until it is known whether a quote or another finding follows; after the last finding they
@@ -172,9 +174,19 @@ export function earlierFindings({ comments = [], login, marks = [] }) {
     }
     done();
   }
-  for (const m of marks) for (const f of m.notes ?? []) add(short(m.sha), f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : null, f.says);
+  for (const m of marks) {
+    for (const f of m.notes ?? []) {
+      const at = f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : null;
+      // A Codex mark keeps no words of Codex's (review-pr.mjs settle): the next reviewer gets its structured fields
+      // and where the words are on this Mac, so restated can never carry them to GitHub.
+      add(short(m.sha), at, m.reviewer?.name === 'codex' ? codexEarlierSays(f, at, m.localLog) : f.says);
+    }
+  }
   return out;
 }
+
+/** How an earlier Codex finding is put to the next reviewer: fixed words, its kind and place, and the local log. */
+export const codexEarlierSays = (f, at, localLog) => `an earlier Codex review found a Material problem of kind ${kindOf(f)}${at ? ` at ${at}` : ' (its place is withheld)'} (finding ${/^[0-9a-f]{12}$/.test(String(f.id)) ? f.id : 'without an id'}); Codex's own words are kept off GitHub, in the local review log ${localLog ?? '(not written)'}`;
 
 /**
  * A review's "E<n> not resolved: why" written as the earlier finding it restates: its file and its words, then why it
