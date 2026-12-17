@@ -405,9 +405,11 @@ Two lists. **Ready to build:** approved rows (`building`) whose
 `after:` rows are all done, ranked by value for their size inside
 the priority rule; late rows first. The lead takes the top one or
 writes one line on why not. Held rows are named with what they
-wait on. **Needs your go:** rows not yet approved (`planned`).
+wait on. **Needs your go:** rows not yet approved (`planned`), then
+**Side quests: need your yes:** open rows whose `serves:` names no
+objective.
 
-1. <Late ·> <row> · value <n> · size <S/M/L>
+1. <Late ·> <row> · serves <O1> · value <n> · size <S/M/L>
 
 **Shipped vs planned** (weekly line): <n> shipped of <n> planned
 <!-- /generated -->
