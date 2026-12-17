@@ -7,9 +7,10 @@
 //      its working folder; the change's own Claude settings are not loaded (--restricted), and no MCP server is;
 //   4. reads the verdict with M9's own reading.
 // When Claude can't review (claudeUnavailable: not installed, signed out, a usage limit, out of time), step 3 runs
-// Codex instead (codexArgs: `codex exec`, read-only sandbox) with the same prompt, read the same way; the comment and
+// Codex instead (codexArgs: `codex exec`, read-only sandbox) with the same prompt, read the same way; the
 // findings comment names it (native review-pr.mjs names it on its bob/review status too; settleReview's words here are
-// left as they are, so its ruled alert pins hold). Every finished review adds its findings, with their kinds, to the findings file (findings-log.mjs).
+// left as they are, so its ruled alert pins hold). Every finished review adds its findings, with their kinds, to the
+// findings file (findings-log.mjs).
 // 0 Material: the stamp is written (stamp.mjs) and GitHub gets a green "bob/review" status. Material: the findings go
 // on the pull request as a comment (AO sends PR comments back to the worker, which fixes and pushes; the new head is
 // reviewed again, which is the audit → fix → re-audit loop for Tier 1), the status goes red, and the owner is alerted.
