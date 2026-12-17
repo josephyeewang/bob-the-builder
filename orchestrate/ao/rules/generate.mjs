@@ -17,7 +17,7 @@
 
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { WORKER_JOB, WORKER_RULES, WORKER_COMMITS, WORKER_REPORT } from '../../modules/M5-review-audit/worker-prompt.mjs';
+import { WORKER_JOB, WORKER_RULES, WORKER_REPORT } from '../../modules/M5-review-audit/worker-prompt.mjs';
 import { LEAD_WORDING } from '../../modules/M3-lead/lead-wording.mjs';
 
 const HERE = new URL('./', import.meta.url);
@@ -27,6 +27,7 @@ const numbered = (list) => list.map((r, i) => `${i + 1}. ${r}`).join('\n');
 export const WORKER_LIMITS = Object.freeze([
   'Never merge a pull request, yours or anyone\'s, and never ask a person or a tool to merge it for you. Merging is the merge gate\'s job, after review.',
   'Never push to main. Push only the branch you were given.',
+  'Never force-push, not even with --force-with-lease and not even on your own branch, and never rewrite commits you have pushed. To bring in main, merge it (`git merge origin/main`) and push normally.',
   'Never create, change or delete anything under .github/workflows/.',
   'Never read, print, copy or ask for a secret, key or token, and never add one to the code or to a file.',
   'When the work is done: push your branch, open one pull request, and stop. Don\'t wait for the review and don\'t keep changing the pull request unless you are asked to.',
@@ -42,7 +43,11 @@ export const PLANNER_LIMITS = Object.freeze([
 
 // How a worker runs tests and what it does when a check blocks it (D-048): written here, its one home. The wrapper is
 // scripts/test-summary.mjs, which /bob UPGRADE copies into each project; Bob's own copy sits in Bob's scripts/ folder.
-export const WORKER_TESTS = 'Run tests through the test-summary wrapper (`node <worktree>/scripts/test-summary.mjs --cwd <worktree> -- <test command>`, so the tests run in your worktree even when you may not cd; Bob\'s own copy is in Bob\'s scripts/ folder) and Read the summary file it names; never grep raw test logs. If any check BLOCKS a command: stop and report; never point another tool at the same target; a block is never a wrong-tool slip.';
+export const WORKER_TESTS = 'Run tests through the test-summary wrapper (`node <worktree>/scripts/test-summary.mjs --cwd <worktree> -- <test command>`, so the tests run in your worktree even when you may not cd; Bob\'s own copy is in Bob\'s scripts/ folder) and Read the summary file it names; never grep raw test logs. Before you open the pull request, run the project\'s quick checks on what you changed (the tests for the files you touched, and a shell-script linter such as shellcheck on any shell script you changed, if the project has one). Leave a long full suite to the project\'s CI rather than running it locally. Give any scratch file a name unique to your card, so helpers working at the same time never overwrite each other. If any check BLOCKS a command: stop and report; never point another tool at the same target; a block is never a wrong-tool slip.';
+
+// How a helper commits (the helper rules' own sentence): M5's engine refuses any merge commit in a hand-in, so its
+// WORKER_COMMITS stays "no merge"; a helper on a pull request brings in main by merging, since force-push is banned.
+export const HELPER_COMMITS = 'Commit your work on that branch as plain commits. The only merge you make is bringing in main (`git merge origin/main`) when your branch is behind it.';
 
 // What a worker reads first and carries into its pull request (Bob Rule 35): written here, its one home, so a worker
 // on any AI (a Claude helper or another AI's own sub-agent) gets it from this one file.
@@ -58,7 +63,7 @@ export function workerRules() {
     '# Worker rules',
     WORKER_JOB,
     `## Hard limits\n${numbered(WORKER_LIMITS)}`,
-    `## How you work\n${numbered([WORKER_START, ...WORKER_RULES, WORKER_COMMITS, WORKER_TESTS])}`,
+    `## How you work\n${numbered([WORKER_START, ...WORKER_RULES, HELPER_COMMITS, WORKER_TESTS])}`,
     `## Your report\nYour report is your pull request's description. It says ${WORKER_REPORT}`,
   ].join('\n\n') + '\n';
 }

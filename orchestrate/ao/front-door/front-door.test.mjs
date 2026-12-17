@@ -58,7 +58,7 @@ test('card → AO request: every field explicit, permission from config, rules f
   assert.equal(req.displayName, 'C-1 Export button on the report page');
   assert.equal(Buffer.from(req.attachments[0].data, 'base64').toString('utf8'), RULES);
   assert.equal(req.attachments[0].mimeType, 'text/plain');
-  assert.match(req.prompt, /Never merge anything, never push to the default branch/);
+  assert.match(req.prompt, /Never merge a pull request .*, never force-push, never push to the default branch/);
   assert.match(req.prompt, /## Done when\nClicking Export downloads report\.csv\./);
   assert.match(req.prompt, /Card: csv-export\/C-1 \(roadmap row R-M1-csv-export-C-1\)/);
   const codex = spawnRequest({ idea: p.idea, card: p.cards[1], config, rulesText: RULES });
@@ -477,7 +477,7 @@ test('card → AO request: a card after merged cards first brings its branch up 
   const p = plan();
   const req = spawnRequest({ idea: p.idea, card: p.cards[1], config: { ...config, permission: { codex: 'auto' } }, rulesText: RULES, after: [{ id: 'C-1', sha: 'd'.repeat(40) }] });
   assert.ok(req.prompt.includes(`This card builds on cards that have merged: C-1 (merge commit ${'d'.repeat(40)}).`), req.prompt);
-  assert.ok(req.prompt.includes('`git fetch origin main` and `git rebase origin/main`'));
+  assert.ok(req.prompt.includes('`git fetch origin main` and `git merge origin/main`'));
   assert.ok(req.prompt.includes('`git merge-base --is-ancestor <merge commit> HEAD`'));
   assert.equal(Object.hasOwn(req, 'baseBranch'), false, 'never baseBranch: AO would have the pull request opened against it');
   const first = spawnRequest({ idea: p.idea, card: p.cards[0], config, rulesText: RULES });

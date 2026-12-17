@@ -150,7 +150,7 @@ export function readBackPlan(plan, { code, permission, rowExists = null }) {
 
 export const WORKER_HEAD = (repo) => [
   `You are a worker on ${repo}. Build only the card below, prove it with the product's own checks and tests, then open one pull request against the default branch and stop.`,
-  'Never merge anything, never push to the default branch, never edit .github/workflows, and never use a Merge button: the owner\'s review stamp and merge gate do that.',
+  'Never merge a pull request (the one merge you make is bringing the default branch into your own branch), never force-push, never push to the default branch, never edit .github/workflows, and never use a Merge button: the owner\'s review stamp and merge gate do that.',
   'Your standing worker rules are in the attached rules file. Read it first and follow it.',
 ];
 
@@ -163,7 +163,7 @@ export const WORKER_HEAD = (repo) => [
  * card it depended on. So the worker brings its branch up to date itself and checks each merge commit is in it.
  */
 export const AFTER_MERGES = (base, after) => `This card builds on cards that have merged: ${after.map((a) => `${a.id} (merge commit ${a.sha})`).join(', ')}. `
-  + `Your branch may have been started from an older copy of ${base}, so before anything else run \`git fetch origin ${base}\` and \`git rebase origin/${base}\`, `
+  + `Your branch may have been started from an older copy of ${base}, so before anything else run \`git fetch origin ${base}\` and \`git merge origin/${base}\` (a merge, never a rebase, so nothing you pushed is rewritten), `
   + `then check that \`git merge-base --is-ancestor <merge commit> HEAD\` succeeds for each merge commit named here. If one is not in your branch, stop and say so in your report; don't build on the older copy.`;
 
 /**
