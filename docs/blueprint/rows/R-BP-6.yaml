@@ -1,0 +1,15 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-BP-6"
+what: "Every open roadmap row names which of the five promises it serves, so side quests show and are refused"
+module: "BP"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date:
+trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
+done_when: "decided.yaml holds O6 to O10 for the five promises; every open row has serves:; the schema check fails an open row with none in Bob; the page and the deck list side quests under Needs your go"
+value: "5"
+size: "S"
+serves: ["O8"]
+status: "building"
+receipts: []

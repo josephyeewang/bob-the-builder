@@ -17,8 +17,8 @@ import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 // STATUS) owns both; tick-row.test.mjs fails the day they differ. They are not imported from there because the
 // updater's installed copy of orchestrate/ carries only yaml-lite.mjs and rules.mjs from scripts/ (M4 install-check
 // OUTSIDE_FILES), not schema-check.mjs.
-export const ROW_FIELDS = Object.freeze(['id', 'what', 'module', 'milestone', 'capability', 'owner', 'date', 'trigger', 'done_when', 'value', 'size', 'after', 'waiting_on_owner', 'status', 'why', 'receipts']);
-export const OMIT_WHEN_EMPTY = new Set(['value', 'size', 'after', 'waiting_on_owner', 'why']);
+export const ROW_FIELDS = Object.freeze(['id', 'what', 'module', 'milestone', 'capability', 'owner', 'date', 'trigger', 'done_when', 'value', 'size', 'serves', 'after', 'waiting_on_owner', 'status', 'why', 'receipts']);
+export const OMIT_WHEN_EMPTY = new Set(['value', 'size', 'serves', 'after', 'waiting_on_owner', 'why']);
 const ROW_REQUIRED = Object.freeze(['id', 'what', 'module', 'owner', 'done_when', 'status']);
 export const ROW_STATUS = Object.freeze(['planned', 'building', 'done', 'not done', 'dropped', 'parked']);
 export const ROW_ID = /^R-[A-Za-z0-9._-]{1,120}$/;
@@ -73,6 +73,7 @@ export function rowProblems(row) {
   for (const k of Object.keys(row)) if (!ROW_FIELDS.includes(k)) out.push(`${name}: "${k}" is not a row field`);
   for (const k of ROW_REQUIRED) if (empty(row[k])) out.push(`${name}: needs "${k}"`);
   if (row.receipts != null && !Array.isArray(row.receipts)) out.push(`${name}: receipts must be a list`);
+  if (row.serves != null && String(row.serves).trim() !== '' && !Array.isArray(row.serves)) out.push(`${name}: serves must be a list, like [O1, safety]`);
   if (!ROW_STATUS.includes(row.status)) out.push(`${name}: status "${row.status}" is not one of ${ROW_STATUS.join(', ')}`);
   if (empty(row.date) && empty(row.trigger)) out.push(`${name}: needs a date or a named trigger`);
   if (row.status === 'parked' && empty(row.why)) out.push(`${name}: a parked row needs a "why"`);
@@ -92,10 +93,10 @@ export function rowYaml(row) {
   for (const k of ROW_FIELDS) {
     const v = row[k];
     if (OMIT_WHEN_EMPTY.has(k) && (v == null || String(v).trim() === '')) continue; // optional; a row without them stays as it was
-    if (k === 'after') {
-      // The row ids this row waits on: kept as a list, so a rewrite (a tick) never drops them.
+    if (k === 'after' || k === 'serves') {
+      // The row ids this row waits on, and what it serves: kept as lists, so a rewrite (a tick) never drops them.
       const ids = Array.isArray(v) ? v : [v];
-      lines.push(`after: [${ids.map((x) => q(x)).join(', ')}]`);
+      lines.push(`${k}: [${ids.map((x) => q(x)).join(', ')}]`);
     } else if (k === 'receipts') {
       const list = Array.isArray(v) ? v : [];
       lines.push(list.length ? `receipts:\n${list.map((x) => `  - ${q(x)}`).join('\n')}` : 'receipts: []');

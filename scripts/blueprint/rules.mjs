@@ -1,5 +1,5 @@
 // rules.mjs — the Blueprint's small shared rules, in one place: what a date looks like, what an unfilled placeholder
-// looks like, the deliberate "no date", and the value and size of a roadmap row (D-046).
+// looks like, the deliberate "no date", the value and size of a roadmap row (D-046), and what a row serves (D-052).
 //
 // schema-check.mjs checks the fact files with them, render-blueprint.mjs ranks and words the page with them,
 // fact-twice-check.mjs finds the owned dates with them, and as-of-check.mjs reads the as-of date with them; those two and
@@ -59,6 +59,17 @@ export const CLOSED = Object.freeze(['done', 'dropped', 'not done', 'parked']);
 // A row's optional `after:` lists the row ids it waits on; it is ready only when every one of them is done. Read here
 // once, so the page builder and any script that looks for ready work agree on what the field holds.
 export const afterOf = (row) => (row && Array.isArray(row.after) ? row.after.map((x) => String(x).trim()).filter(Boolean) : []);
+
+// A row's optional `serves:` lists what it is for: objective ids from decided.yaml (O1, O2, ...) and/or the words
+// below, for light safety and quality work. An open row (planned or building) that serves nothing is a side quest: the
+// page lists it under "Side quests: need your yes", and schema-check.mjs warns, or fails when decided.yaml sets
+// rows_must_serve: true (D-052).
+export const SERVES_WORDS = Object.freeze(['safety', 'quality']);
+export const servesOf = (row) => (row && Array.isArray(row.serves) ? row.serves.map((x) => String(x).trim()).filter(Boolean) : []);
+export const OPEN_STATUS = Object.freeze(['planned', 'building']);
+export const isSideQuest = (row) => !!row && OPEN_STATUS.includes(String(row.status ?? '').trim()) && servesOf(row).length === 0;
+// decided.yaml's switch: Bob's reader keeps every value as text, so `true` arrives as "true".
+export const mustServe = (decided) => !!decided && String(decided.rows_must_serve ?? '').trim() === 'true';
 
 // Done and dropped rows whose newest date (the row's date, or a YYYY-MM-DD inside a receipt) is more than this many
 // days before the as-of day fold into one "older rows" line per module, so the page stays short as a project ages.

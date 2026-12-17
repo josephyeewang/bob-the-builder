@@ -11,5 +11,6 @@ trigger:
 done_when: "every Bob project has a Blueprint its checks keep true, Bob's own first"
 value: "5"
 size: L
+serves: [O8]
 status: building
 receipts: ["#726", "#727", "#728"]
