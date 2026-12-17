@@ -78,7 +78,8 @@ test('a row with after: passes the Blueprint schema check, and ready.mjs reads i
   cpSync(join(BOB, 'docs', 'blueprint'), join(root, 'docs', 'blueprint'), { recursive: true });
   const put = (id, extra) => writeFileSync(join(root, 'docs', 'blueprint', 'rows', `${id}.yaml`), [
     `id: "${id}"`, `what: "sample work ${id}"`, 'module: "LS"', 'milestone:', 'capability:', 'owner: "sample owner"', 'date:', 'trigger: "when the sample is ready"',
-    'done_when: "it works"', ...extra, 'receipts: []', '',
+    // Bob's own Blueprint sets rows_must_serve: an open row names what it serves (D-052).
+    'done_when: "it works"', 'serves: [quality]', ...extra, 'receipts: []', '',
   ].join('\n'));
   put('R-NEXT-B', ['status: "planned"']);
   put('R-NEXT-A', ['after: [R-NEXT-B]', 'status: "building"']);

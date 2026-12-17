@@ -43,6 +43,26 @@ test('a row is added in the template\'s shape with the next id, the page rebuilt
   assert.equal(schemaCheck(root).status, 0);
 });
 
+test('--serves writes what the row is for; where decided.yaml sets rows_must_serve, a row that serves nothing is refused and taken out (D-052)', () => {
+  assert.deepEqual(parseArgs(['/p', '--title', 't', '--done-when', 'x', '--module', 'M1', '--serves', 'O1, safety']).serves, 'O1, safety');
+  const root = product();
+  const served = addRowNative({ ...ROW, root, now: NOW, serves: 'O1, safety' });
+  assert.equal(served.ok, true, served.text);
+  assert.deepEqual(readRow(root, served.id, nodeFs).row.serves, ['O1', 'safety']);
+  const decided = join(root, 'docs', 'blueprint', 'decided.yaml');
+  writeFileSync(decided, readFileSync(decided, 'utf8').replace('rows_must_serve: false', 'rows_must_serve: true'));
+  // The template's own example row serves O1, so the strict check passes before the new row.
+  assert.equal(schemaCheck(root).status, 0, schemaCheck(root).stdout);
+  const bare = addRowNative({ ...ROW, root, now: NOW });
+  assert.equal(bare.ok, false);
+  assert.match(bare.text, /broke a Blueprint check, so it was taken out again/);
+  assert.equal(existsSync(join(root, 'docs', 'blueprint', 'rows', 'R-M1-3.yaml')), false, 'the side quest is not left behind');
+  const unknown = addRowNative({ ...ROW, root, now: NOW, serves: ['O9'] });
+  assert.equal(unknown.ok, false, 'an objective id decided.yaml does not define is refused too');
+  assert.equal(addRowNative({ ...ROW, root, now: NOW, serves: ['quality'] }).ok, true);
+  assert.equal(schemaCheck(root).status, 0);
+});
+
 test('next id: one past the highest numbered row of that module; other modules and named rows do not count', () => {
   const root = product();
   const rows = join(root, 'docs', 'blueprint', 'rows');
