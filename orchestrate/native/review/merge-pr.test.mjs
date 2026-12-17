@@ -660,13 +660,13 @@ test('R-RG-2: main refuses the direct push, so the tick goes to a pull request t
   const tickHead = await sh(['-C', w.bare, 'rev-parse', made.branch]);
   assert.deepEqual(merges[1].args, ['pr', 'merge', '2', '--repo', REPO, '--squash', '--match-head-commit', tickHead, '--subject', 'Roadmap: R-M1-1 done (acme/app#1) (#2)', '--body', tickMergeBody(tickHead)]);
   const said = w.out.join('\n');
-  assert.match(said, /main refuses direct pushes, so the tick went to acme\/app#2 \(branch bob\/tick-R-M1-1-1\); waiting up to 15 minutes for its checks\./);
+  assert.match(said, /main refuses direct pushes, so the tick went to acme\/app#2 \(branch bob\/tick-R-M1-1-1\); waiting up to 45 minutes for its checks\./);
   assert.match(said, /Merged acme\/app#2 at [0-9a-f]{7} \(a roadmap tick, checks green\)\./);
   assert.match(said, /Row R-M1-1 ticked done on main: merged acme\/app#1 at 9{12} through acme\/app#2\./);
   assert.equal(t, 0, 'green at once: no wait');
 });
 
-test('R-RG-2: a tick pull request whose checks keep running is left open after 15 minutes, its number and the command said', async () => {
+test('R-RG-2: a tick pull request whose checks keep running is left open after 45 minutes, its number and the command said', async () => {
   const w = await tickWorld({ body: 'Row: R-M1-1', refuseMain: true });
   tickPrGh(w, { checks: () => [RUNNING] });
   let t = 0;
@@ -674,8 +674,8 @@ test('R-RG-2: a tick pull request whose checks keep running is left open after 1
   const tick = { ...w.tick, sleep: async (ms) => { t += ms; naps += 1; }, clock: () => t };
   assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick, next: { exists: () => false } }), 0, 'the merge itself stands');
   assert.equal(w.github.mergeCalls().length, 1, 'only the change merged');
-  assert.ok(t <= 15 * 60_000 && naps === 30, `${t} ${naps}`);
-  assert.match(w.out.at(-1), /^Row R-M1-1 not ticked yet: acme\/app#2 was not merged within 15 minutes \(test is still running\)\. The merge stands\. The tick pull request acme\/app#2 is left open: merge it once its checks pass with node orchestrate\/native\/review\/merge-pr\.mjs acme\/app 2 --tick$/);
+  assert.ok(t <= 45 * 60_000 && naps === 90, `${t} ${naps}`);
+  assert.match(w.out.at(-1), /^Row R-M1-1 not ticked yet: acme\/app#2 was not merged within 45 minutes \(test is still running\)\. The merge stands\. The tick pull request acme\/app#2 is left open: merge it once its checks pass with node orchestrate\/native\/review\/merge-pr\.mjs acme\/app 2 --tick$/);
 });
 
 test('R-RG-2: a tick pull request with a failed check is left open at once', async () => {
@@ -699,7 +699,7 @@ test('R-RG-2: a merge refusal that waiting will not change (a required review) s
   assert.equal(t, 0, 'no wait');
   assert.equal(made.refused, 1, 'tried once');
   assert.match(w.out.at(-1), /^Row R-M1-1 not ticked yet: acme\/app#2 could not be merged: Not merged: GitHub refused acme\/app#2 at [0-9a-f]{7}: GraphQL: At least 1 approving review is required .*\. The merge stands\. The tick pull request acme\/app#2 is left open/);
-  // One that may clear is tried again until the 15 minutes are up.
+  // One that may clear is tried again until the wait is up.
   assert.ok(MERGE_MAY_CLEAR.test('Not merged: acme/app#2: its head moved while it was checked. Run this again.'));
   assert.ok(MERGE_MAY_CLEAR.test('GraphQL: Base branch was modified. Review and try the merge again.'));
   assert.ok(!MERGE_MAY_CLEAR.test('Not merged: acme/app#2: it carries a Material verdict.'));
