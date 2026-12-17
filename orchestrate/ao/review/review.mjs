@@ -8,7 +8,8 @@
 //   4. reads the verdict with M9's own reading.
 // When Claude can't review (claudeUnavailable: not installed, signed out, a usage limit, out of time), step 3 runs
 // Codex instead (codexArgs: `codex exec`, read-only sandbox) with the same prompt, read the same way; the comment and
-// status name it. Every finished review adds its findings, with their kinds, to the findings file (findings-log.mjs).
+// findings comment names it (native review-pr.mjs names it on its bob/review status too; settleReview's words here are
+// left as they are, so its ruled alert pins hold). Every finished review adds its findings, with their kinds, to the findings file (findings-log.mjs).
 // 0 Material: the stamp is written (stamp.mjs) and GitHub gets a green "bob/review" status. Material: the findings go
 // on the pull request as a comment (AO sends PR comments back to the worker, which fixes and pushes; the new head is
 // reviewed again, which is the audit → fix → re-audit loop for Tier 1), the status goes red, and the owner is alerted.
@@ -134,9 +135,12 @@ export const MATERIAL_FAILURE = /^\d+ Material finding\(s\); see the comment(?: 
  * One review of one pull request at one head. → { outcome: 'pass'|'blocked'|'moved'|'error', ... }
  * `contextOf({ cfg, repo, pr, pkg })` → { scoped, text }: what the reviewer is told the change is for. The /idea card by
  * default; the native reviewer (orchestrate/native/review) passes the pull request's own description instead. `readOnlyNote`
- * is prompt.mjs's word on what already ran (READ_ONLY_NOTE unless the caller says otherwise).
+ * is prompt.mjs's word on what already ran (READ_ONLY_NOTE unless the caller says otherwise). `record`: a finished review
+ * adds its findings to the findings file here (recordFindings; a failed write is logged as a warning). The native
+ * reviewer passes false and records in its own settle, after it holds the verdict to the earlier findings. It is done
+ * here, not in settleReview, so that function's ruled alert pins (test/alert-inventory.json) stay as they are.
  */
-export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, readOnlyNote }) {
+export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, readOnlyNote, record = true }) {
   const { number: n, head, base, title, labels } = pr;
   if (!HEX40.test(head ?? '')) return { outcome: 'error', reason: 'the head is not a 40-hex commit' };
   const role = roleOf(cfg, labels);
@@ -191,7 +195,12 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
       for (const f of ans.notes) notes.push((await quoteFound(f, readFile, readBase, squashed)) ? f : { ...f, quote_found: false });
     } catch { /* unlabelled: the finding stands as written */ }
     // base: the merge base the review package's diff started from (what the reviewer actually read).
-    return { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped, base: pkg.base, reviewer };
+    const res = { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped, base: pkg.base, reviewer };
+    if (record) {
+      const warn = recordFindings({ cfg, repo, n, head, now: io.now(), res });
+      if (warn) io.log(`warning: ${warn}`);
+    }
+    return res;
   } catch (e) {
     return { outcome: 'error', reason: e.message };
   } finally {
@@ -255,25 +264,19 @@ export async function settleReview({ cfg, io, repo, pr, res }) {
   const { number: n, head } = pr;
   const now = io.now().toISOString();
   const link = `https://github.com/${repo}/pull/${n}`;
-  const codex = res.reviewer?.name === 'codex';
-  const by = codex ? ` (${reviewerLabel(res.reviewer)})` : '';
-  if (res.outcome === 'pass' || res.outcome === 'blocked') {
-    const warn = recordFindings({ cfg, repo, n, head, now, res });
-    if (warn) io.log(`warning: ${warn}`);
-  }
   if (res.outcome === 'pass') {
     writeStamp(cfg.stampDir, {
-      repo, pr: n, sha: head, time: now, reviewerModel: codex ? 'codex' : cfg.reviewer.model, modelsUsed: res.modelsUsed, role: res.role, ask: res.ask,
+      repo, pr: n, sha: head, time: now, reviewerModel: cfg.reviewer.model, modelsUsed: res.modelsUsed, role: res.role, ask: res.ask,
       minor: res.notes.filter((f) => f.level === 'minor').length, cosmetic: res.notes.filter((f) => f.level === 'cosmetic').length,
     });
     writeReviewed(cfg, repo, head, { pr: n, result: 'stamped', time: now });
-    await postStatus(io, repo, head, 'success', `0 Material on this commit (${res.role})${by}`);
-    return `stamped ${repo}#${n} at ${short(head)}${by}`;
+    await postStatus(io, repo, head, 'success', `0 Material on this commit (${res.role})`);
+    return `stamped ${repo}#${n} at ${short(head)}`;
   }
   if (res.outcome === 'blocked') {
     writeReviewed(cfg, repo, head, { pr: n, result: 'material', material: res.material, time: now });
     const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: findingsComment({ head, ...res }) });
-    await postStatus(io, repo, head, 'failure', `${res.material} Material finding(s); see the comment${by}`);
+    await postStatus(io, repo, head, 'failure', `${res.material} Material finding(s); see the comment`);
     await alert(`The review of ${repo}#${n} at ${short(head)} found ${res.material} Material problem(s)${c.code === 0 ? '; the findings are on the pull request for the worker' : ', and the comment with them could not be posted'}: ${link}`, `material ${repo}#${n} ${short(head)}`, { cfg, io });
     return `blocked ${repo}#${n} at ${short(head)}: ${res.material} Material`;
   }

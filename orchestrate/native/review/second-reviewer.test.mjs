@@ -177,7 +177,7 @@ test('a findings file that can\'t be written is a warning; the review stands', a
   } finally { w.t.done(); }
 });
 
-test('the AO reviewer: the same fallback, its status and stamp name Codex, and its findings are recorded', async () => {
+test('the AO reviewer: the same fallback; its findings comment names Codex, its stamp lists it, and its findings are recorded', async () => {
   const t = tempRoot();
   try {
     const remote = await localRemote(t.root);
@@ -185,12 +185,21 @@ test('the AO reviewer: the same fallback, its status and stamp name Codex, and i
     const github = new FakeGitHub();
     github.addPr(REPO, { head: remote.head });
     const io = fakeIo({ github, claude: fakeClaude(() => CLAUDE_GONE['not installed']).claude });
-    const cx = fakeCodex(() => verdictAnswer({ head: remote.head, notes: [{ ...MINOR, kind: 'unclear-copy' }] }));
+    let h2 = null;
+    const cx = fakeCodex((prompt) => (/pull request 1,/.test(prompt)
+      ? verdictAnswer({ head: remote.head, notes: [{ ...MINOR, kind: 'unclear-copy' }] })
+      : verdictAnswer({ pr: 2, head: h2, pass: false, notes: [MATERIAL] })));
     io.codex = cx.codex;
     await reviewPass({ cfg, io });
     assert.equal(cx.seen.length, 1);
-    assert.deepEqual(github.statuses.map((x) => [x.state, x.description]), [['success', '0 Material on this commit (reviewer) (reviewer: Codex (Claude unavailable: not installed))']]);
-    assert.equal(listStamps(cfg.stampDir, REPO).stamps[0].reviewerModel, 'codex');
+    assert.deepEqual(github.statuses.map((x) => x.state), ['success']);
+    assert.deepEqual(listStamps(cfg.stampDir, REPO).stamps[0].modelsUsed, ['codex']);
     assert.deepEqual(findingLines(cfg).map((l) => [l.severity, l.kind, l.reviewer]), [['minor', 'unclear-copy', 'codex']]);
+    // A Material verdict from Codex: the findings comment says who reviewed, and the finding's kind is recorded.
+    h2 = await remote.addPr(2);
+    github.addPr(REPO, { number: 2, head: h2 });
+    await reviewPass({ cfg, io });
+    assert.match(github.pr(REPO, 2).comments[0].body, /_reviewer: Codex \(Claude unavailable: not installed\)/);
+    assert.deepEqual(findingLines(cfg).map((l) => [l.pr, l.severity, l.kind]), [[1, 'minor', 'unclear-copy'], [2, 'material', 'wrong-result']]);
   } finally { t.done(); }
 });

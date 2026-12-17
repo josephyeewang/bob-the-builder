@@ -193,7 +193,7 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   };
   const claimed = await withLock(claims, `${repo.replace('/', '__')}__${head}`, 2 * cfg.reviewer.timeoutMin * 60_000, async () => {
     const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels };
-    const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
+    const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined, record: false });
     const res = held(done, earlier);
     return settle({ cfg, io, repo, n, head, tree, res, print, base: view.base, branch: view.branch, headOwner: view.headOwner, patchId });
   });
