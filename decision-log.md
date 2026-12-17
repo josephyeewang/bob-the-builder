@@ -831,3 +831,19 @@ Owner's words (2026-12-07, Bob main session): Joe chose "Prune old rules" and "S
 **Why:** a project with five tabs had the owner pasting the same standing line into four of them. A Codex session split and reviewed work its own way, never running Bob's review or merge. And 0 of 9 merges in a row named a roadmap row. The owner also judged that two months went on side quests rather than these five things; naming them is how future work gets checked against them.
 
 **What would change it:** the owner names a sixth core promise, or drops one.
+
+### D-052: The five promises become Bob's objectives O6 to O10, and every open roadmap row says which it serves
+
+**Date:** 2026-12-17
+
+**Decision:** D-051 says "every roadmap row serves one of the five promises, or light safety and quality... A row that serves none is a side quest and needs the owner's explicit yes." This change makes that checkable:
+
+- `docs/blueprint/decided.yaml` gains objectives O6 to O10, one for each of the five promises the owner named on 16 Dec 2026 (any AI; one front door; one live Blueprint; keeps going; learning, the maximizer and the minimizer). O1 to O5 stay. Each new objective's "measured by" names the script that proves it today, or says plainly that nothing proves it end to end yet and what would.
+- A roadmap row gains an optional `serves:` list: objective ids from `decided.yaml` and/or the words `safety` or `quality`, for the light safety and quality work the owner kept ("we just don't need to overdo it"). `scripts/blueprint/schema-check.mjs` fails a value that is neither.
+- An open row (planned or building) with no `serves:` is a side quest. The schema check warns about one by default, so other projects are not forced; it fails one when `decided.yaml` sets `rows_must_serve: true`, which Bob's own file now does. The Blueprint page and the deck show what each open row serves and list side quests under "Side quests: need your yes" in Needs your go.
+- `add-row-native.mjs` takes `--serves`, and a lesson's proposed check is written as serving `quality`, so neither tool writes a side quest into Bob by accident.
+- Every open row in Bob's roadmap was given its `serves:` by judgement; none was found to serve nothing.
+
+**Why:** the owner judged that two months went on side quests rather than the five promises. A rule in prose did not stop that; a row that must name its promise, checked on every change, makes a side quest visible the moment it is written.
+
+**What would change it:** the owner names a sixth promise or drops one (add or remove an objective), or wants side quests allowed in Bob without their yes (set `rows_must_serve: false`).

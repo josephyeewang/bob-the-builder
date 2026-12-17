@@ -10,7 +10,10 @@
 // first, then fact-twice-check.mjs); a check the row breaks takes the row out again.
 //
 //   node orchestrate/native/review/add-row-native.mjs <repo-path> --title <what> --done-when <done when> --module <id>
-//        [--plan <plain-words plan>] [--owner <who>] [--milestone <id>] [--now <ISO time>] [--json]
+//        [--plan <plain-words plan>] [--owner <who>] [--milestone <id>] [--serves <ids>] [--now <ISO time>] [--json]
+//     --serves: what the row is for, comma-separated objective ids from decided.yaml and/or safety, quality (e.g.
+//     O8,safety). A row that serves nothing is a side quest; where decided.yaml sets rows_must_serve: true the
+//     Blueprint check refuses it, so the row is taken out again (D-052).
 //     Writes the row in that checkout; committing it is the caller's (straight to main is allowed for these files:
 //     after-merge-check.yml TICK_PATHS).
 //   node orchestrate/native/review/add-row-native.mjs --land <owner/repo> --title ... (same flags, no repo path)
@@ -43,16 +46,19 @@ export function nextRowId(root, module, fs = nodeFs) {
 }
 
 /** The row as written: the template's fields, status planned, a trigger naming the go. */
-export function rowFor({ id, title, plan, pass, module, owner, milestone = null, now }) {
+export function rowFor({ id, title, plan, pass, module, owner, milestone = null, serves = [], now }) {
   const what = plan && String(plan).trim() ? `${String(title).trim()}: ${String(plan).trim()}` : String(title ?? '').trim();
-  return { id, what, module, milestone: milestone || null, capability: null, owner, date: null, trigger: `the owner said go on ${now.slice(0, 10)}`, done_when: String(pass ?? '').trim(), status: 'planned', receipts: [] };
+  return { id, what, module, milestone: milestone || null, capability: null, owner, date: null, trigger: `the owner said go on ${now.slice(0, 10)}`, done_when: String(pass ?? '').trim(), serves: servesList(serves), status: 'planned', receipts: [] };
 }
+
+/** --serves as given ("O8,safety" or a list) → a clean list of ids. */
+export const servesList = (v) => (Array.isArray(v) ? v : String(v ?? '').split(',')).map((x) => String(x).trim()).filter(Boolean);
 
 /**
  * Adds one planned row to the Blueprint at `root`. → { ok: true, id, changed: [files], text, notes } | { ok: false, reason, text }
  * `commit` names the commit the page is built at (none: the checkout's own HEAD).
  */
-export function addRowNative({ root, title, plan = '', pass, module, owner, milestone = null, now, commit = null, fs = nodeFs, run = runScript }) {
+export function addRowNative({ root, title, plan = '', pass, module, owner, milestone = null, serves = [], now, commit = null, fs = nodeFs, run = runScript }) {
   if (!hasBlueprint(root, fs)) return refuse(`${root} ${NO_BLUEPRINT}`);
   if (!String(title ?? '').trim()) return refuse('a row needs a title (--title)');
   if (!String(pass ?? '').trim()) return refuse('a row needs a pass test (--done-when): what must be true for it to be done');
@@ -62,7 +68,7 @@ export function addRowNative({ root, title, plan = '', pass, module, owner, mile
   if (modules === null) return refuse('docs/blueprint/blueprint.yaml can\'t be read');
   if (modules.length && !modules.includes(module)) return refuse(`the Blueprint has no module ${module} (it has ${modules.join(', ')})`);
   const id = nextRowId(root, module, fs);
-  const row = rowFor({ id, title, plan, pass, module, owner: String(owner ?? '').trim() || 'owner', milestone, now });
+  const row = rowFor({ id, title, plan, pass, module, owner: String(owner ?? '').trim() || 'owner', milestone, serves, now });
   const before = run('fact-twice-check.mjs', [root]);
   const w = writeRow(root, row, fs);
   if (!w.ok) return refuse(`the row ${id} can't be written (${w.reason})`);
@@ -103,7 +109,7 @@ async function defaultBranchOf(io, repo) {
 export function parseArgs(argv) {
   const o = readFlags(argv, {
     start: { json: false },
-    values: { '--title': 'title', '--plan': 'plan', '--done-when': 'pass', '--module': 'module', '--owner': 'owner', '--milestone': 'milestone', '--now': 'now', '--land': 'land', '--base': 'base' },
+    values: { '--title': 'title', '--plan': 'plan', '--done-when': 'pass', '--module': 'module', '--owner': 'owner', '--milestone': 'milestone', '--serves': 'serves', '--now': 'now', '--land': 'land', '--base': 'base' },
     switches: { '--json': ['json', true] },
     positional: true,
   });
@@ -114,13 +120,13 @@ export function parseArgs(argv) {
   return o;
 }
 
-const USAGE = 'usage: add-row-native.mjs <repo-path> | --land <owner/repo> [--base <branch>]  --title <what> --done-when <done when> --module <id> [--plan <words>] [--owner <who>] [--milestone <id>] [--now <ISO>] [--json]';
+const USAGE = 'usage: add-row-native.mjs <repo-path> | --land <owner/repo> [--base <branch>]  --title <what> --done-when <done when> --module <id> [--plan <words>] [--owner <who>] [--milestone <id>] [--serves <O1,safety>] [--now <ISO>] [--json]';
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.error) { console.error(`add-row-native: ${o.error}\n${USAGE}`); process.exit(2); }
   const now = o.now ?? new Date().toISOString();
-  const row = { title: o.title, plan: o.plan, pass: o.pass, module: o.module, owner: o.owner, milestone: o.milestone };
+  const row = { title: o.title, plan: o.plan, pass: o.pass, module: o.module, owner: o.owner, milestone: o.milestone, serves: servesList(o.serves) };
   let r;
   if (o.land) {
     const [{ realIo }, { nativeConfig }, { landRoadmap }] = await Promise.all([import('../../ao/review/io.mjs'), import('./config.mjs'), import('../../ao/blueprint/land-roadmap.mjs')]);

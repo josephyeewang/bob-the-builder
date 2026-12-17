@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, NO_DATE, SIZE_WEIGHT, VALUE, afterOf, isFilledItem, isPlaceholder } from './rules.mjs';
+import { ISO, NO_DATE, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, isFilledItem, isPlaceholder, isSideQuest, mustServe, servesOf } from './rules.mjs';
 
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required).
@@ -28,6 +28,8 @@ export const SCHEMA = {
     not_doing: { what: 'r', why: 'r', revisit_if: 'r' },
     rules: { id: 'r', name: 'r', text: 'r' },
     capabilities_adopted: 'k',
+    // Optional: true makes an open row (planned or building) with no serves: a failure, not a warning (D-052).
+    rows_must_serve: 'o',
   },
   'exit-tests.yaml': {
     exit_tests: { milestone: 'r', test: 'r', passes_when: 'r' },
@@ -63,7 +65,8 @@ export const SCHEMA = {
   // value (1-5) and size (S, M, L) are optional: the page ranks the open rows by value for size and lists the rest
   // as "not yet sized". why: the reason a parked row is parked (required when status is parked). after: the row ids
   // this row waits on (a list; it is ready only when all are done). waiting_on_owner: what the owner must give.
-  row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', value: 'o', size: 'o', after: 'o', waiting_on_owner: 'o', status: 'r', why: 'o', receipts: 'k' },
+  // serves: what the row is for, a list of objective ids from decided.yaml and/or safety, quality (rules.mjs servesOf).
+  row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', value: 'o', size: 'o', serves: 'o', after: 'o', waiting_on_owner: 'o', status: 'r', why: 'o', receipts: 'k' },
 };
 const STATUS = new Set(['planned', 'building', 'done', 'not done', 'dropped', 'parked']);
 // The date, placeholder, "no date", value and size rules live in rules.mjs (shared with the page builder and the
@@ -135,8 +138,10 @@ function main() {
       throw e;
     }
   };
+  let decided = null;
   for (const name of ['decided.yaml', 'exit-tests.yaml', 'blueprint.yaml']) {
     const data = read(path.join(bp, name));
+    if (name === 'decided.yaml') decided = data;
     checkShape(data, SCHEMA[name], `docs/blueprint/${name}`, out);
     if (name === 'blueprint.yaml' && data && Array.isArray(data.milestones)) {
       data.milestones.forEach((ms, i) => {
@@ -181,6 +186,12 @@ function main() {
       }
     }
   }
+  // What a row may serve: the objective ids decided.yaml defines, and the words for light safety and quality work.
+  const servable = new Set([...(Array.isArray(decided?.objectives) ? decided.objectives : []).map((o) => String(o?.id ?? '').trim()).filter(Boolean), ...SERVES_WORDS]);
+  const strict = mustServe(decided);
+  if (decided && !empty(decided.rows_must_serve) && !['true', 'false'].includes(String(decided.rows_must_serve).trim())) {
+    out.push(`docs/blueprint/decided.yaml: "rows_must_serve" must be true or false, not "${decided.rows_must_serve}"`);
+  }
   const rowsDir = path.join(bp, 'rows');
   const rowFiles = fs.existsSync(rowsDir) ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')).sort() : [];
   const rowIds = new Set(rowFiles.map((n) => n.slice(0, -'.yaml'.length)));
@@ -202,6 +213,16 @@ function main() {
       else if (!rowIds.has(id)) out.push(`${where}: "after" names ${id}, which has no row file`);
     }
     if (row && !empty(row.waiting_on_owner) && typeof row.waiting_on_owner !== 'string') out.push(`${where}: "waiting_on_owner" must be a short text`);
+    if (row && !empty(row.serves) && !Array.isArray(row.serves)) out.push(`${where}: "serves" must be a list, like serves: [O1, safety]`);
+    for (const id of servesOf(row)) {
+      if (!servable.has(id)) out.push(`${where}: "serves" names "${id}", which is not an objective id in decided.yaml or one of ${SERVES_WORDS.join(', ')}`);
+    }
+    // A side quest: open, and serves nothing. Warned about everywhere; a failure where decided.yaml asks for it.
+    if (row && (empty(row.serves) || Array.isArray(row.serves)) && isSideQuest(row)) {
+      const msg = `${where}: a ${row.status} row that serves no objective is a side quest; add serves: [<objective id>, or safety or quality], or get the owner's yes (the page lists it under "Side quests: need your yes")`;
+      if (strict) out.push(`${msg} (decided.yaml sets rows_must_serve: true)`);
+      else warnings.push(msg);
+    }
   }
   // A warning, not a finding: a row waiting on a row that will never be done is held until the owner decides.
   for (const { where, row } of statusOf.values()) {

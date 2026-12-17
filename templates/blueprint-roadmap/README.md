@@ -49,6 +49,13 @@ Two optional row fields feed this. `after: [R-M1-2, R-M2-1]` lists the rows this
 file; scripts that look for ready work read this field through `afterOf` in `<bob>/scripts/blueprint/rules.mjs`).
 `waiting_on_owner: "<what the owner must give>"` is a short text, such as a login or a decision.
 
+**What each row is for: `serves`.** A row may carry `serves: [O1, safety]`: the objective ids in `decided.yaml` it
+moves, and/or the words `safety` or `quality` for light safety and quality work. The schema check fails a value that is
+neither. An open row (`planned` or `building`) that serves nothing is a side quest: the page shows what each open row
+serves and lists the rest under "Side quests: need your yes" in Needs your go, and the deck shows the same. The schema
+check warns about a side quest; it fails one when `decided.yaml` sets `rows_must_serve: true`. Closed rows need no
+`serves`. `add-row-native.mjs --serves O1,safety` writes the field.
+
 **Ranking the roadmap: value and size.** A row may carry `value` (1 to 5: how much finishing it matters) and `size`
 (`S`, `M` or `L`: how much work it is). Both are optional. Each Next list is ranked by value divided by size (S counts
 1, M 2, L 4), ties going to the earlier date; rows without both fields are listed after them as "not yet sized". Mark

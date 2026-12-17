@@ -22,7 +22,9 @@
 // module with no parts listed shows "◌ Not scored". The judgment fields (the biggest risk, the one-line read) are
 // read from blueprint.yaml summary, where the daily roadmap change writes them; card prose files are linked, not
 // copied. NEXT, in two lists: "Ready to build" holds the building rows (approved) whose `after:` rows are all done
-// and that wait on nothing from the owner; "Needs your go" holds the planned rows (not approved yet). Each is ranked
+// and that wait on nothing from the owner; "Needs your go" holds the planned rows (not approved yet), then a line of
+// "Side quests: need your yes": open rows whose `serves:` names no objective (D-052). Each open row shows what it serves,
+// and each list is ranked
 // by value (1-5) for size (S, M, L; S counts 1, M 2, L 4), ties broken by date; rows without both are listed after,
 // as "not yet sized". A LATE row (a date before the as-of day, still open) is marked late and ranks first. WAITING
 // ON YOU is generated: every planned row, every row with `waiting_on_owner`, and every row whose `after:` names a
@@ -55,7 +57,7 @@ import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
 // The two import each other: the deck draws this file's model, and this file writes the deck. Neither uses the other's
 // names until main() runs, after both have loaded.
 import { buildDeck, deckPath } from './render-deck.mjs';
-import { CLOSED, NO_DATE, OLDER_THAN_DAYS, afterOf, isPlaceholder, isDay, byDateThenId, byDateUndatedLast, sizeOf, valueOf, scoreOf, byValueForSize } from './rules.mjs';
+import { CLOSED, NO_DATE, OLDER_THAN_DAYS, afterOf, isSideQuest, servesOf, isPlaceholder, isDay, byDateThenId, byDateUndatedLast, sizeOf, valueOf, scoreOf, byValueForSize } from './rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STALE_MS = 2 * 60 * 60 * 1000;
@@ -255,6 +257,8 @@ function buildModel(data, opts) {
     .map((r) => ({ ...r, waitsOn: waitsOn(r).filter((id) => !stuckOn(r).includes(id)), ownerAsk: filled(r.waiting_on_owner) }));
   // Waiting on you: every planned row (it needs the owner's go) and every other row that names what the owner must
   // give, unless it is finished (done, dropped, not done).
+  // Side quests: open rows (planned or building) that serve no objective; they need the owner's explicit yes (D-052).
+  const sideQuests = open.filter(isSideQuest).map(tag).sort(byValueForSize);
   const waitingRows = rows.filter((r) => str(r.status) === 'planned' || ((filled(r.waiting_on_owner) || stuckText(r)) && !['done', 'dropped', 'not done'].includes(str(r.status))))
     .map(tag).sort(byValueForSize);
   const late = rows.filter((r) => lateIds.has(str(r.id))).map(tag).sort(byValueForSize);
@@ -286,7 +290,7 @@ function buildModel(data, opts) {
     objectives: list(decided.objectives),
     notDoing: list(decided.not_doing),
     modules, planes, capabilities, open, done, milestones, plan, strip, recentlyShipped, rowsOf, chapterFor, loop,
-    ready, go, held, waitingRows, late, older, shown,
+    ready, go, held, sideQuests, waitingRows, late, older, shown,
     risk: str(blueprint.summary?.risk),
     read: str(blueprint.summary?.read),
     waiting: filled(blueprint.summary?.waiting),
@@ -341,6 +345,10 @@ const researchFields = (r) => (r && typeof r === 'object' && !Array.isArray(r)
 const rowWhen = (r) => (isParked(r) ? (r.trigger ? `parked; revisit when: ${str(r.trigger)}` : 'parked') : isDay(r.date) ? fmtDay(r.date) : r.trigger ? `when: ${str(r.trigger)}` : str(r.date));
 const sizedText = (r) => `value ${valueOf(r)}, size ${sizeOf(r)}`;
 const sizeOrNot = (r) => (scoreOf(r) !== null ? sizedText(r) : 'not yet sized');
+// What an open row serves, in a few words: its objective ids and/or safety, quality (rules.mjs servesOf). Empty when
+// it serves nothing: such a row is named once, on the side-quests line, so the page stays short.
+const servesText = (r) => (servesOf(r).length ? `serves ${servesOf(r).join(', ')}` : '');
+const SIDE_QUESTS = 'Side quests: need your yes';
 const ownerAskText = (r) => [filled(r.waiting_on_owner), r.stuck].filter(Boolean).join('; ') || 'needs your go to start (planned, not yet approved)';
 const heldText = (r) => [r.waitsOn.length ? `after ${r.waitsOn.join(', ')}` : '', r.stuck, r.ownerAsk ? `waits on you: ${r.ownerAsk}` : ''].filter(Boolean).join('; ');
 const OLDER_WORDS = `done or dropped more than ${OLDER_THAN_DAYS} days before the as-of day`;
@@ -475,16 +483,17 @@ function renderPhone(m) {
   L.push(`**Now:** ${ids(m.strip.now)} · **Next:** ${ids(m.strip.next)} · **Later:** ${m.strip.later.length ? m.strip.later.map((r) => `${md(r.what)} ${code(r.id)}${r.trigger ? ` (trigger: ${md(r.trigger)})` : ''}`).join(', ') : 'nothing'}`, '');
   L.push('<a id="s-5c-next"></a>', '### Next, by value for size', '');
   const nextList = (lst, none) => {
-    if (lst.ranked.length) lst.ranked.forEach((r, i) => L.push(`${i + 1}. ${r.late ? '**Late** · ' : ''}${md(r.what)} ${code(r.id)} · ${md(sizeOrNot(r))} · ${md(rowWhen(r))}`));
+    if (lst.ranked.length) lst.ranked.forEach((r, i) => L.push(`${i + 1}. ${r.late ? '**Late** · ' : ''}${md(r.what)} ${code(r.id)}${servesText(r) ? ` · ${md(servesText(r))}` : ''} · ${md(sizeOrNot(r))} · ${md(rowWhen(r))}`));
     else L.push(lst.unsized.length ? 'No row here is sized yet.' : none);
-    if (lst.unsized.length) L.push('', `**Not yet sized:** ${lst.unsized.map((r) => `${md(r.what)} ${code(r.id)}`).join(', ')}`);
+    if (lst.unsized.length) L.push('', `**Not yet sized:** ${lst.unsized.map((r) => `${md(r.what)} ${code(r.id)}${servesText(r) ? ` (${md(servesText(r))})` : ''}`).join(', ')}`);
     L.push('');
   };
   L.push('<a id="s-5c-ready"></a>', '#### Ready to build', '', READY_INTRO, '');
   nextList(m.ready, 'Nothing is ready to build.');
-  if (m.held.length) L.push(`**Held, not ready yet:** ${m.held.map((r) => `${md(r.what)} ${code(r.id)} (${md(heldText(r))})`).join(', ')}`, '');
+  if (m.held.length) L.push(`**Held, not ready yet:** ${m.held.map((r) => `${md(r.what)} ${code(r.id)} (${servesText(r) ? `${md(servesText(r))}; ` : ''}${md(heldText(r))})`).join(', ')}`, '');
   L.push('<a id="s-5c-go"></a>', '#### Needs your go', '', GO_INTRO, '');
   nextList(m.go, 'Nothing is waiting for your go.');
+  if (m.sideQuests.length) L.push(`**${SIDE_QUESTS}:** ${m.sideQuests.map((r) => `${md(r.what)} ${code(r.id)} (${md(r.status)})`).join(', ')}`, '');
   L.push('### Milestones in sequence', '');
   for (const ms of m.milestones) {
     L.push(`#### ${code(ms.id)} · ${md(ms.name)}`, '');
@@ -724,14 +733,15 @@ function renderIndex(m, tokens) {
   B.push(`<div><b>Now</b><br>${items(m.strip.now)}</div><div><b>Next</b><br>${items(m.strip.next)}</div><div><b>Later</b><br>${items(m.strip.later, true)}</div></div>`);
   B.push('<h3 id="s-5c-next">Next, by value for size</h3>');
   const nextList = (lst, none) => {
-    B.push(lst.ranked.length ? `<ol>${lst.ranked.map((r) => `<li>${lateHtml(r)}${esc(r.what)} ${rid(r.id)} · ${esc(sizeOrNot(r))} · ${esc(rowWhen(r))}</li>`).join('')}</ol>` : `<p>${lst.unsized.length ? 'No row here is sized yet.' : none}</p>`);
-    if (lst.unsized.length) B.push(`<p><b>Not yet sized:</b> ${lst.unsized.map((r) => `${esc(r.what)} ${rid(r.id)}`).join(', ')}</p>`);
+    B.push(lst.ranked.length ? `<ol>${lst.ranked.map((r) => `<li>${lateHtml(r)}${esc(r.what)} ${rid(r.id)}${servesText(r) ? ` · ${esc(servesText(r))}` : ''} · ${esc(sizeOrNot(r))} · ${esc(rowWhen(r))}</li>`).join('')}</ol>` : `<p>${lst.unsized.length ? 'No row here is sized yet.' : none}</p>`);
+    if (lst.unsized.length) B.push(`<p><b>Not yet sized:</b> ${lst.unsized.map((r) => `${esc(r.what)} ${rid(r.id)}${servesText(r) ? ` (${esc(servesText(r))})` : ''}`).join(', ')}</p>`);
   };
   B.push(`<h4 id="s-5c-ready">Ready to build</h4><p class="prose">${introHtml(READY_INTRO)}</p>`);
   nextList(m.ready, 'Nothing is ready to build.');
-  if (m.held.length) B.push(`<p><b>Held, not ready yet:</b> ${m.held.map((r) => `${esc(r.what)} ${rid(r.id)} (${esc(heldText(r))})`).join(', ')}</p>`);
+  if (m.held.length) B.push(`<p><b>Held, not ready yet:</b> ${m.held.map((r) => `${esc(r.what)} ${rid(r.id)} (${servesText(r) ? `${esc(servesText(r))}; ` : ''}${esc(heldText(r))})`).join(', ')}</p>`);
   B.push(`<h4 id="s-5c-go">Needs your go</h4><p class="prose">${introHtml(GO_INTRO)}</p>`);
   nextList(m.go, 'Nothing is waiting for your go.');
+  if (m.sideQuests.length) B.push(`<p><b>${SIDE_QUESTS}:</b> ${m.sideQuests.map((r) => `${esc(r.what)} ${rid(r.id)} (${esc(r.status)})`).join(', ')}</p>`);
   B.push('<h3>Timeline and slip chart</h3>', timeline(m));
   B.push('<h3>Milestones in sequence</h3>');
   for (const ms of m.milestones) {
@@ -865,4 +875,4 @@ function main() {
 if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]))) main();
 
 // Read by render-deck.mjs, which draws the same model as a numbered slide deck; it imports these, never copies them.
-export { loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen, statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText };
+export { loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen, statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText, servesText, SIDE_QUESTS };

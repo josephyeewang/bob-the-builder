@@ -32,7 +32,7 @@ import { MARK, stampDeck } from './deck-check.mjs';
 import { scopingItemProblems } from './schema-check.mjs';
 import {
   loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen,
-  statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText,
+  statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText, servesText, SIDE_QUESTS,
 } from './render-blueprint.mjs';
 
 function setupError(msg) {
@@ -299,14 +299,16 @@ function sheets(m, data, scoping) {
     S.push({ section: 'Status', name: 'Where we are', title: 'Where we are', sub: 'Counted from the row files.', body: B.join('') });
   }
 
-  // 3 · what's next: ready to build, ranked (late first), then the rows held back
+  // 3 · what's next: ready to build, ranked (late first), then the rows held back and the side quests (open rows that
+  // serve no objective, D-052), all from the page builder's model
   const ready = { ranked: real(m.ready?.ranked, 'what'), unsized: real(m.ready?.unsized, 'what') };
   const held = real(m.held, 'what');
-  if (ready.ranked.length || ready.unsized.length || held.length) {
+  const sideQuests = real(m.sideQuests, 'what');
+  if (ready.ranked.length || ready.unsized.length || held.length || sideQuests.length) {
     const B = [];
     if (ready.ranked.length) {
-      B.push(tbl(['#', 'Ready to build', 'ID', 'Module', 'Value · size', 'When'], ready.ranked.map((r, i) => tr([
-        num(String(i + 1)), `${lateTag(r)}<b>${esc(r.what)}</b>`, num(esc(r.id)), esc(who(str(r.module))), num(esc(sizeOrNot(r))), esc(rowWhen(r)),
+      B.push(tbl(['#', 'Ready to build', 'ID', 'Module', 'Serves', 'Value · size', 'When'], ready.ranked.map((r, i) => tr([
+        num(String(i + 1)), `${lateTag(r)}<b>${esc(r.what)}</b>`, num(esc(r.id)), esc(who(str(r.module))), esc(servesText(r) || 'nothing: a side quest'), num(esc(sizeOrNot(r))), esc(rowWhen(r)),
       ]))));
     } else if (!ready.unsized.length) B.push('<p class="small">Nothing is ready to build.</p>');
     const side = [];
@@ -314,6 +316,7 @@ function sheets(m, data, scoping) {
     if (held.length) {
       side.push(`<div>${lab('Held, not ready yet')}${ul(held.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)}</span>${heldText(r) ? ` <span class="small">${esc(heldText(r))}</span>` : ''}`))}</div>`);
     }
+    if (sideQuests.length) side.push(`<div>${lab(SIDE_QUESTS)}${ul(sideQuests.map((r) => `${esc(r.what)} <span class="id">${esc(r.id)} · ${esc(str(r.status))}</span>`))}</div>`);
     if (side.length) B.push(`<div class="cols c${side.length}">${side.join('')}</div>`);
     S.push({ section: 'Next', name: "What's next", title: "What's next", sub: 'Ready rows by value for size: S counts 1, M 2, L 4. Late first.', body: B.join('') });
   }
@@ -606,7 +609,7 @@ ${all.map((s) => sheetHtml(s, all.length, m, all)).join('\n\n')}
 `;
 }
 
-const MODEL_FIELDS = ['title', 'asOf', 'goal', 'forWhom', 'risk', 'read', 'waiting', 'objectives', 'notDoing', 'modules', 'planes', 'capabilities', 'open', 'done', 'loop', 'milestones', 'research', 'recentlyShipped', 'ready', 'go', 'held', 'waitingRows', 'late', 'shown', 'older'];
+const MODEL_FIELDS = ['title', 'asOf', 'goal', 'forWhom', 'risk', 'read', 'waiting', 'objectives', 'notDoing', 'modules', 'planes', 'capabilities', 'open', 'done', 'loop', 'milestones', 'research', 'recentlyShipped', 'ready', 'go', 'held', 'sideQuests', 'waitingRows', 'late', 'shown', 'older'];
 
 // The saved deck's path under a product root; render-blueprint.mjs writes it there on every build.
 export const deckPath = (root) => path.join(root, 'docs', 'blueprint', 'BLUEPRINT-deck.html');

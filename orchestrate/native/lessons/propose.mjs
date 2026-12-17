@@ -214,7 +214,8 @@ export async function proposeOne({ t, tg, run, now, refresh = refreshBlueprint, 
     if (!rowId) {
       // The "fact written once" check as it stands before the row, so a failure already there is not blamed on the row.
       const before = factTwice(wt);
-      const r = addRow({ root: wt, title: fields.title, plan: '', pass: fields.doneWhen, module: MODULE, owner: 'owner', now: now.toISOString(), fs });
+      // A proposed check catches a repeated problem: quality work, a word every project's Blueprint accepts (D-052).
+      const r = addRow({ root: wt, title: fields.title, plan: '', pass: fields.doneWhen, module: MODULE, owner: 'owner', serves: ['quality'], now: now.toISOString(), fs });
       if (!r?.ok) throw new Error(`add-row-native refused: ${clip(r?.reason, 300)}`);
       rowId = r.id;
       // add-row-native writes the trigger for a go already given; this row still needs the owner's go.
