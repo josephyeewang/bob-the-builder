@@ -10,5 +10,6 @@ trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
 done_when: "each of the owner's other Bob projects has a filled Blueprint, and the status files it replaces become pointers"
 value: "3"
 size: "M"
+serves: ["O8"]
 status: "building"
 receipts: []

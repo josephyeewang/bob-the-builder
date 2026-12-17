@@ -11,5 +11,6 @@ trigger: "a product shows numbers people act on"
 done_when: "a product's shown numbers are re-checked against their live source"
 value: "4"
 size: M
+serves: [quality]
 status: planned
 receipts: []
