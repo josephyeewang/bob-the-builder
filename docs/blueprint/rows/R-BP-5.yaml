@@ -5,10 +5,11 @@ module: "BP"
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
-date:
+date: "2026-12-17"
 trigger: "the owner asked on 16 Dec 2026"
 done_when: "render-deck draws every Blueprint sheet and the scoping sheets in the owner's design; Bob's own deck is generated and checked"
 value: "4"
 size: "M"
-status: "building"
-receipts: []
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#749 at f02a63e42447"
