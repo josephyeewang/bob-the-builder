@@ -60,7 +60,7 @@ import { json } from '../../ao/gate/github.mjs';
 import { outDir } from '../lessons/config.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 import { fixCommits, logArgs } from '../lessons/fix-commits.mjs';
-import { addDays, dayStart, DAY_MS, duration, localDay, median, parseOptions, percent, repoOf, SEARCH_CAP, searchAll } from './common.mjs';
+import { REPEAT_DAYS, addDays, dayStart, DAY_MS, duration, localDay, median, parseOptions, percent, repoOf, SEARCH_CAP, searchAll } from './common.mjs';
 import { tickedClasses } from '../lessons/ticks.mjs';
 import { CHAT_KEEP_DAYS, countTouches, fromDays, githubComments, HEURISTIC, isoWeek, liveHolds, measuresDir, mondayOf, projectOf, readWeek, saveWeeks, summary, weekly, weekStart } from './touches.mjs';
 import { findingRepeats, findingsCover, findingsFile, readFindings } from './findings.mjs';
@@ -70,7 +70,7 @@ export const USAGE = 'usage: scorecard.mjs [--dir <repo folder>] [--repo owner/r
 /** More messages than this outside the front door in one week, and the page suggests fewer, larger cards (R-LS-1). */
 export const LARGER_CARDS_OVER = 10;
 export const REWORK_DAYS = 14;
-export const REPEAT_DAYS = 30;
+export { REPEAT_DAYS }; // its one definition is common.mjs, which findings.mjs reads too
 export const BOOKKEEPING_SHARE = 0.25;
 export const BOOKKEEPING_MIN = 4;
 export const GH_FILES_CAP = 100;
@@ -335,7 +335,7 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   }
   if (useLedger) {
     const why = !found || found.missing ? `the review findings file (${found?.file ?? 'none named'}) is not there yet; every finished review writes it, and it is used when present`
-      : cover.firstDay ? `the review's findings record for ${repo} starts on ${cover.firstDay}, after this ${unit} began (${found.file}); earlier days come from the audit ledger, so the whole ${unit} is counted from it`
+      : cover.firstDay ? `the review's findings record for ${repo} starts on ${cover.firstDay} (${found.file}), and a repeat in this ${unit} looks back ${REPEAT_DAYS} days, to ${cover.needed}; earlier days come from the audit ledger, so the whole ${unit} is counted from it`
         : `the review findings file ${found.file} holds nothing for ${repo}`;
     out.push(`Source used: the audit ledger, because ${why}.`);
   }

@@ -7,7 +7,7 @@
 // ledger and says so. This file only reads it.
 
 import { readFileSync } from 'node:fs';
-import { dayStart, DAY_MS, localDay } from './common.mjs';
+import { addDays, dayStart, DAY_MS, localDay, REPEAT_DAYS } from './common.mjs';
 import { findingsFile, lineProblem, UNSORTED_KIND } from '../../ao/review/findings-log.mjs';
 
 export { findingsFile };
@@ -46,7 +46,7 @@ export function readFindings(file, readFile = (f) => readFileSync(f, 'utf8')) {
  * finding of that kind). A kind repeats in the month when two of its occasions are `days` apart or less and the later
  * one falls in the month. → { forRepo, inMonth, kinds, repeats: [{ kind, first: { pr, day }, second: { pr, day } }] }
  */
-export function findingRepeats(findings, { repo, from, to, days = 30 }) {
+export function findingRepeats(findings, { repo, from, to, days = REPEAT_DAYS }) {
   const mine = findings.filter((f) => f.repo.toLowerCase() === String(repo).toLowerCase());
   const material = mine.filter((f) => f.severity === 'material');
   const inWin = (day) => dayStart(day) >= dayStart(localDay(from)) && dayStart(day) < to;
@@ -81,11 +81,13 @@ export function findingRepeats(findings, { repo, from, to, days = 30 }) {
 }
 
 /**
- * Whether the findings file covers the whole window for this repository: it holds lines for it, and its first one is on
- * or before the window's first day. A window that starts earlier is counted from the audit ledger instead, so a number
- * is never built from days the file never saw. → { use, firstDay }
+ * Whether the findings file covers the whole window for this repository: it holds lines for it, and its first one is
+ * REPEAT_DAYS or more before the window's first day, since a repeat on that first day looks back that far. Any later
+ * start and the window is counted from the audit ledger instead, so a number is never built from days the file never
+ * saw. → { use, firstDay, needed } (needed: the latest first day that covers the window)
  */
-export function findingsCover(result, { from }) {
-  if (!result?.forRepo) return { use: false, firstDay: null };
-  return { use: result.firstDay <= localDay(from), firstDay: result.firstDay };
+export function findingsCover(result, { from }, days = REPEAT_DAYS) {
+  const needed = localDay(addDays(from, -days));
+  if (!result?.forRepo) return { use: false, firstDay: null, needed };
+  return { use: result.firstDay <= needed, firstDay: result.firstDay, needed };
 }

@@ -17,7 +17,8 @@
 // A pull request labelled with a Tier-1 label is audited (M5's auditor role) instead of reviewed.
 
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { reviewPackage } from '../../modules/M5-review-audit/review-package.mjs';
 import { changeReaders, quoteFound, QUOTE_NOTE } from '../../modules/M5-review-audit/findings.mjs';
 import { stampReviewPrompt, readAnswer } from './prompt.mjs';
@@ -27,7 +28,7 @@ import { alert } from '../gate/alert.mjs';
 import { withLock } from '../gate/lock.mjs';
 import { findCard } from '../blueprint/tick-row.mjs';
 import { nodeFs } from '../front-door/config.mjs';
-import { appendFindings } from './findings-log.mjs';
+import { appendFindings, findingsFile, kindOf } from './findings-log.mjs';
 import { findCredentials } from '../../modules/M12-sensors/mask.mjs';
 
 export const REVIEW_TOOLS = 'Read,Grep,Glob';
@@ -115,7 +116,11 @@ async function codexReview({ cfg, io, repo, pr, copy, root, prompt, startedAt })
   const answerFile = join(root, 'codex-answer.txt');
   const out = await io.codex(codexArgs(copy, answerFile), { cwd: copy, input: prompt, timeoutMs: Math.min(cfg.reviewer.timeoutMin * 60_000, left) });
   if (out.code === -1 && /^could not start /.test(String(out.stderr))) return { ok: false, reason: 'Codex is not installed' };
-  if (out.code !== 0) return { ok: false, reason: `Codex stopped (${out.code})${secretSpots(out.stderr).length ? '' : `: ${String(out.stderr).trim().slice(-200)}`}` };
+  if (out.code !== 0) {
+    // What Codex printed stays on this Mac: the reason can reach an alert, so it carries only the exit code.
+    io.log(`Codex stopped (${out.code}): ${String(out.stderr).trim().slice(-400)}`);
+    return { ok: false, reason: `Codex stopped (${out.code}); what it printed is in this run's log` };
+  }
   let text;
   try { text = readFileSync(answerFile, 'utf8'); } catch { text = String(out.stdout ?? ''); }
   if (!text.trim()) return { ok: false, reason: 'Codex gave no answer' };
@@ -221,7 +226,21 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
       modelsUsed = Object.keys(result.modelUsage ?? {});
     }
     const ans = readAnswer(text, { role, pr: n, head, askTypes: cfg.askTypes });
-    if (!ans.ok) return { outcome: 'error', reason: `${reviewer.name === 'codex' ? 'the Codex fallback: ' : ''}${ans.reason}` };
+    // Codex's whole answer goes to a local log (mode 600) and nowhere else; what is posted is built from fixed words.
+    let localLog = null;
+    if (reviewer.name === 'codex') {
+      const file = codexLogFile(cfg, repo, n, head);
+      try {
+        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+        writeFileSync(file, `# Codex review of ${repo}#${n} at ${head}\n\n(${reviewerLabel(reviewer)})\n\n${text}\n`, { mode: 0o600 });
+        localLog = shownPath(file);
+      } catch (e) { io.log(`warning: the Codex review log could not be written to ${file} (${e.code ?? e.message})`); }
+      if (!ans.ok) {
+        io.log(`the Codex answer could not be read: ${ans.reason}`);
+        return { outcome: 'error', reason: `the Codex fallback's answer could not be read (details in the local review log: ${localLog ?? 'not written'})` };
+      }
+    }
+    if (!ans.ok) return { outcome: 'error', reason: ans.reason };
     // A label for the reader only (M5's finding-checker): a quote that can't be found is flagged, never dropped.
     let notes = ans.notes;
     try {
@@ -231,7 +250,7 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
       for (const f of ans.notes) notes.push((await quoteFound(f, readFile, readBase, squashed)) ? f : { ...f, quote_found: false });
     } catch { /* unlabelled: the finding stands as written */ }
     // base: the merge base the review package's diff started from (what the reviewer actually read).
-    const res = { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped, base: pkg.base, reviewer };
+    const res = { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped, base: pkg.base, reviewer, changed: pkg.files.map((f) => f.path), localLog };
     if (record) {
       const warn = recordFindings({ cfg, repo, n, head, now: io.now(), res });
       if (warn) io.log(`warning: ${warn}`);
@@ -259,10 +278,40 @@ export const BOB_COMMENT_MARKERS = Object.freeze([
 /** Whether a comment's text is one Bob's tools posted. */
 export const isBobComment = (body) => BOB_COMMENT_MARKERS.some((m) => m.test.test(String(body ?? '')));
 
-export function findingsComment({ head, role, material, notes, scoped = true, reviewer = null }) {
+/**
+ * Where a finding is, as a comment may show it: `file:line` only when the file is one the change itself touches
+ * (`changed`, the review package's paths); anything else is withheld, since it would be text the reviewer chose.
+ */
+const shownAt = (f, changed) => (f.file && changed.includes(f.file) ? ` \`${f.file}${f.line ? `:${f.line}` : ''}\`` : null);
+
+/**
+ * The findings comment of a review Codex gave (R-RG-3: Codex's own words never leave this Mac). Only fixed words: the
+ * counts, each finding's level, its kind from the fixed list (findings-log.mjs kindOf), its place when the change
+ * touches that file, the reviewer label and where the local log is. Items keep findingsComment's shape, so pr.mjs
+ * earlierFindings still reads each one back for the next review's brief.
+ */
+function codexFindingsComment({ head, role, material, notes, scoped, reviewer, changed = [], localLog = null }) {
+  const count = (level) => notes.filter((f) => f.level === level).length;
+  const lines = [`**Bob ${role === 'auditor' ? 'audit' : 'review'}: ${material} Material finding(s) on \`${short(head)}\`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.`, ''];
+  lines.push(`_${reviewerLabel(reviewer)}. Codex's own words stay on this Mac: only each finding's level, kind and place in the change are shown. Details are in the local review log: ${localLog ?? '(it could not be written)'}._`, '');
+  if (!scoped) lines.push('_Which /idea card this pull request builds could not be told (its branch is not idea/<idea>/<card>), so any roadmap row or card it names was matched by card id alone, which repeats across ideas._', '');
+  lines.push(`Findings: ${count('material')} Material, ${count('minor')} minor, ${count('cosmetic')} cosmetic.`, '');
+  notes.forEach((f, i) => {
+    const at = shownAt(f, changed);
+    lines.push(`${i + 1}. **${f.level}**${at ?? ''}: kind ${kindOf(f)}${at ? '' : ' (location withheld)'}`);
+  });
+  return `${lines.join('\n')}\n`;
+}
+
+/** The local review log of a Codex review (mode 600, under ~/.bob/review/codex/): its whole answer, for the owner only. */
+export const codexLogFile = (cfg, repo, n, head) => join(dirname(cfg.findingsFile ?? findingsFile(homedir())), 'codex', ...repo.split('/'), `${n}-${short(head)}.md`);
+/** A path as a comment shows it: the home folder as ~, so the account name is not posted. */
+export const shownPath = (p, home = homedir()) => (p.startsWith(`${home}/`) ? `~${p.slice(home.length)}` : p);
+
+export function findingsComment({ head, role, material, notes, scoped = true, reviewer = null, changed = [], localLog = null }) {
+  if (reviewer?.name === 'codex') return codexFindingsComment({ head, role, material, notes, scoped, reviewer, changed, localLog });
   const head7 = short(head);
   const lines = [`**Bob ${role === 'auditor' ? 'audit' : 'review'}: ${material} Material finding(s) on \`${head7}\`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.`, ''];
-  if (reviewer?.name === 'codex') lines.push(`_${reviewerLabel(reviewer)}: the same prompt and verdict format, still needing 0 Material._`, '');
   if (!scoped) lines.push('_Which /idea card this pull request builds could not be told (its branch is not idea/<idea>/<card>), so any roadmap row or card named below was matched by card id alone, which repeats across ideas._', '');
   if (!notes.length) lines.push('The review did not pass but listed no finding; it will run again on the next commit.');
   notes.forEach((f, i) => {

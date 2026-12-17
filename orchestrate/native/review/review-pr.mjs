@@ -253,12 +253,17 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, 
   }
   if (res.outcome === 'blocked') {
     // Kept here first, so a red status that fails to post can't let the same commit be reviewed again.
-    const notes = res.notes.filter((f) => f.level === 'material').map((f) => ({ ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), says: String(f.says).slice(0, 400) }));
-    writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, branch, headOwner, tree, patchId, role: res.role, material: res.material, notes, time: now.toISOString() });
+    const notes = res.notes.filter((f) => f.level === 'material').map((f) => ({ ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), ...(f.kind !== undefined ? { kind: f.kind } : {}), says: String(f.says).slice(0, 400) }));
+    // A Codex verdict keeps who gave it, its log and which finding files the change touches, so a repost shows the
+    // same fixed-word comment and never Codex's words.
+    const codexMark = codex ? { reviewer: res.reviewer, localLog: res.localLog ?? null, changed: notes.map((f) => f.file).filter((f) => f && (res.changed ?? []).includes(f)) } : {};
+    writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, branch, headOwner, tree, patchId, role: res.role, material: res.material, notes, ...codexMark, time: now.toISOString() });
     const text = findingsComment({ head, ...res, scoped: true });
     const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: text });
     const posted = await postStatus(io, repo, head, 'failure', failedDescription(res.material, res.reviewer));
     print(text.trimEnd());
+    // Codex's own words, here only (the comment above carries none of them).
+    if (codex) for (const f of res.notes) print(`  ${f.level}${f.file ? ` ${f.file}${f.line ? `:${f.line}` : ''}` : ''}: ${f.says}`);
     if (c.code !== 0) print('(The findings could not be posted on the pull request.)');
     if (!posted) print('(The red bob/review status could not be posted.)');
     return 1;
@@ -281,10 +286,10 @@ async function repost({ io, repo, n, head, mark, view, login, print }) {
   const notes = (mark.notes ?? []).map((f) => ({ level: 'material', ...f }));
   const material = Number.isInteger(mark.material) && mark.material > 0 ? mark.material : Math.max(1, notes.length);
   if (!view.comments.some((c) => c.author === login && commentedOn(c.body) === short(head))) {
-    const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: findingsComment({ head, role: mark.role ?? 'reviewer', material, notes }) });
+    const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: findingsComment({ head, role: mark.role ?? 'reviewer', material, notes, reviewer: mark.reviewer ?? null, changed: mark.changed ?? [], localLog: mark.localLog ?? null }) });
     if (c.code !== 0) print('(The findings could not be posted on the pull request.)');
   }
-  if (await postStatus(io, repo, head, 'failure', failedDescription(material))) print(`(GitHub showed no Material verdict on ${short(head)}; the red bob/review status is posted again from this Mac's kept verdict.)`);
+  if (await postStatus(io, repo, head, 'failure', failedDescription(material, mark.reviewer ?? null))) print(`(GitHub showed no Material verdict on ${short(head)}; the red bob/review status is posted again from this Mac's kept verdict.)`);
   else print('(The red bob/review status could not be posted.)');
 }
 

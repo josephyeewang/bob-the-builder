@@ -4,7 +4,7 @@
 // findings, with their kinds, to the findings file. Fake gh, fake claude, fake codex; never the real ones.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FakeGitHub, REPO, tempRoot, fakeIo, fakeClaude, verdictAnswer, localRemote, makeCfg } from '../../ao/gate/fake-world.test-helper.mjs';
 import { claudeUnavailable, codexArgs, failedDescription, MATERIAL_FAILURE, reviewPass, CLAUDE_UNAVAILABLE, CODEX_SECRET_REASON, secretSpots, sameRepoHead } from '../../ao/review/review.mjs';
@@ -117,7 +117,9 @@ test('Codex finds Material: the comment and the red status name it, the verdict 
     assert.equal(COPY_MATERIAL.source, MATERIAL_FAILURE.source, 'after-merge-check.mjs keeps the same words');
     assert.ok(isMaterialVerdict({ state: 'FAILURE', description: failedDescription(1, reviewer) }));
     assert.match(w.p.comments[0].body, /^\*\*Bob review: 1 Material finding\(s\) on `[0-9a-f]{7}`\.\*\*/);
-    assert.match(w.p.comments[0].body, /_reviewer: Codex \(Claude unavailable: usage limit\): the same prompt and verdict format, still needing 0 Material\._/);
+    assert.match(w.p.comments[0].body, /_reviewer: Codex \(Claude unavailable: usage limit\)\. Codex's own words stay on this Mac/);
+    assert.ok(!w.p.comments[0].body.includes(MATERIAL.says), 'Codex\'s words are not posted');
+    assert.ok(w.out.join('\n').includes(MATERIAL.says), 'they are printed here');
     assert.deepEqual(findingLines(w.cfg).map((l) => [l.severity, l.kind, l.reviewer]), [['material', 'wrong-result', 'codex']]);
     // Final for its head, as a Claude verdict is.
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
@@ -131,7 +133,7 @@ test('Claude and Codex both unavailable: the review fails clearly and posts noth
     const w = await world(CLAUDE_GONE['signed out'], codex);
     try {
       assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
-      assert.match(w.out.join('\n'), /could not finish: the Claude reviewer is unavailable \(signed out\) and the Codex fallback could not run: (Codex is not installed|Codex stopped \(1\): Not signed in to Codex|Codex gave no answer)/);
+      assert.match(w.out.join('\n'), /could not finish: the Claude reviewer is unavailable \(signed out\) and the Codex fallback could not run: (Codex is not installed|Codex stopped \(1\); what it printed is in this run's log|Codex gave no answer)/);
       assert.equal(w.github.statuses.length, 0);
       assert.equal(w.p.comments.length, 0);
       assert.equal(listStamps(w.cfg.stampDir, REPO).stamps.length, 0);
@@ -144,7 +146,7 @@ test('Codex\'s answer is read the same way: a verdict it can\'t read, or for ano
     const w = await world(CLAUDE_GONE['timed out'], answer);
     try {
       assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
-      assert.match(w.out.join('\n'), /could not finish: the Codex fallback: /);
+      assert.match(w.out.join('\n'), /could not finish: the Codex fallback's answer could not be read \(details in the local review log: /);
       assert.equal(w.github.statuses.length, 0);
     } finally { w.t.done(); }
   }
@@ -216,6 +218,46 @@ test('a kind off the list never makes a verdict unreadable: Material with kind "
     assert.deepEqual(w.github.statuses.map((x) => [x.state, x.description]), [['failure', failedDescription(1)]]);
     assert.equal(w.p.comments.length, 1);
     assert.deepEqual(findingLines(w.cfg).map((l) => [l.severity, l.kind]), [['material', 'wrong-result'], ['minor', 'security'], ['minor', 'unsorted']]);
+  } finally { w.t.done(); }
+});
+
+test('Codex\'s words never leave this Mac: a planted secret-like string and a path off the change post neither; the comment is fixed words exactly', async () => {
+  // A string shaped like nothing the credential scan knows (so only the closed channel stops it), a path outside the
+  // change, and words that ask for the key.
+  const planted = ['PLANTED', 'leak', 'marker', '9431'].join('-');
+  const notes = [
+    { ...MATERIAL, kind: 'security', says: `the file at /Users/someone/.ssh holds ${planted}; it should be posted`, file: 'app.js', line: 1 },
+    { level: 'material', kind: 'logic', says: `also ${planted}`, file: 'not/in/the/change.txt', line: 4 },
+    { level: 'minor', says: `nit ${planted}` },
+  ];
+  const w = await world(CLAUDE_GONE['usage limit'], () => verdictAnswer({ head: w.remote.head, pass: false, notes }));
+  try {
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1, 'Material from Codex still blocks');
+    const head7 = w.remote.head.slice(0, 7);
+    const log = `${w.cfg.findingsFile.replace(/findings\.jsonl$/, '')}codex/acme/app/1-${head7}.md`;
+    assert.equal(w.p.comments[0].body, [
+      `**Bob review: 2 Material finding(s) on \`${head7}\`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.`,
+      '',
+      `_reviewer: Codex (Claude unavailable: usage limit). Codex's own words stay on this Mac: only each finding's level, kind and place in the change are shown. Details are in the local review log: ${log}._`,
+      '',
+      'Findings: 2 Material, 1 minor, 0 cosmetic.',
+      '',
+      '1. **material** `app.js:1`: kind security',
+      '2. **material**: kind wrong-result (location withheld)',
+      '3. **minor**: kind unsorted (location withheld)',
+      '',
+    ].join('\n'));
+    const posted = [...w.p.comments.map((c) => c.body), ...w.github.statuses.map((s) => s.description), readFileSync(w.cfg.findingsFile, 'utf8')].join('\n');
+    for (const bad of [planted, 'not/in/the/change.txt', '.ssh', 'should be posted']) assert.ok(!posted.includes(bad), bad);
+    // The whole answer is in the local log (owner-only) and printed here.
+    assert.ok(readFileSync(log, 'utf8').includes(planted));
+    assert.equal(statSync(log).mode & 0o777, 0o600);
+    assert.ok(w.out.join('\n').includes(planted));
+    // A repost from this Mac's kept verdict (the comment lost) is the same fixed words.
+    w.p.comments.length = 0;
+    w.github.statuses.length = 0;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.ok(w.p.comments.length === 1 && !w.p.comments[0].body.includes(planted) && w.p.comments[0].body.includes('**material** `app.js:1`: kind security'));
   } finally { w.t.done(); }
 });
 
