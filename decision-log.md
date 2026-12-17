@@ -847,3 +847,17 @@ Owner's words (2026-12-07, Bob main session): Joe chose "Prune old rules" and "S
 **Why:** the owner judged that two months went on side quests rather than the five promises. A rule in prose did not stop that; a row that must name its promise, checked on every change, makes a side quest visible the moment it is written.
 
 **What would change it:** the owner names a sixth promise or drops one (add or remove an objective), or wants side quests allowed in Bob without their yes (set `rows_must_serve: false`).
+
+### D-053: Helpers never force-push; they bring in main by merging; the roadmap tick waits longer than a CI run
+
+**Date:** 2026-12-17
+
+**Decision:** Lessons from the 16 Dec waves, under the owner's go "Do all 3 waves now":
+- **Helpers never force-push**, not even with `--force-with-lease` on their own branch, and never rewrite pushed commits. The one merge a helper makes is bringing the default branch into its own branch (`git merge origin/main`). This is in the generated worker rules, in `agents/bob-helper.md`, and in the AO front door's "build on merged cards" step, which said rebase.
+- The older engine's workers (M5) keep "plain commits, no merge", because its hand-in step refuses any merge commit. The helper rules get their own commit sentence instead of sharing that one.
+- **Helpers run the project's quick checks before opening a pull request**: the tests for what they touched, and shellcheck on shell scripts they changed. They leave a long full suite to CI, and they give scratch files names unique to the card.
+- **The roadmap tick waits 45 minutes, not 15.** Bob's full CI takes about 20 minutes, so three ticks on 16 Dec timed out and were finished by hand.
+
+**Why:** on 16 Dec a helper rebased and force-pushed its own pull request branch, which the owner's standing rule forbids. Helpers met invariant and shellcheck failures only in CI, overwrote each other's scratch files, and the tick timed out three times.
+
+**What would change it:** CI gets much faster or slower (re-time the wait), or a project's tooling needs rebasing (record it in that project's `.bob/differences.md`).

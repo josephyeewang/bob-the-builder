@@ -163,7 +163,7 @@ export const WORKER_HEAD = (repo) => [
  * card it depended on. So the worker brings its branch up to date itself and checks each merge commit is in it.
  */
 export const AFTER_MERGES = (base, after) => `This card builds on cards that have merged: ${after.map((a) => `${a.id} (merge commit ${a.sha})`).join(', ')}. `
-  + `Your branch may have been started from an older copy of ${base}, so before anything else run \`git fetch origin ${base}\` and \`git rebase origin/${base}\`, `
+  + `Your branch may have been started from an older copy of ${base}, so before anything else run \`git fetch origin ${base}\` and \`git merge origin/${base}\` (a merge, never a rebase, so nothing you pushed is rewritten), `
   + `then check that \`git merge-base --is-ancestor <merge commit> HEAD\` succeeds for each merge commit named here. If one is not in your branch, stop and say so in your report; don't build on the older copy.`;
 
 /**

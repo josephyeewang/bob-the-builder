@@ -477,7 +477,7 @@ test('card → AO request: a card after merged cards first brings its branch up 
   const p = plan();
   const req = spawnRequest({ idea: p.idea, card: p.cards[1], config: { ...config, permission: { codex: 'auto' } }, rulesText: RULES, after: [{ id: 'C-1', sha: 'd'.repeat(40) }] });
   assert.ok(req.prompt.includes(`This card builds on cards that have merged: C-1 (merge commit ${'d'.repeat(40)}).`), req.prompt);
-  assert.ok(req.prompt.includes('`git fetch origin main` and `git rebase origin/main`'));
+  assert.ok(req.prompt.includes('`git fetch origin main` and `git merge origin/main`'));
   assert.ok(req.prompt.includes('`git merge-base --is-ancestor <merge commit> HEAD`'));
   assert.equal(Object.hasOwn(req, 'baseBranch'), false, 'never baseBranch: AO would have the pull request opened against it');
   const first = spawnRequest({ idea: p.idea, card: p.cards[0], config, rulesText: RULES });

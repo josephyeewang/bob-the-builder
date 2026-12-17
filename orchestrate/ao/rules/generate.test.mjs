@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS, WORKER_START } from './generate.mjs';
-import { WORKER_JOB, WORKER_RULES, WORKER_COMMITS, WORKER_REPORT } from '../../modules/M5-review-audit/worker-prompt.mjs';
+import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS, WORKER_START, HELPER_COMMITS } from './generate.mjs';
+import { WORKER_JOB, WORKER_RULES, WORKER_REPORT } from '../../modules/M5-review-audit/worker-prompt.mjs';
 import { LEAD_WORDING, PLAN_FORMAT, HANDOFF_WORDING } from '../../modules/M3-lead/lead-wording.mjs';
 
 test('the committed rules files match the generator (run node orchestrate/ao/rules/generate.mjs after a source change)', () => {
@@ -13,7 +13,7 @@ test('the committed rules files match the generator (run node orchestrate/ao/rul
 
 test('worker rules: Bob\'s worker wording copied whole, plus never merge, never push main, never touch workflows, PR and stop', () => {
   const t = workerRules();
-  for (const s of [WORKER_JOB, ...WORKER_RULES, WORKER_COMMITS, WORKER_REPORT, ...WORKER_LIMITS]) assert.ok(t.includes(s), s);
+  for (const s of [WORKER_JOB, ...WORKER_RULES, HELPER_COMMITS, WORKER_REPORT, ...WORKER_LIMITS]) assert.ok(t.includes(s), s);
   for (const re of [/Never merge a pull request/, /Never push to main/, /\.github\/workflows\//, /open one pull request, and stop/]) assert.match(t, re);
 });
 
