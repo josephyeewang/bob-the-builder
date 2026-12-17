@@ -86,7 +86,7 @@ test('--land: the row is added on a fresh copy of main and pushed there in one c
   assert.match(r.text, /It is on main \(commit [0-9a-f]{7}\)/);
   assert.match(await sh(['-C', bare, 'show', 'main:docs/blueprint/rows/R-M1-2.yaml']), /status: "planned"/);
   const changed = (await sh(['-C', bare, 'diff', '--name-only', before, 'main'])).split('\n').sort();
-  assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-2.yaml']);
+  assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT-deck.html', 'docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-2.yaml']);
   assert.equal(await sh(['-C', bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: add a planned row to module M1');
   assert.match((await addRowLanded({ ...ROW, repo: 'nope', io, land: landRoadmap, now: NOW })).text, /names no repository/);
 });

@@ -57,5 +57,7 @@ competitors:
     one_liner: "<what they do, one line>"
     last_checked: "<YYYY-MM-DD>"
     recheck_by: "<YYYY-MM-DD>"
+    does: []             # optional: capability IDs it covers fully; the deck's gap matrix reads them
+    partly: []           # optional: capability IDs it covers in part
 research: []
 handwritten: []   # extra hand-written files the fact-twice check scans, beyond the chapters and cards

@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, NO_DATE, SIZE_WEIGHT, VALUE, afterOf, isPlaceholder } from './rules.mjs';
+import { ISO, NO_DATE, SIZE_WEIGHT, VALUE, afterOf, isFilledItem, isPlaceholder } from './rules.mjs';
 
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required).
@@ -45,9 +45,20 @@ export const SCHEMA = {
       stage: map({ usable_on: 'o', green_on: 'o', reads_from: 'k', done_test: 'o' }),
     },
     capabilities: { id: 'r', name: 'r', module: 'r', maturity: 'r', row: 'o' },
-    competitors: { id: 'r', name: 'r', group: 'r', one_liner: 'r', last_checked: 'r', recheck_by: 'r' },
+    // does / partly: capability IDs the competitor covers fully or in part; the deck's gap matrix reads them.
+    competitors: { id: 'r', name: 'r', group: 'r', one_liner: 'r', last_checked: 'r', recheck_by: 'r', does: 'o', partly: 'o' },
     research: 'k',
     handwritten: 'o',
+  },
+  // Optional: a project's scoping, drawn as sheets by render-deck.mjs. Checked only when the file is there.
+  'scoping.yaml': {
+    ask: 'r',
+    journey: { n: 'r', name: 'r', you_do: 'o', leaves: 'o', stops_if: 'o' },
+    build_from: { name: 'r', takes: 'r', license: 'r', lacks: 'o' },
+    fixes: { what: 'r', kind: 'r', why: 'o' },
+    mistakes: { what: 'r', source: 'r', harm: 'o', guard: 'r' },
+    structure: { id: 'r', name: 'r', line: 'o', feeds: 'k' },
+    questions: { id: 'r', question: 'r', pick: 'o', why: 'o' },
   },
   // value (1-5) and size (S, M, L) are optional: the page ranks the open rows by value for size and lists the rest
   // as "not yet sized". why: the reason a parked row is parked (required when status is parked). after: the row ids
@@ -98,6 +109,20 @@ function checkShape(value, shape, where, out) {
   }
 }
 
+// The scoping lists, and what is wrong with one item of one (render-deck.mjs leaves out an item with any problem).
+// An item still all placeholders (rules.mjs isFilledItem) is not judged: the template's own items are skipped quietly.
+export const SCOPING_LISTS = Object.keys(SCHEMA['scoping.yaml']).filter((k) => typeof SCHEMA['scoping.yaml'][k] === 'object');
+export function scopingItemProblems(key, item) {
+  if (item === null || typeof item !== 'object' || Array.isArray(item)) return ['expected a map of fields'];
+  if (!isFilledItem(item)) return [];
+  const problems = [];
+  checkShape(item, SCHEMA['scoping.yaml'][key], '', problems);
+  if (key === 'fixes' && typeof item.kind === 'string' && item.kind.trim() && !['fix', 'add'].includes(item.kind.trim())) {
+    problems.push(`kind "${item.kind}" is not fix or add`);
+  }
+  return problems.map((p) => p.replace(/^: /, ''));
+}
+
 function main() {
   const root = path.resolve(process.argv[2] || '.');
   const bp = path.join(root, 'docs', 'blueprint');
@@ -120,12 +145,46 @@ function main() {
         }
       });
     }
+    // A competitor's does / partly: lists of capability IDs this file defines (the deck's gap matrix reads them).
+    if (name === 'blueprint.yaml' && data && Array.isArray(data.competitors)) {
+      const caps = new Set((Array.isArray(data.capabilities) ? data.capabilities : []).map((c) => String(c?.id ?? '').trim()));
+      data.competitors.forEach((c, i) => {
+        for (const key of ['does', 'partly']) {
+          if (!c || empty(c[key])) continue;
+          const where = `docs/blueprint/blueprint.yaml competitors[${i}]${c.id ? ` (${c.id})` : ''}`;
+          if (!Array.isArray(c[key])) { out.push(`${where}: "${key}" must be a list of capability IDs`); continue; }
+          for (const id of c[key]) if (!caps.has(String(id).trim())) out.push(`${where}: "${key}" names "${id}", which is not a capability ID in this file`);
+        }
+      });
+    }
+  }
+  const warnings = [];
+  const scoping = path.join(bp, 'scoping.yaml');
+  if (fs.existsSync(scoping)) {
+    // Scoping is drawn only on the deck, so it never blocks the roadmap tools: only a malformed file fails (bad YAML,
+    // or the wrong type at the top level). A list item with a problem is warned about, and the deck leaves it out.
+    const data = read(scoping);
+    const where = 'docs/blueprint/scoping.yaml';
+    const shape = SCHEMA['scoping.yaml'];
+    if (data === null || typeof data !== 'object' || Array.isArray(data)) out.push(`${where}: expected a map of fields`);
+    else {
+      for (const key of Object.keys(data)) if (!(key in shape)) out.push(`${where}: unknown field "${key}" (add it to scripts/blueprint/schema-check.mjs first, so every reader knows it)`);
+      if (data.ask !== undefined && data.ask !== null && typeof data.ask !== 'string') out.push(`${where}: "ask" must be a line of text`);
+      else if (empty(data.ask)) warnings.push(`${where}: missing "ask"; the deck draws no scoping sheets until it is filled in`);
+      for (const key of SCOPING_LISTS) {
+        const v = data[key];
+        if (v === undefined || v === null) continue;
+        if (!Array.isArray(v)) { out.push(`${where}: "${key}" must be a list`); continue; }
+        v.forEach((item, i) => {
+          for (const p of scopingItemProblems(key, item)) warnings.push(`${where} ${key}[${i}]: ${p}; the deck leaves this item out`);
+        });
+      }
+    }
   }
   const rowsDir = path.join(bp, 'rows');
   const rowFiles = fs.existsSync(rowsDir) ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')).sort() : [];
   const rowIds = new Set(rowFiles.map((n) => n.slice(0, -'.yaml'.length)));
   const statusOf = new Map();
-  const warnings = [];
   for (const n of rowFiles) {
     const where = `docs/blueprint/rows/${n}`;
     const row = read(path.join(rowsDir, n));

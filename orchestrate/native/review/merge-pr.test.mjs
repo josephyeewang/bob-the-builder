@@ -515,7 +515,7 @@ test('tick on merge: a "Row: R-…" line in the description marks that row done 
   assert.match(row, /^date: "2026-12-07"$/m);
   assert.ok(row.includes(`- "merged acme/app#1 at ${MERGED.slice(0, 12)}"`), row);
   const changed = (await sh(['-C', w.bare, 'diff', '--name-only', w.before, 'main'])).split('\n').sort();
-  assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-1.yaml'], 'only the files after-merge-check lets through (TICK_PATHS)');
+  assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT-deck.html', 'docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-1.yaml'], 'only the files after-merge-check lets through (TICK_PATHS)');
   assert.equal(await sh(['-C', w.bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: R-M1-1 done (acme/app#1)');
   // Ticking the same pull request again changes nothing.
   const again = [];
@@ -651,7 +651,7 @@ test('R-RG-2: main refuses the direct push, so the tick goes to a pull request t
   assert.equal(made.branch, tickBranch(['R-M1-1'], 1));
   assert.equal(made.branch, 'bob/tick-R-M1-1-1');
   assert.match(await sh(['-C', w.bare, 'show', `${made.branch}:docs/blueprint/rows/R-M1-1.yaml`]), /^status: "done"$/m);
-  assert.deepEqual((await sh(['-C', w.bare, 'diff', '--name-only', 'main', made.branch])).split('\n').sort(), ['docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-1.yaml']);
+  assert.deepEqual((await sh(['-C', w.bare, 'diff', '--name-only', 'main', made.branch])).split('\n').sort(), ['docs/blueprint/BLUEPRINT-deck.html', 'docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-1.yaml']);
   assert.ok(made.body.split('\n').includes(tickNoRow(1)), made.body);
   assert.equal(tickNoRow(1), 'No row: roadmap tick for #1');
   assert.deepEqual(made.args.slice(0, 8), ['pr', 'create', '--repo', REPO, '--base', 'main', '--head', made.branch]);
@@ -721,7 +721,7 @@ test('R-RG-2: --tick skips the review only for a pull request that changes nothi
   assert.equal(tick.github.mergeCalls()[0].args.at(-1), tickMergeBody(HEAD));
   const code = world({ ...OWN, files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }, { status: 'modified', filename: 'src/app.js' }] }, { review: [], body: tickNoRow(5) });
   assert.equal(await mergeOne({ io: code.io, repo: REPO, n: 1, tickPr: true, print: code.print }), 1);
-  assert.match(code.out[0], /it was sent as a roadmap tick \(--tick\), but it changes src\/app\.js\. A tick may change only docs\/blueprint\/rows\/ docs\/blueprint\/BLUEPRINT\.md; anything else needs a normal review/);
+  assert.match(code.out[0], /it was sent as a roadmap tick \(--tick\), but it changes src\/app\.js\. A tick may change only docs\/blueprint\/rows\/ docs\/blueprint\/BLUEPRINT\.md docs\/blueprint\/BLUEPRINT-deck\.html; anything else needs a normal review/);
   // Without --tick the same roadmap-only pull request still needs its review.
   const plain = world({ files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }] }, { review: [], body: tickNoRow(5) });
   assert.equal(await mergeOne({ io: plain.io, repo: REPO, n: 1, print: plain.print }), 1);

@@ -490,7 +490,7 @@ else
   echo "   ⚠ Node is not installed, so docs/blueprint/ was not written — /bob UPGRADE adds it once Node is installed."
 fi
 mkdir -p scripts/blueprint
-for f in schema-check.mjs fact-twice-check.mjs as-of-check.mjs status-twice-check.mjs rules.mjs yaml-lite.mjs; do
+for f in schema-check.mjs fact-twice-check.mjs as-of-check.mjs status-twice-check.mjs deck-check.mjs rules.mjs yaml-lite.mjs; do
   if [[ ! -f "scripts/blueprint/$f" ]]; then
     cp "$BOB_ROOT/scripts/blueprint/$f" "scripts/blueprint/$f"
   fi

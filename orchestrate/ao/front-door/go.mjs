@@ -17,9 +17,9 @@
 // out against each head they are pushed onto, so saying Go again lands anything an earlier Go couldn't.
 
 import { planCards } from '../../modules/M9-record/plan-cards.mjs';
-import { join, relative } from 'node:path';
+import { relative } from 'node:path';
 import { same } from '../../modules/M9-record/guard.mjs';
-import { blueprintDir, blueprintModules, hasBlueprint, readRow, refreshBlueprint, rowProblems, runScript, writeRow } from '../blueprint/rows.mjs';
+import { blueprintModules, hasBlueprint, pagePaths, readRow, refreshBlueprint, rowProblems, runScript, writeRow } from '../blueprint/rows.mjs';
 import { landRoadmap } from '../blueprint/land-roadmap.mjs';
 import { loadConfig } from '../review/config.mjs';
 import { realIo } from '../review/io.mjs';
@@ -210,7 +210,7 @@ export async function goIdea({ planText, code, config, configFile = null, fs, ao
       if (!wrote.length) return { ok: true, paths: [] };
       const r = refreshBlueprint({ root: dir, commit: head.slice(0, 12), now, run });
       if (!r.ok) return { ok: false, reason: r.problems.join(' ') };
-      return { ok: true, paths: [...wrote, join(blueprintDir(dir), 'BLUEPRINT.md')].map((p) => relative(dir, p)), notes: r.notes };
+      return { ok: true, paths: [...wrote, ...pagePaths(dir)].map((p) => relative(dir, p)), notes: r.notes };
     };
     landed = await land({ repo: config.repo, base: config.base ?? 'main', files: apply, message: `Roadmap: add rows for ${plan.idea}` });
     if (landed.ok) { changed = landed.paths; notes.push(...(landed.notes ?? [])); }

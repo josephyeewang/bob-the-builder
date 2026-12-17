@@ -12,6 +12,11 @@ export const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 // A field nobody has filled in yet: the template's text in angle brackets, such as "<YYYY-MM-DD>".
 export const isPlaceholder = (v) => typeof v === 'string' && /^\s*<.*>\s*$/.test(v);
+// A scoping list item someone has written: at least one text field that is neither a placeholder nor a bare number or
+// ID (P1, Q2, 3), which the template already fills in. An item that is not filled is skipped: the deck does not draw
+// it and the schema check does not judge it, so a half-filled scoping file never blocks the Blueprint.
+export const isFilledItem = (item) => !!item && typeof item === 'object' && Object.values(item).some((v) => typeof v === 'string'
+  && v.trim() && !isPlaceholder(v) && !/^(P|Q)\d+$|^\d+$/.test(v.trim()));
 
 // A milestone with no date on purpose writes estimate: none, and says in its condition what would set the date.
 export const NO_DATE = 'none';

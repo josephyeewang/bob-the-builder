@@ -305,7 +305,7 @@ If anything in the last two columns was skipped during build → MUST run at har
 - Behavioral Core template: `templates/behavioral-core.md`
 - AI Eval Set template: `templates/eval-set.md` (used in Step 2d and at AI phase gates)
 - Capability Traceability Matrix template: `templates/capability-traceability-matrix.md` (used in Step 5a-ii and at every Reconcile / A7.3; its rows name the Blueprint's capabilities by ID, and its Works column is the status of Principle 11 and Phase Gate 16)
-- **Blueprint & Roadmap (D-029, D-043):** `templates/blueprint-roadmap/` — `bob-init` and `/bob UPGRADE` copy it into the project's `docs/blueprint/`, the one home of the goal, objectives, "not doing", capabilities, modules, milestones and roadmap rows. Its page builder, `~/.claude/skills/bob/../scripts/blueprint/render-blueprint.mjs`, writes `docs/blueprint/BLUEPRINT.md`, the "where are we" page
+- **Blueprint & Roadmap (D-029, D-043):** `templates/blueprint-roadmap/` — `bob-init` and `/bob UPGRADE` copy it into the project's `docs/blueprint/`, the one home of the goal, objectives, "not doing", capabilities, modules, milestones and roadmap rows. Its page builder, `~/.claude/skills/bob/../scripts/blueprint/render-blueprint.mjs`, writes `docs/blueprint/BLUEPRINT.md`, the "where are we" page, and `docs/blueprint/BLUEPRINT-deck.html`, the same as a numbered slide deck
 - **Wiring check (D-036):** `templates/wired.test.mjs` — copy it into the project's tests and set its CONFIG; Phase Gate 17
 - Decision Log entry: `templates/decision-log-entry.md`
 - Cowork Session: `templates/cowork-session.md`

@@ -642,6 +642,9 @@ expect "Bob's saved BLUEPRINT.md names its commit" 0 "" -- test -n "$OWN_SHA"
 expect "Bob's fact files build a page" 0 "wrote docs/blueprint/BLUEPRINT.md" -- node "$RB" "$OWN" --commit "${OWN_SHA:-0000000}" --now "$NOW" --out "$OWN/pages"
 expect "Bob's saved BLUEPRINT.md matches a fresh build of its fact files" 0 "" -- cmp "$BOB/docs/blueprint/BLUEPRINT.md" "$OWN/docs/blueprint/BLUEPRINT.md"
 
+# The deck: its own self-test, run from here so CI covers it, including "Bob's saved deck matches a fresh build".
+expect "the deck's self-test passes, Bob's saved deck included (selftest-deck.sh)" 0 "selftest-deck: [0-9]+ passed, 0 failed" -- bash "$HERE/selftest-deck.sh"
+
 echo ""
 echo "selftest-blueprint: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]

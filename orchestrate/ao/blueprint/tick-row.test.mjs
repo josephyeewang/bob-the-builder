@@ -38,7 +38,7 @@ test('tick-row marks the row done with the merge date and receipt, then a second
   const r = await tickRow({ repo: 'acme/shop', number: 12, sha: SHA, root: ROOT, stateDir: config.stateDir, fs, ao, now: NOW, run });
   assert.equal(r.ok, true, r.text);
   assert.match(r.text, /Row R-M1-csv-export-C-1 \(card csv-export\/C-1\) is done: merged acme\/shop#12 at a1b2c3d4e5f6, 2026-11-30/);
-  assert.deepEqual(r.changed, [`${ROOT}/docs/blueprint/rows/R-M1-csv-export-C-1.yaml`, `${ROOT}/docs/blueprint/BLUEPRINT.md`]);
+  assert.deepEqual(r.changed, [`${ROOT}/docs/blueprint/rows/R-M1-csv-export-C-1.yaml`, `${ROOT}/docs/blueprint/BLUEPRINT.md`, `${ROOT}/docs/blueprint/BLUEPRINT-deck.html`]);
   const row = readRow(ROOT, 'R-M1-csv-export-C-1', fs).row;
   assert.equal(row.status, 'done');
   assert.equal(row.date, '2026-11-30');

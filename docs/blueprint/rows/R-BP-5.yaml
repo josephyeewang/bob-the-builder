@@ -1,0 +1,14 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-BP-5"
+what: "The Blueprint reads as a numbered slide deck in the owner's design, with scoping sheets"
+module: "BP"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date:
+trigger: "the owner asked on 16 Dec 2026"
+done_when: "render-deck draws every Blueprint sheet and the scoping sheets in the owner's design; Bob's own deck is generated and checked"
+value: "4"
+size: "M"
+status: "building"
+receipts: []

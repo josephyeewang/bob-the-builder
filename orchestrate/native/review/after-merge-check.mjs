@@ -34,7 +34,9 @@
 //                  space separated, any letter case. Empty: every merge is flagged, saying the setting is missing. A
 //                  status's name is not proof: anyone with write access, or a workflow using GITHUB_TOKEN, can post
 //                  "bob/review: success".
-//   TICK_PATHS     the paths a direct push may change without a pull request; a path ending in / covers its folder.
+//   TICK_PATHS     extra paths a direct push may change without a pull request, added to DEFAULT_TICK_PATHS, never in
+//                  place of them: a product's older workflow copy that lists fewer pages cannot flag a tick that also
+//                  writes a newer page. A path ending in / covers its folder.
 //   TIER1_LABELS   the labels that make a pull request Tier 1, needing the auditor's pass (default tier-1).
 //   CHECK_WORKFLOW this workflow's file name (after-merge-check.yml): where the last successful run is looked up, so a
 //                  push no run checked (a CI skip marker) is examined by the next. Unset: from github.event.before only.
@@ -49,7 +51,7 @@ export const CONTEXT = 'bob/review'; // ao/review/stamp.mjs STATUS_CONTEXT; this
 const MATERIAL = /^\d+ Material finding\(s\); see the comment$/;
 export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})(?: ask=([a-z0-9,-]{1,120}))?$/;
 export const DEFAULT_TIER1_LABELS = 'tier-1';
-export const DEFAULT_TICK_PATHS = 'docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md';
+export const DEFAULT_TICK_PATHS = 'docs/blueprint/rows/ docs/blueprint/BLUEPRINT.md docs/blueprint/BLUEPRINT-deck.html';
 // The head branch a roadmap tick pull request comes from (merge-pr.mjs / tick-pr.mjs make it), in this repository.
 export const TICK_BRANCH_PREFIX = 'bob/tick-';
 export const LOOKUPS = 3;
@@ -61,6 +63,11 @@ const SHA = /^[0-9a-f]{40}$/;
 const ZERO = /^0{40}$/;
 const short = (s) => String(s).slice(0, 7);
 const words = (s) => String(s ?? '').split(/[\s,]+/).filter(Boolean);
+
+/** The paths a tick may change: the defaults plus whatever TICK_PATHS adds. → space-separated string. */
+export function tickPathsFrom(extra) {
+  return [...new Set(words(`${DEFAULT_TICK_PATHS} ${extra ?? ''}`))].join(' ');
+}
 
 /** True when every changed path is one of the tick paths (a folder path ends in /). */
 export function onlyTickFiles(files, tickPaths) {
@@ -190,7 +197,7 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
   const branch = env.CHECK_BRANCH || DEFAULT_BRANCH;
   const sha = env.CHECK_SHA;
   let before = env.CHECK_BEFORE;
-  const tickPaths = env.TICK_PATHS || DEFAULT_TICK_PATHS;
+  const tickPaths = tickPathsFrom(env.TICK_PATHS);
   const p = pushProblem({ ref: env.CHECK_REF, branch, before, sha, forced: env.CHECK_FORCED });
   if (p?.ignore) { log(`after-merge check: ignored: ${p.ignore}`); return 0; }
   const offenders = [];

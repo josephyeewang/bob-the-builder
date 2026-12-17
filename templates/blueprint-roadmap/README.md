@@ -11,6 +11,7 @@ facts instead of re-typing them.
 | `exit-tests.yaml` | each milestone's pass/fail exit test (files in `tests/exit/` only) | only with the owner's approval |
 | `blueprint.yaml` | the product name, the summary's judgment fields (risk, one-line read), the loop's steps, milestones, dates and slips, modules with their part lights and stage dates, capabilities, competitors, research, chapter paths, the as-of date | the daily roadmap change |
 | `rows/<row-id>.yaml` | one roadmap row each | the change whose task names that row |
+| `scoping.yaml` (optional) | the scoping: the ask in one line, the journey's steps, what we build from (with what we take and its license), fixes and additions, known mistakes to avoid (with where each was seen), the structure, and the questions for the owner | NEW mode's scoping (Steps 0 to 1a); later, ordinary docs changes. Delete it if the project has no scoping to show |
 | `front-page.md` | the front page, the read for deciding: sections 0 to 8 and R, with their [C]/[G]/[O] marks | its generated parts by the page builder only; the rest by the daily roadmap change |
 | `history-page.md` | the second page, "History & evidence": appendices A to M and the Z archive, each with its frozen banner and a stable anchor | frozen blocks never; the rest by the daily roadmap change |
 | `module-card.md` | the module card's fixed fields, Head then 0 to 8, in order | the module's own change; generated fields by the page builder only |
@@ -82,7 +83,7 @@ Two checks keep it true. They are copied into the project too; run them from the
   `docs/blueprint/cards/`, it reads only the files `blueprint.yaml` lists under `chapters` and `handwritten`, so list the
   project's real documents there. It warns about a listed path that gives it nothing to read.
 
-Two more only warn, so they never hold back an urgent fix:
+Three more only warn, so they never hold back an urgent fix:
 
 - `node scripts/blueprint/as-of-check.mjs .`: keeps it fresh. It warns when `blueprint.yaml`'s `as_of` is more than
   7 days older than the newest change on the default branch. `--strict` makes that fail. While the Blueprint is
@@ -92,14 +93,38 @@ Two more only warn, so they never hold back an urgent fix:
   CLAUDE.md, README.md, `docs/` or a `handwritten` file keeps its own status section ("Where we are", "Next steps",
   "Open items", a long **Status:** paragraph and the like) instead of a short pointer to `docs/blueprint/BLUEPRINT.md`.
   `--strict` makes it fail once the project has turned its copies into pointers.
+- `node scripts/blueprint/deck-check.mjs .`: keeps the saved deck in step. It warns when the deck no longer matches
+  the fact files it was built from, or was edited by hand (skipped while there is no deck yet). `--strict` makes it fail.
 
-All four run on GitHub through the project's `.github/workflows/blueprint-check.yml`. The checks' own tests stay in Bob
+All five run on GitHub through the project's `.github/workflows/blueprint-check.yml`. The checks' own tests stay in Bob
 (`<bob>/scripts/blueprint/selftest-blueprint.sh`); `/bob UPGRADE` brings newer versions of the checks.
 
 The page builder stays in Bob. It makes the pages from these files and refuses data that fails the schema check:
 `node <bob>/scripts/blueprint/render-blueprint.mjs . --commit <sha> --now <ISO time> --out <dir>` writes the phone
-view (`docs/blueprint/BLUEPRINT.md`, saved in the repo, never hand-edited) and the rich page (`<dir>/index.html`,
-`<dir>/history.html`, built, not saved in the repo). Same input, byte-identical output.
+view (`docs/blueprint/BLUEPRINT.md`) and the deck (`docs/blueprint/BLUEPRINT-deck.html`), both saved in the repo and
+never hand-edited, and the rich page (`<dir>/index.html`, `<dir>/history.html`, built, not saved in the repo). Same
+input, byte-identical output. It is the one builder: any rebuild, after a row tool or a hand edit to a fact file,
+keeps both saved pages in step.
+
+**The deck: the page to open.** The page builder draws the same fact files as a numbered slide deck (to draw only
+the deck, `node <bob>/scripts/blueprint/render-deck.mjs .`) in the owner's design, `docs/blueprint/BLUEPRINT-deck.html`, saved in the repo (it reads no clock
+and names no commit, so the same files give the same bytes; never hand-edited). White numbered sheets on graph paper,
+each with a header row, corner marks and a title block (product, sheet name, as-of, sheet n / N). Each sheet is drawn
+only when its data exists, in this order: cover; where we are (done, building, needs your go, late); what's next;
+waiting on you; the scoping sheets; the loop (a diagram); the modules, one card each with its light; the roadmap by
+module; objectives and rules; not doing; competitors; the gap matrix ("out there vs missing vs planned", when
+competitors list the capability IDs they cover under `does` and `partly`); research; exit tests. Text still in the
+template's angle brackets is never drawn, so a fresh copy's deck is the cover alone. The deck carries a fingerprint
+of the fact files it was drawn from and of its own text, and `scripts/blueprint/deck-check.mjs` (copied in with the
+other checks, run by `blueprint-check.yml`) warns, never fails, when a fact file changed without a rebuild or the deck
+was edited by hand; the schema check makes sure `does` and `partly` name
+capability IDs that `blueprint.yaml` defines.
+
+**Scoping sheets.** When `scoping.yaml` is filled in (its `ask` is no longer the placeholder), the deck adds, after
+"waiting on you": the journey as a diagram with its step table; where each piece comes from; what we fix and add;
+the mistakes we will not repeat, numbered K01 on; how the parts connect (a diagram from each part's `feeds`); and what
+we need from the owner. A list left as `[]` leaves out only its sheet. The schema check checks the file when it is
+there. Bob's tests: `<bob>/scripts/blueprint/selftest-deck.sh`.
 
 The files use a small part of YAML (maps, lists, quoted or plain text, `|` blocks, comments); anything else is
 refused with its line number. Why: `<bob>/decision-log.md`, D-029.

@@ -221,7 +221,7 @@ test('go lands the rows on the base branch, never in the working copy; a landing
   assert.equal(spawnsOf(ao).length, 1);
   assert.equal(rowOf(fs, 'R-M1-csv-export-C-1').status, 'building');
   assert.equal(rowOf(fs, 'R-M2-csv-export-C-2').status, 'planned');
-  assert.match(again.text, /Roadmap rows are on trunk \(commit ccccccc: docs\/blueprint\/rows\/R-M1-csv-export-C-1\.yaml, docs\/blueprint\/rows\/R-M2-csv-export-C-2\.yaml, docs\/blueprint\/BLUEPRINT\.md\)\. Pull trunk to see them here\./);
+  assert.match(again.text, /Roadmap rows are on trunk \(commit ccccccc: docs\/blueprint\/rows\/R-M1-csv-export-C-1\.yaml, docs\/blueprint\/rows\/R-M2-csv-export-C-2\.yaml, docs\/blueprint\/BLUEPRINT\.md, docs\/blueprint\/BLUEPRINT-deck\.html\)\. Pull trunk to see them here\./);
   // And once more: the rows are already so, nothing to land.
   const third = await goIdea({ planText: text, code: planCode(text), config, fs, ao, now: NOW, run: () => assert.fail('no rebuild when nothing changed'), land });
   assert.equal(third.ok, true, third.text);
