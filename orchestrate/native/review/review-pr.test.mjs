@@ -215,7 +215,9 @@ test('M1: after a Material verdict, the next head\'s review is given the earlier
   const next = [verdict({ pass: false, notes: [MATERIAL] })];
   try {
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
-    assert.deepEqual(materialMarks(w.cfg, REPO)[0].notes, [{ file: 'app.js', line: 1, says: MATERIAL.says }]);
+    assert.deepEqual(materialMarks(w.cfg, REPO)[0].notes.map(({ id: _id, ...f }) => f), [{ file: 'app.js', line: 1, says: MATERIAL.says }]);
+    const firstId = materialMarks(w.cfg, REPO)[0].notes[0].id;
+    assert.match(firstId, /^[0-9a-f]{12}$/);
     // A new head of the same pull request (whitespace only, say): a real commit in the local copy of GitHub.
     const h2 = await w.remote.addPr(2);
     await w.io.git(['-C', w.remote.dir, 'update-ref', 'refs/pull/1/head', h2]);
@@ -234,7 +236,8 @@ test('M1: after a Material verdict, the next head\'s review is given the earlier
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
     assert.deepEqual(w.github.statuses.filter((x) => x.sha === h2).map((x) => x.state), ['failure']);
     // Written as the earlier finding it restates, so the next review asks it once (E1), not twice (E1 and E2).
-    assert.match(w.out.join('\n'), /1\. \*\*material\*\* `app\.js:1`: total subtracts instead of adding — still not resolved: still a - b/);
+    assert.match(w.out.join('\n'), /1\. \*\*material\*\* `app\.js:1`: <!-- finding:[0-9a-f]{12} --> total subtracts instead of adding — still not resolved: still a - b/);
+    assert.ok(w.out.join('\n').includes(`<!-- finding:${firstId} --> total subtracts`), 'the restatement keeps the first id');
     const h3 = await w.remote.addPr(3);
     await w.io.git(['-C', w.remote.dir, 'update-ref', 'refs/pull/1/head', h3]);
     w.github.pr(REPO, 1).head = h3;
@@ -353,7 +356,7 @@ test('Minor 2: a Material verdict kept on this Mac but missing on GitHub is post
     assert.match(w.out.join('\n'), /posted again from this Mac's kept verdict/);
     assert.deepEqual(w.github.statuses.map((x) => [x.state, x.description]), [['failure', failedDescription(1)]]);
     assert.equal(w.p.comments.length, 1);
-    assert.match(w.p.comments[0].body, /1 Material finding\(s\)[\s\S]*1\. \*\*material\*\* `app\.js:1`: total subtracts instead of adding/);
+    assert.match(w.p.comments[0].body, /1 Material finding\(s\)[\s\S]*1\. \*\*material\*\* `app\.js:1`: <!-- finding:[0-9a-f]{12} --> total subtracts instead of adding/);
     assert.equal((await latestReview(w.io, REPO, w.remote.head)).materialSeen, true);
     // Once GitHub shows it, nothing is posted again.
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);

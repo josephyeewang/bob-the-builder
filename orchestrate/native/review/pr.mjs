@@ -27,10 +27,10 @@
 
 import { readFileSync } from 'node:fs';
 import { isStampStatus, json } from '../../ao/gate/github.mjs';
-import { MATERIAL_FAILURE, CODEX_COMMENT } from '../../ao/review/review.mjs';
+import { MATERIAL_FAILURE, CODEX_COMMENT, FINDING_MARK } from '../../ao/review/review.mjs';
 import { STATUS_CONTEXT } from '../../ao/review/stamp.mjs';
 import { DEFAULT_ASK_TYPES } from '../../ao/review/config.mjs';
-import { STILL, kindOf } from '../../ao/review/findings-log.mjs';
+import { STILL, ID, idOf, kindOf } from '../../ao/review/findings-log.mjs';
 import { REPO, BRANCH } from './config.mjs';
 
 const short = (sha) => String(sha).slice(0, 7);
@@ -134,17 +134,21 @@ export { STILL };
  * findingsComment, so a review run on another Mac counts) and from this Mac's Material markers. The caller picks which
  * comments and markers (this pull request's, those of any pull request from the same branch, and markers with the same
  * patch id). A finding that restates an earlier one as still not resolved (restated) counts as that earlier one, so
- * each finding is asked once. → [{ on, file, says }], each once, all of them (the caller refuses more than EARLIER_MAX).
+ * each finding is asked once. Each carries the id the finding was first given (findings-log.mjs), from the hidden mark
+ * in the comment (findingMark) or the kept verdict, so restated() gives a "not resolved" restatement that same id, on
+ * this pull request or on a reopened or new-branch one. → [{ on, file, says, id? }], each once, all of them (the caller
+ * refuses more than EARLIER_MAX).
  */
 export function earlierFindings({ comments = [], login, marks = [] }) {
   const out = [];
   const seen = new Set();
-  const add = (on, file, says) => {
+  const add = (on, file, says, id = null) => {
     const s = String(says ?? '').trim().slice(0, SAYS_MAX);
-    const key = `${file ?? ''}|${s.split(STILL)[0]}`;
+    const known = ID.test(String(id ?? ''));
+    const key = known ? `id:${id}` : `${file ?? ''}|${s.split(STILL)[0]}`;
     if (!s || seen.has(key)) return;
     seen.add(key);
-    out.push({ on, ...(file ? { file } : {}), says: s.split(STILL)[0] });
+    out.push({ on, ...(file ? { file } : {}), says: s.split(STILL)[0], ...(known ? { id } : {}) });
   };
   for (const c of comments) {
     if (!login || c.author !== login) continue;
@@ -158,13 +162,14 @@ export function earlierFindings({ comments = [], login, marks = [] }) {
     // blank line are held until it is known whether a quote or another finding follows; after the last finding they
     // are other text (a note edited in later), so only the last finding's words past a blank line are not read back.
     let item = null;
-    const done = () => { if (item?.material) add(h[2], item.file, item.says.join('\n')); item = null; };
+    const done = () => { if (item?.material) add(h[2], item.file, item.says.join('\n'), item.id); item = null; };
     for (const l of lines.slice(1)) {
       const m = COMMENT_ITEM.exec(l);
       if (m) {
         if (item?.open) item.says.push(...item.held);
         done();
-        item = { material: m[1] === 'material', file: m[2] || null, says: [m[3]], open: true, held: [] };
+        const id = FINDING_MARK.exec(m[3])?.[1] ?? null;
+        item = { material: m[1] === 'material', file: m[2] || null, says: [m[3].replace(FINDING_MARK, '')], id, open: true, held: [] };
       } else if (item && COMMENT_UNDER.test(l)) {
         if (item.open) item.says.push(...item.held);
         item.open = false;
@@ -176,17 +181,18 @@ export function earlierFindings({ comments = [], login, marks = [] }) {
   }
   for (const m of marks) {
     for (const f of m.notes ?? []) {
-      const at = f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : null;
-      // A Codex mark keeps no words of Codex's (review-pr.mjs settle): the next reviewer gets its structured fields
-      // and where the words are on this Mac, so restated can never carry them to GitHub.
-      add(short(m.sha), at, m.reviewer?.name === 'codex' ? codexEarlierSays(f, at, m.localLog) : f.says);
+      // A Codex mark keeps no words of Codex's (review-pr.mjs settle) and no line number: the next reviewer gets its
+      // kind, its file and where the words are on this Mac, so restated can never carry them to GitHub.
+      const codex = m.reviewer?.name === 'codex';
+      const at = f.file ? (codex ? f.file : `${f.file}${f.line ? `:${f.line}` : ''}`) : null;
+      add(short(m.sha), at, codex ? codexEarlierSays(f, at, m.localLog) : f.says, f.id ?? null);
     }
   }
   return out;
 }
 
-/** How an earlier Codex finding is put to the next reviewer: fixed words, its kind and place, and the local log. */
-export const codexEarlierSays = (f, at, localLog) => `an earlier Codex review found a Material problem of kind ${kindOf(f)}${at ? ` at ${at}` : ' (its place is withheld)'} (finding ${/^[0-9a-f]{12}$/.test(String(f.id)) ? f.id : 'without an id'}); Codex's own words are kept off GitHub, in the local review log ${localLog ?? '(not written)'}`;
+/** How an earlier Codex finding is put to the next reviewer: fixed words, its kind and file, and the local log. */
+export const codexEarlierSays = (f, file, localLog) => `an earlier Codex review found a Material problem of kind ${kindOf(f)}${file ? ` in ${file}` : ' (its file is withheld)'}; Codex's own words are kept off GitHub, in the local review log ${localLog ?? '(not written)'}`;
 
 /**
  * A review's "E<n> not resolved: why" written as the earlier finding it restates: its file and its words, then why it
@@ -198,7 +204,8 @@ export function restated(note, earlier) {
   if (!m) return note;
   if (!was) return { ...note, level: 'material' };
   const { line: _line, ...rest } = note;
-  return { ...rest, level: 'material', ...(was.file ? { file: was.file } : {}), says: `${was.says}${STILL}${m[2] || '(no reason given)'}` };
+  // The earlier finding's id, whatever the words or how they were cut: one problem keeps one id.
+  return { ...rest, level: 'material', ...(was.file ? { file: was.file } : {}), says: `${was.says}${STILL}${m[2] || '(no reason given)'}`, id: idOf(was) };
 }
 
 /** The commit a findings comment (findingsComment) is about, as its first 7 hex, or null for any other comment. */

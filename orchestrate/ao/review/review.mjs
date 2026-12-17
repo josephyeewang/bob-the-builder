@@ -9,8 +9,8 @@
 // When Claude can't review (claudeUnavailable: not installed, signed out, a usage limit, out of time), step 3 runs
 // Codex instead (codexArgs: `codex exec`, read-only sandbox) with the same prompt, read the same way; the
 // findings comment names it (native review-pr.mjs names it on its bob/review status too; settleReview's words here are
-// left as they are, so its ruled alert pins hold). Every finished review adds its findings, with their kinds, to the
-// findings file (findings-log.mjs).
+// left as they are, so its ruled alert pins hold). This AO path writes nothing to the findings file (findings-log.mjs):
+// it carries no finding's id from round to round, so only the native reviewer records findings.
 // 0 Material: the stamp is written (stamp.mjs) and GitHub gets a green "bob/review" status. Material: the findings go
 // on the pull request as a comment (AO sends PR comments back to the worker, which fixes and pushes; the new head is
 // reviewed again, which is the audit → fix → re-audit loop for Tier 1), the status goes red, and the owner is alerted.
@@ -28,7 +28,7 @@ import { alert } from '../gate/alert.mjs';
 import { withLock } from '../gate/lock.mjs';
 import { findCard } from '../blueprint/tick-row.mjs';
 import { nodeFs } from '../front-door/config.mjs';
-import { appendFindings, findingsFile, kindOf } from './findings-log.mjs';
+import { appendFindings, findingId, findingsFile, kindOf } from './findings-log.mjs';
 import { findCredentials } from '../../modules/M12-sensors/mask.mjs';
 
 export const REVIEW_TOOLS = 'Read,Grep,Glob';
@@ -174,12 +174,12 @@ export const MATERIAL_FAILURE = /^\d+ Material finding\(s\); see the comment(?: 
  * One review of one pull request at one head. → { outcome: 'pass'|'blocked'|'moved'|'error', ... }
  * `contextOf({ cfg, repo, pr, pkg })` → { scoped, text }: what the reviewer is told the change is for. The /idea card by
  * default; the native reviewer (orchestrate/native/review) passes the pull request's own description instead. `readOnlyNote`
- * is prompt.mjs's word on what already ran (READ_ONLY_NOTE unless the caller says otherwise). `record`: a finished review
- * adds its findings to the findings file here (recordFindings; a failed write is logged as a warning). The native
- * reviewer passes false and records in its own settle, after it holds the verdict to the earlier findings. It is done
- * here, not in settleReview, so that function's ruled alert pins (test/alert-inventory.json) stay as they are.
+ * is prompt.mjs's word on what already ran (READ_ONLY_NOTE unless the caller says otherwise). Every finding gets its
+ * id here (findings-log.mjs findingId), whatever the reviewer wrote in `id`; native/review/pr.mjs restated puts the
+ * earlier finding's id back on a "not resolved" restatement. Findings are recorded in the findings file only by the
+ * native reviewer (review-pr.mjs settle), which carries ids from round to round; the AO path here records none.
  */
-export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, readOnlyNote, record = true }) {
+export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, readOnlyNote }) {
   const { number: n, head, base, title, labels } = pr;
   if (!HEX40.test(head ?? '')) return { outcome: 'error', reason: 'the head is not a 40-hex commit' };
   const role = roleOf(cfg, labels);
@@ -250,12 +250,8 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
       for (const f of ans.notes) notes.push((await quoteFound(f, readFile, readBase, squashed)) ? f : { ...f, quote_found: false });
     } catch { /* unlabelled: the finding stands as written */ }
     // base: the merge base the review package's diff started from (what the reviewer actually read).
-    const res = { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped, base: pkg.base, reviewer, changed: pkg.files.map((f) => f.path), localLog };
-    if (record) {
-      const warn = recordFindings({ cfg, repo, n, head, now: io.now(), res });
-      if (warn) io.log(`warning: ${warn}`);
-    }
-    return res;
+    notes = notes.map((f) => ({ ...f, id: findingId(f) }));
+    return { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped, base: pkg.base, reviewer, changed: pkg.files.map((f) => f.path), localLog };
   } catch (e) {
     return { outcome: 'error', reason: e.message };
   } finally {
@@ -278,33 +274,37 @@ export const BOB_COMMENT_MARKERS = Object.freeze([
 /** Whether a comment's text is one Bob's tools posted. */
 export const isBobComment = (body) => BOB_COMMENT_MARKERS.some((m) => m.test.test(String(body ?? '')));
 
-/**
- * Where a finding is, as a comment may show it: `file:line` only when the file is one the change itself touches
- * (`changed`, the review package's paths); anything else is withheld, since it would be text the reviewer chose.
- */
-const shownAt = (f, changed) => (f.file && changed.includes(f.file) ? ` \`${f.file}${f.line ? `:${f.line}` : ''}\`` : null);
 
 /**
- * The findings comment of a review Codex gave (R-RG-3: Codex's own words never leave this Mac). Only fixed words: the
- * counts, each finding's level, its kind from the fixed list (findings-log.mjs kindOf), its place when the change
- * touches that file, the reviewer label and where the local log is. pr.mjs earlierFindings never reads it back
- * (CODEX_COMMENT): the next review's earlier findings come from this Mac's mark, which holds no words of Codex's either.
+ * The findings comment of a review Codex gave (R-RG-3). Codex's own words never leave this Mac, and what does is
+ * narrowed to fixed words: the counts, each finding's level, its kind from the fixed list (findings-log.mjs kindOf),
+ * its FILE when the change itself touches it (never a line number: a number is a free channel), at most
+ * CODEX_ITEMS_SHOWN items, the reviewer label and where the local log is. A determined injection could still signal a
+ * few bits through which kinds and files it lists; it can't send file contents. pr.mjs earlierFindings never reads
+ * this comment back (CODEX_COMMENT): the next review's earlier findings come from this Mac's mark.
  */
 /** How a Codex review's findings comment is told from any other (native/review/pr.mjs earlierFindings skips it). */
 export const CODEX_COMMENT = /^_reviewer: Codex \(Claude unavailable: [a-z ]{1,40}\)\. Codex's own words stay on this Mac/m;
+/** The most Codex findings one comment lists; the rest are counted and left to the local log. */
+export const CODEX_ITEMS_SHOWN = 20;
 
 function codexFindingsComment({ head, role, material, notes, scoped, reviewer, changed = [], localLog = null }) {
   const count = (level) => notes.filter((f) => f.level === level).length;
   const lines = [`**Bob ${role === 'auditor' ? 'audit' : 'review'}: ${material} Material finding(s) on \`${short(head)}\`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.`, ''];
-  lines.push(`_${reviewerLabel(reviewer)}. Codex's own words stay on this Mac: only each finding's level, kind and place in the change are shown. Details are in the local review log: ${localLog ?? '(it could not be written)'}._`, '');
+  lines.push(`_${reviewerLabel(reviewer)}. Codex's own words stay on this Mac: only each finding's level, kind and file in the change are shown. Details are in the local review log: ${localLog ?? '(it could not be written)'}._`, '');
   if (!scoped) lines.push('_Which /idea card this pull request builds could not be told (its branch is not idea/<idea>/<card>), so any roadmap row or card it names was matched by card id alone, which repeats across ideas._', '');
   lines.push(`Findings: ${count('material')} Material, ${count('minor')} minor, ${count('cosmetic')} cosmetic.`, '');
-  notes.forEach((f, i) => {
-    const at = shownAt(f, changed);
-    lines.push(`${i + 1}. **${f.level}**${at ?? ''}: kind ${kindOf(f)}${at ? '' : ' (location withheld)'}`);
+  notes.slice(0, CODEX_ITEMS_SHOWN).forEach((f, i) => {
+    const onChange = Boolean(f.file) && changed.includes(f.file);
+    lines.push(`${i + 1}. **${f.level}**${onChange ? ` \`${f.file}\`` : ''}: kind ${kindOf(f)}${onChange ? '' : ' (location withheld)'}`);
   });
+  if (notes.length > CODEX_ITEMS_SHOWN) lines.push(`… and ${notes.length - CODEX_ITEMS_SHOWN} more, in the local log.`);
   return `${lines.join('\n')}\n`;
 }
+
+/** The hidden mark that carries a finding's id in a findings comment, so a review on another Mac reads it back. */
+export const findingMark = (id) => `<!-- finding:${id} -->`;
+export const FINDING_MARK = /^<!-- finding:([0-9a-f]{12}) -->\s*/;
 
 /** The local review log of a Codex review (mode 600, under ~/.bob/review/codex/): its whole answer, for the owner only. */
 export const codexLogFile = (cfg, repo, n, head) => join(dirname(cfg.findingsFile ?? findingsFile(homedir())), 'codex', ...repo.split('/'), `${n}-${short(head)}.md`);
@@ -319,7 +319,7 @@ export function findingsComment({ head, role, material, notes, scoped = true, re
   if (!notes.length) lines.push('The review did not pass but listed no finding; it will run again on the next commit.');
   notes.forEach((f, i) => {
     const at = f.file ? ` \`${f.file}${f.line ? `:${f.line}` : ''}\`` : '';
-    lines.push(`${i + 1}. **${f.level}**${at}: ${f.says}`);
+    lines.push(`${i + 1}. **${f.level}**${at}: ${/^[0-9a-f]{12}$/.test(String(f.id ?? '')) ? `${findingMark(f.id)} ` : ''}${f.says}`);
     if (f.quote) for (const q of String(f.quote).split('\n').slice(0, 8)) lines.push(`   > ${q}`);
     if (f.quote_found === false) lines.push(`   _(${QUOTE_NOTE})_`);
   });

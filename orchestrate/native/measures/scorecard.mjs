@@ -331,7 +331,7 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
     const r = found.result;
     out.push(`Source used: the review findings file ${found.file}.`);
     out.push(`Review findings: **${r.repeats.length}** kind${r.repeats.length === 1 ? '' : 's'} of Material finding came back within ${REPEAT_DAYS} days in the ${unit} (${r.inMonth} Material finding${r.inMonth === 1 ? '' : 's'} for ${repo} in the ${unit}; ${r.kinds} kind${r.kinds === 1 ? '' : 's'} seen in all).${r.repeats.map((x) => ` \`${x.kind}\`: #${x.first.pr} on ${x.first.day}, then #${x.second.pr} on ${x.second.day}.`).join('')}`);
-    out.push(`How it is counted: grouped by each finding's kind; one pull request is one occasion of a kind, and a kind counts when a second pull request has it within ${REPEAT_DAYS} days of an earlier one, the later in the ${unit}.${found.bad ? ` ${found.bad} line${found.bad === 1 ? '' : 's'} of the file could not be read and ${found.bad === 1 ? 'was' : 'were'} left out.` : ''}`);
+    out.push(`How it is counted: grouped by each finding's kind; one finding is one occasion, however many rounds or pull requests restate it as not resolved, and a kind counts when a different finding of it, on another pull request, comes within ${REPEAT_DAYS} days of an earlier one, the later in the ${unit}. The Material count is the distinct findings.${found.bad ? ` ${found.bad} line${found.bad === 1 ? '' : 's'} of the file could not be read and ${found.bad === 1 ? 'was' : 'were'} left out.` : ''}`);
   }
   if (useLedger) {
     const why = !found || found.missing ? `the review findings file (${found?.file ?? 'none named'}) is not there yet; every finished review writes it, and it is used when present`

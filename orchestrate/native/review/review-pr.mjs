@@ -57,7 +57,7 @@ import { reviewPr, findingsComment, failedDescription, recordFindings, reviewerL
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { writeStamp, ownerDir, HEX40 } from '../../ao/review/stamp.mjs';
 import { realIo } from '../../ao/review/io.mjs';
-import { findingId, kindOf } from '../../ao/review/findings-log.mjs';
+import { idOf, kindOf } from '../../ao/review/findings-log.mjs';
 import { readPr, openPrs, checksGreen, checkState, postStatus, isStampStatus } from '../../ao/gate/github.mjs';
 import { withLock } from '../../ao/gate/lock.mjs';
 import { nativeConfig, readRepos } from './config.mjs';
@@ -194,7 +194,7 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   };
   const claimed = await withLock(claims, `${repo.replace('/', '__')}__${head}`, 2 * cfg.reviewer.timeoutMin * 60_000, async () => {
     const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels, headRepo: view.headRepo };
-    const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined, record: false });
+    const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
     const res = held(done, earlier);
     return settle({ cfg, io, repo, n, head, tree, res, print, base: view.base, branch: view.branch, headOwner: view.headOwner, patchId });
   });
@@ -254,13 +254,13 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, 
   }
   if (res.outcome === 'blocked') {
     // Kept here first, so a red status that fails to post can't let the same commit be reviewed again.
-    // A Codex verdict's mark keeps no words of Codex's: each finding's level, kind from the fixed list, its place when
+    // A Codex verdict's mark keeps no words of Codex's: each finding's level, kind from the fixed list, its file when
     // the change touches that file, and its id. Its words are only in the local review log. So neither a repost nor the
     // next review's earlier findings (pr.mjs earlierFindings, restated) can carry them to GitHub.
     const onChange = (f) => Boolean(f.file) && (res.changed ?? []).includes(f.file);
     const notes = res.notes.filter((f) => f.level === 'material').map((f) => (codex
-      ? { level: 'material', kind: kindOf(f), ...(onChange(f) ? { file: f.file, ...(f.line ? { line: f.line } : {}) } : {}), id: findingId(f) }
-      : { ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), ...(f.kind !== undefined ? { kind: f.kind } : {}), says: String(f.says).slice(0, 400) }));
+      ? { level: 'material', kind: kindOf(f), ...(onChange(f) ? { file: f.file } : {}), id: idOf(f) }
+      : { ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), ...(f.kind !== undefined ? { kind: f.kind } : {}), says: String(f.says).slice(0, 400), id: idOf(f) }));
     const codexMark = codex ? { reviewer: res.reviewer, localLog: res.localLog ?? null, changed: notes.map((f) => f.file).filter(Boolean) } : {};
     writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, branch, headOwner, tree, patchId, role: res.role, material: res.material, notes, ...codexMark, time: now.toISOString() });
     const text = findingsComment({ head, ...res, scoped: true });

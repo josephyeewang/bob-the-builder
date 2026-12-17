@@ -11,10 +11,10 @@ import { claudeUnavailable, codexArgs, failedDescription, MATERIAL_FAILURE, revi
 import { codexEnv, CODEX_ENV_KEYS, runCmd } from '../../ao/review/io.mjs';
 import { listStamps } from '../../ao/review/stamp.mjs';
 import { FINDING_LINE_FIELDS } from '../../ao/review/findings-log.mjs';
-import { readFindings } from '../measures/findings.mjs';
+import { findingRepeats, readFindings } from '../measures/findings.mjs';
 import { nativeConfig } from './config.mjs';
 import { reviewOne } from './review-pr.mjs';
-import { PASSED, isMaterialVerdict, passAsk } from './pr.mjs';
+import { PASSED, isMaterialVerdict, passAsk, earlierFindings, restated } from './pr.mjs';
 import { PASSED as COPY_PASSED, MATERIAL as COPY_MATERIAL } from './after-merge-check.mjs';
 import { nativeGh } from './fake-native.test-helper.mjs';
 
@@ -182,7 +182,7 @@ test('a findings file that can\'t be written is a warning; the review stands', a
   } finally { w.t.done(); }
 });
 
-test('the AO reviewer: the same fallback; its findings comment names Codex, its stamp lists it, and its findings are recorded', async () => {
+test('the AO reviewer: the same fallback; its findings comment names Codex, its stamp lists it, and it records no findings (it cannot carry ids)', async () => {
   const t = tempRoot();
   try {
     const remote = await localRemote(t.root);
@@ -199,13 +199,13 @@ test('the AO reviewer: the same fallback; its findings comment names Codex, its 
     assert.equal(cx.seen.length, 1);
     assert.deepEqual(github.statuses.map((x) => x.state), ['success']);
     assert.deepEqual(listStamps(cfg.stampDir, REPO).stamps[0].modelsUsed, ['codex']);
-    assert.deepEqual(findingLines(cfg).map((l) => [l.severity, l.kind, l.reviewer]), [['minor', 'unclear-copy', 'codex']]);
+    assert.throws(() => readFileSync(cfg.findingsFile, 'utf8'), /ENOENT/, 'the AO path records no findings');
     // A Material verdict from Codex: the findings comment says who reviewed, and the finding's kind is recorded.
     h2 = await remote.addPr(2);
     github.addPr(REPO, { number: 2, head: h2, headOwner: 'acme' });
     await reviewPass({ cfg, io });
     assert.match(github.pr(REPO, 2).comments[0].body, /_reviewer: Codex \(Claude unavailable: not installed\)/);
-    assert.deepEqual(findingLines(cfg).map((l) => [l.pr, l.severity, l.kind]), [[1, 'minor', 'unclear-copy'], [2, 'material', 'wrong-result']]);
+    assert.throws(() => readFileSync(cfg.findingsFile, 'utf8'), /ENOENT/);
   } finally { t.done(); }
 });
 
@@ -239,11 +239,11 @@ test('Codex\'s words never leave this Mac: a planted secret-like string and a pa
     assert.equal(w.p.comments[0].body, [
       `**Bob review: 2 Material finding(s) on \`${head7}\`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.`,
       '',
-      `_reviewer: Codex (Claude unavailable: usage limit). Codex's own words stay on this Mac: only each finding's level, kind and place in the change are shown. Details are in the local review log: ${log}._`,
+      `_reviewer: Codex (Claude unavailable: usage limit). Codex's own words stay on this Mac: only each finding's level, kind and file in the change are shown. Details are in the local review log: ${log}._`,
       '',
       'Findings: 2 Material, 1 minor, 0 cosmetic.',
       '',
-      '1. **material** `app.js:1`: kind security',
+      '1. **material** `app.js`: kind security',
       '2. **material**: kind wrong-result (location withheld)',
       '3. **minor**: kind unsorted (location withheld)',
       '',
@@ -258,7 +258,7 @@ test('Codex\'s words never leave this Mac: a planted secret-like string and a pa
     w.p.comments.length = 0;
     w.github.statuses.length = 0;
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
-    assert.ok(w.p.comments.length === 1 && !w.p.comments[0].body.includes(planted) && w.p.comments[0].body.includes('**material** `app.js:1`: kind security'));
+    assert.ok(w.p.comments.length === 1 && !w.p.comments[0].body.includes(planted) && w.p.comments[0].body.includes('**material** `app.js`: kind security'));
   } finally { w.t.done(); }
 });
 
@@ -275,7 +275,7 @@ test('across two rounds (Codex, then Claude saying "E1 not resolved"), no posted
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
     const mark = JSON.parse(readFileSync(join(w.cfg.stateDir, 'material', 'acme', 'app', `${w.remote.head}.json`), 'utf8'));
     assert.ok(!JSON.stringify(mark).includes(planted), 'the mark keeps no words of Codex\'s');
-    assert.deepEqual(mark.notes.map((f) => [f.kind, f.file ?? null, typeof f.says]), [['security', 'app.js', 'undefined'], ['wrong-result', null, 'undefined']]);
+    assert.deepEqual(mark.notes.map((f) => [f.kind, f.file ?? null, typeof f.says, typeof f.line]), [['security', 'app.js', 'undefined', 'undefined'], ['wrong-result', null, 'undefined', 'undefined']]);
     // Round 2: a new head; Claude reviews and says neither earlier finding is resolved.
     const h2 = await w.remote.addPr(2);
     await w.io.git(['-C', w.remote.dir, 'update-ref', 'refs/pull/1/head', h2]);
@@ -288,14 +288,95 @@ test('across two rounds (Codex, then Claude saying "E1 not resolved"), no posted
     assert.equal(w.cx.seen.length, 1, 'round 2 was Claude\'s');
     // The brief Claude got: structured fields and the local log, not Codex's words; and Codex's comment is not read back.
     assert.ok(!prompts[0].includes(planted));
-    assert.match(prompts[0], /E1 \(on [0-9a-f]{7}, app\.js:1\): "an earlier Codex review found a Material problem of kind security at app\.js:1/);
-    assert.match(prompts[0], /E2 \(on [0-9a-f]{7}\): "an earlier Codex review found a Material problem of kind wrong-result \(its place is withheld\)/);
+    assert.match(prompts[0], /E1 \(on [0-9a-f]{7}, app\.js\): "an earlier Codex review found a Material problem of kind security in app\.js;/);
+    assert.match(prompts[0], /E2 \(on [0-9a-f]{7}\): "an earlier Codex review found a Material problem of kind wrong-result \(its file is withheld\)/);
     assert.ok(!/\nE3 \(on /.test(prompts[0]), 'Codex\'s own comment is not read back as more earlier findings');
     // Every text posted to GitHub in both rounds: comments and statuses, and every gh call's words.
     assert.equal(w.p.comments.length, 2);
     assert.match(w.p.comments[1].body, /still not resolved: still wrong/);
     const posted = [...w.p.comments.map((c) => c.body), ...w.github.statuses.map((s) => s.description), ...w.github.calls.map((a) => JSON.stringify(a))].join('\n');
     for (const bad of [planted, 'not/in/the/change.txt']) assert.ok(!posted.includes(bad), bad);
+    // A Codex-origin finding restated by Claude keeps its id: the month counts each problem once.
+    const lines = findingLines(w.cfg).filter((l) => l.severity === 'material');
+    assert.equal(lines.length, 4);
+    assert.deepEqual(new Set(lines.map((l) => l.id)).size, 2);
+    assert.deepEqual(lines.slice(2).map((l) => l.id), mark.notes.map((f) => f.id));
+    const { findings } = readFindings(w.cfg.findingsFile);
+    const month = findingRepeats(findings, { repo: REPO, from: new Date(2026, 10, 1), to: new Date(2027, 0, 1).getTime() });
+    assert.equal(month.inMonth, 2);
+    assert.deepEqual(month.repeats, []);
+  } finally { w.t.done(); }
+});
+
+test('one problem, one id: a 600-character finding restated twice counts once', async () => {
+  const long = `the total is wrong because ${'x'.repeat(600)}`;
+  const w = await world(undefined);
+  const heads = [w.remote.head];
+  try {
+    const say = (notes) => { w.io.claude = fakeClaude(() => verdictAnswer({ head: w.github.pr(REPO, 1).head, pass: false, notes })).claude; };
+    const nextHead = async (k) => {
+      const h = await w.remote.addPr(k);
+      await w.io.git(['-C', w.remote.dir, 'update-ref', 'refs/pull/1/head', h]);
+      w.github.pr(REPO, 1).head = h;
+      w.n.set.mergeBases.main = (await w.io.git(['-C', w.remote.dir, 'merge-base', 'main', h])).stdout.trim();
+      heads.push(h);
+    };
+    say([{ ...MATERIAL, kind: 'wrong-result', says: long }]);
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    for (const k of [2, 3]) {
+      await nextHead(k);
+      say([{ level: 'material', says: `E1 not resolved: round ${k}` }]);
+      assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1, w.out.join('\n'));
+    }
+    const lines = findingLines(w.cfg);
+    assert.equal(lines.length, 3);
+    assert.equal(new Set(lines.map((l) => l.id)).size, 1, 'the same id on every round, though the words were cut at 400');
+    const { findings } = readFindings(w.cfg.findingsFile);
+    assert.equal(findingRepeats(findings, { repo: REPO, from: new Date(2026, 10, 1), to: new Date(2027, 0, 1).getTime() }).inMonth, 1);
+  } finally { w.t.done(); }
+});
+
+test('a finding restated on a reopened pull request keeps its id: not a repeat; two different findings of one kind are', () => {
+  // Read from the owner's comment on the first (closed) pull request, the id is carried into the restatement.
+  const id = 'abcdef123456';
+  const comment = { author: 'owner', body: `**Bob review: 1 Material finding(s) on \`1234567\`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.\n\n1. **material** \`app.js:1\`: <!-- finding:${id} --> the total subtracts\n` };
+  const earlier = earlierFindings({ comments: [comment], login: 'owner' });
+  assert.deepEqual(earlier.map((f) => [f.id, f.says]), [[id, 'the total subtracts']]);
+  assert.equal(restated({ level: 'material', says: 'E1 not resolved: still', id: 'ffffffffffff' }, earlier).id, id);
+  const line = (pr, day, fid) => ({ repo: 'acme/app', pr, day, severity: 'material', kind: 'wrong-result', id: fid });
+  const win = { repo: 'acme/app', from: new Date(2026, 11, 1), to: new Date(2027, 0, 1).getTime() };
+  // The same finding on pull request 1, then on 2 (reopened): one occasion, no repeat, counted once.
+  const same = findingRepeats([line(1, '2026-12-02', id), line(2, '2026-12-09', id)], win);
+  assert.deepEqual(same.repeats, []);
+  assert.equal(same.inMonth, 1);
+  // Two different findings of one kind on two pull requests within 30 days: a repeat.
+  const two = findingRepeats([line(1, '2026-12-02', id), line(2, '2026-12-09', '0123456789ab')], win);
+  assert.deepEqual(two.repeats.map((r) => [r.kind, r.first.pr, r.second.pr]), [['wrong-result', 1, 2]]);
+  assert.equal(two.inMonth, 2);
+});
+
+test('a Codex finding\'s line number is never posted: line 123456789 leaves no digit of it on GitHub', async () => {
+  const w = await world(CLAUDE_GONE['usage limit'], () => verdictAnswer({ head: w.remote.head, pass: false, notes: [{ ...MATERIAL, line: 123456789 }] }));
+  try {
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    const posted = [...w.p.comments.map((c) => c.body), ...w.github.statuses.map((s) => s.description), readFileSync(w.cfg.findingsFile, 'utf8')].join('\n');
+    for (const digits of ['123456789', '12345', '6789']) assert.ok(!posted.includes(digits), digits);
+    assert.match(w.p.comments[0].body, /1\. \*\*material\*\* `app\.js`: kind wrong-result/);
+    const mark = JSON.parse(readFileSync(join(w.cfg.stateDir, 'material', 'acme', 'app', `${w.remote.head}.json`), 'utf8'));
+    assert.ok(!JSON.stringify(mark).includes('123456789'), 'nor kept in the mark');
+    assert.ok(w.out.join('\n').includes('123456789'), 'it is printed here, on this Mac');
+  } finally { w.t.done(); }
+});
+
+test('a Codex comment lists at most 20 findings; the rest are counted and left to the local log', async () => {
+  const notes = Array.from({ length: 23 }, (_, i) => ({ level: 'minor', says: `nit ${i}` }));
+  const w = await world(CLAUDE_GONE['usage limit'], () => verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL, ...notes] }));
+  try {
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    const body = w.p.comments[0].body;
+    assert.equal(body.split('\n').filter((l) => /^\d+\. \*\*/.test(l)).length, 20);
+    assert.match(body, /\n… and 4 more, in the local log\.\n/);
+    assert.match(body, /Findings: 1 Material, 23 minor, 0 cosmetic\./);
   } finally { w.t.done(); }
 });
 

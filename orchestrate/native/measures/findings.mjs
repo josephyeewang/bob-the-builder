@@ -42,38 +42,41 @@ export function readFindings(file, readFile = (f) => readFileSync(f, 'utf8')) {
 }
 
 /**
- * The same kind of Material finding within `days`: one pull request is one occasion of a kind (dated by its first
- * finding of that kind). A kind repeats in the month when two of its occasions are `days` apart or less and the later
- * one falls in the month. → { forRepo, inMonth, kinds, repeats: [{ kind, first: { pr, day }, second: { pr, day } }] }
+ * The same kind of Material finding within `days`. One problem is one occasion: a finding keeps its id however many
+ * rounds or pull requests (a reopened one, the same change from a new branch) restate it, so it is dated by its first
+ * line and never repeats itself. Lines with no id (written before ids) are one occasion per pull request. A kind repeats in the
+ * month when an occasion of it, on another pull request, comes `days` or fewer after an earlier one of a DIFFERENT
+ * finding, the later in the month. → { forRepo, inMonth, kinds, repeats: [{ kind, first: { pr, day }, second: { pr, day } }] }
  */
 export function findingRepeats(findings, { repo, from, to, days = REPEAT_DAYS }) {
   const mine = findings.filter((f) => f.repo.toLowerCase() === String(repo).toLowerCase());
   const material = mine.filter((f) => f.severity === 'material');
   const inWin = (day) => dayStart(day) >= dayStart(localDay(from)) && dayStart(day) < to;
-  const occ = new Map(); // kind → Map pr → earliest day
-  for (const f of material) {
-    if (f.kind === UNSORTED_KIND) continue; // the reviewer named no kind: not one kind of problem, so never a repeat
+  // A line written before ids is grouped as before: its pull request is one occasion of its kind.
+  const keyOf = (f) => (f.id ? `id:${f.id}` : `pr:${f.pr}`);
+  const occ = new Map(); // kind → Map finding key → its first { pr, day }
+  material.forEach((f) => {
+    if (f.kind === UNSORTED_KIND) return; // the reviewer named no kind: not one kind of problem, so never a repeat
     if (!occ.has(f.kind)) occ.set(f.kind, new Map());
     const m = occ.get(f.kind);
-    if (!m.has(f.pr) || f.day < m.get(f.pr)) m.set(f.pr, f.day);
-  }
+    const k = keyOf(f);
+    if (!m.has(k) || f.day < m.get(k).day) m.set(k, { pr: f.pr, day: f.day });
+  });
   const repeats = [];
   for (const [kind, m] of occ) {
-    const list = [...m].map(([pr, day]) => ({ pr, day })).sort((a, b) => a.day.localeCompare(b.day) || a.pr - b.pr);
+    const list = [...m.values()].sort((a, b) => a.day.localeCompare(b.day) || a.pr - b.pr);
     for (let j = 1; j < list.length; j += 1) {
       if (!inWin(list[j].day)) continue;
-      const near = list.slice(0, j).reverse().find((x) => dayStart(list[j].day) - dayStart(x.day) <= days * DAY_MS);
+      const near = list.slice(0, j).reverse().find((x) => x.pr !== list[j].pr && dayStart(list[j].day) - dayStart(x.day) <= days * DAY_MS);
       if (near) { repeats.push({ kind, first: near, second: list[j] }); break; }
     }
   }
-  // One problem once: a finding restated as still not resolved on a later head of the same pull request carries the
-  // same id (findings-log.mjs findingId), so it counts once in the month, not once per round. Lines with no id count each.
+  // One problem once: its Material count is the distinct ids in the month (a line with no id counts on its own).
   const seen = new Set();
   const inMonth = material.filter((f) => inWin(f.day)).filter((f) => {
     if (!f.id) return true;
-    const key = `${f.pr} ${f.id}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
+    if (seen.has(f.id)) return false;
+    seen.add(f.id);
     return true;
   }).length;
   const firstDay = mine.reduce((d, f) => (!d || f.day < d ? f.day : d), null);

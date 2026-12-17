@@ -1,14 +1,17 @@
 // The review findings file (roadmap row R-RG-3): ~/.bob/review/findings.jsonl, one JSON line per finding of every
 // review that finished (a pass or a Material verdict; a review that could not finish writes nothing):
 //   {"repo":"owner/repo","pr":12,"sha":"<40 hex>","date":"<ISO time>","severity":"material|minor|cosmetic","kind":"<kind>","reviewer":"claude|codex","id":"<12 hex>"}
-// The writer is here (appendFindings, called by ao/review/review.mjs reviewPr for the AO reviewer and by
-// native/review/review-pr.mjs settle); the reader is native/measures/findings.mjs, the scorecard's 30-day repeat
-// measure. Both use this file's FINDING_LINE_FIELDS, findingsFile and lineProblem, so what is written is what is read.
+// The writer is here (appendFindings, called by native/review/review-pr.mjs settle only); the reader is
+// native/measures/findings.mjs, the scorecard's 30-day repeat measure. Both use this file's FINDING_LINE_FIELDS,
+// findingsFile and lineProblem, so what is written is what is read. The AO reviewer (the parked engine) writes nothing
+// here: it has no earlier findings to carry a finding's id from round to round, so it would write one problem again
+// under a new id each round.
 //
 // `kind` is the finding's own `kind` (M5 verdict-file.mjs FINDING_KINDS, which the reviewer is asked to name), a
-// near-miss mapped to one (kindOf), or UNSORTED_KIND. `id` names the problem, not the round: a finding restated on a
-// later head as still not resolved (native/review/pr.mjs restated, written with STILL) keeps the id of the finding it
-// restates, so the reader counts it once. Writing never fails a review: an error is handed back for a warning.
+// near-miss mapped to one (kindOf), or UNSORTED_KIND. `id` names the problem, not the round: it is given once (idOf,
+// findingId) and carried after, so a finding restated as still not resolved, on a later head or on a reopened or
+// new-branch pull request, keeps it, and the reader counts it once. Writing never fails a review: an error is handed
+// back for a warning.
 
 import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync } from 'node:fs';
@@ -46,8 +49,16 @@ export function kindOf(f) {
   return NEAR[k] ?? UNSORTED_KIND;
 }
 
-/** The problem a finding names, the same on every round: its words up to STILL, hashed. */
+/**
+ * A new finding's id: its words, hashed, given once when it is first written (ao/review/review.mjs reviewPr gives every
+ * finding one, overriding anything the reviewer wrote). From then on the id is carried, never worked out again: the
+ * earlier findings (native/review/pr.mjs earlierFindings) bring it from this Mac's kept verdicts and from the comments,
+ * and restated() puts it on a "not resolved" restatement, whatever its words, so one problem keeps one id.
+ */
 export const findingId = (f) => createHash('sha256').update(String(f?.says ?? '').split(STILL)[0].trim()).digest('hex').slice(0, 12);
+export const ID = /^[0-9a-f]{12}$/;
+/** The id a finding carries, or a new one. */
+export const idOf = (f) => (ID.test(String(f?.id ?? '')) ? f.id : findingId(f));
 
 /**
  * Whether a parsed line can be read → why | null. The reader counts a line with a problem as bad. `reviewer` and `id`
@@ -61,14 +72,14 @@ export function lineProblem(o) {
   if (!FINDING_LEVELS.includes(o.severity)) return `severity is not one of ${FINDING_LEVELS.join(', ')}`;
   if (!KIND.test(String(o.kind ?? ''))) return 'kind is not kebab-case';
   if (o.reviewer !== undefined && !REVIEWERS.includes(o.reviewer)) return `reviewer is not one of ${REVIEWERS.join(', ')}`;
-  if (o.id !== undefined && !/^[0-9a-f]{12}$/.test(String(o.id))) return 'id is not 12 hex';
+  if (o.id !== undefined && !ID.test(String(o.id))) return 'id is not 12 hex';
   return null;
 }
 
 /** The lines one finished review adds: one per finding, fields in FINDING_LINE_FIELDS order. */
 export function findingLines({ repo, pr, sha, date, notes, reviewer }) {
   return (notes ?? []).map((f) => {
-    const o = { repo, pr, sha, date, severity: f.level, kind: kindOf(f), reviewer, id: findingId(f) };
+    const o = { repo, pr, sha, date, severity: f.level, kind: kindOf(f), reviewer, id: idOf(f) };
     return Object.fromEntries(FINDING_LINE_FIELDS.map((k) => [k, o[k]]));
   });
 }
