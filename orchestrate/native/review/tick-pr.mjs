@@ -14,7 +14,8 @@
 import { readPr, checksGreen, checkState, isStampStatus } from '../../ao/gate/github.mjs';
 import { HEX40 } from '../../ao/review/stamp.mjs';
 
-export const TICK_WAIT_MS = 15 * 60_000;
+// Longer than a full CI run (about 20 minutes on Bob), so a tick whose checks go green merges in the same call.
+export const TICK_WAIT_MS = 45 * 60_000;
 export const TICK_POLL_MS = 30_000;
 // The prefix is after-merge-check.mjs's (it is copied alone into a product, so the one definition lives there).
 export { TICK_BRANCH_PREFIX } from './after-merge-check.mjs';
@@ -84,7 +85,7 @@ export async function checksNow(io, repo, n, { allowNoChecks = false } = {}) {
 /**
  * Whether a merge refusal of a green tick pull request may clear by waiting: merge-pr's own "Run this again" (the
  * head or base moved while it was read), a check still running, or GitHub's base-moved / try-again answers. Anything
- * else (a review the repository requires, the owner's yes, files outside the tick) will not change in 15 minutes.
+ * else (a review the repository requires, the owner's yes, files outside the tick) will not change while it waits.
  */
 export const MERGE_MAY_CLEAR = /Run this again|is still running|Base branch was modified|try again/i;
 
