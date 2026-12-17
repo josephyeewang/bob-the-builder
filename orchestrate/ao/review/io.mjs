@@ -2,6 +2,7 @@
 //   gh(args, { input, env })                 → { code, stdout, stderr }   (as the owner, unless env sets GH_TOKEN)
 //   git(args, { env, input })                → { code, stdout, stderr }
 //   claude(args, { cwd, input, timeoutMs })  → { code, stdout, stderr }
+//   codex(args, { cwd, input, timeoutMs })   → { code, stdout, stderr }   (the second reviewer, when Claude can't review)
 //   fetch(url, init)                         → a Response (the deploy hook)
 //   launchctl(args)                          → { code, stdout, stderr }   (the reviewer starts the gate's job)
 //   now() → Date;  tmpdir() → a folder;  log(line)
@@ -54,6 +55,7 @@ export function realIo(cfg) {
     gh: (args, { input, env } = {}) => runCmd(cfg.ghPath, args, { input, env: ghEnv(env), timeoutMs: 5 * 60_000 }),
     git: (args, { env, input } = {}) => runCmd(cfg.gitPath, args, { input, env: gitEnv(env), timeoutMs: 10 * 60_000 }),
     claude: (args, { cwd, input, timeoutMs }) => runCmd(cfg.claudePath, args, { cwd, input, env: process.env, timeoutMs }),
+    codex: (args, { cwd, input, timeoutMs }) => runCmd(cfg.codexPath ?? 'codex', args, { cwd, input, env: process.env, timeoutMs }),
     fetch: (url, init) => globalThis.fetch(url, init),
     launchctl: (args) => runCmd('/bin/launchctl', args, { env: process.env, timeoutMs: 15_000 }),
     now: () => new Date(),

@@ -2,8 +2,8 @@
 // The monthly scorecard (design v4 §1.5; targets P5.5 and P6.4): one page per repository and month with the measures
 // that can be counted today, each with how it is counted, and the ones that can't be counted yet marked "not counted:
 // needs <X>", never guessed. It reads GitHub, the repository's git history, its audit-ledger.json and the weekly
-// lessons lists in ~/.bob/lessons, the review findings file ~/.bob/review/findings.jsonl when present (the review does
-// not write it yet), the owner's local chat records (counts only, touches.mjs), the saved weekly touch counts, and the
+// lessons lists in ~/.bob/lessons, the review findings file ~/.bob/review/findings.jsonl when present (every
+// finished review writes it), the owner's local chat records (counts only, touches.mjs), the saved weekly touch counts, and the
 // comments under the owner's GitHub name (shown as not counted, with why); it posts nothing. With --save it keeps the page as
 // ~/.bob/measures/scorecard-<YYYY-MM>-full.md or scorecard-<YYYY-Www>-light.md (named by the window) (its numbers beside it as .json) and the week counts as
 // touches-<YYYY-Www>.json; every page shows the change against the last saved page of the same kind (saved.mjs).
@@ -24,8 +24,8 @@
 //                      like a changelog, are bookkeeping and left out of the file test; they are listed. The title
 //                      alone, the words alone, and the words or a shared file are printed below it as other readings.
 //   Repeats            the same kind of Material finding within 30 days. From the review findings
-//                      file ~/.bob/review/findings.jsonl (one line per finding: repo, pr, sha, date, severity, kind),
-//                      used when present; the review does not write it yet. From it: a kind of Material finding seen on
+//                      file ~/.bob/review/findings.jsonl (one line per finding: repo, pr, sha, date, severity, kind,
+//                      reviewer), which every finished review writes; used when present. From it: a kind of Material finding seen on
 //                      one pull request and again on another within 30 days, the later in the window. Without it (or
 //                      with nothing in it for this repository), from audit-ledger.json: a Tier-1 entry with
 //                      Material findings whose class of work had another such entry in the 30 days before it (the ledger
@@ -333,7 +333,7 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
     out.push(`How it is counted: grouped by each finding's kind; one pull request is one occasion of a kind, and a kind counts when a second pull request has it within ${REPEAT_DAYS} days of an earlier one, the later in the ${unit}.${found.bad ? ` ${found.bad} line${found.bad === 1 ? '' : 's'} of the file could not be read and ${found.bad === 1 ? 'was' : 'were'} left out.` : ''}`);
   }
   if (useLedger) {
-    const why = !found || found.missing ? `the review findings file (${found?.file ?? 'none named'}) is not there; it is used when present, and the review does not write it yet` : `the review findings file ${found.file} holds nothing for ${repo}`;
+    const why = !found || found.missing ? `the review findings file (${found?.file ?? 'none named'}) is not there yet; every finished review writes it, and it is used when present` : `the review findings file ${found.file} holds nothing for ${repo}`;
     out.push(`Source used: the audit ledger, because ${why}.`);
   }
   if (!useLedger) { /* the findings file is the measure; the ledger's coarse stand-in is not shown */ } else if (ledger.missing) out.push(`Audit ledger: not counted: needs an audit-ledger.json (${ledger.missing}).`);
@@ -517,7 +517,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     }
   } catch (e) { failed = true; lessons.missing = `${lessonsDir} could not be read: ${e.message}`; notes.push(`lessons lists: FAILED (${e.message})`); }
 
-  // Review findings, used when the file is present (the review does not write it yet); the ledger above is the
+  // Review findings, which every finished review writes, used when the file is present; the ledger above is the
   // fallback when it is missing or holds nothing for this repository.
   const fFile = o.findings ? resolve(o.findings) : findingsFile(home);
   let found;

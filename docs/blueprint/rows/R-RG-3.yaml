@@ -7,7 +7,7 @@ capability:
 owner: "ORCHESTRATE lead"
 date:
 trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
-done_when: "review-pr falls back to Codex read-only, labelled, still needing 0 Material; each review appends its findings' kinds to the audit ledger"
+done_when: "review-pr falls back to Codex read-only, labelled, still needing 0 Material; each review appends its findings' kinds to ~/.bob/review/findings.jsonl, which the scorecard reads"
 value: "3"
 size: "M"
 status: "building"

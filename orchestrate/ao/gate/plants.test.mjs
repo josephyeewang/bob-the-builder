@@ -26,7 +26,7 @@ export const PLANTS = [
   { name: 'the gate takes anyone\'s /merge', file: GATE, from: 'c.author === owner && ', to: '', scenarios: 'gate' },
   { name: 'the gate ignores the ask list', file: GATE, from: 'if (ask.length && !ownerSaidMerge', to: 'if (false && !ownerSaidMerge', scenarios: 'gate' },
   { name: 'the reviewer stamps despite Material', file: REVIEW, from: "outcome: ans.passed ? 'pass' : 'blocked'", to: "outcome: 'pass'", scenarios: 'review' },
-  { name: 'the reviewer stamps a verdict it could not read', file: REVIEW, from: "if (!ans.ok) return { outcome: 'error', reason: ans.reason };", to: "if (!ans.ok) return { outcome: 'pass', role, material: 0, notes: [], ask: [], modelsUsed: [] };", scenarios: 'review' },
+  { name: 'the reviewer stamps a verdict it could not read', file: REVIEW, from: "if (!ans.ok) return { outcome: 'error', reason: `${reviewer.name === 'codex' ? 'the Codex fallback: ' : ''}${ans.reason}` };", to: "if (!ans.ok) return { outcome: 'pass', role, material: 0, notes: [], ask: [], modelsUsed: [] };", scenarios: 'review' },
   { name: 'the roadmap push forces instead of leasing on the head it was built on', file: LAND, from: '`--force-with-lease=refs/heads/${base}:${head}`', to: "'--force'", scenarios: 'land' },
   { name: 'the roadmap push drops its lease', file: LAND, from: "'--quiet', `--force-with-lease=refs/heads/${base}:${head}`, url", to: "'--quiet', url", scenarios: 'land' },
 ];

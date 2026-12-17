@@ -6,6 +6,9 @@
 //   3. runs a fresh reviewer: `claude -p --restricted` with Read, Grep and Glob only, Bob's reviewer prompt, the copy as
 //      its working folder; the change's own Claude settings are not loaded (--restricted), and no MCP server is;
 //   4. reads the verdict with M9's own reading.
+// When Claude can't review (claudeUnavailable: not installed, signed out, a usage limit, out of time), step 3 runs
+// Codex instead (codexArgs: `codex exec`, read-only sandbox) with the same prompt, read the same way; the comment and
+// status name it. Every finished review adds its findings, with their kinds, to the findings file (findings-log.mjs).
 // 0 Material: the stamp is written (stamp.mjs) and GitHub gets a green "bob/review" status. Material: the findings go
 // on the pull request as a comment (AO sends PR comments back to the worker, which fixes and pushes; the new head is
 // reviewed again, which is the audit → fix → re-audit loop for Tier 1), the status goes red, and the owner is alerted.
@@ -22,6 +25,7 @@ import { alert } from '../gate/alert.mjs';
 import { withLock } from '../gate/lock.mjs';
 import { findCard } from '../blueprint/tick-row.mjs';
 import { nodeFs } from '../front-door/config.mjs';
+import { appendFindings } from './findings-log.mjs';
 
 export const REVIEW_TOOLS = 'Read,Grep,Glob';
 const short = (sha) => sha.slice(0, 7);
@@ -30,6 +34,62 @@ export function claudeArgs(cfg, pkgDir) {
   return ['-p', '--model', cfg.reviewer.model, ...(cfg.reviewer.effort ? ['--effort', cfg.reviewer.effort] : []), '--output-format', 'json', '--restricted',
     '--tools', REVIEW_TOOLS, '--allowedTools', REVIEW_TOOLS, '--strict-mcp-config',
     '--permission-mode', 'dontAsk', '--no-session-persistence', '--add-dir', pkgDir];
+}
+
+/**
+ * The second reviewer (roadmap row R-RG-3), used only when the Claude review can't run (claudeUnavailable): `codex exec`
+ * in its read-only sandbox (it may read files and run read-only commands; it writes nothing and has no network), with
+ * none of the owner's Codex config (so no MCP server or other tool is loaded), nothing kept after it, the same prompt
+ * on stdin, and its last message written to `answerFile`, outside the copy, by Codex itself.
+ */
+export function codexArgs(copy, answerFile) {
+  return ['exec', '--sandbox', 'read-only', '--ignore-user-config', '--ignore-rules', '--ephemeral', '--skip-git-repo-check',
+    '--color', 'never', '--cd', copy, '--output-last-message', answerFile, '-'];
+}
+
+/** Why the Claude review can't run, in the words a status and comment carry. Any other failure is not a reason to fall back. */
+export const CLAUDE_UNAVAILABLE = Object.freeze(['not installed', 'signed out', 'usage limit', 'timed out']);
+
+/**
+ * Whether the Claude reviewer's run ended because Claude can't review now → one of CLAUDE_UNAVAILABLE | null. Read
+ * from io.mjs runCmd's own words for a program that could not start or ran out of time, and from Claude Code's answer
+ * (its error result, or what it printed) for a login that is gone or a usage limit. A review Claude finished, or a
+ * failure of any other kind (an answer that can't be read, say), is not one: it stays an error, with no fallback.
+ */
+export function claudeUnavailable(out) {
+  const err = String(out?.stderr ?? '');
+  if (out?.code === -1 && /^could not start /.test(err)) return 'not installed';
+  if (out?.code === -1 && / did not end within /.test(err)) return 'timed out';
+  let said = `${err}\n${String(out?.stdout ?? '')}`;
+  let failed = out?.code !== 0;
+  try {
+    const r = JSON.parse(out?.stdout ?? '');
+    if (r?.is_error) { failed = true; said = `${err}\n${String(r.result ?? '')}\n${String(r.subtype ?? '')}`; }
+    else if (out?.code === 0) return null;
+  } catch { /* not JSON: what it printed is read as it is */ }
+  if (!failed) return null;
+  if (/usage limit|limit reached|hit your (?:usage )?limit|rate[ _-]?limit|quota|credit balance is too low/i.test(said)) return 'usage limit';
+  if (/not logged in|please (?:run )?\/?login|log in|invalid api key|authenticat|unauthori[sz]ed|oauth token|token (?:has )?expired|revoked/i.test(said)) return 'signed out';
+  return null;
+}
+
+/** Who reviewed, as findingsComment, the status and the printed verdict say it. */
+export const reviewerLabel = (reviewer) => (reviewer?.name === 'codex' ? `reviewer: Codex (Claude unavailable: ${reviewer.why})` : 'reviewer: Claude');
+
+/**
+ * Runs the second reviewer. → { ok: true, text } | { ok: false, reason }. An io with no codex (a test's, say) is the
+ * same as Codex not installed.
+ */
+async function codexReview({ cfg, io, copy, root, prompt }) {
+  if (typeof io.codex !== 'function') return { ok: false, reason: 'Codex is not installed' };
+  const answerFile = join(root, 'codex-answer.txt');
+  const out = await io.codex(codexArgs(copy, answerFile), { cwd: copy, input: prompt, timeoutMs: cfg.reviewer.timeoutMin * 60_000 });
+  if (out.code === -1 && /^could not start /.test(String(out.stderr))) return { ok: false, reason: 'Codex is not installed' };
+  if (out.code !== 0) return { ok: false, reason: `Codex stopped (${out.code}): ${String(out.stderr).trim().slice(-200)}` };
+  let text;
+  try { text = readFileSync(answerFile, 'utf8'); } catch { text = String(out.stdout ?? ''); }
+  if (!text.trim()) return { ok: false, reason: 'Codex gave no answer' };
+  return { ok: true, text };
 }
 
 /**
@@ -66,8 +126,9 @@ const shq = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
  * The bob/review failure status's words, and the pattern that tells a Material verdict from any other failure.
  * settleReview spells the same words out, so its alert pins stay as ruled; review-pr.test's M1 test checks they match.
  */
-export const failedDescription = (material) => `${material} Material finding(s); see the comment`;
-export const MATERIAL_FAILURE = /^\d+ Material finding\(s\); see the comment$/;
+export const failedDescription = (material, reviewer = null) => `${material} Material finding(s); see the comment${reviewer?.name === 'codex' ? ` (${reviewerLabel(reviewer)})` : ''}`;
+// native/review/after-merge-check.mjs keeps a copy (it is copied alone into product repositories); its test holds them equal.
+export const MATERIAL_FAILURE = /^\d+ Material finding\(s\); see the comment(?: \(reviewer: Codex \(Claude unavailable: [a-z ]{1,40}\)\))?$/;
 
 /**
  * One review of one pull request at one head. → { outcome: 'pass'|'blocked'|'moved'|'error', ... }
@@ -99,13 +160,28 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
     const scope = await contextOf({ cfg, repo, pr, pkg });
     const prompt = stampReviewPrompt({ role, repo, pr: n, head, title, pkg, askTypes: cfg.askTypes, cardText: scope.text, tier1Labels: cfg.reviewer.tier1Labels, ...(readOnlyNote ? { readOnlyNote } : {}) });
     const out = await io.claude(claudeArgs(cfg, pkgDir), { cwd: copy, input: prompt, timeoutMs: cfg.reviewer.timeoutMin * 60_000 });
-    if (out.code !== 0) return { outcome: 'error', reason: `the reviewer stopped (${out.code}): ${String(out.stderr).trim().slice(0, 200)}` };
-    let result;
-    try { result = JSON.parse(out.stdout); } catch { return { outcome: 'error', reason: 'the reviewer\'s output is not JSON' }; }
-    if (result?.is_error || typeof result?.result !== 'string') return { outcome: 'error', reason: 'the reviewer ended in an error' };
-    const ans = readAnswer(result.result, { role, pr: n, head, askTypes: cfg.askTypes });
-    if (!ans.ok) return { outcome: 'error', reason: ans.reason };
-    const modelsUsed = Object.keys(result.modelUsage ?? {});
+    // Claude can't review now (not installed, signed out, a usage limit, out of time): the same prompt goes to Codex,
+    // read-only, and its answer is read the same way. Codex unavailable too: the review could not finish; nothing passes.
+    const gone = claudeUnavailable(out);
+    let text;
+    let modelsUsed;
+    let reviewer = { name: 'claude' };
+    if (gone) {
+      const cx = await codexReview({ cfg, io, copy, root, prompt });
+      if (!cx.ok) return { outcome: 'error', reason: `the Claude reviewer is unavailable (${gone}) and the Codex fallback could not run: ${cx.reason}` };
+      text = cx.text;
+      modelsUsed = ['codex'];
+      reviewer = { name: 'codex', why: gone };
+    } else {
+      if (out.code !== 0) return { outcome: 'error', reason: `the reviewer stopped (${out.code}): ${String(out.stderr).trim().slice(0, 200)}` };
+      let result;
+      try { result = JSON.parse(out.stdout); } catch { return { outcome: 'error', reason: 'the reviewer\'s output is not JSON' }; }
+      if (result?.is_error || typeof result?.result !== 'string') return { outcome: 'error', reason: 'the reviewer ended in an error' };
+      text = result.result;
+      modelsUsed = Object.keys(result.modelUsage ?? {});
+    }
+    const ans = readAnswer(text, { role, pr: n, head, askTypes: cfg.askTypes });
+    if (!ans.ok) return { outcome: 'error', reason: `${reviewer.name === 'codex' ? 'the Codex fallback: ' : ''}${ans.reason}` };
     // A label for the reader only (M5's finding-checker): a quote that can't be found is flagged, never dropped.
     let notes = ans.notes;
     try {
@@ -115,7 +191,7 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
       for (const f of ans.notes) notes.push((await quoteFound(f, readFile, readBase, squashed)) ? f : { ...f, quote_found: false });
     } catch { /* unlabelled: the finding stands as written */ }
     // base: the merge base the review package's diff started from (what the reviewer actually read).
-    return { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped, base: pkg.base };
+    return { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped, base: pkg.base, reviewer };
   } catch (e) {
     return { outcome: 'error', reason: e.message };
   } finally {
@@ -138,9 +214,10 @@ export const BOB_COMMENT_MARKERS = Object.freeze([
 /** Whether a comment's text is one Bob's tools posted. */
 export const isBobComment = (body) => BOB_COMMENT_MARKERS.some((m) => m.test.test(String(body ?? '')));
 
-export function findingsComment({ head, role, material, notes, scoped = true }) {
+export function findingsComment({ head, role, material, notes, scoped = true, reviewer = null }) {
   const head7 = short(head);
   const lines = [`**Bob ${role === 'auditor' ? 'audit' : 'review'}: ${material} Material finding(s) on \`${head7}\`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.`, ''];
+  if (reviewer?.name === 'codex') lines.push(`_${reviewerLabel(reviewer)}: the same prompt and verdict format, still needing 0 Material._`, '');
   if (!scoped) lines.push('_Which /idea card this pull request builds could not be told (its branch is not idea/<idea>/<card>), so any roadmap row or card named below was matched by card id alone, which repeats across ideas._', '');
   if (!notes.length) lines.push('The review did not pass but listed no finding; it will run again on the next commit.');
   notes.forEach((f, i) => {
@@ -164,24 +241,39 @@ function writeReviewed(cfg, repo, sha, rec) {
   renameSync(`${file}.tmp`, file);
 }
 
+/**
+ * Adds a finished review's findings to the findings file (findings-log.mjs), one line each, with the kind the reviewer
+ * named. → null, or a warning: a write that fails never fails the review.
+ */
+export function recordFindings({ cfg, repo, n, head, now, res }) {
+  if (!cfg.findingsFile) return null;
+  return appendFindings(cfg.findingsFile, { repo, pr: n, sha: head, date: typeof now === 'string' ? now : now.toISOString(), notes: res.notes, reviewer: res.reviewer?.name ?? 'claude' });
+}
+
 /** Act on one review's outcome. → what was done, for the log. */
 export async function settleReview({ cfg, io, repo, pr, res }) {
   const { number: n, head } = pr;
   const now = io.now().toISOString();
   const link = `https://github.com/${repo}/pull/${n}`;
+  const codex = res.reviewer?.name === 'codex';
+  const by = codex ? ` (${reviewerLabel(res.reviewer)})` : '';
+  if (res.outcome === 'pass' || res.outcome === 'blocked') {
+    const warn = recordFindings({ cfg, repo, n, head, now, res });
+    if (warn) io.log(`warning: ${warn}`);
+  }
   if (res.outcome === 'pass') {
     writeStamp(cfg.stampDir, {
-      repo, pr: n, sha: head, time: now, reviewerModel: cfg.reviewer.model, modelsUsed: res.modelsUsed, role: res.role, ask: res.ask,
+      repo, pr: n, sha: head, time: now, reviewerModel: codex ? 'codex' : cfg.reviewer.model, modelsUsed: res.modelsUsed, role: res.role, ask: res.ask,
       minor: res.notes.filter((f) => f.level === 'minor').length, cosmetic: res.notes.filter((f) => f.level === 'cosmetic').length,
     });
     writeReviewed(cfg, repo, head, { pr: n, result: 'stamped', time: now });
-    await postStatus(io, repo, head, 'success', `0 Material on this commit (${res.role})`);
-    return `stamped ${repo}#${n} at ${short(head)}`;
+    await postStatus(io, repo, head, 'success', `0 Material on this commit (${res.role})${by}`);
+    return `stamped ${repo}#${n} at ${short(head)}${by}`;
   }
   if (res.outcome === 'blocked') {
     writeReviewed(cfg, repo, head, { pr: n, result: 'material', material: res.material, time: now });
     const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: findingsComment({ head, ...res }) });
-    await postStatus(io, repo, head, 'failure', `${res.material} Material finding(s); see the comment`);
+    await postStatus(io, repo, head, 'failure', `${res.material} Material finding(s); see the comment${by}`);
     await alert(`The review of ${repo}#${n} at ${short(head)} found ${res.material} Material problem(s)${c.code === 0 ? '; the findings are on the pull request for the worker' : ', and the comment with them could not be posted'}: ${link}`, `material ${repo}#${n} ${short(head)}`, { cfg, io });
     return `blocked ${repo}#${n} at ${short(head)}: ${res.material} Material`;
   }

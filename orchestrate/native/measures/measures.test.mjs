@@ -346,7 +346,7 @@ test('scorecard: end to end; measures it cannot count say "not counted: needs", 
   assert.match(text, /Lessons made into checks\n\nNot counted: needs a weekly lessons list/);
   assert.doesNotMatch(text, /Touches per week: not counted/);
   assert.match(text, /## Touches: how often the owner stepped in\n\nDays counted: \d+ of 30 \(0 from saved weekly counts, \d+ from chat records\)\.\n[\s\S]*\*\*0\*\* messages typed by the owner/);
-  assert.match(text, /Source used: the audit ledger, because the review findings file .*findings\.jsonl\) is not there; it is used when present, and the review does not write it yet\./);
+  assert.match(text, /Source used: the audit ledger, because the review findings file .*findings\.jsonl\) is not there yet; every finished review writes it, and it is used when present\./);
   assert.match(text, /- Pushes acted on: not counted: needs /);
   assert.ok(calls[0].includes('merged:2026-10-17..2026-12-02'), calls[0].join(' '));
 

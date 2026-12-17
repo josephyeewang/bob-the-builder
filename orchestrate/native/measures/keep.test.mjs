@@ -317,7 +317,7 @@ test('scorecard: more than 10 messages outside the front door in a week says "co
   const t = out.lines.join('\n');
   assert.match(t, /\*\*Consider fewer, larger cards:\*\* 2026-W50 had 12 messages outside the front door \(more than 10 in a week\)/);
   assert.match(t, /- Your own comments on GitHub: not counted: .*\(the comments could not be read: your GitHub login could not be read/);
-  assert.match(t, /Source used: the audit ledger, because the review findings file .* is not there; it is used when present, and the review does not write it yet\./);
+  assert.match(t, /Source used: the audit ledger, because the review findings file .* is not there yet; every finished review writes it, and it is used when present\./);
   const few = capture();
   await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light'], io: fakeGh().io, now: new Date(2026, 11, 14, 8), home, countTouchesFn: touchesOf(20, new Date(2026, 11, 9), dir), ...few });
   assert.doesNotMatch(few.lines.join('\n'), /larger cards/, '10 outside is not more than 10');

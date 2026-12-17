@@ -95,7 +95,7 @@ test('a head already passed is not reviewed again; a closed pull request is refu
 });
 
 test('timer mode: only open, green, non-draft heads with no review result; a failing review is tried maxAttempts times', async () => {
-  const w = await world(() => ({ code: 1, stdout: '', stderr: 'rate limited' }));
+  const w = await world(() => ({ code: 1, stdout: '', stderr: 'the reviewer crashed' }));
   try {
     const h2 = await w.remote.addPr(2);
     const h3 = await w.remote.addPr(3);
@@ -106,7 +106,7 @@ test('timer mode: only open, green, non-draft heads with no review result; a fai
     for (let i = 0; i < 5; i += 1) assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), i < 3 ? 1 : 0);
     assert.equal(w.reviewer.seen.length, 3, 'only #1 is reviewed, and at most 3 times');
     assert.equal(attemptsOf(w.cfg, REPO, w.remote.head), 3);
-    assert.equal(w.out.join('\n').match(/could not finish: the reviewer stopped \(1\): rate limited/g).length, 1, 'the same error is printed once per head');
+    assert.equal(w.out.join('\n').match(/could not finish: the reviewer stopped \(1\): the reviewer crashed/g).length, 1, 'the same error is printed once per head');
     assert.equal(w.github.statuses.length, 0, 'a review that could not finish posts nothing');
   } finally { w.t.done(); }
 });

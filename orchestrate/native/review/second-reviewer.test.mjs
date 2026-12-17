@@ -1,0 +1,196 @@
+// R-RG-3: the second reviewer. When the Claude review can't run (not installed, signed out, a usage limit, out of time)
+// the same prompt goes to Codex, read-only, and its answer is read the same way, still needing 0 Material; the status,
+// the comment and the printed verdict say so. Codex unavailable too: nothing passes. Every finished review adds its
+// findings, with their kinds, to the findings file. Fake gh, fake claude, fake codex; never the real ones.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { FakeGitHub, REPO, tempRoot, fakeIo, fakeClaude, verdictAnswer, localRemote, makeCfg } from '../../ao/gate/fake-world.test-helper.mjs';
+import { claudeUnavailable, codexArgs, failedDescription, MATERIAL_FAILURE, reviewPass, CLAUDE_UNAVAILABLE } from '../../ao/review/review.mjs';
+import { listStamps } from '../../ao/review/stamp.mjs';
+import { FINDING_LINE_FIELDS } from '../../ao/review/findings-log.mjs';
+import { readFindings } from '../measures/findings.mjs';
+import { nativeConfig } from './config.mjs';
+import { reviewOne } from './review-pr.mjs';
+import { PASSED, isMaterialVerdict, passAsk } from './pr.mjs';
+import { PASSED as COPY_PASSED, MATERIAL as COPY_MATERIAL } from './after-merge-check.mjs';
+import { nativeGh } from './fake-native.test-helper.mjs';
+
+const MATERIAL = { level: 'material', kind: 'wrong-result', says: 'total subtracts instead of adding', file: 'app.js', line: 1, quote: 'a - b', on: 'correct' };
+const MINOR = { level: 'minor', says: 'the name could be plainer', file: 'app.js', on: 'well_built' };
+
+// What Claude Code answers when it can't review, as the reviewer would see it.
+const CLAUDE_GONE = {
+  'not installed': { code: -1, stdout: '', stderr: 'could not start claude: ENOENT' },
+  'timed out': { code: -1, stdout: '', stderr: 'claude did not end within 1800 s' },
+  'signed out': { code: 1, stdout: JSON.stringify({ type: 'result', is_error: true, result: 'Not logged in · Please run /login' }), stderr: '' },
+  'usage limit': { code: 1, stdout: JSON.stringify({ type: 'result', is_error: true, result: 'Claude AI usage limit reached|1766000000' }), stderr: '' },
+};
+
+/** A fake codex: keeps each call, writes `answer(prompt)` where --output-last-message names, as Codex does. */
+function fakeCodex(answer) {
+  const seen = [];
+  const codex = async (args, { cwd, input }) => {
+    seen.push({ args, cwd, input });
+    const a = await answer(input, { args });
+    if (a && typeof a === 'object') return a;
+    writeFileSync(args[args.indexOf('--output-last-message') + 1], a);
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  return { codex, seen };
+}
+
+async function world(claudeOut, codexAnswer) {
+  const t = tempRoot();
+  const remote = await localRemote(t.root);
+  const cfg = { ...nativeConfig({ home: t.root, readFile: () => { const e = new Error('none'); e.code = 'ENOENT'; throw e; } }), gitUrl: remote.gitUrl };
+  const github = new FakeGitHub();
+  const p = github.addPr(REPO, { head: remote.head });
+  const claude = fakeClaude(() => claudeOut);
+  const io = fakeIo({ github, claude: claude.claude });
+  const cx = codexAnswer ? fakeCodex(codexAnswer) : null;
+  if (cx) io.codex = cx.codex;
+  const mb = (await io.git(['-C', remote.dir, 'merge-base', 'main', remote.head])).stdout.trim();
+  io.gh = nativeGh(github, { body: 'Adds the total.', mergeBases: { main: mb } }).gh;
+  const out = [];
+  return { t, cfg, github, io, p, remote, claude, cx, out, print: (l) => out.push(l) };
+}
+
+const findingLines = (cfg) => readFileSync(cfg.findingsFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+
+test('claudeUnavailable: not installed, timed out, signed out and a usage limit fall back; any other failure, or a review, does not', () => {
+  for (const [why, out] of Object.entries(CLAUDE_GONE)) assert.equal(claudeUnavailable(out), why, why);
+  assert.deepEqual(Object.keys(CLAUDE_GONE).sort(), [...CLAUDE_UNAVAILABLE].sort());
+  assert.equal(claudeUnavailable({ code: 1, stdout: '', stderr: 'You have hit your usage limit' }), 'usage limit', 'said on stderr too');
+  assert.equal(claudeUnavailable({ code: 1, stdout: '', stderr: 'the reviewer crashed' }), null);
+  assert.equal(claudeUnavailable({ code: -1, stdout: '', stderr: 'claude printed too much' }), null);
+  assert.equal(claudeUnavailable({ code: 0, stdout: JSON.stringify({ is_error: false, result: 'I hit no usage limit here; log in is fine' }), stderr: '' }), null, 'a finished review is never a reason');
+});
+
+test('codexArgs: read-only sandbox, no owner config, nothing kept, the prompt on stdin, the answer to a file', () => {
+  const a = codexArgs('/tmp/x/copy', '/tmp/x/answer.txt');
+  assert.equal(a[0], 'exec');
+  assert.equal(a[a.indexOf('--sandbox') + 1], 'read-only');
+  for (const f of ['--ignore-user-config', '--ignore-rules', '--ephemeral']) assert.ok(a.includes(f), f);
+  assert.equal(a[a.indexOf('--cd') + 1], '/tmp/x/copy');
+  assert.equal(a[a.indexOf('--output-last-message') + 1], '/tmp/x/answer.txt');
+  assert.equal(a.at(-1), '-');
+  assert.ok(!a.some((x) => /danger|bypass|workspace-write|full-access/.test(x)));
+});
+
+test('Claude unavailable (each reason): Codex reviews with the same prompt; 0 Material passes, labelled; the findings are recorded', async () => {
+  for (const [why, out] of Object.entries(CLAUDE_GONE)) {
+    const w = await world(out, () => verdictAnswer({ head: w.remote.head, notes: [MINOR] }));
+    try {
+      assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+      assert.equal(w.cx.seen.length, 1);
+      assert.equal(w.cx.seen[0].input, w.claude.seen[0].input, 'the same prompt');
+      assert.equal(w.cx.seen[0].cwd, w.claude.seen[0].cwd, 'the same copy of exactly the head');
+      const said = w.github.statuses[0];
+      assert.equal(said.state, 'success');
+      assert.match(said.description, / by=codex$/);
+      const m = PASSED.exec(said.description);
+      assert.ok(m && m[5] === 'codex', said.description);
+      assert.deepEqual(passAsk(said).ask, [], 'the ask record reads back as before');
+      assert.ok(COPY_PASSED.test(said.description), 'the after-merge copy reads it too');
+      assert.match(w.out.join('\n'), new RegExp(`reviewer: Codex \\(Claude unavailable: ${why}\\)`));
+      assert.equal(listStamps(w.cfg.stampDir, REPO).stamps[0].reviewerModel, 'codex');
+      const lines = findingLines(w.cfg);
+      assert.equal(lines.length, 1);
+      assert.deepEqual(Object.keys(lines[0]), [...FINDING_LINE_FIELDS]);
+      assert.deepEqual({ ...lines[0], date: 'x' }, { repo: REPO, pr: 1, sha: w.remote.head, date: 'x', severity: 'minor', kind: 'unsorted', reviewer: 'codex' });
+    } finally { w.t.done(); }
+  }
+});
+
+test('Codex finds Material: the comment and the red status name it, the verdict is final, and the finding\'s kind is recorded', async () => {
+  const w = await world(CLAUDE_GONE['usage limit'], () => verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] }));
+  try {
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    const reviewer = { name: 'codex', why: 'usage limit' };
+    assert.deepEqual(w.github.statuses.map((x) => [x.state, x.description]), [['failure', failedDescription(1, reviewer)]]);
+    assert.equal(failedDescription(1, reviewer), '1 Material finding(s); see the comment (reviewer: Codex (Claude unavailable: usage limit))');
+    assert.ok(MATERIAL_FAILURE.test(failedDescription(1, reviewer)) && MATERIAL_FAILURE.test(failedDescription(3)));
+    assert.equal(COPY_MATERIAL.source, MATERIAL_FAILURE.source, 'after-merge-check.mjs keeps the same words');
+    assert.ok(isMaterialVerdict({ state: 'FAILURE', description: failedDescription(1, reviewer) }));
+    assert.match(w.p.comments[0].body, /^\*\*Bob review: 1 Material finding\(s\) on `[0-9a-f]{7}`\.\*\*/);
+    assert.match(w.p.comments[0].body, /_reviewer: Codex \(Claude unavailable: usage limit\): the same prompt and verdict format, still needing 0 Material\._/);
+    assert.deepEqual(findingLines(w.cfg).map((l) => [l.severity, l.kind, l.reviewer]), [['material', 'wrong-result', 'codex']]);
+    // Final for its head, as a Claude verdict is.
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out.at(-1), /already has a Material verdict/);
+    assert.equal(w.cx.seen.length, 1);
+  } finally { w.t.done(); }
+});
+
+test('Claude and Codex both unavailable: the review fails clearly and posts nothing', async () => {
+  for (const codex of [null, () => ({ code: -1, stdout: '', stderr: 'could not start codex: ENOENT' }), () => ({ code: 1, stdout: '', stderr: 'Not signed in to Codex' }), () => '']) {
+    const w = await world(CLAUDE_GONE['signed out'], codex);
+    try {
+      assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+      assert.match(w.out.join('\n'), /could not finish: the Claude reviewer is unavailable \(signed out\) and the Codex fallback could not run: (Codex is not installed|Codex stopped \(1\): Not signed in to Codex|Codex gave no answer)/);
+      assert.equal(w.github.statuses.length, 0);
+      assert.equal(w.p.comments.length, 0);
+      assert.equal(listStamps(w.cfg.stampDir, REPO).stamps.length, 0);
+    } finally { w.t.done(); }
+  }
+});
+
+test('Codex\'s answer is read the same way: a verdict it can\'t read, or for another head, passes nothing', async () => {
+  for (const answer of [() => 'I looked and it is fine.', () => verdictAnswer({ head: 'f'.repeat(40) })]) {
+    const w = await world(CLAUDE_GONE['timed out'], answer);
+    try {
+      assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+      assert.match(w.out.join('\n'), /could not finish: the Codex fallback: /);
+      assert.equal(w.github.statuses.length, 0);
+    } finally { w.t.done(); }
+  }
+});
+
+test('Claude reviews: Codex is never called, and nothing says Codex', async () => {
+  const w = await world(undefined, () => { throw new Error('codex must not run'); });
+  w.claude.seen.length = 0;
+  try {
+    w.io.claude = fakeClaude(() => verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] })).claude;
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.equal(w.cx.seen.length, 0);
+    assert.equal(w.github.statuses[0].description, failedDescription(1));
+    assert.ok(!w.p.comments[0].body.includes('Codex'));
+    assert.deepEqual(findingLines(w.cfg).map((l) => l.reviewer), ['claude']);
+    // What the writer wrote, the scorecard's reader reads.
+    const read = readFindings(w.cfg.findingsFile);
+    assert.equal(read.bad, 0);
+    assert.deepEqual(read.findings.map((f) => [f.repo, f.pr, f.severity, f.kind]), [[REPO, 1, 'material', 'wrong-result']]);
+  } finally { w.t.done(); }
+});
+
+test('a findings file that can\'t be written is a warning; the review stands', async () => {
+  const w = await world(undefined);
+  try {
+    w.io.claude = fakeClaude(() => verdictAnswer({ head: w.remote.head, notes: [MINOR] })).claude;
+    writeFileSync(join(w.t.root, 'blocker'), 'a file, not a folder\n');
+    w.cfg.findingsFile = join(w.t.root, 'blocker', 'findings.jsonl');
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+    assert.match(w.out.join('\n'), /\(Warning: the review's findings could not be added to .*findings\.jsonl \(E[A-Z]+\); the review itself stands\.\)/);
+    assert.equal(w.github.statuses[0].state, 'success');
+  } finally { w.t.done(); }
+});
+
+test('the AO reviewer: the same fallback, its status and stamp name Codex, and its findings are recorded', async () => {
+  const t = tempRoot();
+  try {
+    const remote = await localRemote(t.root);
+    const cfg = makeCfg(t.root, { gitUrl: remote.gitUrl });
+    const github = new FakeGitHub();
+    github.addPr(REPO, { head: remote.head });
+    const io = fakeIo({ github, claude: fakeClaude(() => CLAUDE_GONE['not installed']).claude });
+    const cx = fakeCodex(() => verdictAnswer({ head: remote.head, notes: [{ ...MINOR, kind: 'unclear-copy' }] }));
+    io.codex = cx.codex;
+    await reviewPass({ cfg, io });
+    assert.equal(cx.seen.length, 1);
+    assert.deepEqual(github.statuses.map((x) => [x.state, x.description]), [['success', '0 Material on this commit (reviewer) (reviewer: Codex (Claude unavailable: not installed))']]);
+    assert.equal(listStamps(cfg.stampDir, REPO).stamps[0].reviewerModel, 'codex');
+    assert.deepEqual(findingLines(cfg).map((l) => [l.severity, l.kind, l.reviewer]), [['minor', 'unclear-copy', 'codex']]);
+  } finally { t.done(); }
+});

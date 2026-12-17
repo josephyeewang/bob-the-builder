@@ -62,12 +62,16 @@ export async function latestReview(io, repo, sha) {
  * ask-first verdict of exactly the commit that was reviewed. A pass from before the kinds were recorded has no "ask=";
  * merge-pr treats it as ask-first. `ask` is review-pr's res.ask (a list of kind names, or null); tests may leave it out.
  */
-export const passedDescription = (role, { base, mergeBase, ask = [] }) => {
+export const passedDescription = (role, { base, mergeBase, ask = [], reviewer = null }) => {
   const words = `0 Material on this commit (${role}) base=${base}@${String(mergeBase).slice(0, 12)}`;
   const full = `${words} ask=${askWords(ask)}`;
-  return full.length > DESCRIPTION_MAX && Array.isArray(ask) && ask.length ? `${words} ask=yes` : full;
+  const fits = full.length > DESCRIPTION_MAX && Array.isArray(ask) && ask.length ? `${words} ask=yes` : full;
+  // The Codex fallback (ao/review/review.mjs) is named at the end when it fits; the findings comment and the printed
+  // verdict always name it. passWordsProblem's room check is for the words above, which every pass carries.
+  const by = reviewer?.name === 'codex' ? ' by=codex' : '';
+  return by && fits.length + by.length <= DESCRIPTION_MAX ? `${fits}${by}` : fits;
 };
-export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})(?: ask=([a-z0-9,-]{1,120}))?$/;
+export const PASSED = /^0 Material on this commit \((reviewer|auditor)\) base=([A-Za-z0-9._/-]{1,200})@([0-9a-f]{12})(?: ask=([a-z0-9,-]{1,120}))?(?: by=(codex))?$/;
 /** GitHub keeps at most this many characters of a status's description. */
 export const DESCRIPTION_MAX = 140;
 

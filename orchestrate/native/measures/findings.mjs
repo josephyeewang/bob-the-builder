@@ -1,16 +1,16 @@
 // The review findings file, read for the scorecard's 30-day repeat measure: ~/.bob/review/findings.jsonl, one JSON
 // object per finding:
-//   {"repo":"owner/repo","pr":12,"sha":"<commit>","date":"YYYY-MM-DD or an ISO time","severity":"material|minor|cosmetic","kind":"<kebab-case kind>"}
-// Used when present; the review does not write it yet (a later change to orchestrate/native/review/ adds the writer,
-// roadmap row R-RG-3). Until then the scorecard falls back to the audit ledger and says so. This file only reads it.
+//   {"repo":"owner/repo","pr":12,"sha":"<commit>","date":"YYYY-MM-DD or an ISO time","severity":"material|minor|cosmetic","kind":"<kebab-case kind>","reviewer":"claude|codex"}
+// Every finished review writes it (roadmap row R-RG-3): ao/review/findings-log.mjs appends one line per finding, with
+// the kind the reviewer named, and holds the line's one definition (its fields, the file's place, what a readable line
+// is), which this reader uses. With no file, or nothing in it for the repository, the scorecard falls back to the audit
+// ledger and says so. This file only reads it.
 
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { dayStart, DAY_MS, localDay } from './common.mjs';
+import { findingsFile, lineProblem, UNSORTED_KIND } from '../../ao/review/findings-log.mjs';
 
-export const findingsFile = (home) => join(home, '.bob', 'review', 'findings.jsonl');
-const KIND = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const SEVERITY = new Set(['material', 'minor', 'cosmetic']);
+export { findingsFile };
 
 /** The finding's local day: a plain YYYY-MM-DD as written, an ISO time in this Mac's time zone; null when unreadable. */
 export function findingDay(date) {
@@ -35,9 +35,8 @@ export function readFindings(file, readFile = (f) => readFileSync(f, 'utf8')) {
     let o;
     try { o = JSON.parse(line); } catch { bad += 1; continue; }
     const day = findingDay(o?.date);
-    const pr = Number(o?.pr);
-    if (!o || typeof o.repo !== 'string' || !Number.isInteger(pr) || pr < 1 || !day || !SEVERITY.has(o.severity) || !KIND.test(String(o.kind ?? ''))) { bad += 1; continue; }
-    findings.push({ repo: o.repo, pr, day, severity: o.severity, kind: o.kind });
+    if (lineProblem(o) || !day) { bad += 1; continue; }
+    findings.push({ repo: o.repo, pr: Number(o.pr), day, severity: o.severity, kind: o.kind });
   }
   return { findings, bad };
 }
@@ -53,6 +52,7 @@ export function findingRepeats(findings, { repo, from, to, days = 30 }) {
   const inWin = (day) => dayStart(day) >= dayStart(localDay(from)) && dayStart(day) < to;
   const occ = new Map(); // kind → Map pr → earliest day
   for (const f of material) {
+    if (f.kind === UNSORTED_KIND) continue; // the reviewer named no kind: not one kind of problem, so never a repeat
     if (!occ.has(f.kind)) occ.set(f.kind, new Map());
     const m = occ.get(f.kind);
     if (!m.has(f.pr) || f.day < m.get(f.pr)) m.set(f.pr, f.day);
