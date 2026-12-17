@@ -313,7 +313,7 @@ test('one problem, one id: a 600-character finding restated twice counts once', 
   const w = await world(undefined);
   const heads = [w.remote.head];
   try {
-    const say = (notes) => { w.io.claude = fakeClaude(() => verdictAnswer({ head: w.github.pr(REPO, 1).head, pass: false, notes })).claude; };
+    const answerWith = (notes) => { w.io.claude = fakeClaude(() => verdictAnswer({ head: w.github.pr(REPO, 1).head, pass: false, notes })).claude; };
     const nextHead = async (k) => {
       const h = await w.remote.addPr(k);
       await w.io.git(['-C', w.remote.dir, 'update-ref', 'refs/pull/1/head', h]);
@@ -321,11 +321,11 @@ test('one problem, one id: a 600-character finding restated twice counts once', 
       w.n.set.mergeBases.main = (await w.io.git(['-C', w.remote.dir, 'merge-base', 'main', h])).stdout.trim();
       heads.push(h);
     };
-    say([{ ...MATERIAL, kind: 'wrong-result', says: long }]);
+    answerWith([{ ...MATERIAL, kind: 'wrong-result', says: long }]);
     assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
     for (const k of [2, 3]) {
       await nextHead(k);
-      say([{ level: 'material', says: `E1 not resolved: round ${k}` }]);
+      answerWith([{ level: 'material', says: `E1 not resolved: round ${k}` }]);
       assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1, w.out.join('\n'));
     }
     const lines = findingLines(w.cfg);
