@@ -150,7 +150,7 @@ export function readBackPlan(plan, { code, permission, rowExists = null }) {
 
 export const WORKER_HEAD = (repo) => [
   `You are a worker on ${repo}. Build only the card below, prove it with the product's own checks and tests, then open one pull request against the default branch and stop.`,
-  'Never merge anything, never push to the default branch, never edit .github/workflows, and never use a Merge button: the owner\'s review stamp and merge gate do that.',
+  'Never merge a pull request (the one merge you make is bringing the default branch into your own branch), never force-push, never push to the default branch, never edit .github/workflows, and never use a Merge button: the owner\'s review stamp and merge gate do that.',
   'Your standing worker rules are in the attached rules file. Read it first and follow it.',
 ];
 

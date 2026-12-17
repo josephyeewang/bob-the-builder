@@ -370,7 +370,7 @@ test('run 5: a dependency merges mid-pass; the card file says merged before its 
     assert.equal(file.cards['C-1'].doc.state, 'merged', 'C-1 is saved as merged before C-2 starts');
     assert.equal(file.cards['C-1'].doc.merged.sha, MERGE);
     assert.ok(req.prompt.includes(`C-1 (merge commit ${MERGE})`), req.prompt);
-    assert.match(req.prompt, /`git fetch origin main` and `git rebase origin\/main`/);
+    assert.match(req.prompt, /`git fetch origin main` and `git merge origin\/main`/);
     assert.ok(req.prompt.indexOf('merge commit') < req.prompt.indexOf('## Done when'), 'the first step comes before the brief');
     // The reader saves what it learned (a pull request number) only after the gate's writes.
     reader.cards['C-1'].doc.prs = [1];

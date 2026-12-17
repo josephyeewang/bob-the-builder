@@ -58,7 +58,7 @@ test('card → AO request: every field explicit, permission from config, rules f
   assert.equal(req.displayName, 'C-1 Export button on the report page');
   assert.equal(Buffer.from(req.attachments[0].data, 'base64').toString('utf8'), RULES);
   assert.equal(req.attachments[0].mimeType, 'text/plain');
-  assert.match(req.prompt, /Never merge anything, never push to the default branch/);
+  assert.match(req.prompt, /Never merge a pull request .*, never force-push, never push to the default branch/);
   assert.match(req.prompt, /## Done when\nClicking Export downloads report\.csv\./);
   assert.match(req.prompt, /Card: csv-export\/C-1 \(roadmap row R-M1-csv-export-C-1\)/);
   const codex = spawnRequest({ idea: p.idea, card: p.cards[1], config, rulesText: RULES });
