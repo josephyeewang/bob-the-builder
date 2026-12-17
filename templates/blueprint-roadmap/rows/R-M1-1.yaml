@@ -11,6 +11,7 @@ trigger:
 done_when: "<a short sentence; name the objective by ID (e.g. meets O1's target), never re-type its number>"
 value: "<optional: 1 to 5, how much finishing it matters>"
 size: "<optional: S, M or L, how much work it is>"
+serves: [O1]       # what the row is for: objective ids from decided.yaml and/or safety, quality; an open row with none is a side quest
 after: []          # optional: the row ids this row waits on, e.g. [R-M1-2]; it is ready once they are all done
 waiting_on_owner:  # optional: a short text naming what the owner must give (a login, a decision); shown under Waiting on you
 status: planned   # planned = needs the owner's go; building = approved, ready or in progress; done, not done, dropped, or parked (then add why: "<the reason>")

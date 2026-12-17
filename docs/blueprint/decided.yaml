@@ -31,6 +31,36 @@ objectives:
     promise: "A non-engineer finishes a build end to end without an engineer's help."
     target: "yes (qualitative)"
     measured_by: "users' own reports through the PR-back channel; the author is the only verified case so far"
+  # O6 to O10: the five things the owner said ORCHESTRATE must do (D-051). Every open roadmap row names the objective
+  # it serves (serves:), or safety or quality; a row that serves none is a side quest and needs the owner's yes (D-052).
+  # Each "measured by" names the script that proves it today, or says plainly that nothing proves it end to end yet.
+  - id: O6
+    name: Any AI
+    promise: "Bob works the same on any AI, with its skill loaded automatically at session start."
+    target: "Claude and Codex both start with Bob loaded, with nothing pasted"
+    measured_by: "bash scripts/bob-doctor.sh checks Claude's skill link on this Mac; nothing checks another AI. Not proven end to end yet: a script that opens a fresh session on each AI and confirms Bob's rules loaded would prove it"
+  - id: O7
+    name: One front door
+    promise: "The owner talks to one tab per project, and it coordinates every other tab and helper."
+    target: "0 owner messages typed outside the front door in a week"
+    measured_by: "node orchestrate/native/measures/touches.mjs counts the owner's messages per project and week, including those typed outside that day's busiest tab (a heuristic, from local chat records). It measures; it does not prove. Not proven end to end yet: a saved week at 0 would show the target met"
+  - id: O8
+    name: Live Blueprint
+    promise: "One live Blueprint per project stays organised and answers what's next."
+    target: "every Bob project, rebuilt and checked on every change"
+    measured_by: "node scripts/blueprint/render-blueprint.mjs . (runs schema-check.mjs first) builds the page from the row files, and node orchestrate/native/next/ready.mjs <repo> lists what's next from them; bash scripts/blueprint/selftest-blueprint.sh tests both pages. Proven for Bob itself; not yet for every project"
+  - id: O9
+    name: Keeps going
+    promise: "Work keeps moving without the owner stepping in: approved work starts, stuck work is flagged, work is picked up after a restart."
+    target: "no approved row waits a day for the owner to say next"
+    measured_by: "orchestrate/native/next/ready.mjs, review/stuck.mjs and next/restart.mjs, each with its own tests (ready.test.mjs, stuck.test.mjs, restart.test.mjs). Not proven end to end yet: nothing times a row from the owner's go to its merge with no owner message in between; that record would prove it"
+  - id: O10
+    name: Learning works
+    promise: "Learning, the maximizer and the minimizer work properly: repeated problems become proposed checks, and the measures show more done for fewer owner touches."
+    target: "each ticked lesson becomes a proposed check within a week"
+    measured_by: "orchestrate/native/lessons/lessons.mjs (weekly list; propose.mjs turns a ticked lesson into a planned row), measures/scorecard.mjs, measures/touches.mjs and measures/prune-rules.mjs, tested by lessons.test.mjs, propose.test.mjs and measures.test.mjs. Not proven end to end yet: no record shows a lesson becoming a merged check that then caught a repeat, and what the maximizer and the minimizer each count is not yet written down with the owner"
+# true: an open row (planned or building) with no serves: fails schema-check.mjs, instead of a warning (D-052).
+rows_must_serve: true
 not_doing:
   - what: "Telemetry from projects that use Bob"
     why: "Bob collects nothing by design; users report effect themselves through the PR-back template, so expect a slow trickle of reports, not statistics"
