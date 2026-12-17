@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
 import { OLDER_THAN_DAYS, isFilledItem, isPlaceholder } from './rules.mjs';
 import { MARK, stampDeck } from './deck-check.mjs';
+import { scopingItemProblems } from './schema-check.mjs';
 import {
   loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen,
   statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText,
@@ -67,7 +68,8 @@ function loadScoping(root) {
   }
   if (!s || typeof s !== 'object' || !str(s.ask).trim() || isPlaceholder(s.ask)) return null;
   // A list item still holding the template's placeholders is not drawn.
-  const keep = (k) => list(s[k]).filter(isFilledItem);
+  // Drawn: an item someone wrote, with no problem (schema-check warns about the rest; the deck leaves them out).
+  const keep = (k) => list(s[k]).filter((item) => isFilledItem(item) && !scopingItemProblems(k, item).length);
   return {
     ask: str(s.ask), journey: keep('journey'), buildFrom: keep('build_from'), fixes: keep('fixes'),
     mistakes: keep('mistakes'), structure: keep('structure'), questions: keep('questions'),
@@ -200,24 +202,35 @@ function layered(parts, label, mid) {
   const bands = Math.max(...boxes.map(bandOf)) + 1;
   const deep = Array.from({ length: bands }, () => Array(cols).fill(0)); // how many boxes each band's column holds
   for (const b of boxes) deep[bandOf(b)][level.get(b.id) % MAXC]++;
+  // A loop's closing edges run in lanes under the band they leave from, inside the drawing: each band gets room below
+  // its boxes for one lane per closing edge.
+  const LANE0 = 16, LSTEP = 10;
+  const loopsFrom = Array.from({ length: bands }, () => []);
+  for (const b of boxes) for (const f of feedsOf.get(b.id)) if (back.has(`${b.id}→${f}`)) loopsFrom[bandOf(b)].push(`${b.id}→${f}`);
+  const laneRoom = (k) => (loopsFrom[k].length ? LANE0 + LSTEP * (loopsFrom[k].length - 1) + 8 : 0);
+  const bandBoxes = (k) => Math.max(...deep[k]) * (h + VGAP) - VGAP; // the height of a band's boxes
   const bandTop = [0];
-  for (let k = 1; k < bands; k++) bandTop.push(bandTop[k - 1] + Math.max(...deep[k - 1]) * (h + VGAP) - VGAP + BANDGAP);
+  for (let k = 1; k < bands; k++) bandTop.push(bandTop[k - 1] + bandBoxes(k - 1) + laneRoom(k - 1) + BANDGAP);
   const placed = Array.from({ length: bands }, () => Array(cols).fill(0));
   for (const b of boxes) {
     const band = bandOf(b), col = level.get(b.id) % MAXC;
     slot.set(b.id, { x: col * span, y: 1 + bandTop[band] + placed[band][col] * (h + VGAP), c: level.get(b.id), band });
     placed[band][col]++;
   }
-  const H = bandTop[bands - 1] + Math.max(...deep[bands - 1]) * (h + VGAP) - VGAP + 2;
+  const H = bandTop[bands - 1] + bandBoxes(bands - 1) + laneRoom(bands - 1) + 2;
   const out = [`<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(label)}">${arrow(mid)}`];
   for (const b of boxes) {
     const s = slot.get(b.id);
     for (const f of list(b.p.feeds).map(str)) {
       const t = slot.get(f);
       if (!t || f === b.id) continue;
-      // A loop's closing edge is dashed; every other edge runs to a later column (longest-path placing).
-      if (back.has(`${b.id}→${f}`)) out.push(`<line x1="${f1(s.x + w / 2)}" y1="${f1(s.y + h)}" x2="${f1(t.x + w / 2)}" y2="${f1(t.y + h + 3)}" stroke="#1A1A1A" stroke-dasharray="4 3" marker-end="url(#${mid})"/>`);
-      else if (t.band !== s.band) out.push(`<line x1="${f1(s.x + w / 2)}" y1="${f1(s.y + h)}" x2="${f1(t.x + w / 2)}" y2="${f1(t.y - 3)}" stroke="#1A1A1A" marker-end="url(#${mid})"/>`);
+      // A loop's closing edge is dashed and runs down into its lane, along it, and up into the part it returns to;
+      // every other edge runs to a later column (longest-path placing).
+      const lane = loopsFrom[s.band].indexOf(`${b.id}→${f}`);
+      if (lane >= 0) {
+        const laneY = 1 + bandTop[s.band] + bandBoxes(s.band) + LANE0 + LSTEP * lane;
+        out.push(`<path d="M${f1(s.x + w / 2 + 8)} ${f1(s.y + h)} V${f1(laneY)} H${f1(t.x + w / 2 - 8)} V${f1(t.y + h + 3)}" fill="none" stroke="#1A1A1A" stroke-dasharray="4 3" marker-end="url(#${mid})"/>`);
+      } else if (t.band !== s.band) out.push(`<line x1="${f1(s.x + w / 2)}" y1="${f1(s.y + h)}" x2="${f1(t.x + w / 2)}" y2="${f1(t.y - 3)}" stroke="#1A1A1A" marker-end="url(#${mid})"/>`);
       else out.push(`<line x1="${f1(s.x + w)}" y1="${f1(s.y + h / 2)}" x2="${f1(t.x - 3)}" y2="${f1(t.y + h / 2)}" stroke="#1A1A1A" marker-end="url(#${mid})"/>`);
     }
   }

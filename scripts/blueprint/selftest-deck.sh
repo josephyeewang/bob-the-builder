@@ -394,10 +394,26 @@ sed 's|<b>Capture notes offline</b>|<code>Capture notes offline</code>|' "$TMP/f
 expect "a planted <code> tag fails" 1 "tag browsers draw in mono" -- node "$TMP/check.mjs" "$TMP/planted-code.html"
 
 echo "the schema check reads the optional scoping file"
+# Scoping never blocks the roadmap tools: an item with a problem is warned about and left off the deck; only a
+# malformed file (the wrong type at the top level, an unknown top-level field) fails.
 cp -R "$TMP/full" "$TMP/badscope"
 sed -i.bak 's/kind: add/kind: maybe/' "$TMP/badscope/docs/blueprint/scoping.yaml"
-expect "a fix whose kind is not fix or add fails" 1 'kind "maybe" is not fix or add' -- node "$HERE/schema-check.mjs" "$TMP/badscope"
-expect "the deck refuses data that fails the schema check" 2 "fail schema-check" -- node "$DECK" "$TMP/badscope" --out "$TMP/badscope.html"
+expect "a fix whose kind is not fix or add: a warning, not a failure" 0 'warning: .*fixes\[1\]: kind "maybe" is not fix or add; the deck leaves this item out' -- node "$HERE/schema-check.mjs" "$TMP/badscope"
+render "$TMP/badscope" "$TMP/badscope.html"
+if grep -q 'Keep both sides of a conflict' "$TMP/badscope.html" && ! grep -q 'A sync status line' "$TMP/badscope.html"; then ok "... and the deck leaves that item out, keeping the rest"
+else bad "the deck drew the fix with a bad kind, or dropped the good one"; fi
+cp -R "$TMP/full" "$TMP/nolicense"
+sed -i.bak '/^    license: MIT$/d' "$TMP/nolicense/docs/blueprint/scoping.yaml"
+expect "a written source with no license: a warning, not a failure" 0 'warning: .*build_from\[0\]: missing "license"; the deck leaves this item out' -- node "$HERE/schema-check.mjs" "$TMP/nolicense"
+expect "... the page builder still runs (so tick and add-row do)" 0 "render-blueprint: wrote" -- node "$HERE/render-blueprint.mjs" "$TMP/nolicense" --out "$TMP/nolicense-pages"
+set +e; got="$(sheets_of "$TMP/nolicense/docs/blueprint/BLUEPRINT-deck.html" 2>&1)"; set -e
+if [[ "$got" == "$(grep -vxF 'Build from' <<<"$FULL_SHEETS")" ]]; then ok "... and its only source is left out, so the build-from sheet goes"; else bad "the deck drew a source with a missing license" "$got"; fi
+expect "add-row works with that half-filled scoping.yaml" 0 "" -- node "$BOB/orchestrate/native/review/add-row-native.mjs" "$TMP/nolicense" --title "Export notes" --done-when "a note exports" --module M1 --now 2031-03-10T09:00:00Z
+expect "... and the new row is on both pages" 0 "Export notes" -- grep -h "Export notes" "$TMP/nolicense/docs/blueprint/BLUEPRINT.md" "$TMP/nolicense/docs/blueprint/BLUEPRINT-deck.html"
+cp -R "$TMP/full" "$TMP/listscope"
+sed -i.bak 's/^journey:$/journey: "one line, not a list"/; /^  - n: /,/^build_from:/{/^build_from:/!d;}' "$TMP/listscope/docs/blueprint/scoping.yaml"
+expect "a scoping list that is not a list fails" 1 '"journey" must be a list' -- node "$HERE/schema-check.mjs" "$TMP/listscope"
+expect "the deck refuses data that fails the schema check" 2 "fail schema-check" -- node "$DECK" "$TMP/listscope" --out "$TMP/listscope.html"
 cp -R "$TMP/full" "$TMP/oddscope"
 printf 'extra: "x"\n' >>"$TMP/oddscope/docs/blueprint/scoping.yaml"
 expect "an unknown field in scoping.yaml fails" 1 'unknown field "extra"' -- node "$HERE/schema-check.mjs" "$TMP/oddscope"
@@ -411,7 +427,7 @@ sed -i.bak 's/partly: \[C2\]/partly: C2/' "$TMP/scalarcover/docs/blueprint/bluep
 expect "a competitor's partly that is not a list fails" 1 '"partly" must be a list of capability IDs' -- node "$HERE/schema-check.mjs" "$TMP/scalarcover"
 cp -R "$TMP/full" "$TMP/placekind"
 sed -i.bak 's/kind: add/kind: "<fix or add>"/' "$TMP/placekind/docs/blueprint/scoping.yaml"
-expect "a written fix whose kind is still the placeholder fails" 1 'kind "<fix or add>" is not fix or add' -- node "$HERE/schema-check.mjs" "$TMP/placekind"
+expect "a written fix whose kind is still the placeholder: a warning" 0 'warning: .*kind "<fix or add>" is not fix or add' -- node "$HERE/schema-check.mjs" "$TMP/placekind"
 # The natural order: the ask filled in first, a fix still the template's placeholders. It is skipped, not failed.
 cp -R "$TMP/full" "$TMP/halfscope"
 # (awk, not sed: a newline in sed's replacement text is GNU-only.)
@@ -436,7 +452,16 @@ for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++
   if (ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah) overlaps++;
 }
 const n = (xs) => new Set(xs).size;
-console.log(`boxes=${boxes.length} columns=${n(boxes.map((b) => b[0]))} rows=${n(boxes.map((b) => b[1]))} dashed=${(svg.match(/stroke-dasharray/g) || []).length} overlaps=${overlaps}`);
+// Every y a line or path reaches must lie inside the viewBox, or the browser clips it away.
+const H = Number((svg.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/) || [])[1]);
+const ys = [];
+for (const m of svg.matchAll(/<line [^>]*y1="([\d.-]+)"[^>]*y2="([\d.-]+)"/g)) ys.push(Number(m[1]), Number(m[2]));
+for (const m of svg.matchAll(/<path d="M[\d.-]+ ([\d.-]+)((?: [VH][\d.-]+)*)"/g)) {
+  ys.push(Number(m[1]));
+  for (const v of m[2].matchAll(/V([\d.-]+)/g)) ys.push(Number(v[1]));
+}
+const outside = ys.filter((y) => !(y >= 0 && y <= H)).length;
+console.log(`boxes=${boxes.length} columns=${n(boxes.map((b) => b[0]))} rows=${n(boxes.map((b) => b[1]))} dashed=${(svg.match(/stroke-dasharray/g) || []).length} overlaps=${overlaps} outside=${outside}`);
 EOF
 # structure <dir> <file>: replace the fixture's structure list with the parts in <file>.
 structure() {
@@ -448,12 +473,12 @@ cp -R "$TMP/full" "$TMP/loop3"
 printf 'structure:\n  - id: P1\n    name: "Take"\n    feeds: [P2]\n  - id: P2\n    name: "Keep"\n    feeds: [P3]\n  - id: P3\n    name: "Send"\n    feeds: [P1]\n' >"$TMP/loop3.structure"
 structure "$TMP/loop3" "$TMP/loop3.structure"
 render "$TMP/loop3" "$TMP/loop3.html"
-expect "a 3-part loop P1 to P2 to P3 to P1: three columns, one row, one dashed edge, no overlap" 0 "^boxes=3 columns=3 rows=1 dashed=1 overlaps=0$" -- node "$TMP/layout.mjs" "$TMP/loop3.html"
+expect "a 3-part loop P1 to P2 to P3 to P1: three columns, one row, one dashed edge inside the drawing, no overlap" 0 "^boxes=3 columns=3 rows=1 dashed=1 overlaps=0 outside=0$" -- node "$TMP/layout.mjs" "$TMP/loop3.html"
 cp -R "$TMP/full" "$TMP/loopall"
 printf 'structure:\n  - id: P1\n    name: "Take"\n    feeds: [P2]\n  - id: P2\n    name: "Keep"\n    feeds: [P1, P3]\n  - id: P3\n    name: "Send"\n    feeds: [P2]\n' >"$TMP/loopall.structure"
 structure "$TMP/loopall" "$TMP/loopall.structure"
 render "$TMP/loopall" "$TMP/loopall.html"
-expect "every part fed (the walk starts at the first part): still three columns, two dashed edges" 0 "^boxes=3 columns=3 rows=1 dashed=2 overlaps=0$" -- node "$TMP/layout.mjs" "$TMP/loopall.html"
+expect "every part fed (the walk starts at the first part): still three columns, two dashed edges inside the drawing" 0 "^boxes=3 columns=3 rows=1 dashed=2 overlaps=0 outside=0$" -- node "$TMP/layout.mjs" "$TMP/loopall.html"
 cp -R "$TMP/full" "$TMP/longchain"
 {
   echo 'structure:'
@@ -462,7 +487,7 @@ cp -R "$TMP/full" "$TMP/longchain"
 } >"$TMP/longchain.structure"
 structure "$TMP/longchain" "$TMP/longchain.structure"
 render "$TMP/longchain" "$TMP/longchain.html"
-expect "a 15-part looping chain spreads over 5 columns and 3 bands, one dashed edge, no overlap" 0 "^boxes=15 columns=5 rows=3 dashed=1 overlaps=0$" -- node "$TMP/layout.mjs" "$TMP/longchain.html"
+expect "a 15-part looping chain spreads over 5 columns and 3 bands, one dashed edge inside the drawing, no overlap" 0 "^boxes=15 columns=5 rows=3 dashed=1 overlaps=0 outside=0$" -- node "$TMP/layout.mjs" "$TMP/longchain.html"
 narrowest="$(grep -o '<rect x="[^"]*" y="[^"]*" width="[^"]*"' "$TMP/longchain.html" | sed 's/.*width="//; s/"//' | sort -n | head -1)"
 if [[ -n "$narrowest" ]] && awk -v w="$narrowest" 'BEGIN { exit !(w >= 150) }' && [[ "$(sheets_of "$TMP/longchain.html" 2>&1)" == "$FULL_SHEETS" ]]; then ok "a 15-part chain with a loop back keeps boxes at least 150 wide (narrowest $narrowest)"
 else bad "the structure diagram broke on a long chain" "narrowest box: ${narrowest:-none}"; fi
