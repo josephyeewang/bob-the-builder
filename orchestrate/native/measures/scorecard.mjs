@@ -2,8 +2,8 @@
 // The monthly scorecard (design v4 §1.5; targets P5.5 and P6.4): one page per repository and month with the measures
 // that can be counted today, each with how it is counted, and the ones that can't be counted yet marked "not counted:
 // needs <X>", never guessed. It reads GitHub, the repository's git history, its audit-ledger.json and the weekly
-// lessons lists in ~/.bob/lessons, the review findings file ~/.bob/review/findings.jsonl when present (the review does
-// not write it yet), the owner's local chat records (counts only, touches.mjs), the saved weekly touch counts, and the
+// lessons lists in ~/.bob/lessons, the review findings file ~/.bob/review/findings.jsonl when present (every
+// finished review writes it), the owner's local chat records (counts only, touches.mjs), the saved weekly touch counts, and the
 // comments under the owner's GitHub name (shown as not counted, with why); it posts nothing. With --save it keeps the page as
 // ~/.bob/measures/scorecard-<YYYY-MM>-full.md or scorecard-<YYYY-Www>-light.md (named by the window) (its numbers beside it as .json) and the week counts as
 // touches-<YYYY-Www>.json; every page shows the change against the last saved page of the same kind (saved.mjs).
@@ -24,8 +24,8 @@
 //                      like a changelog, are bookkeeping and left out of the file test; they are listed. The title
 //                      alone, the words alone, and the words or a shared file are printed below it as other readings.
 //   Repeats            the same kind of Material finding within 30 days. From the review findings
-//                      file ~/.bob/review/findings.jsonl (one line per finding: repo, pr, sha, date, severity, kind),
-//                      used when present; the review does not write it yet. From it: a kind of Material finding seen on
+//                      file ~/.bob/review/findings.jsonl (one line per finding: repo, pr, sha, date, severity, kind,
+//                      reviewer), which every finished review writes; used when present. From it: a kind of Material finding seen on
 //                      one pull request and again on another within 30 days, the later in the window. Without it (or
 //                      with nothing in it for this repository), from audit-ledger.json: a Tier-1 entry with
 //                      Material findings whose class of work had another such entry in the 30 days before it (the ledger
@@ -60,17 +60,17 @@ import { json } from '../../ao/gate/github.mjs';
 import { outDir } from '../lessons/config.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 import { fixCommits, logArgs } from '../lessons/fix-commits.mjs';
-import { addDays, dayStart, DAY_MS, duration, localDay, median, parseOptions, percent, repoOf, SEARCH_CAP, searchAll } from './common.mjs';
+import { REPEAT_DAYS, addDays, dayStart, DAY_MS, duration, localDay, median, parseOptions, percent, repoOf, SEARCH_CAP, searchAll } from './common.mjs';
 import { tickedClasses } from '../lessons/ticks.mjs';
 import { CHAT_KEEP_DAYS, countTouches, fromDays, githubComments, HEURISTIC, isoWeek, liveHolds, measuresDir, mondayOf, projectOf, readWeek, saveWeeks, summary, weekly, weekStart } from './touches.mjs';
-import { findingRepeats, findingsFile, readFindings } from './findings.mjs';
+import { findingRepeats, findingsCover, findingsFile, readFindings } from './findings.mjs';
 import { readSaved, savedBase, saveScorecard, trendLines, windowKey } from './saved.mjs';
 
 export const USAGE = 'usage: scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM|current | --light [--week YYYY-Www]] [--ledger <audit-ledger.json>] [--lessons <folder>] [--findings <findings.jsonl>] [--save]';
 /** More messages than this outside the front door in one week, and the page suggests fewer, larger cards (R-LS-1). */
 export const LARGER_CARDS_OVER = 10;
 export const REWORK_DAYS = 14;
-export const REPEAT_DAYS = 30;
+export { REPEAT_DAYS }; // its one definition is common.mjs, which findings.mjs reads too
 export const BOOKKEEPING_SHARE = 0.25;
 export const BOOKKEEPING_MIN = 4;
 export const GH_FILES_CAP = 100;
@@ -325,15 +325,18 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   out.push('');
 
   out.push(`## Repeats: the same kind of Material finding within ${REPEAT_DAYS} days`, '');
-  const useLedger = !found || found.missing || !found.result.forRepo;
+  const cover = found && !found.missing ? findingsCover(found.result, win) : { use: false, firstDay: null };
+  const useLedger = !cover.use;
   if (found && !found.missing && !useLedger) {
     const r = found.result;
     out.push(`Source used: the review findings file ${found.file}.`);
     out.push(`Review findings: **${r.repeats.length}** kind${r.repeats.length === 1 ? '' : 's'} of Material finding came back within ${REPEAT_DAYS} days in the ${unit} (${r.inMonth} Material finding${r.inMonth === 1 ? '' : 's'} for ${repo} in the ${unit}; ${r.kinds} kind${r.kinds === 1 ? '' : 's'} seen in all).${r.repeats.map((x) => ` \`${x.kind}\`: #${x.first.pr} on ${x.first.day}, then #${x.second.pr} on ${x.second.day}.`).join('')}`);
-    out.push(`How it is counted: grouped by each finding's kind; one pull request is one occasion of a kind, and a kind counts when a second pull request has it within ${REPEAT_DAYS} days of an earlier one, the later in the ${unit}.${found.bad ? ` ${found.bad} line${found.bad === 1 ? '' : 's'} of the file could not be read and ${found.bad === 1 ? 'was' : 'were'} left out.` : ''}`);
+    out.push(`How it is counted: grouped by each finding's kind; one finding is one occasion, however many rounds or pull requests restate it as not resolved, and a kind counts when a different finding of it, on another pull request, comes within ${REPEAT_DAYS} days of an earlier one, the later in the ${unit}. The Material count is the distinct findings.${found.bad ? ` ${found.bad} line${found.bad === 1 ? '' : 's'} of the file could not be read and ${found.bad === 1 ? 'was' : 'were'} left out.` : ''}`);
   }
   if (useLedger) {
-    const why = !found || found.missing ? `the review findings file (${found?.file ?? 'none named'}) is not there; it is used when present, and the review does not write it yet` : `the review findings file ${found.file} holds nothing for ${repo}`;
+    const why = !found || found.missing ? `the review findings file (${found?.file ?? 'none named'}) is not there yet; every finished review writes it, and it is used when present`
+      : cover.firstDay ? `the review's findings record for ${repo} starts on ${cover.firstDay} (${found.file}), and a repeat in this ${unit} looks back ${REPEAT_DAYS} days, to ${cover.needed}; earlier days come from the audit ledger, so the whole ${unit} is counted from it`
+        : `the review findings file ${found.file} holds nothing for ${repo}`;
     out.push(`Source used: the audit ledger, because ${why}.`);
   }
   if (!useLedger) { /* the findings file is the measure; the ledger's coarse stand-in is not shown */ } else if (ledger.missing) out.push(`Audit ledger: not counted: needs an audit-ledger.json (${ledger.missing}).`);
@@ -517,7 +520,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     }
   } catch (e) { failed = true; lessons.missing = `${lessonsDir} could not be read: ${e.message}`; notes.push(`lessons lists: FAILED (${e.message})`); }
 
-  // Review findings, used when the file is present (the review does not write it yet); the ledger above is the
+  // Review findings, which every finished review writes, used when the file is present; the ledger above is the
   // fallback when it is missing or holds nothing for this repository.
   const fFile = o.findings ? resolve(o.findings) : findingsFile(home);
   let found;
@@ -569,7 +572,8 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     if (counted.partial) failed = true;
   } catch (e) { failed = true; notes.push(`chat records: FAILED (${e.message})`); }
 
-  const useFindings = Boolean(found && !found.missing && found.result.forRepo);
+  // The same choice the page makes (findingsCover): the file only when it covers the whole window.
+  const useFindings = Boolean(found && !found.missing && findingsCover(found.result, win).use);
   const measures = {
     rework: rw && rw.merges ? { part: rw.readings.wordsAndFile, whole: rw.merges } : null,
     // Only the source the page used, so the trend never compares a source this page did not use.

@@ -36,6 +36,8 @@ export async function repoOf(io, dir) {
 
 /** The start of the owner's local day `ymd` (YYYY-MM-DD). */
 export const dayStart = (ymd) => { const [y, m, d] = ymd.split('-').map(Number); return new Date(y, m - 1, d); };
+/** How far back a repeat looks: the same kind of problem again within this many days (every repeat measure, and how much of the findings file a window needs). */
+export const REPEAT_DAYS = 30;
 export const addDays = (date, n) => { const d = new Date(date); d.setDate(d.getDate() + n); return d; };
 export { localDay };
 

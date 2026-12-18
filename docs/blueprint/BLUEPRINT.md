@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `95a3dbdd8b2a`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `f4ecb649f213`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -531,7 +531,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-OR-09` | Make M8 real: the Blueprint wired into every project | `BP` | — | ORCHESTRATE lead | Mon 7 Dec 2026 | every Bob project has a Blueprint its checks keep true, Bob's own first | building | #726, #727, #728 |
 | `R-RG-1` | A script sorts every risky change | `RG` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | rules files, messages to people and first customer launches are flagged by a script from the changed files, as deletions, database and hosting changes already are | done | merged josephyeewang/bob-the-builder#741 at 87e9dbdd1f84 |
 | `R-RG-2` | Every merge names its roadmap step, and the tick lands though main refuses direct pushes | `RG` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | merge-pr refuses a change with no Row line unless it says why; the tick lands through a tick-only change | done | merged josephyeewang/bob-the-builder#746 at cda7e7b4244b |
-| `R-RG-3` | A second reviewer when Claude is unavailable; reviews record each finding's kind | `RG` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | review-pr falls back to Codex read-only, labelled, still needing 0 Material; each review appends its findings' kinds to the audit ledger | building | — |
+| `R-RG-3` | A second reviewer when Claude is unavailable; reviews record each finding's kind | `RG` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | review-pr falls back to Codex read-only, labelled, still needing 0 Material; each review appends its findings' kinds to \~/.bob/review/findings.jsonl, which the scorecard reads | building | — |
 | `R-RT-1` | The review timer covers every Bob project and flags stuck work | `RT` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a change waiting on checks or review over an hour is listed at session start by the ready list | done | merged josephyeewang/bob-the-builder#742 at c95de22b71bf |
 | `R-SK-1` | Approved work starts by itself: a check at session start and after each merge | `SK` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a card the owner said go on starts without another prompt once what it depends on has merged; nothing without a go ever starts | done | merged josephyeewang/bob-the-builder#744 at 0562c91405e0 |
 | `R-SK-2` | Pick up after a restart | `SK` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | after a Mac restart, the first session lists every unfinished card (open pull requests, work copies with changes, helpers that stopped) and offers to resume each | done | merged josephyeewang/bob-the-builder#744 at 0562c91405e0 |
@@ -582,6 +582,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `95a3dbdd8b2a`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `f4ecb649f213`. Never deleted: the research library and history keep every entry._
 
 _Page weight: 587 lines, 25 rows shown, 0 collapsed._

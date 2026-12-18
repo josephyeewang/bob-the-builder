@@ -11,6 +11,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { DEFAULT_PORT } from '../front-door/config.mjs';
+import { findingsFile } from './findings-log.mjs';
 
 export const REPO = /^[A-Za-z0-9-]{1,39}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
 export const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
@@ -83,6 +84,10 @@ export function parseConfig(c) {
     ghPath: c.ghPath === undefined ? 'gh' : abs(c.ghPath, 'ghPath'),
     gitPath: c.gitPath === undefined ? 'git' : abs(c.gitPath, 'gitPath'),
     claudePath: c.claudePath === undefined ? 'claude' : abs(c.claudePath, 'claudePath'),
+    // The second reviewer, used only when Claude can't review (review.mjs claudeUnavailable).
+    codexPath: c.codexPath === undefined ? 'codex' : abs(c.codexPath, 'codexPath'),
+    // Where every finished review adds its findings, one line each (findings-log.mjs); the scorecard reads it.
+    findingsFile: c.findingsFile === undefined ? findingsFile(homedir()) : abs(c.findingsFile, 'findingsFile'),
     // Where a repository is fetched from; {repo} is filled in. Tests point it at a local folder.
     // The address goes on git's command line, so it may not carry a sign-in (user:token@host); gh's helper signs in.
     gitUrl: c.gitUrl === undefined ? 'https://github.com/{repo}.git'

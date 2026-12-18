@@ -23,7 +23,7 @@ export function makeCfg(root, over = {}) {
   mkdirSync(stateDir, { mode: 0o700, recursive: true });
   const tokenFile = join(root, 'robot-alerts-token');
   writeFileSync(tokenFile, `${ALERTS_TOKEN}\n`, { mode: 0o600 });
-  return parseConfig({ ownerLogin: OWNER, repos: [{ repo: REPO }], stampDir, stateDir, alerts: { repo: ALERTS, tokenFile }, frontDoor: { stateDir: join(root, 'front-door') }, ...over });
+  return parseConfig({ ownerLogin: OWNER, repos: [{ repo: REPO }], stampDir, stateDir, alerts: { repo: ALERTS, tokenFile }, frontDoor: { stateDir: join(root, 'front-door') }, findingsFile: join(root, 'findings.jsonl'), ...over });
 }
 
 export const green = () => [{ __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS' }];

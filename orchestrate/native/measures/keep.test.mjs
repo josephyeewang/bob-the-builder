@@ -210,7 +210,9 @@ test('scorecard: the weekly light run covers the week just ended (Monday to Sund
   const home = tempDir('orch-keep-home-');
   const findings = join(home, '.bob', 'review', 'findings.jsonl');
   mkdirSync(join(home, '.bob', 'review'), { recursive: true });
-  writeFileSync(findings, `${JSON.stringify({ repo: 'o/r', pr: 1, sha: 'a', date: '2026-12-01', severity: 'material', kind: 'missing-test' })}\n`);
+  // The file's first line for o/r is 30 days before the week's first day, so the file covers the week and the 30 days
+  // a repeat looks back.
+  writeFileSync(findings, `${JSON.stringify({ repo: 'o/r', pr: 9, sha: 'c', date: '2026-10-31', severity: 'minor', kind: 'unclear-copy' })}\n${JSON.stringify({ repo: 'o/r', pr: 1, sha: 'a', date: '2026-12-01', severity: 'material', kind: 'missing-test' })}\n`);
   const argv = ['--dir', dir, '--repo', 'o/r', '--light', '--save'];
   // Monday 7 Dec: the week just ended is W49 (30 Nov to 6 Dec).
   // Under the owner's name: one comment he typed, and three Bob's tools posted (a review, an approval record, an alert).
@@ -252,6 +254,29 @@ test('scorecard: the weekly light run covers the week just ended (Monday to Sund
   assert.equal(k.measures.findingRepeats, 1);
   assert.equal(k.measures.touches.messages, 10);
   assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light', '--month', '2026-11'], io: fakeGh().io, now: new Date(2026, 11, 14), home, ...capture() }), 2);
+});
+
+test('scorecard: a window the findings file does not cover with its 30-day look-back is counted from the audit ledger, and says so', async () => {
+  const dir = repo();
+  const home = tempDir('orch-keep-home-');
+  const findings = join(home, '.bob', 'review', 'findings.jsonl');
+  mkdirSync(join(home, '.bob', 'review'), { recursive: true });
+  // The review started writing the file on 11 Dec.
+  writeFileSync(findings, [
+    { repo: 'o/r', pr: 1, sha: 'a', date: '2026-12-11', severity: 'material', kind: 'missing-test', id: 'aaaaaaaaaaa1' },
+    { repo: 'o/r', pr: 2, sha: 'b', date: '2026-12-20', severity: 'material', kind: 'missing-test', id: 'aaaaaaaaaaa2' },
+  ].map((o) => `${JSON.stringify(o)}\n`).join(''));
+  const run = async (argv, now) => { const c = capture(); await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', ...argv], io: fakeGh().io, now, home, countTouchesFn: touchesOf(1, new Date(2026, 11, 21), dir), ...c }); return c.lines.join('\n'); };
+  const note = (needed) => new RegExp(`Source used: the audit ledger, because the review's findings record for o/r starts on 2026-12-11 \\(.*findings\\.jsonl\\), and a repeat in this (week|month) looks back 30 days, to ${needed}; earlier days come from the audit ledger, so the whole \\1 is counted from it\\.`);
+  // The week of 21 Dec starts 10 days after the file's first line: a repeat on 21 Dec looks back to 21 Nov, which the
+  // file never saw, so the ledger is used.
+  const week = await run(['--light', '--week', '2026-W52'], new Date(2027, 0, 4, 8));
+  assert.match(week, note('2026-11-21'));
+  assert.doesNotMatch(week, /Review findings: \*\*/);
+  // December, the same.
+  assert.match(await run(['--month', '2026-12'], new Date(2027, 0, 4, 8)), note('2026-11-01'));
+  // The week of 11 Jan 2027 looks back to 12 Dec, inside the file: the file is used.
+  assert.match(await run(['--light', '--week', '2027-W02'], new Date(2027, 0, 18, 8)), /Source used: the review findings file /);
 });
 
 test('scorecard: on a Monday the 1st the monthly and the weekly pages are kept apart, and each trends only against its own kind', async () => {
@@ -317,7 +342,7 @@ test('scorecard: more than 10 messages outside the front door in a week says "co
   const t = out.lines.join('\n');
   assert.match(t, /\*\*Consider fewer, larger cards:\*\* 2026-W50 had 12 messages outside the front door \(more than 10 in a week\)/);
   assert.match(t, /- Your own comments on GitHub: not counted: .*\(the comments could not be read: your GitHub login could not be read/);
-  assert.match(t, /Source used: the audit ledger, because the review findings file .* is not there; it is used when present, and the review does not write it yet\./);
+  assert.match(t, /Source used: the audit ledger, because the review findings file .* is not there yet; every finished review writes it, and it is used when present\./);
   const few = capture();
   await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light'], io: fakeGh().io, now: new Date(2026, 11, 14, 8), home, countTouchesFn: touchesOf(20, new Date(2026, 11, 9), dir), ...few });
   assert.doesNotMatch(few.lines.join('\n'), /larger cards/, '10 outside is not more than 10');

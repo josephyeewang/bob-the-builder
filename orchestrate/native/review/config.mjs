@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_ASK_TYPES, REPO } from '../../ao/review/config.mjs';
+import { findingsFile } from '../../ao/review/findings-log.mjs';
 
 export { REPO };
 /** A branch name as review-pr, merge-pr and launchd take it after --base. */
@@ -93,6 +94,10 @@ export function nativeConfig({ home = homedir(), readFile = (f) => readFileSync(
     ghPath: 'gh',
     gitPath: 'git',
     claudePath: 'claude',
+    // The second reviewer, used only when Claude can't review (ao/review/review.mjs claudeUnavailable).
+    codexPath: 'codex',
+    // Every finished review adds its findings here, one line each (ao/review/findings-log.mjs); the scorecard reads it.
+    findingsFile: findingsFile(home),
     gitUrl: 'https://github.com/{repo}.git',
   };
 }

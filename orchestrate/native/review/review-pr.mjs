@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The review before every merge, freed from AO (design §0.1, roadmap step 3). It reuses the built reviewer as it is
 // (ao/review/review.mjs reviewPr: a clean temp copy of exactly the head, `claude -p --restricted` with Read, Grep and
-// Glob only, M5's checklist and verdict format) and posts the green or red "bob/review" status on that head. What
+// Glob only, M5's checklist and verdict format; Codex read-only when Claude can't review) and posts the green or red "bob/review" status on that head. What
 // differs from the AO reviewer: the brief is the pull request's own description (no /idea card), it runs as the owner's
 // own gh login on any repository that login can read, it needs no config file and no alerts login, and it prints.
 //
@@ -53,10 +53,11 @@
 import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { reviewPr, findingsComment, failedDescription } from '../../ao/review/review.mjs';
+import { reviewPr, findingsComment, failedDescription, recordFindings, reviewerLabel } from '../../ao/review/review.mjs';
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { writeStamp, ownerDir, HEX40 } from '../../ao/review/stamp.mjs';
 import { realIo } from '../../ao/review/io.mjs';
+import { idOf, kindOf } from '../../ao/review/findings-log.mjs';
 import { readPr, openPrs, checksGreen, checkState, postStatus, isStampStatus } from '../../ao/gate/github.mjs';
 import { withLock } from '../../ao/gate/lock.mjs';
 import { nativeConfig, readRepos } from './config.mjs';
@@ -192,7 +193,7 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
     return withEarlier(describeContext(body), earlier);
   };
   const claimed = await withLock(claims, `${repo.replace('/', '__')}__${head}`, 2 * cfg.reviewer.timeoutMin * 60_000, async () => {
-    const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels };
+    const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels, headRepo: view.headRepo };
     const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
     const res = held(done, earlier);
     return settle({ cfg, io, repo, n, head, tree, res, print, base: view.base, branch: view.branch, headOwner: view.headOwner, patchId });
@@ -217,11 +218,18 @@ function held(res, earlier) {
 
 async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, headOwner, patchId }) {
   const now = io.now();
+  const codex = res.reviewer?.name === 'codex';
+  if (res.outcome === 'pass' || res.outcome === 'blocked') {
+    // Every finished review adds its findings, with their kinds, to the findings file the scorecard reads. A write
+    // that fails is said and never fails the review.
+    const warn = recordFindings({ cfg, repo, n, head, now, res });
+    if (warn) print(`(Warning: ${warn}.)`);
+  }
   if (res.outcome === 'pass') {
     // The merge base posted is the one the review package's diff started from, so the pass names what was read. The
     // ask-first kinds the reviewer named go into the pass too (null, "did not say", is recorded as such), so merge-pr
     // reads them for exactly this commit and waits for the owner's yes.
-    const on = { base, mergeBase: res.base, ask: Array.isArray(res.ask) ? res.ask : null };
+    const on = { base, mergeBase: res.base, ask: Array.isArray(res.ask) ? res.ask : null, reviewer: res.reviewer };
     const words = HEX40.test(res.base ?? '') ? passWordsProblem(res.role, on) : 'the review named no merge base';
     if (words) {
       print(`0 Material on ${short(head)}, but the pass can't be posted: ${words}.`);
@@ -230,7 +238,7 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, 
     const minor = res.notes.filter((f) => f.level === 'minor');
     const cosmetic = res.notes.filter((f) => f.level === 'cosmetic');
     writeStamp(cfg.stampDir, {
-      repo, pr: n, sha: head, time: now.toISOString(), reviewerModel: cfg.reviewer.model, modelsUsed: res.modelsUsed, role: res.role, ask: res.ask,
+      repo, pr: n, sha: head, time: now.toISOString(), reviewerModel: codex ? 'codex' : cfg.reviewer.model, modelsUsed: res.modelsUsed, role: res.role, ask: res.ask,
       minor: minor.length, cosmetic: cosmetic.length,
     });
     if (!(await postStatus(io, repo, head, 'success', passedDescription(res.role, on)))) {
@@ -238,6 +246,7 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, 
       return 1;
     }
     print(`0 Material — stamped ${short(head)}`);
+    if (codex) print(`  ${reviewerLabel(res.reviewer)}: the same prompt and verdict format, still needing 0 Material.`);
     for (const f of [...minor, ...cosmetic]) print(`  ${f.level}${f.file ? ` ${f.file}${f.line ? `:${f.line}` : ''}` : ''}: ${f.says}`);
     if (res.ask?.length) print(`  The reviewer says this change is one Joe asks to approve first: ${res.ask.join(', ')}. merge-pr.mjs will wait for his yes (--owner-approved).`);
     if (!Array.isArray(res.ask)) print('  The reviewer did not say whether this change is one Joe asks to approve first; merge-pr.mjs treats it as one and will wait for his yes (--owner-approved).');
@@ -245,12 +254,21 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, 
   }
   if (res.outcome === 'blocked') {
     // Kept here first, so a red status that fails to post can't let the same commit be reviewed again.
-    const notes = res.notes.filter((f) => f.level === 'material').map((f) => ({ ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), says: String(f.says).slice(0, 400) }));
-    writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, branch, headOwner, tree, patchId, role: res.role, material: res.material, notes, time: now.toISOString() });
+    // A Codex verdict's mark keeps no words of Codex's: each finding's level, kind from the fixed list, its file when
+    // the change touches that file, and its id. Its words are only in the local review log. So neither a repost nor the
+    // next review's earlier findings (pr.mjs earlierFindings, restated) can carry them to GitHub.
+    const onChange = (f) => Boolean(f.file) && (res.changed ?? []).includes(f.file);
+    const notes = res.notes.filter((f) => f.level === 'material').map((f) => (codex
+      ? { level: 'material', kind: kindOf(f), ...(onChange(f) ? { file: f.file } : {}), id: idOf(f) }
+      : { ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), ...(f.kind !== undefined ? { kind: f.kind } : {}), says: String(f.says).slice(0, 400), id: idOf(f) }));
+    const codexMark = codex ? { reviewer: res.reviewer, localLog: res.localLog ?? null, changed: notes.map((f) => f.file).filter(Boolean) } : {};
+    writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, branch, headOwner, tree, patchId, role: res.role, material: res.material, notes, ...codexMark, time: now.toISOString() });
     const text = findingsComment({ head, ...res, scoped: true });
     const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: text });
-    const posted = await postStatus(io, repo, head, 'failure', failedDescription(res.material));
+    const posted = await postStatus(io, repo, head, 'failure', failedDescription(res.material, res.reviewer));
     print(text.trimEnd());
+    // Codex's own words, here only (the comment above carries none of them).
+    if (codex) for (const f of res.notes) print(`  ${f.level}${f.file ? ` ${f.file}${f.line ? `:${f.line}` : ''}` : ''}: ${f.says}`);
     if (c.code !== 0) print('(The findings could not be posted on the pull request.)');
     if (!posted) print('(The red bob/review status could not be posted.)');
     return 1;
@@ -273,10 +291,10 @@ async function repost({ io, repo, n, head, mark, view, login, print }) {
   const notes = (mark.notes ?? []).map((f) => ({ level: 'material', ...f }));
   const material = Number.isInteger(mark.material) && mark.material > 0 ? mark.material : Math.max(1, notes.length);
   if (!view.comments.some((c) => c.author === login && commentedOn(c.body) === short(head))) {
-    const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: findingsComment({ head, role: mark.role ?? 'reviewer', material, notes }) });
+    const c = await io.gh(['pr', 'comment', String(n), '--repo', repo, '--body-file', '-'], { input: findingsComment({ head, role: mark.role ?? 'reviewer', material, notes, reviewer: mark.reviewer ?? null, changed: mark.changed ?? [], localLog: mark.localLog ?? null }) });
     if (c.code !== 0) print('(The findings could not be posted on the pull request.)');
   }
-  if (await postStatus(io, repo, head, 'failure', failedDescription(material))) print(`(GitHub showed no Material verdict on ${short(head)}; the red bob/review status is posted again from this Mac's kept verdict.)`);
+  if (await postStatus(io, repo, head, 'failure', failedDescription(material, mark.reviewer ?? null))) print(`(GitHub showed no Material verdict on ${short(head)}; the red bob/review status is posted again from this Mac's kept verdict.)`);
   else print('(The red bob/review status could not be posted.)');
 }
 
