@@ -7,9 +7,9 @@
 //   node orchestrate/native/measures/usage.mjs [--weeks 1] [--json]     (the scorecard shows the same numbers)
 //
 // It reads ONLY usage fields: token counts, model names, effort, timestamps, the folder a run ran in and what kind of
-// run it was (the owner's tab or a helper; a helper's type, and whether its short task label says review, audit or
-// verify, tested in memory and never kept or printed). It never prints, saves or sends any message text, nothing
-// leaves this Mac, and it never reads .env, credentials or any file outside the two record folders.
+// run it was (the owner's tab or a helper, and a helper's type). A helper's task label is not read. It never prints,
+// saves or sends any message text, nothing leaves this Mac, and it never reads .env, credentials or any file outside
+// the two record folders.
 //
 // Sources:
 //   Claude Code  ~/.claude/projects/<folder>/*.jsonl: one file per tab. A tab started headless (its entrypoint begins
@@ -30,13 +30,12 @@
 // The measures, for each ISO week and the whole window:
 //   Calls over 300k     the share of model calls whose conversation exceeded 300,000 tokens, overall, in the owner's
 //                       own tabs, and in helpers and orchestrated sessions (target: under 10%).
-//   Model and effort    the share of calls on each model and at each effort, compared with the model-per-job rule:
-//                       correctness work (decided by the helper's type: a reviewer, auditor or verifier type, or a
-//                       general-purpose helper such as bob-helper whose task label says review or audit; a writer,
-//                       scout or lookup never is, whatever its label says) belongs on
-//                       the main model (Claude: Opus or Fable; Codex: the model the owner's own Codex tabs used most);
-//                       a scout belongs on Haiku and a writer on Sonnet; a page fetch or read-only search on Haiku or
-//                       the main model (lookups are never correctness work); every other helper on the main model.
+//   Model and effort    the share of calls on each model and at each effort, compared with the model-per-job rule,
+//                       by helper type: building and correctness work both belong on the main model (Claude: Opus or
+//                       Fable; Codex: the model the owner's own Codex tabs used most), so every helper type expects
+//                       it, except a writer (Sonnet), a scout (Haiku) and a page fetch or read-only search (Haiku or
+//                       the main model). A helper on another model is flagged. Correctness work, with its share of
+//                       calls at high effort, is counted for helper types named review, audit or verify only.
 //   Workers past 300k   helper runs with a call over 300k, in two numbers: never compacted afterwards (the target's
 //                       number: none), and compacted later in the run.
 //   Unknown usage       a run whose usage can't be read counts as a failed attempt: a call with no readable token
@@ -59,14 +58,8 @@ export const BIG_CALL = 300_000;
 export const BIG_SHARE_TARGET = 0.10;
 /** Claude's main model (the model-per-job rule: Opus or Fable for anything that can be wrong in a way that matters). */
 export const CLAUDE_MAIN = /opus|fable/i;
-/** A helper TYPE that is correctness work by itself: a reviewer, an auditor or a verifier. */
+/** A helper type that is correctness work: one named for review, audit or verify. */
 export const CORRECTNESS = /review|audit|verif/i;
-/** The general-purpose types: they do whatever their task is, so for them alone the task label decides (a review or an
- *  audit run). Any other type is decided by its type, never by words in its label, so a writer labelled "fix review
- *  findings" is a writer. */
-export const GENERAL_TYPES = new Set(['bob-helper', 'general-purpose', 'fork', 'claude']);
-/** A general-purpose helper's label that makes its run correctness work. */
-export const CORRECTNESS_LABEL = /review|audit/i;
 /** The model a helper type should run on, by the model-per-job rule; any type not listed belongs on the main model. The
  *  lookup types (a scout, a page fetcher, a read-only search) decide nothing, so they are never correctness work, and
  *  Haiku or the main model both fit a page fetch or a search. */
@@ -96,26 +89,20 @@ function newRun(name, source, kind) {
   return { name, source, kind, helperType: null, correctness: false, project: null, first: null, compactions: [], calls: [], unknownCalls: 0, started: false };
 }
 
-/**
- * Whether a helper is correctness work, decided by its type: a type named for review, audit or verify is; a writer,
- * scout or other lookup never is; a general-purpose type (GENERAL_TYPES) is when its task label says review or audit.
- * The label is tested here and never kept.
- */
-export function isCorrectness(type, label) {
+/** Whether a helper type is correctness work: named for review, audit or verify, and not a writer, scout or lookup. */
+export function isCorrectness(type) {
   const t = String(type ?? '');
-  if (t in EXPECTED || LOOKUP_TYPES.has(t)) return false;
-  if (CORRECTNESS.test(t)) return true;
-  return GENERAL_TYPES.has(t) && CORRECTNESS_LABEL.test(String(label ?? ''));
+  return !(t in EXPECTED) && !LOOKUP_TYPES.has(t) && CORRECTNESS.test(t);
 }
 
 const seenAt = (run, at) => { if (at !== null && (run.first === null || at < run.first)) run.first = at; };
 
-/** One Claude Code file → a run. `meta` is the helper's meta ({ agentType, description }) or null for a tab. */
+/** One Claude Code file → a run. `meta` is the helper's meta (only its agentType is read) or null for a tab. */
 export async function readClaudeFile(file, { name, helper, meta, now, seen }) {
   const run = newRun(name, 'claude', helper ? 'helper' : 'owner');
   if (helper) {
     run.helperType = String(meta?.agentType ?? '(type not recorded)');
-    run.correctness = isCorrectness(run.helperType, meta?.description);
+    run.correctness = isCorrectness(run.helperType);
   }
   const mine = new Set();
   let decided = helper;
@@ -195,7 +182,7 @@ export function codexKind(meta) {
   if (owner) return { kind: 'owner', helperType: null, correctness: false };
   const spawn = p.source?.subagent?.thread_spawn;
   const helperType = p.source === 'exec' ? 'orchestrated session' : spawn ? 'sub-agent' : p.thread_source ? String(p.thread_source) : 'helper';
-  return { kind: 'helper', helperType: `Codex ${helperType}`, correctness: CORRECTNESS_LABEL.test(String(spawn?.agent_path ?? '')) };
+  return { kind: 'helper', helperType: `Codex ${helperType}`, correctness: false };
 }
 
 /** One Codex session file → a run. */
@@ -378,14 +365,14 @@ export function usageSection({ m, win, now, unreadable = [], unit = 'month' }) {
     const efforts = Object.entries(m.byEffort).sort((a, b) => b[1].all - a[1].all);
     out.push('', `Calls by effort: ${efforts.map(([k, v]) => `${k} ${shareOf(v.all, t.calls)}`).join(' · ')}.`, '');
     const c = m.correctness;
-    out.push(`Correctness work (by helper type: a reviewer, auditor or verifier type, or a general-purpose helper such as bob-helper whose task label says review or audit; never a writer, scout or lookup): ${c.runs} run${c.runs === 1 ? '' : 's'}, ${c.calls} call${c.calls === 1 ? '' : 's'}, ${shareOf(c.highEffort, c.calls)} of them at high effort or above. **${m.offMain.length}** did not run on the main model${m.offMain.length ? `: ${m.offMain.slice(0, 10).map((x) => `${x.type} on ${x.models.join(', ')} (${x.day})`).join('; ')}${m.offMain.length > 10 ? `; and ${m.offMain.length - 10} more` : ''}` : ''}.`);
+    out.push(`Correctness work (helper types named review, audit or verify): ${c.runs} run${c.runs === 1 ? '' : 's'}, ${c.calls} call${c.calls === 1 ? '' : 's'}, ${shareOf(c.highEffort, c.calls)} of them at high effort or above. **${m.offMain.length}** of them did not run on the main model${m.offMain.length ? `: ${m.offMain.slice(0, 10).map((x) => `${x.type} on ${x.models.join(', ')} (${x.day})`).join('; ')}${m.offMain.length > 10 ? `; and ${m.offMain.length - 10} more` : ''}` : ''}.`);
     const oe = Object.entries(m.offExpected);
-    out.push(`Other helpers off the model the rule expects for their type: ${oe.length ? oe.map(([k, v]) => `${k} ${v}`).join(', ') : 'none'}.`, '');
+    out.push(`Other helpers off the model their type expects (building helpers such as bob-helper and general-purpose expect the main model): ${oe.length ? oe.map(([k, v]) => `${k} ${v}`).join(', ') : 'none'}.`, '');
   }
   const old = oldDays(win.from, win.to, now);
   if (old.length) out.push(`**May be incomplete:** ${old.length} day${old.length === 1 ? '' : 's'} (${old[0]}${old.length > 1 ? ` to ${old[old.length - 1]}` : ''}) ${old.length === 1 ? 'is' : 'are'} older than the 30 days Claude Code keeps chat records by default, so a tab deleted since is not counted.`);
   if (unreadable.length) out.push(`**Could not be read** (their calls are left out): ${unreadable.slice(0, 20).join(', ')}${unreadable.length > 20 ? `, and ${unreadable.length - 20} more` : ''}.`);
-  out.push(`How it is counted: from the local Claude Code and Codex chat records on this Mac, every project (the allowance is the account's, not one project's), reading token counts, model, effort, time and the kind of run only; no message text. A call's conversation is its input tokens, cached ones included. The owner's tabs are interactive tabs; helpers are sub-agents, headless (\`claude -p\`, \`codex exec\`) runs and Codex's own reviewers. The model-per-job rule: correctness work on the main model (Claude: Opus or Fable; Codex: ${m.codexMain ?? 'the model the owner\'s Codex tabs used most, none this time'}), a scout on Haiku, a writer on Sonnet, a page fetch or read-only search on Haiku or the main model, other helpers on the main model. A worker past 300k is a helper run with a call over 300k tokens; it never compacted when no compaction followed that call in the run. A run whose usage can't be read (a call with no token counts, or a helper with no readable call) counts as a failed attempt. Correctness work run in a headless tab is not told apart from other headless work: only helpers' types (and a general-purpose helper's task label) mark it.`, '');
+  out.push(`How it is counted: from the local Claude Code and Codex chat records on this Mac, every project (the allowance is the account's, not one project's), reading token counts, model, effort, time and the kind of run only; no message text. A call's conversation is its input tokens, cached ones included. The owner's tabs are interactive tabs; helpers are sub-agents, headless (\`claude -p\`, \`codex exec\`) runs and Codex's own reviewers. The model-per-job rule, by helper type: building and correctness work on the main model (Claude: Opus or Fable; Codex: ${m.codexMain ?? 'the model the owner\'s Codex tabs used most, none this time'}), a scout on Haiku, a writer on Sonnet, a page fetch or read-only search on Haiku or the main model. A helper's task label is not read. A worker past 300k is a helper run with a call over 300k tokens; it never compacted when no compaction followed that call in the run. A run whose usage can't be read (a call with no token counts, or a helper with no readable call) counts as a failed attempt. Correctness work is counted only for helper types named review, audit or verify: a review started headless (\`claude -p\`), or run by a general helper such as bob-helper, is not told apart from other work, though the model check still covers it.`, '');
   return out;
 }
 

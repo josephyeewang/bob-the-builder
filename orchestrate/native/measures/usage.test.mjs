@@ -41,7 +41,7 @@ function fixtureHome() {
   writeFileSync(join(proj, 'tab3.jsonl'), jsonl([reply({ id: 'c1', at: iso(16, 11), entrypoint: 'sdk-cli', size: 400_000 })]));
   // Helpers. A review on Sonnet: correctness work off the main model, past 300k, compacted afterwards.
   const sub = join(proj, 'tab1', 'subagents');
-  writeFileSync(join(sub, 'agent-r.meta.json'), JSON.stringify({ agentType: 'general-purpose', description: 'Fresh review of #12' }));
+  writeFileSync(join(sub, 'agent-r.meta.json'), JSON.stringify({ agentType: 'code-reviewer', description: 'Fresh review of #12' }));
   writeFileSync(join(sub, 'agent-r.jsonl'), jsonl([reply({ id: 'r1', at: iso(16, 12), model: 'claude-sonnet-5-5', size: 350_000, effort: 'medium' }), compact(iso(16, 12, 5)), reply({ id: 'r2', at: iso(16, 12, 6), model: 'claude-sonnet-5-5', size: 20_000, effort: 'medium' })]));
   // A scout on Haiku (as the rule wants) and a writer on Opus (off the expected model, but not correctness work).
   writeFileSync(join(sub, 'agent-s.meta.json'), JSON.stringify({ agentType: 'scout', description: 'verify where X lives' }));
@@ -86,7 +86,7 @@ test('usage: Codex kinds: an interactive session is the owner\'s; exec, sub-agen
   assert.equal(codexKind({ payload: { source: 'vscode', thread_source: 'user' } }).kind, 'owner');
   assert.equal(codexKind({ payload: { source: 'exec', thread_source: 'user' } }).helperType, 'Codex orchestrated session');
   const audit = codexKind({ payload: { source: { subagent: { thread_spawn: { agent_path: '/root/a07_fresh_audit' } } }, thread_source: 'subagent' } });
-  assert.deepEqual([audit.kind, audit.correctness], ['helper', true]);
+  assert.deepEqual([audit.kind, audit.correctness], ['helper', false]); // a label (its agent path) is never read for correctness
   const guard = codexKind({ payload: { source: { subagent: { other: 'guardian' } }, thread_source: 'guardian_review' } });
   assert.deepEqual([guard.kind, guard.helperType, guard.correctness], ['helper', 'Codex guardian_review', false]);
 });
@@ -116,8 +116,8 @@ test('usage: end to end on fixture records: each measure, each week, and no mess
   assert.equal(t.workersNeverCompacted, 1); // c: no compaction after its call over 300k
   assert.equal(t.workersCompactedLater, 2); // r and the Codex exec run compacted after
   assert.equal(t.unknown, 2); // u (no token counts) and v (a helper with no readable call)
-  assert.deepEqual(m.offMain.map((x) => [x.type, x.models.join()]), [['general-purpose', 'claude-sonnet-5-5']]);
-  assert.deepEqual(m.offExpected, { writer: 1, 'Codex orchestrated session': 1 }); // the scout's "verify" is a lookup, not correctness
+  assert.deepEqual(m.offMain.map((x) => [x.type, x.models.join()]), [['code-reviewer', 'claude-sonnet-5-5']]);
+  assert.deepEqual(m.offExpected, { writer: 1, 'Codex orchestrated session': 1 }); // the scout's label is never read
   assert.equal(m.codexMain, 'gpt-6.1-sol');
   assert.deepEqual(m.correctness, { runs: 1, calls: 2, highEffort: 0 });
   assert.equal(m.byModel['claude-opus-5-5'].all, 5); // a1 a2 a3 c1 w1
@@ -129,7 +129,7 @@ test('usage: end to end on fixture records: each measure, each week, and no mess
   assert.match(page, /\*\*33% \(4 of 12\)\*\* of model calls ran with more than 300k tokens of conversation \(target: under 10%, not met\)\. The owner's own tabs: 17% \(1 of 6\); helpers and orchestrated sessions: 50% \(3 of 6\)\./);
   assert.match(page, /Workers past 300k that never compacted: \*\*1\*\* \(target: none\); past 300k and compacted later in the run: 2\. Runs with unknown usage, counted as failed attempts: \*\*2\*\*\./);
   assert.match(page, /\| 2026-W51 \(not over\) \| 12 \| 33% \(4 of 12\) \| 17% \(1 of 6\) \| 50% \(3 of 6\) \| 1 \| 2 \| 2 \|/);
-  assert.match(page, /\*\*1\*\* did not run on the main model: general-purpose on claude-sonnet-5-5 \(2026-12-16\)\./);
+  assert.match(page, /\*\*1\*\* of them did not run on the main model: code-reviewer on claude-sonnet-5-5 \(2026-12-16\)\./);
   assert.doesNotMatch(page, /PLANTED|Fresh review|handoff note/);
 
   const out = [];
@@ -201,19 +201,21 @@ test('scorecard: the light weekly page carries the minimizer section, and a fail
   assert.match(bad.join('\n'), /## Minimizer[^\n]*\n\nNot counted: the usage in the chat records could not be read/);
 });
 
-test('usage: correctness work is decided by the helper type, never by words in a writer\'s or lookup\'s label', () => {
-  assert.equal(isCorrectness('writer', 'fix review findings'), false);
-  assert.equal(isCorrectness('scout', 'audit where X lives'), false);
-  assert.equal(isCorrectness('web-fetch', 'verify the docs page'), false);
-  assert.equal(isCorrectness('code-reviewer', 'anything'), true);
-  assert.equal(isCorrectness('auditor', ''), true);
-  assert.equal(isCorrectness('bob-helper', 'review-pr #12'), true);
-  assert.equal(isCorrectness('general-purpose', 'Fresh Tier-1 audit #523 r1'), true);
-  assert.equal(isCorrectness('general-purpose', 'verify the build'), false); // a general helper counts only for review or audit
-  assert.equal(isCorrectness('bob-helper', 'build card R-MT-3'), false);
-  // A writer labelled "fix review findings" on Sonnet: not correctness work, and on the model its type expects.
+test('usage: correctness work and the expected model are decided by the helper type alone; labels are never read', () => {
+  assert.equal(isCorrectness('code-reviewer'), true);
+  assert.equal(isCorrectness('auditor'), true);
+  assert.equal(isCorrectness('verifier'), true);
+  for (const t of ['writer', 'scout', 'web-fetch', 'Explore', 'bob-helper', 'general-purpose', 'fork']) assert.equal(isCorrectness(t), false, t);
   const at = new Date(2026, 11, 16, 10).getTime();
-  const writer = { name: 'w', source: 'claude', kind: 'helper', helperType: 'writer', correctness: isCorrectness('writer', 'fix review findings'), compactions: [], calls: [{ at, size: 1000, model: 'claude-sonnet-5-5', effort: 'medium' }], unknownCalls: 0, started: true, first: at };
-  const m = usageMeasures([writer], WEEK);
-  assert.deepEqual([m.correctness.runs, m.offMain.length, Object.keys(m.offExpected).length], [0, 0, 0]);
+  const helper = (helperType, model) => ({ name: `${helperType}-${model}`, source: 'claude', kind: 'helper', helperType, correctness: isCorrectness(helperType), compactions: [], calls: [{ at, size: 1000, model, effort: 'high' }], unknownCalls: 0, started: true, first: at });
+  // A bob-helper labelled "Fix review findings" (or "Build audit lens card") on the main model: fine, and not
+  // correctness work. The same card on Sonnet is flagged as off the model its type expects.
+  const fine = usageMeasures([helper('bob-helper', 'claude-opus-5-5')], WEEK);
+  assert.deepEqual([fine.correctness.runs, fine.offMain.length, fine.offExpected], [0, 0, {}]);
+  const cheap = usageMeasures([helper('bob-helper', 'claude-sonnet-5-5')], WEEK);
+  assert.deepEqual([cheap.correctness.runs, cheap.offMain.length, cheap.offExpected], [0, 0, { 'bob-helper': 1 }]);
+  // A writer on Sonnet and a scout on Haiku are where their types belong; a writer on the main model is flagged.
+  const typed = usageMeasures([helper('writer', 'claude-sonnet-5-5'), helper('scout', 'claude-haiku-5-5'), helper('web-fetch', 'claude-haiku-5-5')], WEEK);
+  assert.deepEqual(typed.offExpected, {});
+  assert.deepEqual(usageMeasures([helper('writer', 'claude-opus-5-5')], WEEK).offExpected, { writer: 1 });
 });
