@@ -787,7 +787,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
       const needed = lastMerged.some((p) => (p.files ?? []).some(isInstructionFile));
       if (needed) { try { owner = await ownerLogin(theIo); } catch (e) { ownerUnread = true; notes.push(`your GitHub login: could not be read (${e.message}), so "the owner as author" was not tested`); } }
       const diffOf = async (n) => { const r = await theIo.gh(['pr', 'diff', String(n), '--repo', repo]); if (r.code !== 0) throw new Error(`gh pr diff ${n} failed (${r.code})`); return r.stdout; };
-      learning.self = { ...await selfEdits(lastMerged, { ...win, owner, diffOf }), ownerUnread };
+      learning.self = { ...await selfEdits(lastMerged, { ...win, owner, diffOf, filesCap: GH_FILES_CAP }), ownerUnread };
       if (learning.self.unreadDiffs.length) failed = true;
     }
   }

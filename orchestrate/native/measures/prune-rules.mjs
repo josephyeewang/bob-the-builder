@@ -267,10 +267,10 @@ export function render({ dir, day, result, checks, sources, days = DEFAULT_DAYS 
 
 // ---------- the command ----------
 
-/** The rule files a folder's rules live in, as prune-rules and the scorecard read them: rules.md when tracked, else
- *  AGENTS.md and CLAUDE.md (those tracked). */
 /** The code of pruneList's error when the folder has no rule file: nothing to judge, which the scorecard says plainly. */
 export const NO_RULE_FILE = 'NO_RULE_FILE';
+/** The rule files a folder's rules live in, as prune-rules and the scorecard read them: rules.md when tracked, else
+ *  AGENTS.md and CLAUDE.md (those tracked). */
 export const ruleFiles = (tracked) => (tracked.includes('rules.md') ? ['rules.md'] : ['AGENTS.md', 'CLAUDE.md'].filter((f) => tracked.includes(f)));
 
 /**

@@ -10,7 +10,8 @@ import { tempDir } from '../../shared/test-tmp.mjs';
 import { runCmd } from '../../ao/review/io.mjs';
 import { approvalComment } from '../review/merge-pr.mjs';
 import { trendLines } from './saved.mjs';
-import { isInstructionFile, learningKept, lessonsCaught, listNames, ownerQuotesIn, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
+import { FINDING_KINDS } from '../../modules/M5-review-audit/verdict-file.mjs';
+import { CLASS_KINDS, INSTRUCTION_FILES, isInstructionFile, kindOfClass, learningKept, lessonsCaught, listNames, ownerQuotesIn, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
 import { run as scorecard } from './scorecard.mjs';
 
 const NOW = new Date(2026, 11, 20, 12, 0, 0); // 20 Dec 2026, local noon
@@ -20,10 +21,13 @@ const list = (day, classes = [], md = '') => ({ day, bundle: { result: { groups:
 
 // ---------- lessons caught within a week ----------
 
+/** A minor finding on 1 Oct: the findings record starts there, so it covers 30 days before every first time below. */
+const START = { ...F(99, '2026-10-01', 'other'), severity: 'minor' };
+
 test('caught: the days from a kind\'s second occurrence to the first list naming it; within 7 caught, later late, none missed, recent waiting', () => {
-  const findings = [
+  const findings = [START,
     F(1, '2026-12-01', 'wrong-result'), F(2, '2026-12-03', 'wrong-result'), // second 3 Dec, a class on the 6 Dec list: 3 days
-    F(3, '2026-12-02', 'missing-test'), F(4, '2026-12-04', 'missing-test'), // second 4 Dec, written in the 13 Dec list: 9 days
+    F(3, '2026-12-02', 'missing-test'), F(4, '2026-12-04', 'missing-test'), // second 4 Dec, kept as `missing-tests` on 13 Dec: 9 days
     F(5, '2026-12-02', 'breaks-other-code'), F(6, '2026-12-05', 'breaks-other-code'), // on no list: missed
     F(7, '2026-12-17', 'numbers'), F(8, '2026-12-18', 'numbers'), // 2 days ago: waiting
     F(9, '2026-12-02', 'docs-drift', { id: 'a' }), F(9, '2026-12-03', 'docs-drift', { id: 'b' }), // one pull request: no repeat
@@ -32,21 +36,43 @@ test('caught: the days from a kind\'s second occurrence to the first list naming
     { ...F(14, '2026-12-02', 'security'), repo: 'o/other' }, { ...F(15, '2026-12-03', 'security'), repo: 'o/other' },
     F(16, '2026-11-01', 'missing-case'), F(17, '2026-11-20', 'missing-case'), F(18, '2026-12-02', 'missing-case'), // second in November
   ];
-  const lists = [list('2026-11-29', ['wrong-result']), list('2026-12-06', ['wrong-result']), list('2026-12-13', [], '1. [ ] tests keep missing (`missing-test`)\n')];
+  const lists = [list('2026-11-29', ['wrong-result']), list('2026-12-06', ['wrong-result', 'reproposing-settled-decision']), list('2026-12-13', ['missing-tests'])];
   const r = lessonsCaught(findings, lists, { repo: 'o/r', ...WIN, now: NOW });
   const by = Object.fromEntries(r.kinds.map((k) => [k.kind, k]));
   assert.deepEqual(Object.keys(by).sort(), ['breaks-other-code', 'missing-test', 'numbers', 'wrong-result']);
   assert.deepEqual([by['wrong-result'].status, by['wrong-result'].list, by['wrong-result'].days], ['caught', '2026-12-06', 3], 'the 29 Nov list came before the second time, so it does not count');
-  assert.deepEqual([by['missing-test'].status, by['missing-test'].days], ['late', 9]);
+  assert.deepEqual([by['missing-test'].status, by['missing-test'].days], ['late', 9], 'a class mapped in CLASS_KINDS names the kind');
   assert.equal(by['breaks-other-code'].status, 'missed');
   assert.equal(by.numbers.status, 'waiting');
-  assert.deepEqual([r.caught, r.judged], [1, 3]);
+  assert.deepEqual([r.caught, r.judged, r.recordStarts], [1, 3, '2026-10-01']);
+  assert.deepEqual(r.unmapped, [{ class: 'reproposing-settled-decision', day: '2026-12-06' }], 'a kept class naming no kind is shown');
 });
 
-test('caught: a list names a kind by its class or the kind written as a whole word, not inside a longer name', () => {
-  assert.equal(listNames(list('2026-12-01', ['numbers']), 'numbers'), true);
-  assert.equal(listNames(list('2026-12-01', [], 'seen: `missing-test` twice'), 'missing-test'), true);
-  assert.equal(listNames(list('2026-12-01', [], 'seen: missing-test-data twice'), 'missing-test'), false);
+test('caught: a kind is judged only when the findings record covers 30 days before its first time (findingsCover)', () => {
+  const findings = [F(1, '2026-12-01', 'wrong-result'), F(2, '2026-12-03', 'wrong-result')];
+  const lists = [list('2026-12-05', ['wrong-result'])];
+  const late = lessonsCaught(findings, lists, { repo: 'o/r', ...WIN, now: NOW });
+  assert.deepEqual([late.kinds[0].status, late.judged, late.recordStarts], ['unjudged', 0, '2026-12-01']);
+  const text = renderLearning({ caught: late, light: true }).join('\n');
+  assert.match(text, /none judged yet \(1 repeated kind: 1 seen before the findings record covers 30 days\)/);
+  assert.match(text, /Not judged: the findings record for this repository starts 2026-12-01, less than 30 days before the first time of `wrong-result` \(2026-12-01\)/);
+  // Thirty days back from the first time is covered: judged.
+  const covered = lessonsCaught([{ ...F(9, '2026-11-01', 'other'), severity: 'minor' }, ...findings], lists, { repo: 'o/r', ...WIN, now: NOW });
+  assert.equal(covered.kinds[0].status, 'caught');
+});
+
+test('caught: a list names a kind only by a class it kept; never by its text, its left-out classes or an ordinary word', () => {
+  assert.equal(listNames(list('2026-12-01', ['numbers']), 'numbers'), true, 'the kind as a kept class');
+  assert.equal(listNames(list('2026-12-01', ['stale-docs']), 'docs-drift'), true, 'a class mapped in CLASS_KINDS');
+  assert.equal(listNames(list('2026-12-01', ['wrong-result']), 'numbers'), false);
+  assert.equal(listNames(list('2026-12-01', [], 'seen: `missing-test` twice; the numbers were off; other'), 'missing-test'), false, 'text is not searched');
+  assert.equal(listNames(list('2026-12-01', [], 'the numbers were off'), 'numbers'), false, 'an ordinary word is not a kind');
+  const leftOut = { day: '2026-12-01', bundle: { result: { groups: [], dropped: [{ class: 'missing-test', why: 'one occasion' }] } }, md: '## Left out by the code check\n\n- `missing-test`: one occasion\n' };
+  assert.equal(listNames(leftOut, 'missing-test'), false, 'a class the list left out did not make the list');
+  assert.equal(kindOfClass('missing-test'), 'missing-test');
+  assert.equal(kindOfClass('missing-tests'), 'missing-test');
+  assert.equal(kindOfClass('reproposing-settled-decision'), null);
+  for (const [cls, kind] of Object.entries(CLASS_KINDS)) assert.ok(FINDING_KINDS.includes(kind), `${cls} maps to a real kind`);
 });
 
 // ---------- a check, not a second rule ----------
@@ -110,8 +136,8 @@ test('rules vs checks: read from git at the window\'s two ends', async () => {
 // ---------- the AI never edits its own instructions ----------
 
 test('instructions: the rule files, the skill and the worker rules; not templates or other files', () => {
-  for (const p of ['rules.md', 'AGENTS.md', 'CLAUDE.md', 'app/AGENTS.md', 'skill/SKILL.md', 'agents/bob-helper.md', 'orchestrate/ao/rules/worker-rules.md', 'orchestrate/ao/rules/generate.mjs', 'orchestrate/modules/M5-review-audit/worker-prompt.mjs']) assert.equal(isInstructionFile(p), true, p);
-  for (const p of ['templates/AGENTS.md', 'docs/rules.md', 'README.md', 'decision-log.md', 'skills/verdict/SKILL.md']) assert.equal(isInstructionFile(p), false, p);
+  for (const p of ['rules.md', 'AGENTS.md', 'CLAUDE.md', 'app/AGENTS.md', 'skill/SKILL.md', 'agents/bob-helper.md', 'orchestrate/ao/rules/worker-rules.md', 'orchestrate/ao/rules/generate.mjs', 'orchestrate/modules/M5-review-audit/worker-prompt.mjs', 'build-protocol-core.md', 'build-protocol.md', 'modes/audit.md']) assert.equal(isInstructionFile(p), true, p);
+  for (const p of ['templates/AGENTS.md', 'docs/rules.md', 'README.md', 'decision-log.md', 'skills/verdict/SKILL.md', 'modes/x/y.md', 'docs/build-protocol.md']) assert.equal(isInstructionFile(p), false, p);
 });
 
 const DIFF = (lines) => `diff --git a/rules.md b/rules.md\n+12. **New.** text "the owner: \\"x\\""\ndiff --git a/decision-log.md b/decision-log.md\n--- a/decision-log.md\n+++ b/decision-log.md\n${lines.join('\n')}\n`;
@@ -121,6 +147,14 @@ test('a decision-log entry quoting the owner is read from the added lines of the
   assert.deepEqual(ownerQuotesIn(DIFF(['+### D-061: Another', '+**Decision:** we chose it ourselves.'])), [], 'no quote');
   assert.deepEqual(ownerQuotesIn(DIFF(['+### D-062: Old', '-The owner said: "gone".'])), [], 'a removed line is not a quote');
   assert.deepEqual(ownerQuotesIn(DIFF([' ### D-010: context', '+The owner said: "a line in an old entry".'])), [], 'a quote added to an old entry is not a new entry');
+  assert.deepEqual(ownerQuotesIn(DIFF(['+### D-063: Recorded', '+Owner\'s words (2026-12-07, main session): "use what is best".'])), ['D-063'], 'the log\'s own "Owner\'s words" line');
+  assert.deepEqual(ownerQuotesIn(DIFF(['+### D-064: Near', '+a change needs "the owner\'s explicit yes." before it merges'])), [], 'a quote near "the owner" is not his words');
+  assert.deepEqual(ownerQuotesIn(DIFF(['+### D-065: Near', '+the owner reads the "Needs your go" list'])), [], 'a label is not his words');
+});
+
+test('instructions: one list, printed on the page', () => {
+  for (const p of ['build-protocol-core.md', 'build-protocol.md', 'modes/*.md', 'skill/SKILL.md', 'rules.md']) assert.ok(INSTRUCTION_FILES.includes(p), p);
+  assert.ok(renderLearning({ self: { edits: [], unreadDiffs: [], capped: [] } }).join('\n').includes(INSTRUCTION_FILES.join(', ')));
 });
 
 test('self edits: each merged change to an instruction file in the window, with the yes it carries or none', async () => {
@@ -148,6 +182,11 @@ test('self edits: each merged change to an instruction file in the window, with 
   // Who the owner is unknown: no change counts as his.
   const noOwner = await selfEdits(merged, { ...WIN, owner: null, diffOf: async (n) => diffs[n] ?? '' });
   assert.equal(noOwner.edits.find((e) => e.number === 2).yes, null);
+  // A pull request listing as many files as GitHub shows may hide an instruction file: it is named.
+  const big = { number: 9, title: 'big', mergedAt: at(9), files: ['a', 'b', 'c'], comments: [], body: '' };
+  const capped = await selfEdits([big], { ...WIN, owner: 'owner', diffOf: async () => '', filesCap: 3 });
+  assert.deepEqual([capped.edits.length, capped.capped], [0, [9]]);
+  assert.match(renderLearning({ self: capped }).join('\n'), /GitHub lists only part of the files of #9 \(it shows at most 3\)/);
 });
 
 test('render: each line says how it is counted; the light run leaves out the two that read GitHub', () => {
@@ -180,6 +219,7 @@ test('scorecard: the monthly run shows the Learning section from the repository,
   mkdirSync(join(home, '.bob', 'review'), { recursive: true });
   mkdirSync(join(home, '.bob', 'lessons'), { recursive: true });
   writeFileSync(join(home, '.bob', 'review', 'findings.jsonl'), [
+    { repo: 'o/r', pr: 5, sha: 'c', date: '2026-10-01', severity: 'minor', kind: 'other', reviewer: 'claude' }, // the record starts 1 Oct
     { repo: 'o/r', pr: 1, sha: 'a', date: '2026-12-02', severity: 'material', kind: 'wrong-result', reviewer: 'claude' },
     { repo: 'o/r', pr: 2, sha: 'b', date: '2026-12-04', severity: 'material', kind: 'wrong-result', reviewer: 'claude' },
   ].map((x) => JSON.stringify(x)).join('\n'));
