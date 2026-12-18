@@ -31,34 +31,42 @@ objectives:
     promise: "A non-engineer finishes a build end to end without an engineer's help."
     target: "yes (qualitative)"
     measured_by: "users' own reports through the PR-back channel; the author is the only verified case so far"
-  # O6 to O10: the five things the owner said ORCHESTRATE must do (D-051). Every open roadmap row names the objective
-  # it serves (serves:), or safety or quality; a row that serves none is a side quest and needs the owner's yes (D-052).
-  # Each "measured by" names the script that proves it today, or says plainly that nothing proves it end to end yet.
+  # O6 to O11: the five things the owner said ORCHESTRATE must do (D-051), each following the matching pillar of the
+  # owner's ORCHESTRATE design (its eight pillars, decided 28 Oct 2026, with the targets the owner has since dropped
+  # left out; D-054). The fifth promise names three pillars, so it is three objectives: Learning (O10), the maximizer
+  # (O9) and the minimizer (O11). Every open roadmap row names the objective it serves (serves:), or safety or
+  # quality; a row that serves none is a side quest and needs the owner's yes (D-052). Each "measured by" names the
+  # script that measures it today, or says plainly that nothing does yet and what would.
   - id: O6
     name: Any AI
-    promise: "Bob works the same on any AI, with its skill loaded automatically at session start."
-    target: "Claude and Codex both start with Bob loaded, with nothing pasted"
-    measured_by: "bash scripts/bob-doctor.sh checks Claude's skill link on this Mac; nothing checks another AI. Not proven end to end yet: a script that opens a fresh session on each AI and confirms Bob's rules loaded would prove it"
+    promise: "Phone or laptop, main machine up or briefly down, Claude today or another AI later: the work and the record carry over, and it recovers by itself. Any AI can do a card, its work goes through the same review and merge, and Bob's skill is loaded at session start with nothing pasted."
+    target: "one card built by a non-Claude AI through the same review and merge; Claude and Codex both start with Bob loaded, nothing pasted; after a restart, exactly the work in flight is listed to pick up; every \"the tool can't do this\" note names its version and a re-check date"
+    measured_by: "bash scripts/bob-doctor.sh checks Claude's skill link on this Mac, and node orchestrate/native/next/restart.mjs <repo> lists what was in flight after a restart (restart.test.mjs). Not measured yet: nothing checks that another AI starts with Bob loaded, and no card built by a non-Claude AI has gone through the review; a script that opens a fresh session on each AI and confirms Bob's rules loaded, and one such card merged, would show it"
   - id: O7
     name: One front door
-    promise: "The owner talks to one tab per project, and it coordinates every other tab and helper."
-    target: "0 owner messages typed outside the front door in a week"
-    measured_by: "node orchestrate/native/measures/touches.mjs counts the owner's messages per project and week, including those typed outside that day's busiest tab (a heuristic, from local chat records). It measures; it does not prove. Not proven end to end yet: a saved week at 0 would show the target met"
+    promise: "The owner talks to one place per project, pastes nothing between tabs and spends their taps only on decisions; they only steer. Any tab stays a place to think things through on the best model."
+    target: "0 pastes between tabs, 0 times asked \"what do I paste?\" and 0 commands typed in a week; the owner's touches counted every week, and a heavy week answered with fewer, larger cards rather than more taps"
+    measured_by: "node orchestrate/native/measures/touches.mjs counts, per project and week, the owner's messages, pastes and messages typed outside that day's busiest tab (a heuristic, from local chat records); the scorecard suggests fewer, larger cards past 10 messages outside the front door in a week. It counts pastes, not which tab they went to, and does not count commands typed or \"what do I paste?\". Not met yet: a saved week at 0 would show it"
   - id: O8
-    name: Live Blueprint
-    promise: "One live Blueprint per project stays organised and answers what's next."
-    target: "every Bob project, rebuilt and checked on every change"
-    measured_by: "node scripts/blueprint/render-blueprint.mjs . (runs schema-check.mjs first) builds the page from the row files, and node orchestrate/native/next/ready.mjs <repo> lists what's next from them; bash scripts/blueprint/selftest-blueprint.sh tests both pages. Proven for Bob itself; not yet for every project"
+    name: One live Blueprint
+    promise: "One Blueprint and Roadmap per project says what is being built, where it stands and what is next. Every fact has one home, the record updates itself, every wait shows who, what and since when, and it is never stale."
+    target: "the \"fact typed twice\" check stays green; the as-of date never more than 7 days behind the newest merge; every change that finishes a row ticks it in that row's own file; every waiting item shows who, what and since when"
+    measured_by: "node scripts/one-home-check.mjs and scripts/blueprint/fact-twice-check.mjs (one home per fact); scripts/blueprint/as-of-check.mjs (warns past 7 days, never blocks); orchestrate/native/review/tick-row-native.mjs ticks a row after its merge; node scripts/blueprint/render-blueprint.mjs . (schema-check.mjs first) builds the page and its \"Needs your go\" list from the row files; bash scripts/blueprint/selftest-blueprint.sh tests them. Proven for Bob itself; not yet for every project"
   - id: O9
     name: Keeps going
-    promise: "Work keeps moving without the owner stepping in: approved work starts, stuck work is flagged, work is picked up after a restart."
-    target: "no approved row waits a day for the owner to say next"
-    measured_by: "orchestrate/native/next/ready.mjs, review/stuck.mjs and next/restart.mjs, each with its own tests (ready.test.mjs, stuck.test.mjs, restart.test.mjs); and the monthly scorecard's Keeps going section (measures/scorecard.mjs with maximizer.mjs, tested by maximizer.test.mjs): merges that waited over 4 hours after they were ready with no named reason, rows built twice, days from the owner's go to the merge that ticked the row, and whether the top ready card was the next one started (recorded by ready.mjs from 17 Dec 2026). Not proven yet: go to live counts whole days, since a trigger records the day, not the time, and does not check that no owner message came in between"
+    promise: "Work keeps moving: ready work starts by itself, the most valuable work comes first, work runs side by side where that is safe, nothing waits silently, and speed never comes from redoing work."
+    target: "no change waits more than 4 hours to merge without a named reason; no card built twice; the ranked \"next\" list matches the rows and the top card is taken or the reason written; the rework rate does not rise while the time from the owner's go to live falls"
+    measured_by: "node orchestrate/native/next/ready.mjs <repo> lists ready rows ranked as the Blueprint page ranks them (value for size; ready.test.mjs) and leaves out a row an open pull request already names; review/stuck.mjs flags pull requests going nowhere (stuck.test.mjs); measures/scorecard.mjs counts the merge wait and the rework rate each month (measures.test.mjs), and its Keeps going section (maximizer.mjs, tested by maximizer.test.mjs) counts the merges that waited more than 4 hours after they were ready with no named reason, the rows built twice, the days from the owner's go to the merge that ticked the row, and whether the top ready card was the next one started (ready.mjs records the top card from 17 Dec 2026). Not measured yet: the reason written when the top card is not taken; go to live counts whole days, since a trigger records the day, not the time"
   - id: O10
-    name: Learning works
-    promise: "Learning, the maximizer and the minimizer work properly: repeated problems become proposed checks, and the measures show more done for fewer owner touches."
-    target: "each ticked lesson becomes a proposed check within a week"
-    measured_by: "orchestrate/native/lessons/lessons.mjs (weekly list; propose.mjs turns a ticked lesson into a planned row), measures/scorecard.mjs, measures/touches.mjs and measures/prune-rules.mjs, tested by lessons.test.mjs, propose.test.mjs and measures.test.mjs. Not proven end to end yet: no record shows a lesson becoming a merged check that then caught a repeat, and what the maximizer and the minimizer each count is not yet written down with the owner"
+    name: Learning
+    promise: "Every lesson is caught, written once in the right place, turned into a check rather than another rule where it can be, and stale rules are pruned, so the same mistake does not come back. The AI never edits its own instructions."
+    target: "no kind of Material finding comes back within 30 days; every Material finding and correction reaches the weekly lessons list within a week; a mistake that happened before becomes a check, not a second rule; rules superseded, duplicated or not cited for 180 days proposed for removal monthly"
+    measured_by: "orchestrate/native/lessons/lessons.mjs (the weekly list; propose.mjs turns a ticked lesson into a planned row); measures/scorecard.mjs counts repeats of a Material finding kind within 30 days (from the review findings file every finished review writes) and the share of lessons made into checks; measures/prune-rules.mjs lists rules to prune (run by hand, no monthly timer); scripts/recurrence-check.mjs refuses a mistake fixed twice without a real check; tested by lessons.test.mjs, propose.test.mjs and measures.test.mjs. Not proven end to end yet: no record shows a lesson becoming a merged check that then caught a repeat"
+  - id: O11
+    name: Minimizer
+    promise: "The most progress for the allowance: the right model at the right effort for each job, and no runaway runs. Usage limits do not pace or hold work (D-050)."
+    target: "the model-per-job table followed, correctness work at high effort; under 10% of calls run with more than 300k tokens of conversation, counted weekly, overall and for the owner's own tabs; no worker past 300k without compaction; a card whose usage cannot be read counts as a failed attempt"
+    measured_by: "not measured yet. Helpers and reviewers take their model from their own definitions, but no script checks the model-per-job table was followed, counts calls above 300k tokens, or flags a card with unreadable usage. A weekly count from the local chat records (as touches.mjs reads them), of each call's conversation size and model, would measure it"
 # true: an open row (planned or building) with no serves: fails schema-check.mjs, instead of a warning (D-052).
 rows_must_serve: true
 not_doing:
