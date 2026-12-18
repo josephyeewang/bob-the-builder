@@ -66,7 +66,7 @@ objectives:
     name: Minimizer
     promise: "The most progress for the allowance: the right model at the right effort for each job, and no runaway runs. Usage limits do not pace or hold work (D-050)."
     target: "the model-per-job table followed, correctness work at high effort; under 10% of calls run with more than 300k tokens of conversation, counted weekly, overall and for the owner's own tabs; no worker past 300k without compaction; a card whose usage cannot be read counts as a failed attempt"
-    measured_by: "not measured yet. Helpers and reviewers take their model from their own definitions, but no script checks the model-per-job table was followed, counts calls above 300k tokens, or flags a card with unreadable usage. A weekly count from the local chat records (as touches.mjs reads them), of each call's conversation size and model, would measure it"
+    measured_by: "node orchestrate/native/measures/usage.mjs, shown as the Minimizer section of measures/scorecard.mjs (weekly with --light, monthly by default), counts from every project's local Claude Code and Codex chat records, usage fields only: the share of calls above 300k tokens of conversation, overall, in the owner's own tabs and in helpers; calls by model and effort, with correctness work (helpers labelled review, audit or verify) that did not run on the main model flagged; workers past 300k; and runs whose usage cannot be read, counted as failed attempts (usage.test.mjs). It measures; it does not pace. Not measured yet: usage per card rather than per run, and correctness work done in a headless tab, which carries no label"
 # true: an open row (planned or building) with no serves: fails schema-check.mjs, instead of a warning (D-052).
 rows_must_serve: true
 not_doing:
