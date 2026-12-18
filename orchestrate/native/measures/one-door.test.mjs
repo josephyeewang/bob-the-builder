@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
-import { asksOwnerToRun, asksWhatToPaste, countTouches, fingerprints, fromDays, normalise, oneDoorLines, ONE_DOOR_HOW, PASTE_ASKS, pieces, RELAY_K, RELAY_W, RUN_ASKS, run as touches, SaidIndex, summary, typedCommand, weekly } from './touches.mjs';
+import { aiSaid, asksOwnerToRun, asksWhatToPaste, countTouches, fingerprints, fromDays, normalise, oneDoorLines, ONE_DOOR_HOW, PASTE_ASKS, pieces, RELAY_K, RELAY_W, RUN_ASKS, run as touches, SaidIndex, summary, typedCommand, weekly } from './touches.mjs';
 import { trendLines } from './saved.mjs';
 
 const DAY = 86_400_000;
@@ -95,7 +95,20 @@ test('one door: AI messages asking the owner to run something, one fixed list, o
     'Paste is not needed: I merged it.',
     'Wow! That worked.',
     'I opened a new tab for the reviewer.',
+    'The fix: skip a record when `!seen.has(id)` is false.',
+    'It now checks `!existsSync(f)` before reading, so type errors are gone.',
+    '```js\nif (!x) return;\n!seen.has(id) && seen.add(id);\n```',
+    'Line 3 reads `! foo bar` in the fixture.',
   ]) assert.equal(asksOwnerToRun(no), false, no);
+  // A "! <cmd>" counts on its own line with a known shell command, or inline beside "Claude Code prompt" or "type".
+  for (const yes of ['Paste:\n```\n! ln -s ~/a ~/b\n```', '! gcloud auth application-default login', 'Please type `! cd ~/Desktop/app` and send it.']) assert.equal(asksOwnerToRun(yes), true, yes);
+  assert.equal(asksOwnerToRun('Earlier I ran `! git status` myself.'), false, 'inline, but no "type" or prompt nearby');
+});
+
+test('one door: headless runs (entrypoint sdk) are not read as AI text', () => {
+  const rec = (entrypoint) => ({ type: 'assistant', entrypoint, sessionId: 's', uuid: 'u', timestamp: iso(T0), cwd: '/work/demo-app', message: { content: [{ type: 'text', text: 'Open a new Terminal window and paste this.' }] } });
+  assert.equal(aiSaid(rec('sdk-cli')), null);
+  assert.equal(aiSaid(rec('cli')).runAsk, true);
 });
 
 // ---------- end to end, from the record folders ----------

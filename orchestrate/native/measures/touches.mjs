@@ -159,7 +159,7 @@ export const PASTE_ASKS = Object.freeze([
 /** First words that make a one-line message a shell command. STRICT ones count alone ("git status"); the rest need a
  * shell sign in the line (a flag, a path, a pipe, a redirect, an "=" or "$"). */
 export const SHELL_COMMANDS = Object.freeze({
-  strict: ['git', 'gh', 'npm', 'npx', 'node', 'python', 'python3', 'pip', 'pip3', 'brew', 'cd', 'ls', 'pwd', 'launchctl', 'vercel', 'supabase', 'tailscale', 'pnpm', 'yarn', 'bun', 'jq', 'shellcheck', 'pmset', 'caffeinate', 'killall', 'pkill'],
+  strict: ['git', 'gh', 'gcloud', 'npm', 'npx', 'node', 'python', 'python3', 'pip', 'pip3', 'brew', 'cd', 'ls', 'pwd', 'launchctl', 'vercel', 'supabase', 'tailscale', 'pnpm', 'yarn', 'bun', 'jq', 'shellcheck', 'pmset', 'caffeinate', 'killall', 'pkill'],
   withSign: ['cat', 'rm', 'cp', 'mv', 'mkdir', 'chmod', 'chown', 'sudo', 'curl', 'defaults', 'grep', 'find', 'tail', 'head', 'touch', 'ln', 'export', 'source', 'bash', 'sh', 'zsh', 'open', 'echo', 'claude', 'codex', 'which', 'docker', 'ssh', 'scp', 'rsync', 'xattr', 'osascript', 'tmux', 'code', 'ps', 'kill', 'deno'],
 });
 const STRICT = new Set(SHELL_COMMANDS.strict);
@@ -210,13 +210,31 @@ export const RUN_ASKS = Object.freeze([
   /\b(?:run|type|paste) (?:this|these|it|the following)(?: \S+){0,4} in (?:the )?terminal(?: app)?\b/,
   /\bin the claude code prompt\b/,
 ]);
-/** A "! <cmd>" line the owner is told to type: "`! git status`" in backticks, or a line of its own starting "! ". */
-export const BANG_ASK = /`!\s?[a-z][\w.-]*|^\s*!\s[a-z][\w.-]*/m;
+/**
+ * A "! <cmd>" the owner is told to type in an AI tab (BANG_ASK). Code such as `!seen.has(id)` or `if (!x)` is not one:
+ * - a line of its own (in a fenced block or not) that starts "! " and then a known shell command (SHELL_COMMANDS);
+ * - or "! <cmd>" in backticks, the command a known shell command, with "Claude Code prompt" or the word "type" within
+ *   BANG_NEAR characters of it.
+ */
+const BANG_LINE = /^[ \t]*![ \t]+([A-Za-z][\w.-]*)/gm;
+const BANG_INLINE = /`![ \t]?([A-Za-z][\w.-]*)[^`\n]*`/g;
+const BANG_NEAR = 160;
+const BANG_SAYS = /claude code prompt|\btype\b/i;
+const isShell = (w) => STRICT.has(w) || WITH_SIGN.has(w);
+export function bangAsk(text) {
+  const t = String(text ?? '');
+  for (const m of t.matchAll(BANG_LINE)) if (isShell(m[1])) return true;
+  for (const m of t.matchAll(BANG_INLINE)) {
+    if (!isShell(m[1])) continue;
+    if (BANG_SAYS.test(t.slice(Math.max(0, m.index - BANG_NEAR), m.index + m[0].length + BANG_NEAR))) return true;
+  }
+  return false;
+}
 
-/** Whether an AI message asks the owner to run something himself (RUN_ASKS, BANG_ASK). */
+/** Whether an AI message asks the owner to run something himself (RUN_ASKS, bangAsk). */
 export function asksOwnerToRun(text) {
   const t = String(text ?? '');
-  if (BANG_ASK.test(t)) return true;
+  if (bangAsk(t)) return true;
   const w = words(t);
   return RUN_ASKS.some((r) => r.test(w));
 }
@@ -356,7 +374,7 @@ export const ONE_DOOR_HOW = {
   relays: `an owner message, typed or pasted, counts once when it repeats a block that another tab's AI wrote in the ${RELAY_DAYS} days before it, in any project: about 200 characters in a row (found by fingerprints, so a shared run is caught from about ${RELAY_MIN_CHARS} letters and digits and always from about ${RELAY_MIN_CHARS + RELAY_W * 2}, and the run may be pieced together from more than one other tab; spacing, punctuation, markdown and line breaks are ignored, so a copy out of a terminal still matches), or ${RELAY_MIN_LINES} or more whole lines from one other tab. It is matched on fingerprints (hashes) of the text made in memory; no text is kept. A tab's own earlier text does not count. It cannot see where the owner copied from, only that another tab wrote the block first, so a block copied from a file another tab had also shown counts too. Text shown in more than ${SAID_TABS} tabs is matched against the first ${SAID_TABS} only`,
   pasteAsks: `an owner message whose own words (pasted blocks left out) hold one of a fixed list of phrases (PASTE_ASKS in touches.mjs, ${PASTE_ASKS.length} phrases), such as "what do I paste", "what should I run", "where do I type" or "which tab do I"; other wording is missed`,
   commands: 'an owner message in a Claude Code or Codex tab that is a shell command: a "!" line in Claude Code, a message starting with "!", or one bare command line (its first word a known shell command such as git, npm or cd, and no ordinary English word such as "the" or "is"). Commands typed or pasted into a Terminal window leave no record that can be read here, so they are NOT counted: a 0 here does not mean the owner ran no command. The next line is the visible proxy for them',
-  runAsks: `an AI message (Claude Code or Codex, in the project's tabs) that asks the owner to run something himself, counted once per message: a fixed list of patterns (RUN_ASKS in touches.mjs, ${RUN_ASKS.length} patterns) such as "paste … into Terminal", "in a new Terminal window", "open Terminal and paste" or "in the Claude Code prompt", or a "! <cmd>" line (BANG_ASK). Other wording is missed, and a message that only quotes such words counts too. The target is 0: Bob runs commands itself`,
+  runAsks: `an AI message (Claude Code or Codex, in the project's tabs) that asks the owner to run something himself, counted once per message: a fixed list of patterns (RUN_ASKS in touches.mjs, ${RUN_ASKS.length} patterns) such as "paste … into Terminal", "in a new Terminal window", "open Terminal and paste" or "in the Claude Code prompt", or a "! <cmd>" for the Claude Code prompt (bangAsk: a line of its own starting "! " and a known shell command, or one in backticks with "Claude Code prompt" or "type" nearby; code such as "!seen.has(id)" does not count). Headless runs (entrypoint sdk) are left out. Other wording is missed, and a message that only quotes such words counts too. The target is 0: Bob runs commands itself`,
 };
 
 /**
@@ -389,9 +407,11 @@ export function ownerTurn(o) {
 }
 
 /** One Claude Code record → null, or the AI's own text in it as { id, session, at (ms), fp, lines } (pieces()). Reads
- * only: type, isSidechain, uuid, sessionId, timestamp, cwd and the text blocks of message.content. */
+ * only: type, isSidechain, entrypoint, uuid, sessionId, timestamp, cwd and the text blocks of message.content. A
+ * headless run (entrypoint "sdk…", an orchestrated helper; usage.mjs reads it the same way) is no tab the owner reads. */
 export function aiSaid(o) {
   if (!o || o.type !== 'assistant' || o.isSidechain === true) return null;
+  if (String(o.entrypoint ?? '').startsWith('sdk')) return null;
   const c = o.message?.content;
   const text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x?.type === 'text').map((x) => String(x.text ?? '')).join('\n') : '';
   const at = pastTime(o.timestamp, Date.now()) ?? NaN;
