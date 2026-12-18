@@ -5,11 +5,12 @@ module: "MT"
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
-date:
+date: "2026-12-18"
 trigger: "the owner said go autonomously on 17 Dec 2026"
 done_when: "the scorecard shows O9's four measures, each with how it is counted, and O9's measured_by names them"
 value: "4"
 size: "M"
 serves: ["O9"]
-status: "building"
-receipts: []
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#768 at 57f9dbec0fd7"
