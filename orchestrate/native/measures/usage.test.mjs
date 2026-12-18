@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
-import { BIG_CALL, claudeSize, codexKind, countUsage, oldDays, onExpectedModel, run as usageCli, usageKept, usageMeasures, usageSection } from './usage.mjs';
+import { BIG_CALL, claudeSize, codexKind, countUsage, isCorrectness, oldDays, onExpectedModel, run as usageCli, usageKept, usageMeasures, usageSection } from './usage.mjs';
 import { run as scorecard } from './scorecard.mjs';
 
 const NOW = new Date(2026, 11, 17, 12, 0, 0); // Thursday 17 Dec 2026, local noon
@@ -113,8 +113,8 @@ test('usage: end to end on fixture records: each measure, each week, and no mess
   assert.deepEqual(t.over.owner, { part: 1, whole: 6 }); // a2
   assert.deepEqual(t.over.helper, { part: 3, whole: 6 }); // c1, r1, the Codex exec call
   assert.deepEqual(t.over.all, { part: 4, whole: 12 });
-  assert.equal(t.workersPast, 3);
-  assert.equal(t.workersCompactedLater, 2); // r and the Codex exec run compacted after; c did not
+  assert.equal(t.workersNeverCompacted, 1); // c: no compaction after its call over 300k
+  assert.equal(t.workersCompactedLater, 2); // r and the Codex exec run compacted after
   assert.equal(t.unknown, 2); // u (no token counts) and v (a helper with no readable call)
   assert.deepEqual(m.offMain.map((x) => [x.type, x.models.join()]), [['general-purpose', 'claude-sonnet-5-5']]);
   assert.deepEqual(m.offExpected, { writer: 1, 'Codex orchestrated session': 1 }); // the scout's "verify" is a lookup, not correctness
@@ -123,12 +123,12 @@ test('usage: end to end on fixture records: each measure, each week, and no mess
   assert.equal(m.byModel['claude-opus-5-5'].all, 5); // a1 a2 a3 c1 w1
   assert.equal(m.byModel['Codex: gpt-6.1-sol'].owner, 2);
   assert.deepEqual(Object.keys(m.weeks), ['2026-W51']);
-  assert.deepEqual(usageKept(m), { calls: 12, over: { part: 4, whole: 12 }, ownerOver: { part: 1, whole: 6 }, helperOver: { part: 3, whole: 6 }, workersPast: 3, unknown: 2, correctnessOffMain: 1 });
+  assert.deepEqual(usageKept(m), { calls: 12, over: { part: 4, whole: 12 }, ownerOver: { part: 1, whole: 6 }, helperOver: { part: 3, whole: 6 }, workersNeverCompacted: 1, workersCompactedLater: 2, unknown: 2, correctnessOffMain: 1 });
 
   const page = usageSection({ m, win: WEEK, now: NOW, unreadable: [], unit: 'week' }).join('\n');
   assert.match(page, /\*\*33% \(4 of 12\)\*\* of model calls ran with more than 300k tokens of conversation \(target: under 10%, not met\)\. The owner's own tabs: 17% \(1 of 6\); helpers and orchestrated sessions: 50% \(3 of 6\)\./);
-  assert.match(page, /Workers past 300k without compaction: \*\*3\*\* \(2 of them compacted later in the run\)\. Runs with unknown usage, counted as failed attempts: \*\*2\*\*\./);
-  assert.match(page, /\| 2026-W51 \(not over\) \| 12 \| 33% \(4 of 12\) \|/);
+  assert.match(page, /Workers past 300k that never compacted: \*\*1\*\* \(target: none\); past 300k and compacted later in the run: 2\. Runs with unknown usage, counted as failed attempts: \*\*2\*\*\./);
+  assert.match(page, /\| 2026-W51 \(not over\) \| 12 \| 33% \(4 of 12\) \| 17% \(1 of 6\) \| 50% \(3 of 6\) \| 1 \| 2 \| 2 \|/);
   assert.match(page, /\*\*1\*\* did not run on the main model: general-purpose on claude-sonnet-5-5 \(2026-12-16\)\./);
   assert.doesNotMatch(page, /PLANTED|Fresh review|handoff note/);
 
@@ -161,7 +161,8 @@ test('usage, a second way: the share over 300k recounted by brute force agrees o
   assert.equal(m.total.over.all.part, inWin.filter((c) => c.size > BIG_CALL).length);
   assert.equal(m.total.over.owner.part, inWin.filter((c) => c.kind === 'owner' && c.size > BIG_CALL).length);
   const workers = runs.filter((r) => r.kind === 'helper' && r.calls.some((c) => c.at >= win.from.getTime() && c.at < win.to.getTime() && c.size > BIG_CALL)).length;
-  assert.equal(m.total.workersPast, workers);
+  assert.equal(m.total.workersNeverCompacted + m.total.workersCompactedLater, workers);
+  assert.equal(m.total.workersCompactedLater, 0); // no run here compacted
 });
 
 test('usage: days older than the 30-day record cleanup are named; missing record folders are said, not failed', async () => {
@@ -198,4 +199,21 @@ test('scorecard: the light weekly page carries the minimizer section, and a fail
   assert.equal(code, 1);
   assert.match(bad.join('\n'), /model usage: FAILED \(disk gone\)/);
   assert.match(bad.join('\n'), /## Minimizer[^\n]*\n\nNot counted: the usage in the chat records could not be read/);
+});
+
+test('usage: correctness work is decided by the helper type, never by words in a writer\'s or lookup\'s label', () => {
+  assert.equal(isCorrectness('writer', 'fix review findings'), false);
+  assert.equal(isCorrectness('scout', 'audit where X lives'), false);
+  assert.equal(isCorrectness('web-fetch', 'verify the docs page'), false);
+  assert.equal(isCorrectness('code-reviewer', 'anything'), true);
+  assert.equal(isCorrectness('auditor', ''), true);
+  assert.equal(isCorrectness('bob-helper', 'review-pr #12'), true);
+  assert.equal(isCorrectness('general-purpose', 'Fresh Tier-1 audit #523 r1'), true);
+  assert.equal(isCorrectness('general-purpose', 'verify the build'), false); // a general helper counts only for review or audit
+  assert.equal(isCorrectness('bob-helper', 'build card R-MT-3'), false);
+  // A writer labelled "fix review findings" on Sonnet: not correctness work, and on the model its type expects.
+  const at = new Date(2026, 11, 16, 10).getTime();
+  const writer = { name: 'w', source: 'claude', kind: 'helper', helperType: 'writer', correctness: isCorrectness('writer', 'fix review findings'), compactions: [], calls: [{ at, size: 1000, model: 'claude-sonnet-5-5', effort: 'medium' }], unknownCalls: 0, started: true, first: at };
+  const m = usageMeasures([writer], WEEK);
+  assert.deepEqual([m.correctness.runs, m.offMain.length, Object.keys(m.offExpected).length], [0, 0, 0]);
 });

@@ -31,11 +31,14 @@
 //   Calls over 300k     the share of model calls whose conversation exceeded 300,000 tokens, overall, in the owner's
 //                       own tabs, and in helpers and orchestrated sessions (target: under 10%).
 //   Model and effort    the share of calls on each model and at each effort, compared with the model-per-job rule:
-//                       correctness work (a helper whose type or task label says review, audit or verify) belongs on
+//                       correctness work (decided by the helper's type: a reviewer, auditor or verifier type, or a
+//                       general-purpose helper such as bob-helper whose task label says review or audit; a writer,
+//                       scout or lookup never is, whatever its label says) belongs on
 //                       the main model (Claude: Opus or Fable; Codex: the model the owner's own Codex tabs used most);
 //                       a scout belongs on Haiku and a writer on Sonnet; a page fetch or read-only search on Haiku or
 //                       the main model (lookups are never correctness work); every other helper on the main model.
-//   Workers past 300k   helper runs with a call over 300k: by then the run had not compacted below the line.
+//   Workers past 300k   helper runs with a call over 300k, in two numbers: never compacted afterwards (the target's
+//                       number: none), and compacted later in the run.
 //   Unknown usage       a run whose usage can't be read counts as a failed attempt: a call with no readable token
 //                       counts, or a helper run that started but recorded no readable call.
 // Days the window covers that are older than Claude Code's 30-day record cleanup are named: they may be incomplete.
@@ -56,8 +59,14 @@ export const BIG_CALL = 300_000;
 export const BIG_SHARE_TARGET = 0.10;
 /** Claude's main model (the model-per-job rule: Opus or Fable for anything that can be wrong in a way that matters). */
 export const CLAUDE_MAIN = /opus|fable/i;
-/** A helper doing correctness work: its type or task label says review, audit or verify. */
+/** A helper TYPE that is correctness work by itself: a reviewer, an auditor or a verifier. */
 export const CORRECTNESS = /review|audit|verif/i;
+/** The general-purpose types: they do whatever their task is, so for them alone the task label decides (a review or an
+ *  audit run). Any other type is decided by its type, never by words in its label, so a writer labelled "fix review
+ *  findings" is a writer. */
+export const GENERAL_TYPES = new Set(['bob-helper', 'general-purpose', 'fork', 'claude']);
+/** A general-purpose helper's label that makes its run correctness work. */
+export const CORRECTNESS_LABEL = /review|audit/i;
 /** The model a helper type should run on, by the model-per-job rule; any type not listed belongs on the main model. The
  *  lookup types (a scout, a page fetcher, a read-only search) decide nothing, so they are never correctness work, and
  *  Haiku or the main model both fit a page fetch or a search. */
@@ -87,6 +96,18 @@ function newRun(name, source, kind) {
   return { name, source, kind, helperType: null, correctness: false, project: null, first: null, compactions: [], calls: [], unknownCalls: 0, started: false };
 }
 
+/**
+ * Whether a helper is correctness work, decided by its type: a type named for review, audit or verify is; a writer,
+ * scout or other lookup never is; a general-purpose type (GENERAL_TYPES) is when its task label says review or audit.
+ * The label is tested here and never kept.
+ */
+export function isCorrectness(type, label) {
+  const t = String(type ?? '');
+  if (t in EXPECTED || LOOKUP_TYPES.has(t)) return false;
+  if (CORRECTNESS.test(t)) return true;
+  return GENERAL_TYPES.has(t) && CORRECTNESS_LABEL.test(String(label ?? ''));
+}
+
 const seenAt = (run, at) => { if (at !== null && (run.first === null || at < run.first)) run.first = at; };
 
 /** One Claude Code file → a run. `meta` is the helper's meta ({ agentType, description }) or null for a tab. */
@@ -94,7 +115,7 @@ export async function readClaudeFile(file, { name, helper, meta, now, seen }) {
   const run = newRun(name, 'claude', helper ? 'helper' : 'owner');
   if (helper) {
     run.helperType = String(meta?.agentType ?? '(type not recorded)');
-    run.correctness = !LOOKUP_TYPES.has(run.helperType) && (CORRECTNESS.test(run.helperType) || CORRECTNESS.test(String(meta?.description ?? '')));
+    run.correctness = isCorrectness(run.helperType, meta?.description);
   }
   const mine = new Set();
   let decided = helper;
@@ -174,7 +195,7 @@ export function codexKind(meta) {
   if (owner) return { kind: 'owner', helperType: null, correctness: false };
   const spawn = p.source?.subagent?.thread_spawn;
   const helperType = p.source === 'exec' ? 'orchestrated session' : spawn ? 'sub-agent' : p.thread_source ? String(p.thread_source) : 'helper';
-  return { kind: 'helper', helperType: `Codex ${helperType}`, correctness: CORRECTNESS.test(String(spawn?.agent_path ?? '')) };
+  return { kind: 'helper', helperType: `Codex ${helperType}`, correctness: CORRECTNESS_LABEL.test(String(spawn?.agent_path ?? '')) };
 }
 
 /** One Codex session file → a run. */
@@ -270,7 +291,7 @@ export function usageMeasures(runs, { from, to }) {
   const hi = to.getTime();
   const inWin = (t) => t !== null && t >= lo && t < hi;
   const cxMain = codexMain(runs, lo, hi);
-  const blank = () => ({ calls: 0, over: { all: share(), owner: share(), helper: share() }, workersPast: 0, workersCompactedLater: 0, unknown: 0 });
+  const blank = () => ({ calls: 0, over: { all: share(), owner: share(), helper: share() }, workersNeverCompacted: 0, workersCompactedLater: 0, unknown: 0 });
   const weeks = {};
   const total = blank();
   const byModel = {};
@@ -291,7 +312,7 @@ export function usageMeasures(runs, { from, to }) {
       const big = calls.find((c) => c.size > BIG_CALL);
       if (big) {
         const later = r.compactions.some((t) => t > big.at);
-        for (const x of [week(big.at), total]) { x.workersPast += 1; if (later) x.workersCompactedLater += 1; }
+        for (const x of [week(big.at), total]) { if (later) x.workersCompactedLater += 1; else x.workersNeverCompacted += 1; }
       }
       const models = [...new Set(calls.map((c) => c.model))].sort();
       const off = models.filter((m) => onExpectedModel(r, m, cxMain) === false);
@@ -339,16 +360,16 @@ export function usageSection({ m, win, now, unreadable = [], unit = 'month' }) {
   else {
     const met = t.over.all.whole ? t.over.all.part / t.over.all.whole < BIG_SHARE_TARGET : null;
     out.push(`**${pc(t.over.all)}** of model calls ran with more than 300k tokens of conversation (target: under 10%${met === null ? '' : met ? ', met' : ', not met'}). The owner's own tabs: ${pc(t.over.owner)}; helpers and orchestrated sessions: ${pc(t.over.helper)}.`);
-    out.push(`Workers past 300k without compaction: **${t.workersPast}**${t.workersPast ? ` (${t.workersCompactedLater} of them compacted later in the run)` : ''}. Runs with unknown usage, counted as failed attempts: **${t.unknown}**.`, '');
-    out.push(`| Week | Calls | Over 300k, all | Owner's tabs | Helpers | Workers past 300k | Unknown usage |`, '|---|---|---|---|---|---|---|');
+    out.push(`Workers past 300k that never compacted: **${t.workersNeverCompacted}** (target: none); past 300k and compacted later in the run: ${t.workersCompactedLater}. Runs with unknown usage, counted as failed attempts: **${t.unknown}**.`, '');
+    out.push(`| Week | Calls | Over 300k, all | Owner's tabs | Helpers | Workers past 300k, never compacted | Past 300k, compacted later | Unknown usage |`, '|---|---|---|---|---|---|---|---|');
     const weeks = [];
     for (let d = weekStart(win.from); d < win.to; d = addDays(d, 7)) weeks.push(isoWeek(d));
     for (const w of weeks) {
       const x = m.weeks[w];
       const part = mondayOf(w) < win.from || addDays(mondayOf(w), 7) > win.to;
       const label = `${w}${addDays(mondayOf(w), 7) > now ? ' (not over)' : part ? ' (part)' : ''}`;
-      if (!x) out.push(`| ${label} | 0 | - | - | - | 0 | 0 |`);
-      else out.push(`| ${label} | ${x.calls} | ${pc(x.over.all)} | ${pc(x.over.owner)} | ${pc(x.over.helper)} | ${x.workersPast} | ${x.unknown} |`);
+      if (!x) out.push(`| ${label} | 0 | - | - | - | 0 | 0 | 0 |`);
+      else out.push(`| ${label} | ${x.calls} | ${pc(x.over.all)} | ${pc(x.over.owner)} | ${pc(x.over.helper)} | ${x.workersNeverCompacted} | ${x.workersCompactedLater} | ${x.unknown} |`);
     }
     out.push('');
     const models = Object.entries(m.byModel).sort((a, b) => b[1].all - a[1].all);
@@ -357,14 +378,14 @@ export function usageSection({ m, win, now, unreadable = [], unit = 'month' }) {
     const efforts = Object.entries(m.byEffort).sort((a, b) => b[1].all - a[1].all);
     out.push('', `Calls by effort: ${efforts.map(([k, v]) => `${k} ${shareOf(v.all, t.calls)}`).join(' · ')}.`, '');
     const c = m.correctness;
-    out.push(`Correctness work (helpers whose type or task label says review, audit or verify): ${c.runs} run${c.runs === 1 ? '' : 's'}, ${c.calls} call${c.calls === 1 ? '' : 's'}, ${shareOf(c.highEffort, c.calls)} of them at high effort or above. **${m.offMain.length}** did not run on the main model${m.offMain.length ? `: ${m.offMain.slice(0, 10).map((x) => `${x.type} on ${x.models.join(', ')} (${x.day})`).join('; ')}${m.offMain.length > 10 ? `; and ${m.offMain.length - 10} more` : ''}` : ''}.`);
+    out.push(`Correctness work (by helper type: a reviewer, auditor or verifier type, or a general-purpose helper such as bob-helper whose task label says review or audit; never a writer, scout or lookup): ${c.runs} run${c.runs === 1 ? '' : 's'}, ${c.calls} call${c.calls === 1 ? '' : 's'}, ${shareOf(c.highEffort, c.calls)} of them at high effort or above. **${m.offMain.length}** did not run on the main model${m.offMain.length ? `: ${m.offMain.slice(0, 10).map((x) => `${x.type} on ${x.models.join(', ')} (${x.day})`).join('; ')}${m.offMain.length > 10 ? `; and ${m.offMain.length - 10} more` : ''}` : ''}.`);
     const oe = Object.entries(m.offExpected);
     out.push(`Other helpers off the model the rule expects for their type: ${oe.length ? oe.map(([k, v]) => `${k} ${v}`).join(', ') : 'none'}.`, '');
   }
   const old = oldDays(win.from, win.to, now);
   if (old.length) out.push(`**May be incomplete:** ${old.length} day${old.length === 1 ? '' : 's'} (${old[0]}${old.length > 1 ? ` to ${old[old.length - 1]}` : ''}) ${old.length === 1 ? 'is' : 'are'} older than the 30 days Claude Code keeps chat records by default, so a tab deleted since is not counted.`);
   if (unreadable.length) out.push(`**Could not be read** (their calls are left out): ${unreadable.slice(0, 20).join(', ')}${unreadable.length > 20 ? `, and ${unreadable.length - 20} more` : ''}.`);
-  out.push(`How it is counted: from the local Claude Code and Codex chat records on this Mac, every project (the allowance is the account's, not one project's), reading token counts, model, effort, time and the kind of run only; no message text. A call's conversation is its input tokens, cached ones included. The owner's tabs are interactive tabs; helpers are sub-agents, headless (\`claude -p\`, \`codex exec\`) runs and Codex's own reviewers. The model-per-job rule: correctness work on the main model (Claude: Opus or Fable; Codex: ${m.codexMain ?? 'the model the owner\'s Codex tabs used most, none this time'}), a scout on Haiku, a writer on Sonnet, a page fetch or read-only search on Haiku or the main model, other helpers on the main model. A worker past 300k is a helper run with a call over 300k tokens. A run whose usage can't be read (a call with no token counts, or a helper with no readable call) counts as a failed attempt. Correctness work run in a headless tab is not told apart from other headless work: only helpers' types and task labels mark it.`, '');
+  out.push(`How it is counted: from the local Claude Code and Codex chat records on this Mac, every project (the allowance is the account's, not one project's), reading token counts, model, effort, time and the kind of run only; no message text. A call's conversation is its input tokens, cached ones included. The owner's tabs are interactive tabs; helpers are sub-agents, headless (\`claude -p\`, \`codex exec\`) runs and Codex's own reviewers. The model-per-job rule: correctness work on the main model (Claude: Opus or Fable; Codex: ${m.codexMain ?? 'the model the owner\'s Codex tabs used most, none this time'}), a scout on Haiku, a writer on Sonnet, a page fetch or read-only search on Haiku or the main model, other helpers on the main model. A worker past 300k is a helper run with a call over 300k tokens; it never compacted when no compaction followed that call in the run. A run whose usage can't be read (a call with no token counts, or a helper with no readable call) counts as a failed attempt. Correctness work run in a headless tab is not told apart from other headless work: only helpers' types (and a general-purpose helper's task label) mark it.`, '');
   return out;
 }
 
@@ -372,7 +393,7 @@ export function usageSection({ m, win, now, unreadable = [], unit = 'month' }) {
 export function usageKept(m) {
   if (!m) return null;
   const t = m.total;
-  return { calls: t.calls, over: t.over.all, ownerOver: t.over.owner, helperOver: t.over.helper, workersPast: t.workersPast, unknown: t.unknown, correctnessOffMain: m.offMain.length };
+  return { calls: t.calls, over: t.over.all, ownerOver: t.over.owner, helperOver: t.over.helper, workersNeverCompacted: t.workersNeverCompacted, workersCompactedLater: t.workersCompactedLater, unknown: t.unknown, correctnessOffMain: m.offMain.length };
 }
 
 export async function run({ argv = [], home = homedir(), now = new Date(), print = console.log, warn = console.error } = {}) {
