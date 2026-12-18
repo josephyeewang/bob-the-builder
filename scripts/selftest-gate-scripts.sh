@@ -15,6 +15,7 @@
 #   D-043: the Blueprint in every project — bob-init, /bob UPGRADE (adds it, never overwrites it), lib/install-blueprint.mjs
 #   D-045: decision-entry-check.mjs (a rule change carries a decision; on Bob's own pull request in CI too)
 #   D-048: test-summary.mjs (its node:test suite) and its /bob UPGRADE piece
+#   R-SK-3: any-ai-check.mjs (its node:test suite: Claude and Codex start in a Bob project with Bob loaded)
 #
 # Rule 28's discipline applied to Bob's own checkers: each check is run against the defect it
 # was written for (must catch it) AND against a clean case (must pass it). Everything happens in
@@ -1413,6 +1414,11 @@ TS="$TMP/testsummary"; newrepo "$TS/none"; newrepo "$TS/own"; mkdir -p "$TS/own/
 expect "UPGRADE: a project without the wrapper -> missing, named [test-summary]" 0 "\\[test-summary\\] scripts/test-summary.mjs" -- bash -c "cd '$TS/none' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01"
 expect "UPGRADE --apply test-summary: Bob's copy, byte for byte" 0 "" -- bash -c "(cd '$TS/none' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01 --apply test-summary >/dev/null) && cmp -s '$TS/none/scripts/test-summary.mjs' '$HERE/test-summary.mjs'"
 expect "UPGRADE: a project's own same-job tool is left alone" 0 "Project has its own version \\(scripts/test-summary.sh\\)" -- bash -c "cd '$TS/own' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01"
+# R-SK-3 (O6 Any AI): any-ai-check.mjs, static, on a project bob-init sets up and a made-up home folder, so it needs no
+# Codex; its live mode runs against a stand-in codex, and with none installed it says "can't tell".
+echo "any-ai-check.mjs"
+expect "its node:test suite (fixture passes for Claude and Codex; each missing piece fails; live without codex is can't tell)" 0 "# fail 0" -- \
+  env -u NODE_TEST_CONTEXT node --test --test-reporter=tap "$HERE/any-ai-check.test.mjs"
 # Bob itself, in CI on a pull request (GITHUB_BASE_REF is set there and the checkout has full history): this very
 # change must carry a decision if it touches a rule. Run locally, there is no pull request to judge, so it is skipped.
 if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
