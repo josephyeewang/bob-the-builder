@@ -33,7 +33,13 @@
 //                      From the lessons lists (every list, even one made after the month, since occasions carry their
 //                      own dates): a repeated-problem class with two separate occasions 30 days apart or less, the later
 //                      one in the month.
-//   Merge wait         from opened (draft time included) to merged, median and longest, over the month's merges.
+//   Merge wait from opened  from opened (draft time included) to merged, median and longest, over the month's merges.
+//   Keeps going (O9)   maximizer.mjs's four lines: merge wait from ready (checks green and a bob/review pass on the
+//                      final head) to merged, over 4 hours unless a named reason excuses it; duplicate builds (a row
+//                      named by two or more pull requests merged in the window or open); go to live (the go date in a
+//                      done row's trigger to the merge that ticked it, in whole days, and from the row file's first
+//                      commit as a second reading); top card taken (ready.mjs's dated record of what topped READY TO
+//                      START against the next pull request opened that names a row; days with no record say so).
 //   Lessons made into checks  of every repeated-problem class in the lessons lists made by the month's end, the share
 //                      that has a check: the list confirmed an existing check, or a fix commit in --dir names the class
 //                      on a Class: line closed at rung 2 or higher (a check, a fresh review or the mistake made
@@ -65,6 +71,9 @@ import { tickedClasses } from '../lessons/ticks.mjs';
 import { CHAT_KEEP_DAYS, countTouches, fromDays, githubComments, HEURISTIC, isoWeek, liveHolds, measuresDir, mondayOf, projectOf, readWeek, saveWeeks, summary, weekly, weekStart } from './touches.mjs';
 import { findingRepeats, findingsCover, findingsFile, readFindings } from './findings.mjs';
 import { readSaved, savedBase, saveScorecard, trendLines, windowKey } from './saved.mjs';
+import { duplicateBuilds, goToLive, mergeWaitFromReady, OVER_MS, readTopRecords, tickingMerge, topCardTaken } from './maximizer.mjs';
+import { loadRows } from '../next/ready.mjs';
+import { realFs, topRecordFile } from '../next/common.mjs';
 
 export const USAGE = 'usage: scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM|current | --light [--week YYYY-Www]] [--ledger <audit-ledger.json>] [--lessons <folder>] [--findings <findings.jsonl>] [--save]';
 /** More messages than this outside the front door in one week, and the page suggests fewer, larger cards (R-LS-1). */
@@ -81,7 +90,6 @@ const FLAGS = ['--save', '--light'];
 export const NOT_COUNTED = Object.freeze([
   ['Pushes acted on', "each push to the owner tagged decision, flag or information, and a record of whether he acted on it; pushes aren't tagged or logged yet"],
   ['Allowance per finished card', "usage per card; only the account's 5-hour and weekly percentages are saved"],
-  ['Time from go to live', "the time of the owner's go on each card; a go isn't recorded with a time yet"],
 ]);
 /** Why the owner's own GitHub comments are not a touch count yet (shown with the window's raw figures). */
 export const GITHUB_COMMENTS_NEED = "a way to tell the comments the owner typed from those AI tabs write under his GitHub name: Bob's tools mark theirs and are left out, but a tab writing a comment by hand (fix notes, \"landed through…\", fresh reviews) carries no marker, and nearly every remaining comment is one of those";
@@ -276,9 +284,23 @@ export function lessonsIntoChecks(lists, fixes) {
 /** Merged pull requests from `sinceDay` to `untilDay` (both included). → { prs, partial, capped: [number] } */
 export async function mergedPrs(io, repo, sinceDay, untilDay) {
   const what = `list the merged pull requests of ${repo}`;
-  const { list, partial } = await searchAll(async (range) => json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'merged', '--search', `merged:${range}`, '--limit', String(SEARCH_CAP), '--json', 'number,title,body,createdAt,mergedAt,files']), what), sinceDay, untilDay);
-  const prs = list.map((p) => ({ number: p.number, title: p.title ?? '', body: p.body ?? '', createdAt: p.createdAt, mergedAt: p.mergedAt, files: (p.files ?? []).map((f) => f.path).filter(Boolean) }));
+  const { list, partial } = await searchAll(async (range) => json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'merged', '--search', `merged:${range}`, '--limit', String(SEARCH_CAP), '--json', 'number,title,body,createdAt,mergedAt,files,headRefName,statusCheckRollup,comments']), what), sinceDay, untilDay);
+  const prs = list.map((p) => ({ number: p.number, title: p.title ?? '', body: p.body ?? '', createdAt: p.createdAt, mergedAt: p.mergedAt, files: (p.files ?? []).map((f) => f.path).filter(Boolean), headRefName: p.headRefName ?? '', statusCheckRollup: p.statusCheckRollup ?? null, comments: (p.comments ?? []).map((c) => ({ body: String(c?.body ?? '') })) }));
   return { prs, partial, capped: prs.filter((p) => p.files.length >= GH_FILES_CAP).map((p) => p.number) };
+}
+
+/**
+ * The pull requests opened from `sinceDay` to `untilDay` in any state, and every open one: what "duplicate builds" and
+ * "top card taken" read. → { prs: [{ number, body, createdAt, mergedAt, state, headRefName }], partial }
+ */
+export async function openedPrs(io, repo, sinceDay, untilDay) {
+  const fields = 'number,body,createdAt,mergedAt,state,headRefName';
+  const { list, partial } = await searchAll(async (range) => json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--search', `created:${range}`, '--limit', String(SEARCH_CAP), '--json', fields]), `list the pull requests opened in ${repo}`), sinceDay, untilDay);
+  const open = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(SEARCH_CAP), '--json', fields]), `list the open pull requests of ${repo}`);
+  if (!Array.isArray(open)) throw new Error(`list the open pull requests of ${repo}: the answer was not a list`);
+  const by = new Map();
+  for (const p of [...list, ...open]) if (Number.isInteger(p?.number)) by.set(p.number, { number: p.number, body: p.body ?? '', createdAt: p.createdAt, mergedAt: p.mergedAt ?? null, state: String(p.state ?? ''), headRefName: p.headRefName ?? '' });
+  return { prs: [...by.values()], partial: partial || open.length >= SEARCH_CAP };
 }
 
 /** The lessons lists in a folder: every <YYYY-MM-DD>.bundle.json (with its .md when there), up to `untilDay`. */
@@ -301,7 +323,67 @@ export function readLessons(folder, untilDay, readDir = (d) => readdirSync(d), r
 
 const clip = (t, n = 60) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
 
-export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light = false, found = null, touches = null, trend = null }) {
+const prList = (xs, n = 8) => `${xs.slice(0, n).join(', ')}${xs.length > n ? ` and ${xs.length - n} more` : ''}`;
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * O9 "Keeps going" (the Maximizer, maximizer.mjs): four lines, each with how it is counted. keep: { wait, dups, live,
+ * top } as run() counted them, each null when its source could not be read (then `why` says which).
+ */
+export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
+  const out = ['## Keeps going (O9, the Maximizer)', ''];
+  if (light) return [...out, 'Not counted in this light weekly run (it does not read the pull requests); the monthly scorecard counts it.', ''];
+  if (!keep) return [...out, 'Not counted: the pull requests could not be read (see below).', ''];
+  const { wait, dups, live, top } = keep;
+
+  out.push(`**Merge wait from ready:** `);
+  if (!wait) out[out.length - 1] += `not counted: ${keep.waitWhy ?? 'the merged pull requests could not be read'}.`;
+  else if (!wait.measured) out[out.length - 1] += `no merge in the ${unit} could be measured${wait.left.length ? ` (${wait.left.length} left out, below)` : ''}.`;
+  else {
+    out[out.length - 1] += `**${wait.over.length}** of ${wait.measured} merges waited more than ${OVER_MS / 3_600_000} hours after they were ready with no named reason${wait.over.length ? ` (${prList(wait.over.map((x) => `#${x.number} ${duration(x.ms)}`))})` : ''}. Median ${duration(wait.median)}, longest ${duration(wait.longest.ms)} (#${wait.longest.number}).`;
+    if (wait.excused.length) out.push(`Excused, over ${OVER_MS / 3_600_000} hours for a named reason: ${wait.excused.map((x) => `#${x.number} ${duration(x.ms)} (${x.why})`).join('; ')}.`);
+  }
+  if (wait?.left.length) out.push(`Left out, not ready by this test: ${plural(wait.left.length, 'merge')} (${[...new Set(wait.left.map((x) => x.why))].map((w) => `${wait.left.filter((x) => x.why === w).length} ${w}`).join('; ')}): ${prList(wait.left.map((x) => `#${x.number}`), 12)}.`);
+  if (wait?.readyAfterMerge.length) out.push(`Ready only after the merge (a check finished later), counted as no wait: ${wait.readyAfterMerge.map((n) => `#${n}`).join(', ')}.`);
+  out.push(`How it is counted: a pull request is ready when every check on its final head has ended well and a bob/review pass is on that head (a roadmap tick, branch bob/tick-…, merges on checks alone, so only its checks count); ready is when the last of them finished, as GitHub records it. The wait is from ready to merged. A wait over ${OVER_MS / 3_600_000} hours is excused only by a named reason: the owner's yes recorded on the pull request (an ask-first change), or a row it names that is held (waiting on the owner, or parked) or waits on an after: row that was not done yet. A merge with no bob/review pass, or with a check that did not end green, on its final head was never ready by this test, so it is left out and named.`, '');
+
+  out.push(`**Duplicate builds:** `);
+  if (!dups) out[out.length - 1] += `not counted: ${keep.prsWhy ?? 'the pull requests could not be read'}.`;
+  else out[out.length - 1] += `**${dups.duplicates.length}** row${dups.duplicates.length === 1 ? '' : 's'} named by more than one pull request, of ${dups.considered} pull requests merged in the ${unit} or open${dups.duplicates.length ? ` (${dups.duplicates.map((d) => `${d.row}: ${d.prs.map((n) => `#${n}`).join(', ')}`).join('; ')})` : ''}.`;
+  out.push(`How it is counted: every pull request merged in the ${unit}, and every one still open, is read for its \`Row: R-…\` lines; a row named by two or more of them counts once. A follow-up that names the same row on purpose counts too, so read the list before calling it redone work.`, '');
+
+  out.push(`**Go to live:** `);
+  if (!live) out[out.length - 1] += `not counted: ${keep.liveWhy ?? 'the rows or the merged pull requests could not be read'}.`;
+  else if (!live.done.length) out[out.length - 1] += `no row was done in the ${unit}${live.left.length ? ` with a go date (${live.left.length} left out, below)` : ''}.`;
+  else {
+    const days = (d) => (d === 0 ? 'the same day' : `${d} day${d === 1 ? '' : 's'}`);
+    const hrs = live.done.filter((d) => Number.isFinite(d.fromRowMs));
+    out[out.length - 1] += `median **${days(live.median)}** from the owner's go to the merge that ticked the row, longest ${days(live.longest.days)} (${live.longest.id}), over ${plural(live.done.length, 'row')} done in the ${unit}.${hrs.length ? ` From the row being written to that merge: median ${duration(median(hrs.map((d) => d.fromRowMs)))} (${hrs.length} rows).` : ''}`;
+    out.push(`Rows: ${live.done.map((d) => `${d.id} (go ${d.goDay}, #${d.number}, ${days(d.days)})`).join('; ')}.`);
+  }
+  if (live?.left.length) out.push(`Left out: ${live.left.map((x) => `${x.id} (${x.why})`).join('; ')}.`);
+  if (live?.noReceipt.length) out.push(`Done rows with no merge receipt, so when they were done is not recorded: ${live.noReceipt.join(', ')}.`);
+  out.push(`How it is counted: a row is done in the ${unit} when its status is done and the last merge its receipts name ("merged owner/repo#N") merged in the ${unit}. The go is the first date its trigger names; the trigger records the day, not the time, so this counts whole days (the same day is 0). The second reading, from the row file's first commit in this checkout to that merge, has the time of day; a row written before the owner's go, or long after it, makes it differ.`, '');
+
+  out.push(`**Top card taken:** `);
+  if (!top) out[out.length - 1] += `not counted: ${keep.topWhy ?? 'the top-card record could not be read'}.`;
+  else if (!top.recorded) out[out.length - 1] += `not recorded yet: no day in the ${unit} has a line in ${keep.topFile} (ready.mjs writes one each time it prints its list, from ${TOP_RECORD_SINCE}).`;
+  else {
+    out[out.length - 1] += `**${top.taken}** of ${plural(top.compared, 'day')} the next card started was the one on top of READY TO START at the day's first look (${top.recorded} day${top.recorded === 1 ? '' : 's'} recorded of ${keep.days} in the ${unit}).`;
+    const not = top.days.filter((d) => d.taken === false);
+    if (not.length) out.push(`Not the top: ${not.map((d) => `${d.day} top ${d.top}, started ${d.started.row} (#${d.started.number})`).join('; ')}.`);
+    const open = top.days.filter((d) => d.taken === null);
+    if (open.length) out.push(`Not compared: ${open.map((d) => `${d.day} (${d.top ? 'nothing started after it yet' : 'nothing was ready to start'})`).join('; ')}.`);
+  }
+  if (top?.bad) out.push(`${plural(top.bad, 'line')} of the record could not be read and ${top.bad === 1 ? 'was' : 'were'} left out.`);
+  out.push(`How it is counted: ready.mjs adds a dated line to ${keep.topFile ?? 'its record file'} each time it prints its list, naming the row on top of READY TO START. For each day, the first line is the top card; the next card started is the first pull request opened after that line that names a row. Taken means it names the top row. Days with no line are not recorded, not guessed.`, '');
+  return out;
+}
+
+/** The first day the top-card record exists (the record began with this change). */
+export const TOP_RECORD_SINCE = '17 Dec 2026';
+
+export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light = false, found = null, touches = null, trend = null, keep = null }) {
   const unit = win.unit ?? 'month';
   const out = [`# Scorecard: ${repo}, ${win.label}${light ? ' (light weekly run)' : ''}`, ''];
   out.push(`From ${localDay(win.from)} to ${localDay(new Date(win.to.getTime() - (win.toDate ? 0 : 1)))}. Each measure says how it is counted.`, '');
@@ -354,12 +436,14 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   }
   out.push('');
 
-  out.push('## Merge wait', '');
+  out.push('## Merge wait from opened', '');
   if (light) out.push('Not counted in this light weekly run (it does not read the merged pull requests); the monthly scorecard counts it.');
   else if (!wait) out.push('Not counted: the merged pull requests could not be read (see below).');
   else if (!wait.count) out.push('No pull requests were merged in the month.');
   else out.push(`Median **${duration(wait.median)}**, longest **${duration(wait.longest.ms)}** (#${wait.longest.number}), over ${wait.count} merges. Measured from opened (draft time included) to merged.`);
   out.push('');
+
+  out.push(...renderKeepsGoing({ keep, light, unit }));
 
   out.push('## Lessons made into checks', '');
   if (lessons.missing || !intoChecks) out.push(`Not counted: needs a weekly lessons list made by the ${unit}'s end (${lessons.missing ? `none in ${lessons.missing}` : 'the lists there were all made after it'}).`);
@@ -449,6 +533,63 @@ function weeksIn(win) {
   return out;
 }
 
+/**
+ * The O9 measures for one window (maximizer.mjs does the counting). merged: the merged pull requests run() read, or null
+ * when they could not be read. Each measure whose source fails is null with its reason; the rest still count.
+ * → { keep: { wait, dups, live, top, days, topFile, ...why }, failed }
+ */
+export async function keepsGoing({ io, repo, root, win, merged, home, readFile, notes }) {
+  const keep = { wait: null, dups: null, live: null, top: null, days: daysIn(win).length, topFile: topRecordFile(home) };
+  let failed = false;
+  const { rows, problems, blueprint } = loadRows(root, realFs);
+  for (const p of problems) notes.push(`roadmap row skipped: ${p}`);
+  if (!blueprint) notes.push(`roadmap rows: none in ${root} (no docs/blueprint/), so no row is held, waited on or done`);
+  const byId = new Map(rows.map((r) => [String(r.id), r]));
+  if (merged) {
+    const byNumber = new Map(merged.map((p) => [p.number, p]));
+    const doneAt = new Map();
+    for (const r of rows) {
+      const n = tickingMerge(r, repo);
+      const t = n !== null ? pastTime(byNumber.get(n)?.mergedAt, win.to.getTime() + DAY_MS) : null;
+      if (t !== null) doneAt.set(String(r.id), t);
+    }
+    keep.wait = mergeWaitFromReady(merged, { ...win, rows: byId, doneAt });
+    keep.live = goToLive(rows, byNumber, { repo, ...win });
+    for (const d of keep.live.done) {
+      const g = await io.git(['-C', root, 'log', '--diff-filter=A', '--format=%cI', '--', `docs/blueprint/rows/${d.id}.yaml`]);
+      const first = g.code === 0 ? g.stdout.trim().split('\n').filter(Boolean).pop() : null;
+      const t = first ? pastTime(first, win.to.getTime() + DAY_MS) : null;
+      if (t !== null) d.fromRowMs = Math.max(0, d.mergedAt - t);
+    }
+    notes.push(`roadmap rows in ${root}: ${rows.length} (${keep.live.done.length} done in the ${win.unit ?? 'month'})`);
+  } else {
+    keep.waitWhy = 'the merged pull requests could not be read';
+    keep.liveWhy = 'the merged pull requests could not be read';
+  }
+  let opened = null;
+  try {
+    const got = await openedPrs(io, repo, localDay(addDays(win.from, -1)), localDay(addDays(win.to, 1)));
+    opened = got.prs;
+    notes.push(`pull requests in ${repo} opened ${localDay(addDays(win.from, -1))} to ${localDay(addDays(win.to, 1))}, and every open one: ${opened.length}${got.partial ? ' (read in part)' : ''}`);
+    if (got.partial) failed = true;
+  } catch (e) { failed = true; notes.push(`pull requests opened in ${repo}: FAILED (${e.message})`); }
+  if (opened && merged) keep.dups = duplicateBuilds([...merged, ...opened], win);
+  else keep.prsWhy = 'the pull requests could not be read';
+  let text = null;
+  try { text = readFile(keep.topFile); } catch (e) {
+    if (e?.code !== 'ENOENT') { failed = true; keep.topWhy = `${keep.topFile} could not be read (${e.message})`; notes.push(`${keep.topFile}: FAILED (${e.message})`); }
+  }
+  if (!keep.topWhy) {
+    if (!opened) keep.topWhy = 'the pull requests could not be read';
+    else {
+      const rec = readTopRecords(text ?? '');
+      keep.top = { ...topCardTaken(rec.records, [...(merged ?? []), ...opened], { repo, ...win }), bad: rec.bad };
+      notes.push(text === null ? `${keep.topFile}: not there yet` : `${keep.topFile}: ${rec.records.length} lines${rec.bad ? `, ${rec.bad} unreadable` : ''}`);
+    }
+  }
+  return { keep, failed };
+}
+
 export async function run({ argv = [], io = null, now = new Date(), home = homedir(), readFile = (f) => readFileSync(f, 'utf8'), readDir = (d) => readdirSync(d), countTouchesFn = countTouches, print = console.log, warn = console.error } = {}) {
   let o;
   let win;
@@ -474,17 +615,28 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
   // Pull requests: from the rework look-back before the month, a day either side for time zones.
   let rw = null;
   let wait = null;
+  let lastMerged = null;
   if (light) notes.push('merged pull requests: not read (a light weekly run skips them)');
   else try {
     const fromDay = localDay(addDays(win.from, -REWORK_DAYS - 1));
     const toDay = localDay(addDays(win.to, 1));
     const got = await mergedPrs(theIo, repo, fromDay, toDay);
+    lastMerged = got.prs;
     rw = rework(got.prs, win);
     wait = mergeWait(got.prs, win);
     notes.push(`merged pull requests in ${repo} merged ${fromDay} to ${toDay} (the month, the ${REWORK_DAYS}-day look-back and a day either side for time zones): ${got.prs.length}${got.partial ? ` (read in part: one day held ${SEARCH_CAP} or more merges, more than GitHub's search returns)` : ''}`);
     if (got.partial) failed = true;
     if (got.capped.length) notes.push(`GitHub lists at most ${GH_FILES_CAP} files per pull request; ${got.capped.length} had that many, so their shared files may be undercounted: ${got.capped.map((n) => `#${n}`).join(', ')}`);
   } catch (e) { failed = true; notes.push(`merged pull requests in ${repo}: FAILED (${e.message})`); }
+
+  // O9 "Keeps going": the merged pull requests above, the pull requests opened in the window and every open one, the
+  // roadmap rows, the row files' first commits and the top-card record ready.mjs writes.
+  let keep = null;
+  if (!light) {
+    const r = await keepsGoing({ io: theIo, repo, root, win, merged: lastMerged, home, readFile, notes });
+    keep = r.keep;
+    if (r.failed) failed = true;
+  }
 
   const ledgerFile = o.ledger ? resolve(o.ledger) : join(root, 'audit-ledger.json');
   const ledger = {};
@@ -581,6 +733,9 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     ledgerRepeats: !useFindings && ledger.result ? ledger.result.repeats.length : null,
     lessonRepeats: lessons.result ? lessons.result.repeats.length : null,
     mergeWaitMedianMs: wait?.count ? wait.median : null,
+    readyWaitOver: keep?.wait?.measured ? keep.wait.over.length : null,
+    duplicateBuilds: keep?.dups ? keep.dups.duplicates.length : null,
+    goToLiveMedianDays: keep?.live?.done.length ? keep.live.median : null,
     intoChecks: intoChecks?.classes?.length ? { part: intoChecks.classes.filter((c) => c.check).length, whole: intoChecks.classes.length } : null,
     touches: touches ? { messages: touches.total.messages, outside: touches.total.outside, pastes: touches.total.pastes, perActiveDay: touches.total.perActiveDay, complete: !touches.coverage.missing.length, daysMissing: touches.coverage.missing.length } : null,
   };
@@ -591,7 +746,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
   const short = (x, when) => (x && x.complete === false ? `${when} left out ${x.daysMissing} day${x.daysMissing === 1 ? '' : 's'}` : null);
   const gaps = prev ? [short(prev.measures?.touches, 'the earlier page'), short(measures.touches, 'this page')].filter(Boolean) : [];
   const trend = { prev, lines: prev ? trendLines(prev, measures) : [], incomplete: gaps.length && prev?.measures?.touches && measures.touches ? gaps.join('; ') : null };
-  const page = render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light, found, touches, trend }).trimEnd();
+  const page = render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light, found, touches, trend, keep }).trimEnd();
   print(page);
   if (save) {
     try {

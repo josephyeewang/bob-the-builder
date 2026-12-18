@@ -53,7 +53,7 @@ objectives:
     name: Keeps going
     promise: "Work keeps moving without the owner stepping in: approved work starts, stuck work is flagged, work is picked up after a restart."
     target: "no approved row waits a day for the owner to say next"
-    measured_by: "orchestrate/native/next/ready.mjs, review/stuck.mjs and next/restart.mjs, each with its own tests (ready.test.mjs, stuck.test.mjs, restart.test.mjs). Not proven end to end yet: nothing times a row from the owner's go to its merge with no owner message in between; that record would prove it"
+    measured_by: "orchestrate/native/next/ready.mjs, review/stuck.mjs and next/restart.mjs, each with its own tests (ready.test.mjs, stuck.test.mjs, restart.test.mjs); and the monthly scorecard's Keeps going section (measures/scorecard.mjs with maximizer.mjs, tested by maximizer.test.mjs): merges that waited over 4 hours after they were ready with no named reason, rows built twice, days from the owner's go to the merge that ticked the row, and whether the top ready card was the next one started (recorded by ready.mjs from 17 Dec 2026). Not proven yet: go to live counts whole days, since a trigger records the day, not the time, and does not check that no owner message came in between"
   - id: O10
     name: Learning works
     promise: "Learning, the maximizer and the minimizer work properly: repeated problems become proposed checks, and the measures show more done for fewer owner touches."

@@ -229,6 +229,21 @@ test('main: --json prints the report; a missing path or unknown flag is refused'
   assert.match(err.join('\n'), /usage:/);
 });
 
+test('main: with a record file it adds one dated top-card line; a line it cannot write is said, and the run still succeeds', async () => {
+  const { root, io } = world();
+  const wrote = [];
+  assert.equal(await main([root], { io, print: () => {}, stuckFile: NO_STUCK, recordFile: '/x/ready-top.jsonl', append: (f, l) => wrote.push([f, JSON.parse(l)]) }), 0);
+  assert.equal(wrote.length, 1);
+  assert.equal(wrote[0][0], '/x/ready-top.jsonl');
+  assert.equal(wrote[0][1].repo, REPO);
+  assert.ok('top' in wrote[0][1] && Array.isArray(wrote[0][1].ready));
+  const warned = [];
+  assert.equal(await main([root], { io, print: () => {}, warn: (l) => warned.push(l), stuckFile: NO_STUCK, recordFile: '/x/r.jsonl', append: () => { throw new Error('disk full'); } }), 0);
+  assert.match(warned.join('\n'), /top card could not be recorded in \/x\/r\.jsonl \(disk full\)/);
+  // No record file (every other caller): nothing is written.
+  assert.equal(await main([root], { io, print: () => {}, stuckFile: NO_STUCK, append: () => { throw new Error('must not write'); } }), 0);
+});
+
 test('R-RT-1: at session start the ready list shows the review timer\'s stuck work, when the timer has written it', async () => {
   const { root, io } = world();
   const dir = tempCheckout({});
