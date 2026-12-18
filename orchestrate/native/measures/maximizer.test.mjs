@@ -159,31 +159,33 @@ test('top card: each day\'s first record against the next pull request opened th
   assert.doesNotMatch(page, /Not the top: .*2026-12-07/);
 });
 
-test('top card: a top row that was already finished (merged right after the look, before the tick was pulled) is not a miss', () => {
-  const rec = (day, top) => ({ at: Date.parse(at(day, 8)), repo: 'o/r', top, ready: [top], prsKnown: true });
-  const records = [rec(10, 'R-DONE'), rec(11, 'R-LATE'), rec(12, 'R-OPEN'), rec(16, 'R-QUICK')];
+test('top card: only a top row already merged when the look was made is skipped; one merged after it is still a card to take', () => {
+  const rec = (day, top, hour = 8) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top, ready: [top], prsKnown: true });
+  const records = [rec(10, 'R-DONE'), rec(12, 'R-OPEN'), rec(13, 'R-A', 9), rec(16, 'R-QUICK')];
   const prs = [
     { number: 40, createdAt: at(10, 9), body: 'Row: R-NEXT' }, // started after the 10th's look
-    { number: 41, createdAt: at(15, 9), body: 'Row: R-OTHER' }, // the next card after the 11th's and 12th's looks
+    { number: 41, createdAt: at(12, 9), body: 'Row: R-OTHER' }, // started after the 12th's look
+    { number: 43, createdAt: at(13, 9, 30), body: 'Row: R-B' }, // the reviewer's case: R-B started first ...
+    { number: 44, createdAt: at(13, 10), body: 'Row: R-A' }, // ... then R-A, merged by 14:00 the same day
     { number: 42, createdAt: at(16, 9), body: 'Row: R-QUICK' }, // taken, and finished the same day: still taken
   ];
   const doneAt = new Map([
-    ['R-DONE', Date.parse(at(10, 8, 1))], // merged a minute after the look: merge-pr's after-merge run on an unpulled checkout
-    ['R-LATE', Date.parse(at(14, 12))], // merged three days later, but before the next card started (the 15th)
-    ['R-OPEN', Date.parse(at(18, 12))], // merged well after the next card started: a real miss
+    ['R-DONE', Date.parse(at(10, 7, 59))], // merged a minute before the look, its tick not yet pulled: stale
+    ['R-OPEN', Date.parse(at(12, 12))], // merged after the look, after another card started: a real miss
+    ['R-A', Date.parse(at(13, 14))], // merged within the day, but started second: a real miss
     ['R-QUICK', Date.parse(at(16, 15))],
   ]);
   const r = topCardTaken(records, prs, { repo: 'o/r', ...win, doneAt });
-  assert.deepEqual(r.days.map((d) => [d.day, d.taken, d.unjudged]), [
-    ['2026-12-10', null, 'top-done'],
-    ['2026-12-11', null, 'top-done'],
-    ['2026-12-12', false, false],
-    ['2026-12-16', true, false],
+  assert.deepEqual(r.days.map((d) => [d.day, d.taken, d.unjudged, d.started?.row ?? null]), [
+    ['2026-12-10', null, 'top-done', 'R-NEXT'],
+    ['2026-12-12', false, false, 'R-OTHER'],
+    ['2026-12-13', false, false, 'R-B'],
+    ['2026-12-16', true, false, 'R-QUICK'],
   ]);
-  assert.deepEqual([r.compared, r.taken, r.unjudged], [2, 1, 2]);
+  assert.deepEqual([r.compared, r.taken, r.unjudged], [3, 1, 1]);
   const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: { ...r, bad: 0 }, days: 20, topFile: '/f' } }).join('\n');
-  assert.match(page, /2026-12-10 \(could not be judged: its top row R-DONE was already finished/);
-  assert.match(page, /Not the top: 2026-12-12 top R-OPEN, started R-OTHER \(#41\)\./);
+  assert.match(page, /2026-12-10 \(could not be judged: its top row R-DONE had already merged when the look was made/);
+  assert.match(page, /Not the top: 2026-12-12 top R-OPEN, started R-OTHER \(#41\); 2026-12-13 top R-A, started R-B \(#43\)\./);
   assert.doesNotMatch(page, /Not the top: .*2026-12-10/);
 });
 
