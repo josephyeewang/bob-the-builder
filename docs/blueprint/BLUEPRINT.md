@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `eabff3584812`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `f34a315bc383+uncommitted`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -39,7 +39,7 @@
 | `O8` | One live Blueprint | One Blueprint and Roadmap per project says what is being built, where it stands and what is next. Every fact has one home, the record updates itself, every wait shows who, what and since when, and it is never stale. | the "fact typed twice" check stays green; the as-of date never more than 7 days behind the newest merge; every change that finishes a row ticks it in that row's own file; every waiting item shows who, what and since when | node scripts/one-home-check.mjs and scripts/blueprint/fact-twice-check.mjs (one home per fact); scripts/blueprint/as-of-check.mjs (warns past 7 days, never blocks); orchestrate/native/review/tick-row-native.mjs ticks a row after its merge; node scripts/blueprint/render-blueprint.mjs . (schema-check.mjs first) builds the page and its "Needs your go" list from the row files; bash scripts/blueprint/selftest-blueprint.sh tests them. Proven for Bob itself; not yet for every project |
 | `O9` | Keeps going | Work keeps moving: ready work starts by itself, the most valuable work comes first, work runs side by side where that is safe, nothing waits silently, and speed never comes from redoing work. | no change waits more than 4 hours to merge without a named reason; no card built twice; the ranked "next" list matches the rows and the top card is taken or the reason written; the rework rate does not rise while the time from the owner's go to live falls | node orchestrate/native/next/ready.mjs &lt;repo&gt; lists ready rows ranked as the Blueprint page ranks them (value for size; ready.test.mjs) and leaves out a row an open pull request already names; review/stuck.mjs flags pull requests going nowhere (stuck.test.mjs); measures/scorecard.mjs counts the merge wait (median and longest) and the rework rate each month (measures.test.mjs). Not measured yet: the time from go to live, whether the top card was taken or why not, and the 4-hour wait as a pass or fail rather than a figure |
 | `O10` | Learning | Every lesson is caught, written once in the right place, turned into a check rather than another rule where it can be, and stale rules are pruned, so the same mistake does not come back. The AI never edits its own instructions. | no kind of Material finding comes back within 30 days; every Material finding and correction reaches the weekly lessons list within a week; a mistake that happened before becomes a check, not a second rule; rules superseded, duplicated or not cited for 180 days proposed for removal monthly | orchestrate/native/lessons/lessons.mjs (the weekly list; propose.mjs turns a ticked lesson into a planned row); measures/scorecard.mjs counts repeats of a Material finding kind within 30 days (from the review findings file every finished review writes) and the share of lessons made into checks; measures/prune-rules.mjs lists rules to prune (run by hand, no monthly timer); scripts/recurrence-check.mjs refuses a mistake fixed twice without a real check; tested by lessons.test.mjs, propose.test.mjs and measures.test.mjs. Not proven end to end yet: no record shows a lesson becoming a merged check that then caught a repeat |
-| `O11` | Minimizer | The most progress for the allowance: the right model at the right effort for each job, and no runaway runs. Usage limits do not pace or hold work (D-050). | the model-per-job table followed, correctness work at high effort; under 10% of calls run with more than 300k tokens of conversation, counted weekly, overall and for the owner's own tabs; no worker past 300k without compaction; a card whose usage cannot be read counts as a failed attempt | not measured yet. Helpers and reviewers take their model from their own definitions, but no script checks the model-per-job table was followed, counts calls above 300k tokens, or flags a card with unreadable usage. A weekly count from the local chat records (as touches.mjs reads them), of each call's conversation size and model, would measure it |
+| `O11` | Minimizer | The most progress for the allowance: the right model at the right effort for each job, and no runaway runs. Usage limits do not pace or hold work (D-050). | the model-per-job table followed, correctness work at high effort; under 10% of calls run with more than 300k tokens of conversation, counted weekly, overall and for the owner's own tabs; no worker past 300k without compaction; a card whose usage cannot be read counts as a failed attempt | node orchestrate/native/measures/usage.mjs, shown as the Minimizer section of measures/scorecard.mjs (weekly with --light, monthly by default), counts from every project's local Claude Code and Codex chat records, usage fields only: the share of calls above 300k tokens of conversation, overall, in the owner's own tabs and in helpers; calls by model and effort, with correctness work (helpers labelled review, audit or verify) that did not run on the main model flagged; workers past 300k; and runs whose usage cannot be read, counted as failed attempts (usage.test.mjs). It measures; it does not pace. Not measured yet: usage per card rather than per run, and correctness work done in a headless tab, which carries no label |
 
 <a id="s-2a"></a>
 ## 2a · Not doing
@@ -162,6 +162,7 @@ flowchart TB
 
 - **Usable on:** no date yet · **Green on:** no date yet
 - `Done Wed 16 Dec 2026:` One front door per project, and Bob works the same in any AI `R-MT-1`
+- `Building · No date:` Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records (when: the owner said go autonomously on 17 Dec 2026) `R-MT-2`
 
 <details><summary>8 · More detail</summary>
 
@@ -468,7 +469,7 @@ No capabilities listed yet.
 | Stage | Usable on | Green on | Reads from | done-test written yet? | Remaining steps | Known gaps after that |
 |---|---|---|---|---|---|---|
 | `SK` Skill and helpers | — | — | `MT` | yes | none | none |
-| `MT` Protocol and rules | — | — | nothing | yes | none | Effect on other projects |
+| `MT` Protocol and rules | — | — | nothing | yes | `R-MT-2` | Effect on other projects |
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
 | `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-OR-09` | Wired into every project |
@@ -483,7 +484,7 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
+**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records `R-MT-2`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -495,6 +496,7 @@ Approved rows (status `building`) with every row in their `after:` list done and
 
 1. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · serves O8 · value 5, size L · Mon 7 Dec 2026
 2. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
+3. Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records `R-MT-2` · serves O11 · value 3, size M · when: the owner said go autonomously on 17 Dec 2026
 
 <a id="s-5c-go"></a>
 #### Needs your go
@@ -507,7 +509,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 
 #### Rows under no milestone
 
-<details><summary>Rows (25)</summary>
+<details><summary>Rows (26)</summary>
 
 | ID | What | Module | Capability | Owner | Date or trigger | Done when | Status | Receipts |
 |---|---|---|---|---|---|---|---|---|
@@ -520,6 +522,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-LS-1` | Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high | `LS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a weekly count of the owner's touches (go, answers, pastes, relays) is shown with its trend | done | merged josephyeewang/bob-the-builder#747 at 3b209beb8306 |
 | `R-LS-2` | Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check | `LS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | the weekly and monthly jobs are printed for the owner's paste; output files are kept; a ticked lesson opens a proposed check | done | merged josephyeewang/bob-the-builder#747 at 3b209beb8306 |
 | `R-MT-1` | One front door per project, and Bob works the same in any AI | `MT` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | Rule 34 says when to do it itself, use helpers, or open a tab; grants are given once; the top ready row is taken first; Claude-only parts are labelled with their Codex way | done | merged josephyeewang/bob-the-builder#742 at c95de22b71bf |
+| `R-MT-2` | Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records | `MT` | — | ORCHESTRATE lead | when: the owner said go autonomously on 17 Dec 2026 | the scorecard shows each Minimizer measure per week and for the month from the local Claude Code and Codex chat records, tested on fixtures and one real number recounted a second way | building | — |
 | `R-OR-01` | Park the heavy setup: the earlier engine and the AO layer, kept and not run | `SK` | — | ORCHESTRATE lead | Tue 1 Dec 2026 | the native tools carry the loop with no separate user or per-product setup | done | — |
 | `R-OR-02` | Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | Bob sizes, plans, splits and merges without being named | done | #709 |
 | `R-OR-03` | Review before every merge | `RG` | — | ORCHESTRATE lead | Fri 4 Dec 2026 | merge-pr refuses a head without a fresh review pass | done | #712, #716, #718, #719, #720 |
@@ -582,6 +585,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `eabff3584812`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `f34a315bc383+uncommitted`. Never deleted: the research library and history keep every entry._
 
-_Page weight: 587 lines, 25 rows shown, 0 collapsed._
+_Page weight: 590 lines, 26 rows shown, 0 collapsed._
