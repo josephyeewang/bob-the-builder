@@ -259,8 +259,8 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, 
     // next review's earlier findings (pr.mjs earlierFindings, restated) can carry them to GitHub.
     const onChange = (f) => Boolean(f.file) && (res.changed ?? []).includes(f.file);
     const notes = res.notes.filter((f) => f.level === 'material').map((f) => (codex
-      ? { level: 'material', kind: kindOf(f), ...(onChange(f) ? { file: f.file } : {}), id: idOf(f) }
-      : { ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), ...(f.kind !== undefined ? { kind: f.kind } : {}), says: String(f.says).slice(0, 400), id: idOf(f) }));
+      ? { level: 'material', kind: kindOf(f), ...(onChange(f) ? { file: f.file } : {}), id: idOf(f, { repo, pr: n }) }
+      : { ...(f.file ? { file: f.file } : {}), ...(f.line ? { line: f.line } : {}), ...(f.kind !== undefined ? { kind: f.kind } : {}), says: String(f.says).slice(0, 400), id: idOf(f, { repo, pr: n }) }));
     const codexMark = codex ? { reviewer: res.reviewer, localLog: res.localLog ?? null, changed: notes.map((f) => f.file).filter(Boolean) } : {};
     writeJson(join(materialDir(cfg, repo), `${head}.json`), { pr: n, branch, headOwner, tree, patchId, role: res.role, material: res.material, notes, ...codexMark, time: now.toISOString() });
     const text = findingsComment({ head, ...res, scoped: true });

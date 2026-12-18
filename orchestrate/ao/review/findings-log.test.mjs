@@ -85,3 +85,21 @@ test('the reader: a line the shared definition refuses is bad; "unsorted" counts
   assert.equal(r.inMonth, 4);
   assert.deepEqual(r.repeats.map((x) => x.kind), ['security']);
 });
+
+test('a new finding\'s id mixes in where it was first found: the same words on two pull requests are two ids; a restatement keeps the first', async () => {
+  const { restated } = await import('../../native/review/pr.mjs');
+  const f = { level: 'material', kind: 'wrong-result', says: 'the total subtracts' };
+  const a = findingId(f, { repo: 'acme/app', pr: 1 });
+  const b = findingId(f, { repo: 'acme/app', pr: 2 });
+  const c = findingId(f, { repo: 'acme/other', pr: 1 });
+  assert.equal(new Set([a, b, c]).size, 3);
+  assert.equal(findingId(f, { repo: 'ACME/App', pr: 1 }), a, 'the repository in any letter case');
+  // Carried forward: the earlier finding's id goes on the restatement, on any pull request.
+  const again = restated({ level: 'material', says: 'E1 not resolved: still', id: b }, [{ on: 'abc1234', says: f.says, id: a }]);
+  assert.equal(again.id, a);
+  // Two pull requests with the same words are two findings of one kind: a repeat, not one problem.
+  const line = (pr, day, id) => ({ repo: 'acme/app', pr, day, severity: 'material', kind: 'wrong-result', id });
+  const r = findingRepeats([line(1, '2026-12-02', a), line(2, '2026-12-09', b)], { repo: 'acme/app', from: new Date(2026, 11, 1), to: new Date(2027, 0, 1).getTime() });
+  assert.equal(r.inMonth, 2);
+  assert.equal(r.repeats.length, 1);
+});

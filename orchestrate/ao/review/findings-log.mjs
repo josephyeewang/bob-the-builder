@@ -50,15 +50,18 @@ export function kindOf(f) {
 }
 
 /**
- * A new finding's id: its words, hashed, given once when it is first written (ao/review/review.mjs reviewPr gives every
- * finding one, overriding anything the reviewer wrote). From then on the id is carried, never worked out again: the
- * earlier findings (native/review/pr.mjs earlierFindings) bring it from this Mac's kept verdicts and from the comments,
- * and restated() puts it on a "not resolved" restatement, whatever its words, so one problem keeps one id.
+ * A new finding's id: the repository and pull request where it was first found and its words, hashed, given once when
+ * it is first written (ao/review/review.mjs reviewPr gives every finding one, overriding anything the reviewer wrote).
+ * So the same wording on two pull requests is two problems with two ids. From then on the id is carried, never worked
+ * out again: the earlier findings (native/review/pr.mjs earlierFindings) bring it from this Mac's kept verdicts and
+ * from the comments, and restated() puts it on a "not resolved" restatement, whatever its words and on whichever pull
+ * request, so one problem keeps one id.
  */
-export const findingId = (f) => createHash('sha256').update(String(f?.says ?? '').split(STILL)[0].trim()).digest('hex').slice(0, 12);
+export const findingId = (f, { repo = '', pr = '' } = {}) => createHash('sha256')
+  .update(`${String(repo).toLowerCase()}\n${pr}\n${String(f?.says ?? '').split(STILL)[0].trim()}`).digest('hex').slice(0, 12);
 export const ID = /^[0-9a-f]{12}$/;
-/** The id a finding carries, or a new one. */
-export const idOf = (f) => (ID.test(String(f?.id ?? '')) ? f.id : findingId(f));
+/** The id a finding carries, or a new one for where it is found now (`where`: { repo, pr }). */
+export const idOf = (f, where = {}) => (ID.test(String(f?.id ?? '')) ? f.id : findingId(f, where));
 
 /**
  * Whether a parsed line can be read → why | null. The reader counts a line with a problem as bad. `reviewer` and `id`
@@ -79,7 +82,7 @@ export function lineProblem(o) {
 /** The lines one finished review adds: one per finding, fields in FINDING_LINE_FIELDS order. */
 export function findingLines({ repo, pr, sha, date, notes, reviewer }) {
   return (notes ?? []).map((f) => {
-    const o = { repo, pr, sha, date, severity: f.level, kind: kindOf(f), reviewer, id: idOf(f) };
+    const o = { repo, pr, sha, date, severity: f.level, kind: kindOf(f), reviewer, id: idOf(f, { repo, pr }) };
     return Object.fromEntries(FINDING_LINE_FIELDS.map((k) => [k, o[k]]));
   });
 }
