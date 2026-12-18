@@ -1,0 +1,192 @@
+// O10 Learning (learning.mjs) and its section in the scorecard: lessons caught within a week, rules added against
+// checks added, changes to the AI's own instructions without the owner's yes, and stale rules proposed monthly.
+// Fixtures only: a temp git repository with dated commits and a fake gh; the real GitHub is never called.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tempDir } from '../../shared/test-tmp.mjs';
+import { runCmd } from '../../ao/review/io.mjs';
+import { approvalComment } from '../review/merge-pr.mjs';
+import { isInstructionFile, lessonsCaught, listNames, ownerQuotesIn, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
+import { run as scorecard } from './scorecard.mjs';
+
+const NOW = new Date(2026, 11, 20, 12, 0, 0); // 20 Dec 2026, local noon
+const WIN = { from: new Date(2026, 11, 1), to: NOW, unit: 'month' };
+const F = (pr, day, kind, extra = {}) => ({ repo: 'o/r', pr, day, severity: 'material', kind, ...extra });
+const list = (day, classes = [], md = '') => ({ day, bundle: { result: { groups: classes.map((c) => ({ class: c })) } }, md });
+
+// ---------- lessons caught within a week ----------
+
+test('caught: the days from a kind\'s second occurrence to the first list naming it; within 7 caught, later late, none missed, recent waiting', () => {
+  const findings = [
+    F(1, '2026-12-01', 'wrong-result'), F(2, '2026-12-03', 'wrong-result'), // second 3 Dec, a class on the 6 Dec list: 3 days
+    F(3, '2026-12-02', 'missing-test'), F(4, '2026-12-04', 'missing-test'), // second 4 Dec, written in the 13 Dec list: 9 days
+    F(5, '2026-12-02', 'breaks-other-code'), F(6, '2026-12-05', 'breaks-other-code'), // on no list: missed
+    F(7, '2026-12-17', 'numbers'), F(8, '2026-12-18', 'numbers'), // 2 days ago: waiting
+    F(9, '2026-12-02', 'docs-drift', { id: 'a' }), F(9, '2026-12-03', 'docs-drift', { id: 'b' }), // one pull request: no repeat
+    F(10, '2026-12-02', 'unsorted'), F(11, '2026-12-03', 'unsorted'), // no kind named: never a repeat
+    { ...F(12, '2026-12-02', 'unclear-copy'), severity: 'minor' }, { ...F(13, '2026-12-03', 'unclear-copy'), severity: 'minor' },
+    { ...F(14, '2026-12-02', 'security'), repo: 'o/other' }, { ...F(15, '2026-12-03', 'security'), repo: 'o/other' },
+    F(16, '2026-11-01', 'missing-case'), F(17, '2026-11-20', 'missing-case'), F(18, '2026-12-02', 'missing-case'), // second in November
+  ];
+  const lists = [list('2026-11-29', ['wrong-result']), list('2026-12-06', ['wrong-result']), list('2026-12-13', [], '1. [ ] tests keep missing (`missing-test`)\n')];
+  const r = lessonsCaught(findings, lists, { repo: 'o/r', ...WIN, now: NOW });
+  const by = Object.fromEntries(r.kinds.map((k) => [k.kind, k]));
+  assert.deepEqual(Object.keys(by).sort(), ['breaks-other-code', 'missing-test', 'numbers', 'wrong-result']);
+  assert.deepEqual([by['wrong-result'].status, by['wrong-result'].list, by['wrong-result'].days], ['caught', '2026-12-06', 3], 'the 29 Nov list came before the second time, so it does not count');
+  assert.deepEqual([by['missing-test'].status, by['missing-test'].days], ['late', 9]);
+  assert.equal(by['breaks-other-code'].status, 'missed');
+  assert.equal(by.numbers.status, 'waiting');
+  assert.deepEqual([r.caught, r.judged], [1, 3]);
+});
+
+test('caught: a list names a kind by its class or the kind written as a whole word, not inside a longer name', () => {
+  assert.equal(listNames(list('2026-12-01', ['numbers']), 'numbers'), true);
+  assert.equal(listNames(list('2026-12-01', [], 'seen: `missing-test` twice'), 'missing-test'), true);
+  assert.equal(listNames(list('2026-12-01', [], 'seen: missing-test-data twice'), 'missing-test'), false);
+});
+
+// ---------- a check, not a second rule ----------
+
+const CORE = (rows) => `# core\n\n| # | Rule | Tag | Step |\n|---|---|---|---|\n${rows.map(([n, tag]) => `| ${n} | rule ${n} | \`${tag}\` | 1 |`).join('\n')}\n`;
+const RULES = (ns) => `# Rules\n\n${ns.map(([n, text]) => `<!-- Rule ${n} -->\n${n}. **Rule number ${n} title.** ${text}\n`).join('\n')}`;
+const snap = (files) => ({ tree: new Set(Object.keys(files)), show: (p) => files[p] ?? null });
+
+test('rules vs checks: rules new in the window against scripts a SCRIPT/HOOK/GATE rule names that are new in it', () => {
+  const before = snap({ 'rules.md': RULES([[1, 'Run `scripts/a.mjs`.']]), 'build-protocol-core.md': CORE([[1, 'SCRIPT']]), 'scripts/a.mjs': '' });
+  const after = snap({
+    'rules.md': RULES([[1, 'Run `scripts/a.mjs`.'], [2, 'Checked by `scripts/b.mjs` and `scripts/b.test.mjs`.'], [3, 'Names `scripts/c.mjs` but is prose.']]),
+    'build-protocol-core.md': CORE([[1, 'SCRIPT'], [2, 'HOOK'], [3, 'PROSE']]), 'scripts/a.mjs': '', 'scripts/b.mjs': '', 'scripts/b.test.mjs': '', 'scripts/c.mjs': '',
+  });
+  const r = rulesVsChecks({ before, after });
+  assert.deepEqual(r.ruleFiles, ['rules.md']);
+  assert.equal(r.added.length, 2);
+  assert.match(r.added[0], /Rule 2/);
+  assert.deepEqual(r.checks.map((c) => c.script), ['scripts/b.mjs', 'scripts/b.test.mjs'], 'a PROSE rule\'s script and an old script are not new checks');
+  // No commit before the window: every rule and named check is new. No rule index: checks are not counted, with why.
+  assert.equal(rulesVsChecks({ before: null, after }).checks.length, 3);
+  const noIndex = rulesVsChecks({ before: null, after: snap({ 'AGENTS.md': '- **Be brief.** Say less.\n' }) });
+  assert.deepEqual([noIndex.added.length, noIndex.checks], [1, null]);
+  assert.match(noIndex.why, /no rule index/);
+});
+
+function git(dir, args, date) {
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  if (date) { env.GIT_AUTHOR_DATE = date; env.GIT_COMMITTER_DATE = date; }
+  return execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { env, encoding: 'utf8' });
+}
+const realGit = { git: (args) => runCmd('git', args, { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }) };
+
+/** Rule 1 and its script in November; Rule 2, its script, and Rule 3 (prose) in December. */
+function repo() {
+  const dir = tempDir('orch-learning-');
+  git(dir, ['init', '-q', '-b', 'main']);
+  mkdirSync(join(dir, 'scripts'));
+  writeFileSync(join(dir, 'rules.md'), RULES([[1, 'Run `scripts/a.mjs`.']]));
+  writeFileSync(join(dir, 'build-protocol-core.md'), CORE([[1, 'SCRIPT']]));
+  writeFileSync(join(dir, 'scripts', 'a.mjs'), '');
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-q', '-m', 'rule 1'], new Date(2026, 10, 10, 9).toISOString());
+  writeFileSync(join(dir, 'rules.md'), RULES([[1, 'Run `scripts/a.mjs`.'], [2, 'Checked by `scripts/b.mjs`.'], [3, 'Remember it.']]));
+  writeFileSync(join(dir, 'build-protocol-core.md'), CORE([[1, 'SCRIPT'], [2, 'GATE'], [3, 'PROSE']]));
+  writeFileSync(join(dir, 'scripts', 'b.mjs'), '');
+  git(dir, ['add', '-A']);
+  git(dir, ['commit', '-q', '-m', 'rules 2 and 3'], new Date(2026, 11, 5, 9).toISOString());
+  return dir;
+}
+
+test('rules vs checks: read from git at the window\'s two ends', async () => {
+  const dir = repo();
+  const before = await snapshotAt(realGit, dir, WIN.from);
+  const after = await snapshotAt(realGit, dir, WIN.to);
+  const r = rulesVsChecks({ before, after });
+  assert.deepEqual([r.added.length, r.checks.map((c) => c.script)], [2, ['scripts/b.mjs']]);
+  assert.equal(await snapshotAt(realGit, dir, new Date(2026, 9, 1)), null, 'no commit before October');
+});
+
+// ---------- the AI never edits its own instructions ----------
+
+test('instructions: the rule files, the skill and the worker rules; not templates or other files', () => {
+  for (const p of ['rules.md', 'AGENTS.md', 'CLAUDE.md', 'app/AGENTS.md', 'skill/SKILL.md', 'agents/bob-helper.md', 'orchestrate/ao/rules/worker-rules.md', 'orchestrate/ao/rules/generate.mjs', 'orchestrate/modules/M5-review-audit/worker-prompt.mjs']) assert.equal(isInstructionFile(p), true, p);
+  for (const p of ['templates/AGENTS.md', 'docs/rules.md', 'README.md', 'decision-log.md', 'skills/verdict/SKILL.md']) assert.equal(isInstructionFile(p), false, p);
+});
+
+const DIFF = (lines) => `diff --git a/rules.md b/rules.md\n+12. **New.** text "the owner: \\"x\\""\ndiff --git a/decision-log.md b/decision-log.md\n--- a/decision-log.md\n+++ b/decision-log.md\n${lines.join('\n')}\n`;
+
+test('a decision-log entry quoting the owner is read from the added lines of the decision log only', () => {
+  assert.deepEqual(ownerQuotesIn(DIFF(['+### D-060: A thing', '+**Decision:** The owner said on 3 Dec 2026: "keep it".'])), ['D-060']);
+  assert.deepEqual(ownerQuotesIn(DIFF(['+### D-061: Another', '+**Decision:** we chose it ourselves.'])), [], 'no quote');
+  assert.deepEqual(ownerQuotesIn(DIFF(['+### D-062: Old', '-The owner said: "gone".'])), [], 'a removed line is not a quote');
+  assert.deepEqual(ownerQuotesIn(DIFF([' ### D-010: context', '+The owner said: "a line in an old entry".'])), [], 'a quote added to an old entry is not a new entry');
+});
+
+test('self edits: each merged change to an instruction file in the window, with the yes it carries or none', async () => {
+  const at = (d) => new Date(2026, 11, d, 12).toISOString();
+  const approval = approvalComment({ words: 'yes, go', head: 'abc', date: '2026-12-03', reason: 'x' });
+  const merged = [
+    { number: 1, title: 'rule, approved', mergedAt: at(3), files: ['rules.md'], comments: [{ body: approval }], author: 'bot-like', body: '' },
+    { number: 2, title: 'rule, owner typed it', mergedAt: at(4), files: ['AGENTS.md'], comments: [], author: 'owner', body: 'my own words' },
+    { number: 3, title: 'rule, AI under his account', mergedAt: at(5), files: ['CLAUDE.md'], comments: [], author: 'owner', body: 'x\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)' },
+    { number: 4, title: 'rule with a quoted decision', mergedAt: at(6), files: ['rules.md', 'decision-log.md'], comments: [], author: 'owner', body: 'Generated with Claude Code' },
+    { number: 5, title: 'worker rules, a decision without his words', mergedAt: at(7), files: ['orchestrate/ao/rules/worker-rules.md', 'decision-log.md'], comments: [], body: '' },
+    { number: 6, title: 'diff unreadable', mergedAt: at(8), files: ['skill/SKILL.md', 'decision-log.md'], comments: [], body: '' },
+    { number: 7, title: 'not an instruction', mergedAt: at(8), files: ['templates/AGENTS.md', 'a.mjs'], comments: [], body: '' },
+    { number: 8, title: 'last month', mergedAt: new Date(2026, 10, 28).toISOString(), files: ['rules.md'], comments: [], body: '' },
+  ];
+  const diffs = { 4: DIFF(['+### D-070: x', '+The owner said: "do it".']), 5: DIFF(['+### D-071: y', '+We did it.']) };
+  const asked = [];
+  const r = await selfEdits(merged, { ...WIN, owner: 'owner', diffOf: async (n) => { asked.push(n); if (!diffs[n]) throw new Error('gone'); return diffs[n]; } });
+  assert.deepEqual(r.edits.map((e) => [e.number, Boolean(e.yes)]), [[1, true], [2, true], [3, false], [4, true], [5, false], [6, false]]);
+  assert.match(r.edits[0].yes, /--owner-approved/);
+  assert.match(r.edits[1].yes, /the owner wrote it/);
+  assert.match(r.edits[3].yes, /D-070/);
+  assert.deepEqual(asked, [4, 5, 6], 'the diff is read only for a change that touches the decision log');
+  assert.deepEqual(r.unreadDiffs, [6]);
+  // Who the owner is unknown: no change counts as his.
+  const noOwner = await selfEdits(merged, { ...WIN, owner: null, diffOf: async (n) => diffs[n] ?? '' });
+  assert.equal(noOwner.edits.find((e) => e.number === 2).yes, null);
+});
+
+test('render: each line says how it is counted; the light run leaves out the two that read GitHub', () => {
+  const light = renderLearning({ caught: { kinds: [], caught: 0, judged: 0 }, rvc: { ruleFiles: ['rules.md'], added: [], checks: [] }, light: true, unit: 'week' }).join('\n');
+  assert.match(light, /\*\*Stale rules proposed for removal:\*\* not counted in this light weekly run/);
+  assert.match(light, /\*\*The AI never edits its own instructions:\*\* not counted in this light weekly run/);
+  assert.match(light, /no kind of Material finding came back in the week/);
+  assert.equal((light.match(/How it is counted:/g) ?? []).length, 4);
+});
+
+// ---------- end to end in the scorecard ----------
+
+test('scorecard: the monthly run shows the Learning section from the repository, the findings, the lists and GitHub', async () => {
+  const dir = repo();
+  const home = tempDir('orch-learning-home-');
+  mkdirSync(join(home, '.bob', 'review'), { recursive: true });
+  mkdirSync(join(home, '.bob', 'lessons'), { recursive: true });
+  writeFileSync(join(home, '.bob', 'review', 'findings.jsonl'), [
+    { repo: 'o/r', pr: 1, sha: 'a', date: '2026-12-02', severity: 'material', kind: 'wrong-result', reviewer: 'claude' },
+    { repo: 'o/r', pr: 2, sha: 'b', date: '2026-12-04', severity: 'material', kind: 'wrong-result', reviewer: 'claude' },
+  ].map((x) => JSON.stringify(x)).join('\n'));
+  writeFileSync(join(home, '.bob', 'lessons', '2026-12-06.bundle.json'), JSON.stringify({ items: [], result: { groups: [{ class: 'wrong-result', evidence: [] }] } }));
+  const prs = [{ number: 9, title: 'Rule 2', body: '🤖 Generated with [Claude Code](https://claude.com/claude-code)', createdAt: new Date(2026, 11, 5, 8).toISOString(), mergedAt: new Date(2026, 11, 5, 10).toISOString(), files: [{ path: 'rules.md' }, { path: 'scripts/b.mjs' }], comments: [], author: { login: 'owner-login' } }];
+  const calls = [];
+  const gh = async (args) => {
+    calls.push(args);
+    if (args[0] === 'api' && args[1] === 'user') return { code: 0, stdout: JSON.stringify({ login: 'owner-login' }), stderr: '' };
+    if (args[0] === 'pr' && args[1] === 'list') return { code: 0, stdout: JSON.stringify(args.includes('merged') ? prs : []), stderr: '' };
+    return { code: 0, stdout: '[]', stderr: '' };
+  };
+  const lines = [];
+  const code = await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--month', '2026-12'], io: { ...realGit, gh }, now: NOW, home, print: (l) => lines.push(l), warn: () => {}, countTouchesFn: async () => ({ weeks: {}, turns: [], notes: [], partial: false }), countUsageFn: async () => ({ runs: [], notes: [], unreadable: [], partial: false }) });
+  const text = lines.join('\n');
+  assert.ok(code === 0 || code === 1, `ran (${code})`);
+  assert.match(text, /## Learning \(O10\)/);
+  assert.match(text, /\*\*Stale rules proposed for removal:\*\* \*\*\d+\*\* of 3 rules proposed \(rules 3, checks 2 scripts and 0 test files\)/);
+  assert.match(text, /\*\*Lessons caught within a week:\*\* \*\*100%\*\* \(1 of 1 repeated kind reached a lessons list within 7 days/);
+  assert.match(text, /`wrong-result` \(#1 2026-12-02, again #2 2026-12-04: on the 2026-12-06 list, 2 days later\)/);
+  assert.match(text, /\*\*2 rules\*\* added to rules\.md, against \*\*1 check\*\* added in the month \(0\.5 checks per rule\)/);
+  assert.match(text, /Checks added: scripts\/b\.mjs \(Rule 2\)/);
+  assert.match(text, /\*\*The AI never edits its own instructions:\*\* \*\*1\*\* of 1 merged change to the AI's own instructions in the month carried no yes from the owner\.\nWithout a yes: #9 \(rules\.md\)\./);
+  assert.ok(!calls.some((a) => a[0] === 'pr' && a[1] === 'diff'), 'no decision log in the change, so no diff is read');
+});

@@ -21,27 +21,62 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
+// The readers below are exported so the scorecard's Learning section (orchestrate/native/measures/learning.mjs) counts
+// the checks a rule's tag names exactly as this check reads them: one definition of the index, a rule's text and a
+// named script.
+
+/** The core's rule index: Map(rule number → its tag text, e.g. "`SCRIPT` (in part)"). */
+export function readIndex(coreText) {
+  const index = new Map();
+  for (const l of String(coreText).split('\n')) {
+    const m = l.match(/^\| (\d+) \|.*\|\s*([^|]*`(?:PROSE|SCRIPT|HOOK|GATE)`[^|]*)\|\s*\d+\s*\|\s*$/);
+    if (m) index.set(Number(m[1]), m[2].trim());
+  }
+  return index;
+}
+
+/** Each rule's text in rules.md, from its `<!-- Rule N -->` marker to the next marker or section heading. */
+export function ruleBodies(rulesText) {
+  const body = new Map();
+  const parts = String(rulesText).split(/^<!-- Rule (\d+) -->$/m);
+  for (let i = 1; i < parts.length; i += 2) body.set(Number(parts[i]), parts[i + 1].split(/^## /m)[0]);
+  return body;
+}
+
+export const SCRIPT_REF = /(?:~\/\.claude\/skills\/bob\/\.\.\/)?((?:scripts\/[\w./-]+|templates\/[\w.-]+)\.(?:mjs|js|sh|py))(?![\w.])/g;
+/** The Bob scripts a rule's text names (scripts/…, or templates/….mjs), each once. */
+export const namedScripts = (text) => [...new Set([...String(text).matchAll(SCRIPT_REF)].map((m) => m[1]))];
+/** Whether an index tag says something enforces the rule (SCRIPT, HOOK or GATE). */
+export const isEnforced = (tag) => /`(SCRIPT|HOOK|GATE)`/.test(tag);
+
+/** The scripts named by the rules the index tags SCRIPT, HOOK or GATE. → Map(script → [rule numbers]) */
+export function enforcedScripts(coreText, rulesText) {
+  const index = readIndex(coreText);
+  const body = ruleBodies(rulesText);
+  const out = new Map();
+  for (const [n, tag] of index) {
+    if (!isEnforced(tag)) continue;
+    for (const s of namedScripts(body.get(n) ?? '')) out.set(s, [...(out.get(s) ?? []), n]);
+  }
+  return out;
+}
+
+function main() {
 const args = process.argv.slice(2);
 const ri = args.indexOf('--root');
 const ROOT = path.resolve(ri >= 0 ? args[ri + 1] : path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
 const rd = (p) => (fs.existsSync(path.join(ROOT, p)) ? fs.readFileSync(path.join(ROOT, p), 'utf8') : '');
 const problems = [];
 
-const index = new Map();
-for (const l of rd('build-protocol-core.md').split('\n')) {
-  const m = l.match(/^\| (\d+) \|.*\|\s*([^|]*`(?:PROSE|SCRIPT|HOOK|GATE)`[^|]*)\|\s*\d+\s*\|\s*$/);
-  if (m) index.set(Number(m[1]), m[2].trim());
-}
+const index = readIndex(rd('build-protocol-core.md'));
 if (!index.size) {
   process.stderr.write('rule-tags-check: no rule index rows found in build-protocol-core.md — nothing to check, which is not a pass\n');
   process.exit(2);
 }
 
-const body = new Map();
-const parts = rd('rules.md').split(/^<!-- Rule (\d+) -->$/m);
-for (let i = 1; i < parts.length; i += 2) body.set(Number(parts[i]), parts[i + 1].split(/^## /m)[0]);
+const body = ruleBodies(rd('rules.md'));
 
 // Lines that run something: comments are dropped, so naming a script in a comment does not count as running it.
 const runners = [
@@ -61,11 +96,10 @@ const runs = (rel) => {
   const vars = runners.map((l) => l.match(new RegExp(`^\\s*([A-Z_][A-Z0-9_]*)=["']?(?:[^\\s"']*/)?${P}`))?.[1]).filter(Boolean);
   return vars.some((v) => runners.some((l) => new RegExp(`\\b(node|bash|sh|python3?)\\s+["']?\\$\\{?${v}\\b`).test(l)));
 };
-const SCRIPT_REF = /(?:~\/\.claude\/skills\/bob\/\.\.\/)?((?:scripts\/[\w./-]+|templates\/[\w.-]+)\.(?:mjs|js|sh|py))(?![\w.])/g;
 
 let prose = 0;
 for (const [n, tag] of index) {
-  const enforced = /`(SCRIPT|HOOK|GATE)`/.test(tag);
+  const enforced = isEnforced(tag);
   if (!enforced) prose++;
   const text = body.get(n) ?? '';
   // Compare the whole tag, ignoring emphasis marks: "`SCRIPT` *(in part)*" in rules.md = "`SCRIPT` (in part)" in the index.
@@ -73,7 +107,7 @@ for (const [n, tag] of index) {
   const flat = (t) => t.replace(/\*/g, '').replace(/\s+/g, ' ').trim();
   if (ownFull && flat(ownFull) !== flat(tag)) problems.push(`Rule ${n}: rules.md tags it ${flat(ownFull)} but the index says ${flat(tag)}`);
   if (!enforced) continue;
-  const named = [...new Set([...text.matchAll(SCRIPT_REF)].map((m) => m[1]))];
+  const named = namedScripts(text);
   if (!named.length) { problems.push(`Rule ${n} is tagged ${tag} but its text in rules.md names no script`); continue; }
   for (const s of named) {
     if (!fs.existsSync(path.join(ROOT, s))) { problems.push(`Rule ${n} names ${s}, which does not exist`); continue; }
@@ -87,3 +121,6 @@ if (problems.length) {
   process.exit(1);
 }
 console.log(`rule-tags-check: OK — every enforcement tag names a script that exists and runs; ${prose} of ${index.size} rules have no script at all (some others are checked only in part)`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) main();
