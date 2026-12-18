@@ -1,15 +1,18 @@
 // What ready.mjs and restart.mjs share: their arguments, the repository's GitHub name, the open pull requests with
 // their descriptions, and the outside world they read (gh and git through ao/review/io.mjs, the files through node).
-// Neither script starts, merges, pushes or writes anything: they read and report, and the front door acts (Rule 34).
+// Neither script starts, merges or pushes anything: they read and report, and the front door acts (Rule 34). The one
+// write is ready.mjs's top-card record line (topRecordFile).
 //
 //   parseArgs(argv, { values }) → { root, json, values } | { error }
 //   githubRepo(io, root)        → 'owner/repo' | null   from the checkout's origin remote
 //   openPrsWithBodies(io, repo) → [{ number, head, branch, base, draft, title, labels, checks, body, author }]
 //   localDay(date)              → YYYY-MM-DD in the Mac's own time zone
+//   topRecordFile(home)         → ~/.bob/next/ready-top.jsonl, where ready.mjs adds one dated line each time it prints
+//                                 its list (the one thing it writes: what topped READY TO START, for the scorecard)
 //   realFs                      → { exists, read, list, isDir, real }
 
 import { existsSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { openPrs, json } from '../../ao/gate/github.mjs';
 import { repoFromUrl } from '../review/config.mjs';
 
@@ -62,6 +65,11 @@ export async function openPrsWithBodies(io, repo) {
     prs: prs.map((p) => ({ ...p, body: String(by.get(p.number)?.body ?? ''), author: String(by.get(p.number)?.author?.login ?? '') })),
   };
 }
+
+/** The top-card record: one JSON line per ready.mjs run ({ at, repo, top, ready }); measures/scorecard.mjs reads it (O9). */
+export const topRecordFile = (home) => join(home, '.bob', 'next', 'ready-top.jsonl');
+/** Set to 1 in ready.mjs's environment and it writes no top-card line (merge-pr's after-merge run, review/ready-next.mjs). */
+export const NO_RECORD_ENV = 'BOB_READY_NO_RECORD';
 
 const pad = (n) => String(n).padStart(2, '0');
 export const localDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

@@ -786,3 +786,28 @@ test('Ready next runs the real next/ready.mjs on a checkout folder, as it takes 
   assert.match(text, /GitHub not reachable \(this checkout has no GitHub origin remote\)/);
   assert.ok(!out.some((l) => /ready\.mjs ended/.test(l)), out.join('\n'));
 });
+
+test('Ready next after a merge writes no top-card line (the checkout has not pulled the tick); ready.mjs run by hand does', async () => {
+  // A checkout with a GitHub origin, and a gh on PATH that always fails, so nothing reaches GitHub but the repository
+  // is known (the record needs it).
+  const dir = tempDir('orch-readynext-rec-');
+  mkdirSync(join(dir, 'docs', 'blueprint', 'rows'), { recursive: true });
+  writeFileSync(join(dir, 'docs', 'blueprint', 'blueprint.yaml'), 'product: "Sample"\n');
+  writeFileSync(join(dir, 'docs', 'blueprint', 'rows', 'R-SM-1.yaml'), 'id: "R-SM-1"\nwhat: "work R-SM-1"\nmodule: "SM"\ndate:\nstatus: "building"\nreceipts: []\n');
+  await sh(['init', '-q', '-b', 'main', dir]);
+  await sh(['-C', dir, 'remote', 'add', 'origin', 'https://github.com/o/r.git']);
+  const bin = tempDir('orch-readynext-bin-');
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho "gh is off in this test" >&2\nexit 1\n');
+  chmodSync(join(bin, 'gh'), 0o755);
+  const home = tempDir('orch-readynext-rechome-');
+  const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` };
+  const record = join(home, '.bob', 'next', 'ready-top.jsonl');
+  const r = await runReady(dir, { env });
+  assert.equal(r.code, 0, r.stderr);
+  assert.throws(() => readFileSync(record, 'utf8'), /ENOENT/);
+  // The same script with no flag (the front door's own run) writes its line.
+  const { execFileSync } = await import('node:child_process');
+  execFileSync(process.execPath, [READY_SCRIPT, dir], { env, encoding: 'utf8' });
+  const line = JSON.parse(readFileSync(record, 'utf8').trim());
+  assert.deepEqual([line.repo, line.top, line.prsKnown], ['o/r', 'R-SM-1', false]);
+});
