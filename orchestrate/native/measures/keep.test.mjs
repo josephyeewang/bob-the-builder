@@ -397,7 +397,7 @@ test('touches: weekly saves hold per-day counts; a week not over is partial and 
   const w49 = readWeek(home, '2026-W49');
   assert.equal(w49.covered.length, 7);
   assert.deepEqual([w49.partial, w49.unfinished], [false, false]);
-  assert.deepEqual(w49.projects['/work/demo-app'].days['2026-12-01'], { tabs: 2, messages: 3, outside: 1, pastes: 1, pasteOnly: 0 });
+  assert.deepEqual(w49.projects['/work/demo-app'].days['2026-12-01'], { tabs: 2, messages: 3, outside: 1, pastes: 1, pasteOnly: 0, relays: 0, pasteAsks: 0, commands: 0 });
   assert.equal(w49.projects['/work/demo-app'].messages, 9);
   const w50 = readWeek(home, '2026-W50');
   assert.deepEqual(w50.covered, ['2026-12-07', '2026-12-08']);

@@ -91,5 +91,10 @@ export function trendLines(prev, cur) {
     num('Owner messages outside the front door', p.touches.outside, c.touches.outside);
     num('Pastes', p.touches.pastes, c.touches.pastes);
   }
+  if (p.oneDoor && c.oneDoor) {
+    num('Pastes between tabs', p.oneDoor.relays, c.oneDoor.relays);
+    num('Asked "what do I paste?"', p.oneDoor.pasteAsks, c.oneDoor.pasteAsks);
+    num('Commands typed', p.oneDoor.commands, c.oneDoor.commands);
+  }
   return out;
 }
