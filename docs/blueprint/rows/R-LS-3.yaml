@@ -5,11 +5,12 @@ module: "LS"
 milestone:
 capability:
 owner: "owner"
-date:
+date: "2026-12-18"
 trigger: "the owner said go autonomously on 17 Dec 2026"
 done_when: "the scorecard's Learning section shows the four O10 measures, each with how it is counted, tested on fixtures"
-serves: ["O10"]
 value: "3"
 size: "M"
-status: "building"
-receipts: []
+serves: ["O10"]
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#775 at bb066c86f02a"
