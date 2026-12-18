@@ -1,0 +1,15 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-LS-3"
+what: "Learning (O10) measured in the scorecard: the monthly scorecard proposes stale rules, counts lessons caught within a week, rules added against checks added, and changes to the AI's own instructions without the owner's yes"
+module: "LS"
+milestone:
+capability:
+owner: "owner"
+date:
+trigger: "the owner said go autonomously on 17 Dec 2026"
+done_when: "the scorecard's Learning section shows the four O10 measures, each with how it is counted, tested on fixtures"
+serves: ["O10"]
+value: "3"
+size: "M"
+status: "building"
+receipts: []

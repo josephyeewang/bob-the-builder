@@ -45,12 +45,14 @@ test('hosting: hosting settings and CI deploy workflows', () => {
 test('rules: the explicit instruction files plus any *-rules.md', () => {
   for (const p of ['AGENTS.md', 'CLAUDE.md', 'packages/x/CLAUDE.md', 'rules.md', 'build-protocol-core.md', 'orchestrate/ao/rules/worker-rules.md',
     'orchestrate/ao/rules/planner-rules.md', '.claude/settings.json', '.claude/agents/helper.md', '.codex/config.toml', 'scripts/hooks/pre-commit.sh',
-    '.husky/pre-push', 'skill/SKILL.md', '.mcp.json']) {
+    '.husky/pre-push', 'skill/SKILL.md', '.mcp.json', 'build-protocol.md', 'modes/audit.md', 'agents/bob-helper.md', 'skills/verdict/SKILL.md',
+    'orchestrate/modules/M5-review-audit/worker-prompt.mjs', 'orchestrate/modules/M3-lead/lead-wording.mjs', 'orchestrate/ao/rules/generate.mjs']) {
     assert.ok(RULES(p), p);
     assert.ok(one(f(p, 'modified', ['x'])).some((x) => x.kind === 'rules' && x.ask === 'rules or instructions files'), p);
   }
-  // React's hooks folder is code, not commit hooks; a test of a hook script is not a rule; build-protocol.md is a reference.
-  for (const p of ['src/hooks/useCart.ts', 'scripts/hooks/pre-commit.test.mjs', 'build-protocol.md', 'docs/rules-of-thumb.md']) {
+  // React's hooks folder is code, not commit hooks; a test of a hook script is not a rule; a mode's folder below modes/
+  // and a test of the worker wording are not either.
+  for (const p of ['src/hooks/useCart.ts', 'scripts/hooks/pre-commit.test.mjs', 'docs/rules-of-thumb.md', 'modes/old/x.md', 'orchestrate/modules/M5-review-audit/worker-prompt.test.mjs']) {
     assert.deepEqual(kindsOf([f(p, 'modified', ['export const a = 1;'])]), [], p);
   }
 });

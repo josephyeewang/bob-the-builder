@@ -105,5 +105,13 @@ export function trendLines(prev, cur) {
       num('Times an AI tab asked the owner to run something', p.oneDoor.runAsks, c.oneDoor.runAsks);
     }
   }
+  // Learning (O10, learning.mjs): each line only when both pages counted it.
+  if (p.learning && c.learning) {
+    num('Stale rules proposed for removal', p.learning.pruneProposals, c.learning.pruneProposals);
+    pct('Repeated finding kinds on a lessons list within 7 days', p.learning.caught, c.learning.caught);
+    num('Rules added', p.learning.rulesAdded, c.learning.rulesAdded);
+    num('Checks added', p.learning.checksAdded, c.learning.checksAdded);
+    num('Changes to the AI\'s own instructions with no yes from the owner', p.learning.selfEditsWithoutYes, c.learning.selfEditsWithoutYes);
+  }
   return out;
 }

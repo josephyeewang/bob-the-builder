@@ -37,11 +37,17 @@ const CODE = /\.(m?[jt]sx?|cjs|mts|cts|py|rb|go|php|java|kt|rs|cs|swift|ex|exs|s
 const CONFIG = /\.(json|jsonc|ya?ml|toml|ini)$|(^|\/)\.env[^/]*$/i;
 const COMMENT = /^\s*(\/\/|#|\*|\/\*|--|<!--)/;
 
-// The instruction files: a short explicit list, plus any *-rules.md (worker-rules.md, planner-rules.md).
-export const RULES = compileList(['**/AGENTS.md', '**/CLAUDE.md', '**/CLAUDE.local.md', '**/GEMINI.md', '**/rules.md', '**/*-rules.md',
-  '**/build-protocol-core.md', '**/SKILL.md', '**/.claude/**', '**/.codex/**', '**/.cursor/**', '**/.cursorrules', '**/.mcp.json',
-  '**/.github/copilot-instructions.md', '**/.husky/**', '**/.githooks/**', 'scripts/hooks/**', '**/.pre-commit-config.yaml',
-  '**/lefthook.{yml,yaml}', 'orchestrate/policy.yaml']);
+// The instruction files: a short explicit list, plus any *-rules.md (worker-rules.md, planner-rules.md). One definition:
+// the merge gate asks the owner first for these, and the scorecard's Learning section (measures/learning.mjs) counts
+// merged changes to them as the AI editing its own instructions. Besides the files sessions load, it holds the build
+// protocol and mode steps Bob's skill loads, the helpers' agent files, and the code the worker and lead rules are
+// generated from (generate.mjs writes worker-rules.md from worker-prompt.mjs; lead-wording.mjs is the lead's wording).
+export const RULE_PATTERNS = Object.freeze(['**/AGENTS.md', '**/CLAUDE.md', '**/CLAUDE.local.md', '**/GEMINI.md', '**/rules.md', '**/*-rules.md',
+  '**/build-protocol-core.md', '**/build-protocol.md', 'modes/*.md', 'agents/*.md', '**/SKILL.md', '**/.claude/**', '**/.codex/**',
+  '**/.cursor/**', '**/.cursorrules', '**/.mcp.json', '**/.github/copilot-instructions.md', '**/.husky/**', '**/.githooks/**',
+  'scripts/hooks/**', '**/.pre-commit-config.yaml', '**/lefthook.{yml,yaml}', 'orchestrate/policy.yaml',
+  'orchestrate/ao/rules/generate.mjs', 'orchestrate/modules/M5-review-audit/worker-prompt.mjs', 'orchestrate/modules/M3-lead/lead-wording.mjs']);
+export const RULES = compileList(RULE_PATTERNS);
 const HOSTING = compileList(['**/vercel.{json,ts,js,mjs,cjs,mts}', '**/.vercel/**', '**/wrangler.{toml,json,jsonc}', '**/netlify.toml',
   '**/Dockerfile', '**/Dockerfile.*', '**/docker-compose*.{yml,yaml}', '**/fly.toml', '**/render.yaml', '**/railway.{json,toml}',
   '**/Procfile', '**/firebase.json', '**/next.config.{js,mjs,cjs,ts}', '**/supabase/functions/**']);

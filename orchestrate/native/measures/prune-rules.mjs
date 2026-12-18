@@ -267,6 +267,54 @@ export function render({ dir, day, result, checks, sources, days = DEFAULT_DAYS 
 
 // ---------- the command ----------
 
+/** The code of pruneList's error when the folder has no rule file: nothing to judge, which the scorecard says plainly. */
+export const NO_RULE_FILE = 'NO_RULE_FILE';
+/** The rule files a folder's rules live in, as prune-rules and the scorecard read them: rules.md when tracked, else
+ *  AGENTS.md and CLAUDE.md (those tracked). */
+export const ruleFiles = (tracked) => (tracked.includes('rules.md') ? ['rules.md'] : ['AGENTS.md', 'CLAUDE.md'].filter((f) => tracked.includes(f)));
+
+/**
+ * Read a repository and judge its rules: what the command prints, and what the monthly scorecard's Learning section
+ * shows. Throws a plain reason when it cannot run at all (not a git repository, no rule file, an unreadable rule file
+ * or commit history). → { dir, result, checks, sources, failed }
+ */
+export async function pruneList({ io, dir, files: named = null, repo = null, now = new Date(), days = DEFAULT_DAYS, readFile = (f) => readFileSync(f, 'utf8') }) {
+  const top = await io.git(['-C', dir, 'rev-parse', '--show-toplevel']);
+  if (top.code !== 0) throw new Error(`${dir} is not a git repository`);
+  const ls = await io.git(['-C', dir, 'ls-files']);
+  if (ls.code !== 0) throw new Error(`git ls-files failed in ${dir}`);
+  const tracked = ls.stdout.split('\n').filter(Boolean);
+  const names0 = named ?? ruleFiles(tracked);
+  if (!names0.length) throw Object.assign(new Error(`no rule file named, and ${dir} has no rules.md, AGENTS.md or CLAUDE.md`), { code: NO_RULE_FILE });
+  const sources = [];
+  let failed = false;
+  const files = [];
+  for (const name of names0) {
+    const rel = isAbsolute(name) ? relative(dir, name) : name;
+    let text;
+    try { text = readFile(join(dir, rel)); } catch (e) { throw new Error(`can't read ${rel} (${e?.code ?? e?.message})`); }
+    let times = null;
+    try { times = await blameTimes(io, dir, rel); } catch (e) { failed = true; sources.push(`${rel}: its history could not be read (${e.message}), so its rules are treated as too new to judge`); }
+    files.push({ file: rel, text, times });
+  }
+  const sinceDay = localDay(addDays(now, -days));
+  const messages = await commitMessages(io, dir, sinceDay);
+  sources.push(`commit messages since ${sinceDay}: ${messages.length}`);
+  const theRepo = repo ?? await repoOf(io, dir);
+  let prs = null;
+  if (!theRepo) sources.push('pull requests: none read (the folder has no GitHub remote), so "not cited" uses commit messages alone');
+  else {
+    try {
+      prs = await prTexts(io, theRepo, sinceDay, localDay(addDays(now, 1)));
+      sources.push(`pull requests in ${theRepo} updated since ${sinceDay}: ${prs.texts.length}${prs.partial ? ` (read in part: one day held ${SEARCH_CAP} or more, more than GitHub's search returns, so "not cited" was not judged)` : ''}`);
+      if (prs.partial) { prs = null; failed = true; }
+    } catch (e) { failed = true; sources.push(`pull requests in ${theRepo}: FAILED (${e.message})`); }
+  }
+  const result = judge({ files, messages, prs, noRepo: !theRepo, now, days });
+  for (const f of files) sources.unshift(`${f.file}: ${result.rules.filter((r) => r.file === f.file).length} rules`);
+  return { dir, result, checks: countChecks(tracked), sources, failed };
+}
+
 export async function run({ argv = [], io = null, now = new Date(), readFile = (f) => readFileSync(f, 'utf8'), print = console.log, warn = console.error } = {}) {
   let o;
   try { o = parseOptions(argv, SPEC, USAGE); } catch (e) { warn(`prune-rules: ${e.message}`); return 2; }
@@ -274,41 +322,10 @@ export async function run({ argv = [], io = null, now = new Date(), readFile = (
   if (!Number.isInteger(days) || days < 1) { warn('prune-rules: --days needs a whole number of days, like 180'); return 2; }
   const theIo = io ?? realIo({ ghPath: 'gh', gitPath: 'git', claudePath: 'claude' });
   const dir = resolve(o.dir ?? '.');
-  const top = await theIo.git(['-C', dir, 'rev-parse', '--show-toplevel']);
-  if (top.code !== 0) { warn(`prune-rules: ${dir} is not a git repository`); return 2; }
-  const ls = await theIo.git(['-C', dir, 'ls-files']);
-  if (ls.code !== 0) { warn(`prune-rules: git ls-files failed in ${dir}`); return 2; }
-  const tracked = ls.stdout.split('\n').filter(Boolean);
-  const names0 = o.file ?? (tracked.includes('rules.md') ? ['rules.md'] : ['AGENTS.md', 'CLAUDE.md'].filter((f) => tracked.includes(f)));
-  if (!names0.length) { warn(`prune-rules: no rule file named, and ${dir} has no rules.md, AGENTS.md or CLAUDE.md`); return 2; }
-  const sources = [];
-  let failed = false;
-  const files = [];
-  for (const name of names0) {
-    const rel = isAbsolute(name) ? relative(dir, name) : name;
-    let text;
-    try { text = readFile(join(dir, rel)); } catch (e) { warn(`prune-rules: can't read ${rel} (${e?.code ?? e?.message})`); return 2; }
-    let times = null;
-    try { times = await blameTimes(theIo, dir, rel); } catch (e) { failed = true; sources.push(`${rel}: its history could not be read (${e.message}), so its rules are treated as too new to judge`); }
-    files.push({ file: rel, text, times });
-  }
-  const sinceDay = localDay(addDays(now, -days));
-  let messages = [];
-  try { messages = await commitMessages(theIo, dir, sinceDay); sources.push(`commit messages since ${sinceDay}: ${messages.length}`); } catch (e) { warn(`prune-rules: ${e.message}`); return 2; }
-  const repo = o.repo ?? await repoOf(theIo, dir);
-  let prs = null;
-  if (!repo) sources.push('pull requests: none read (the folder has no GitHub remote), so "not cited" uses commit messages alone');
-  else {
-    try {
-      prs = await prTexts(theIo, repo, sinceDay, localDay(addDays(now, 1)));
-      sources.push(`pull requests in ${repo} updated since ${sinceDay}: ${prs.texts.length}${prs.partial ? ` (read in part: one day held ${SEARCH_CAP} or more, more than GitHub's search returns, so "not cited" was not judged)` : ''}`);
-      if (prs.partial) { prs = null; failed = true; }
-    } catch (e) { failed = true; sources.push(`pull requests in ${repo}: FAILED (${e.message})`); }
-  }
-  const result = judge({ files, messages, prs, noRepo: !repo, now, days });
-  for (const f of files) sources.unshift(`${f.file}: ${result.rules.filter((r) => r.file === f.file).length} rules`);
-  print(render({ dir, day: localDay(now), result, checks: countChecks(tracked), sources, days }).trimEnd());
-  return failed ? 1 : 0;
+  let got;
+  try { got = await pruneList({ io: theIo, dir, files: o.file ?? null, repo: o.repo ?? null, now, days, readFile }); } catch (e) { warn(`prune-rules: ${e.message}`); return 2; }
+  print(render({ dir, day: localDay(now), result: got.result, checks: got.checks, sources: got.sources, days }).trimEnd());
+  return got.failed ? 1 : 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

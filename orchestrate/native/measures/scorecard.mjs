@@ -54,6 +54,10 @@
 //                      The owner's own GitHub comments are not counted: Bob's tools post under his name (left out by
 //                      BOB_COMMENT_MARKERS) and so do AI tabs, by hand, with no marker; the page lists them under "Not
 //                      counted yet" with the window's raw figures.
+//   Learning           (objective O10; learning.mjs, which says how each is counted) stale rules proposed for removal
+//                      (prune-rules.mjs, full run only), the share of repeated Material finding kinds that reached a
+//                      lessons list within 7 days, rules added against checks added, and merged changes to the AI's
+//                      own instructions with no yes from the owner (full run only), each named.
 //   One Door           (objective O7; touches.mjs, ONE_DOOR_HOW says how each is counted) per ISO week, from the same
 //                      days: pastes between tabs (an owner message repeating a block another tab's AI wrote in the 7
 //                      days before, matched on fingerprints), "what do I paste?" asks (PASTE_ASKS), commands typed in
@@ -88,6 +92,9 @@ import { countUsage, usageKept, usageMeasures, usageSection } from './usage.mjs'
 import { duplicateBuilds, goToLive, mergeWaitFromReady, OVER_MS, readTopRecords, tickingMerge, topCardTaken } from './maximizer.mjs';
 import { loadRows } from '../next/ready.mjs';
 import { realFs, topRecordFile } from '../next/common.mjs';
+import { isInstructionFile, learningKept, lessonsCaught, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
+import { NO_RULE_FILE, pruneList } from './prune-rules.mjs';
+import { ownerLogin } from '../review/pr.mjs';
 
 export const USAGE = 'usage: scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM|current | --light [--week YYYY-Www]] [--ledger <audit-ledger.json>] [--lessons <folder>] [--findings <findings.jsonl>] [--save]';
 /** More messages than this outside the front door in one week, and the page suggests fewer, larger cards (R-LS-1). */
@@ -298,8 +305,8 @@ export function lessonsIntoChecks(lists, fixes) {
 /** Merged pull requests from `sinceDay` to `untilDay` (both included). → { prs, partial, capped: [number] } */
 export async function mergedPrs(io, repo, sinceDay, untilDay) {
   const what = `list the merged pull requests of ${repo}`;
-  const { list, partial } = await searchAll(async (range) => json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'merged', '--search', `merged:${range}`, '--limit', String(SEARCH_CAP), '--json', 'number,title,body,createdAt,mergedAt,files,headRefName,statusCheckRollup,comments']), what), sinceDay, untilDay);
-  const prs = list.map((p) => ({ number: p.number, title: p.title ?? '', body: p.body ?? '', createdAt: p.createdAt, mergedAt: p.mergedAt, files: (p.files ?? []).map((f) => f.path).filter(Boolean), headRefName: p.headRefName ?? '', statusCheckRollup: p.statusCheckRollup ?? null, comments: (p.comments ?? []).map((c) => ({ body: String(c?.body ?? '') })) }));
+  const { list, partial } = await searchAll(async (range) => json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'merged', '--search', `merged:${range}`, '--limit', String(SEARCH_CAP), '--json', 'number,title,body,createdAt,mergedAt,files,headRefName,statusCheckRollup,comments,author']), what), sinceDay, untilDay);
+  const prs = list.map((p) => ({ number: p.number, title: p.title ?? '', body: p.body ?? '', createdAt: p.createdAt, mergedAt: p.mergedAt, files: (p.files ?? []).map((f) => f.path).filter(Boolean), headRefName: p.headRefName ?? '', statusCheckRollup: p.statusCheckRollup ?? null, comments: (p.comments ?? []).map((c) => ({ body: String(c?.body ?? '') })), author: p.author?.login ?? null }));
   return { prs, partial, capped: prs.filter((p) => p.files.length >= GH_FILES_CAP).map((p) => p.number) };
 }
 
@@ -397,7 +404,7 @@ export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
 /** The first day the top-card record exists (the record began with this change). */
 export const TOP_RECORD_SINCE = '17 Dec 2026';
 
-export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light = false, found = null, touches = null, trend = null, keep = null, usage = null, now = new Date() }) {
+export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light = false, found = null, touches = null, trend = null, keep = null, usage = null, learning = null, now = new Date() }) {
   const unit = win.unit ?? 'month';
   const out = [`# Scorecard: ${repo}, ${win.label}${light ? ' (light weekly run)' : ''}`, ''];
   out.push(`From ${localDay(win.from)} to ${localDay(new Date(win.to.getTime() - (win.toDate ? 0 : 1)))}. Each measure says how it is counted.`, '');
@@ -470,6 +477,9 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
     for (const c of intoChecks.classes) out.push(`- \`${c.class}\`: ${c.check ?? 'no check yet'}${c.ticked ? ' (ticked)' : ''}`);
   }
   out.push('');
+
+  // Learning (O10): learning.mjs counts and renders it.
+  if (learning) out.push(...renderLearning({ ...learning, light, unit }));
 
   out.push('## Touches: how often the owner stepped in', '');
   if (!touches) out.push('Not counted: the chat records could not be read (see below).');
@@ -666,11 +676,13 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
   const lessonsDir = o.lessons ? resolve(o.lessons) : outDir(home);
   const lessons = {};
   let intoChecks = null;
+  let allLists = null;
   try {
     // Repeats are dated by when each occasion happened, so every list counts, even one made after the month; the share
     // made into checks is as of the month's end, so only the lists made by then.
     const every = readLessons(lessonsDir, localDay(now), readDir, readFile);
     const lists = every.lists.filter((x) => x.day <= lastDay);
+    allLists = every.missing ? [] : every.lists;
     if (every.missing || !every.lists.length) lessons.missing = lessonsDir;
     else {
       lessons.count = every.lists.length;
@@ -693,7 +705,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     const f = readFindings(fFile, readFile);
     if (f.missing) found = { missing: true, file: fFile };
     else {
-      found = { file: fFile, bad: f.bad, result: findingRepeats(f.findings, { repo, ...win, days: REPEAT_DAYS }) };
+      found = { file: fFile, bad: f.bad, findings: f.findings, result: findingRepeats(f.findings, { repo, ...win, days: REPEAT_DAYS }) };
       notes.push(`${fFile}: ${f.findings.length} findings, ${found.result.forRepo} for ${repo}${f.bad ? `, ${f.bad} unreadable lines left out` : ''}`);
     }
   } catch (e) { failed = true; found = { missing: true, file: fFile }; notes.push(`${fFile}: FAILED (${e.message})`); }
@@ -746,6 +758,40 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     if (u.partial) failed = true;
   } catch (e) { failed = true; usage = { measures: null, unreadable: [] }; notes.push(`model usage: FAILED (${e.message})`); }
 
+  // Learning (O10, learning.mjs): stale rules (full run), lessons caught within a week, rules against checks, and
+  // changes to the AI's own instructions (full run).
+  const learning = { prune: null, caught: null, rvc: null, self: null, why: {} };
+  if (!found || found.missing || !found.findings) learning.why.caught = `the review findings file (${fFile}) is not there or could not be read`;
+  else if (allLists === null) learning.why.caught = 'the lessons lists could not be read';
+  else learning.caught = lessonsCaught(found.findings, allLists, { repo, ...win, now });
+  try {
+    const before = await snapshotAt(theIo, root, win.from);
+    const after = await snapshotAt(theIo, root, win.to);
+    if (!after) learning.why.rvc = 'the repository has no commit in the window';
+    else learning.rvc = rulesVsChecks({ before, after });
+    notes.push(`rule files and checks: ${before ? `commit ${before.sha.slice(0, 9)} before the ${win.unit}` : 'no commit before the window'} against ${after ? `commit ${after.sha.slice(0, 9)}` : 'none'}`);
+  } catch (e) { failed = true; learning.why.rvc = `the history could not be read (${e.message})`; notes.push(`rule files and checks: FAILED (${e.message})`); }
+  if (!light) {
+    try {
+      learning.prune = await pruneList({ io: theIo, dir: root, repo, now, readFile });
+      for (const s of learning.prune.sources) notes.push(`prune-rules: ${s}`);
+      if (learning.prune.failed) failed = true;
+    } catch (e) {
+      if (e?.code === NO_RULE_FILE) learning.why.prune = 'the repository has no rule file (rules.md, AGENTS.md or CLAUDE.md)';
+      else { failed = true; learning.why.prune = `prune-rules could not run (${e.message})`; notes.push(`prune-rules: FAILED (${e.message})`); }
+    }
+    if (!lastMerged) learning.why.self = 'the merged pull requests could not be read';
+    else {
+      let owner = null;
+      let ownerUnread = false;
+      const needed = lastMerged.some((p) => (p.files ?? []).some(isInstructionFile));
+      if (needed) { try { owner = await ownerLogin(theIo); } catch (e) { ownerUnread = true; notes.push(`your GitHub login: could not be read (${e.message}), so "the owner as author" was not tested`); } }
+      const diffOf = async (n) => { const r = await theIo.gh(['pr', 'diff', String(n), '--repo', repo]); if (r.code !== 0) throw new Error(`gh pr diff ${n} failed (${r.code})`); return r.stdout; };
+      learning.self = { ...await selfEdits(lastMerged, { ...win, owner, diffOf, filesCap: GH_FILES_CAP }), ownerUnread };
+      if (learning.self.unreadDiffs.length) failed = true;
+    }
+  }
+
   // The same choice the page makes (findingsCover): the file only when it covers the whole window.
   const useFindings = Boolean(found && !found.missing && findingsCover(found.result, win).use);
   const measures = {
@@ -762,6 +808,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     oneDoor: touches ? { relays: touches.total.relays, pasteAsks: touches.total.pasteAsks, commands: touches.total.commands, runAsks: touches.total.runAsks, daysNotCounted: touches.coverage.missing.length + touches.total.doorMissing.length } : null,
     touches: touches ? { messages: touches.total.messages, outside: touches.total.outside, pastes: touches.total.pastes, perActiveDay: touches.total.perActiveDay, complete: !touches.coverage.missing.length, daysMissing: touches.coverage.missing.length } : null,
     usage: usageKept(usage?.measures),
+    learning: learningKept(learning),
   };
   const save = flags.has('--save');
   const keptDir = measuresDir(home);
@@ -772,7 +819,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
   const door = (x, when) => (x && x.daysNotCounted ? `${when} has ${x.daysNotCounted} day${x.daysNotCounted === 1 ? '' : 's'} without One Door counts` : null);
   const gaps = prev ? [short(prev.measures?.touches, 'the earlier page'), short(measures.touches, 'this page'), door(prev.measures?.oneDoor, 'the earlier page'), door(measures.oneDoor, 'this page')].filter(Boolean) : [];
   const trend = { prev, lines: prev ? trendLines(prev, measures) : [], incomplete: gaps.length && prev?.measures?.touches && measures.touches ? gaps.join('; ') : null };
-  const page = render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light, found, touches, trend, keep, usage, now }).trimEnd();
+  const page = render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light, found, touches, trend, keep, usage, learning, now }).trimEnd();
   print(page);
   if (save) {
     try {
