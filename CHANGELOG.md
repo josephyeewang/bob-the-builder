@@ -6,6 +6,26 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.93 — 2026-12-17 — ORCHESTRATE's three waves, on the owner's go of 16 Dec (D-051, D-052, D-053):
+- **One front door (Rule 35):** the tab the owner talks to coordinates every other tab, helper and AI. It writes standing permissions once to `.bob/grants.md`, takes "what's next" from the Blueprint, and runs the ready, stuck and restart lists at session start. Setup and `/bob UPGRADE` give every project `.bob/tabs.md`, `.bob/grants.md`, one Bob line and a Codex merge guard (#740, #742, #750, #752).
+- **One live Blueprint:**
+  - the page splits Ready to build, Needs your go, Waiting on you and late rows, and folds old rows (#745, #748);
+  - a check flags status written outside the Blueprint, and setup builds the page on day one (#743);
+  - the Blueprint also renders as a numbered slide deck in the owner's design, with scoping sheets, rebuilt with the page (#749);
+  - the owner's five promises are objectives O6–O10, and every open row must name the promise it serves (`serves:`), or it shows as a side quest needing a yes (#762).
+- **Keeps going:**
+  - every merge names its roadmap row, or says why not, and the tick lands through its own pull request, waiting 45 minutes for CI (#746, #755, #756, #760);
+  - stuck work is listed;
+  - `next/ready.mjs` and `next/restart.mjs` say what is ready, what waits on the owner, and what to reopen after a restart (#744, #751, #753);
+  - a risk sorter asks for the owner's yes on deletions, database, hosting, rules files, messages and new pages (#741).
+- **Learning:**
+  - weekly lessons and the scorecard run on a schedule;
+  - a ticked lesson becomes a proposed check;
+  - the scorecard counts how often the owner steps in, from typed messages, and names any day it could not count (#747);
+  - every review records each finding's kind, with one id per problem (#761, #765).
+- **Backup reviewer:** when Claude cannot review, Codex reviews read-only with a minimal environment, and its own words never reach GitHub (#761).
+- **Helpers:** never force-push, bring in main by merging, and run the quick checks first (#760).
+
 v2.92 — 2026-12-16 — The Blueprint's duplicate-facts check warns whenever it has nothing to read: v2.91 covered only a listed path that doesn't exist, so an empty folder, a listed file that isn't `.md`, or an empty list still passed in silence. It now names each such path, and says so when no hand-written file was read at all. The exit code is unchanged. Its GitHub notes escape `%` and line breaks, and `schema-check.mjs` uses the shared placeholder rule for part lights too.
 
 v2.91 — 2026-12-16 — Blueprint fixes from a project's review: `fact-twice-check.mjs` silently skipped a chapter or `handwritten` path that didn't exist, so a project with none of the template's chapters scanned no files and still passed; it now names each missing path in a warning (a note on the run on GitHub) and its exit code is unchanged. It reads the date and placeholder rules from `rules.mjs` instead of keeping its own, and `/bob UPGRADE` brings that file along with it. The template's README and `exit-tests.yaml` named tools a project doesn't get; they now give the project's own paths and say what stays in Bob. Five exports nothing imported are private again. New self-tests cover the warning and the upgrade.
