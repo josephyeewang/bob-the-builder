@@ -58,7 +58,7 @@ export function readyAt(pr, to = new Date()) {
  * The named reason a merge that waited was allowed to wait, or null. rows: Map id → row; doneAt: Map id → the ms its
  * ticking merge happened (when known). Reasons: the owner's yes recorded on the pull request (merge-pr.mjs's approval
  * comment); a row it names is held (waiting_on_owner, or parked); or a row it names waits on an `after:` row that was
- * not done when this one was ready.
+ * not done when this one was ready. An `after:` id that names no row is no reason (missingAfter lists those).
  */
 export function excuseOf(pr, readyMs, { rows, doneAt }) {
   if ((pr.comments ?? []).some((c) => str(c?.body).startsWith(APPROVAL_MARK))) return "waited on the owner's yes (an ask-first change)";
@@ -68,6 +68,7 @@ export function excuseOf(pr, readyMs, { rows, doneAt }) {
     if (filled(row.waiting_on_owner)) return `held: ${id} waits on the owner (${filled(row.waiting_on_owner).slice(0, 60)})`;
     if (str(row.status) === 'parked') return `held: ${id} is parked`;
     for (const a of afterOf(row)) {
+      if (!rows.has(a)) continue;
       const t = doneAt.get(a);
       if (str(rows.get(a)?.status) !== 'done' || (t !== undefined && t > readyMs)) return `${id} waits on ${a}, not done when this was ready`;
     }
@@ -75,13 +76,21 @@ export function excuseOf(pr, readyMs, { rows, doneAt }) {
   return null;
 }
 
+/** The `after:` ids of the rows a pull request names that name no row: [{ row, after }]. */
+export function missingAfter(pr, rows) {
+  const out = [];
+  for (const id of rowsNamed(pr.body)) for (const a of afterOf(rows.get(id))) if (!rows.has(a)) out.push({ row: id, after: a });
+  return out;
+}
+
 /**
  * prs: merged pull requests ({ number, body, mergedAt, headRefName, statusCheckRollup, comments }).
  * → { measured, median (ms) | null, longest: { number, ms } | null, over: [{ number, ms }], excused: [{ number, ms, why }],
- *     left: [{ number, why }], readyAfterMerge: [number] }
+ *     left: [{ number, why }], readyAfterMerge: [number], missingAfter: [{ number, row, after }] (over 4 hours, not
+ *     excused by an after: id that names no row) }
  */
 export function mergeWaitFromReady(prs, { from, to, rows = new Map(), doneAt = new Map() }) {
-  const out = { measured: 0, median: null, longest: null, over: [], excused: [], left: [], readyAfterMerge: [] };
+  const out = { measured: 0, median: null, longest: null, over: [], excused: [], left: [], readyAfterMerge: [], missingAfter: [] };
   const waits = [];
   for (const p of prs) {
     const m = readTime(p.mergedAt, to);
@@ -94,6 +103,7 @@ export function mergeWaitFromReady(prs, { from, to, rows = new Map(), doneAt = n
     if (ms <= OVER_MS) continue;
     const why = excuseOf(p, r.at, { rows, doneAt });
     if (why) out.excused.push({ number: p.number, ms, why }); else out.over.push({ number: p.number, ms });
+    if (!why) for (const x of missingAfter(p, rows)) out.missingAfter.push({ number: p.number, ...x });
   }
   out.measured = waits.length;
   if (waits.length) {
@@ -212,8 +222,9 @@ export function readTopRecords(text, now = new Date()) {
 
 /**
  * For each local day of the window: the first record of the day for `repo` (what topped READY TO START), and the next
- * card started after it: the earliest pull request opened after the record that names a row. Taken: that row was the
- * top. A day with no record is "not recorded"; a day whose top was nothing, or after which nothing has started yet, is
+ * card started after it: the earliest pull request opened after the record that starts a card the record offered, a
+ * row on its `ready` list, not done by then, that no earlier pull request named (a follow-up for a done row, or a
+ * replacement for a row already being built, is not a start). Taken: that row was the top. A day with no record is "not recorded"; a day whose top was nothing, or after which nothing has started yet, is
  * not compared; nor is a day whose first record was made without reading GitHub (a row already in a pull request could
  * then sit on top), or whose top row, not named by the next card started, was already finished when the record was
  * made: its ticking merge (doneAt: Map id → ms) came at or before the record (a list printed on a checkout that had
@@ -228,10 +239,18 @@ export function topCardTaken(records, prs, { repo, from, to, doneAt = new Map() 
   for (const r of mine) { const d = localDay(new Date(r.at)); if (!firstOfDay.has(d)) firstOfDay.set(d, r); }
   const started = prs.map((p) => ({ number: p.number, at: readTime(p.createdAt, to), rows: rowsNamed(p.body) }))
     .filter((p) => p.at !== null && p.rows.length).sort((a, b) => a.at - b.at || a.number - b.number);
+  // The first pull request to name each row: a later one naming it (a replacement, a follow-up) did not start it.
+  const firstPr = new Map();
+  for (const p of started) for (const id of p.rows) if (!firstPr.has(id)) firstPr.set(id, p.number);
+  // The rows a pull request started that this record offered: on its ready list, not done when the pull request
+  // opened, and named by no earlier pull request.
+  const startable = (p, rec) => p.rows.filter((id) => rec.ready.includes(id) && firstPr.get(id) === p.number
+    && !(doneAt.has(id) && doneAt.get(id) <= p.at));
   const days = [];
   for (const [day, r] of firstOfDay) {
     if (!r.prsKnown) { days.push({ day, top: r.top, started: null, taken: null, unjudged: 'no-github' }); continue; }
-    const next = r.top ? started.find((p) => p.at >= r.at) : null;
+    let next = null;
+    if (r.top) for (const p of started) { if (p.at < r.at) continue; const ids = startable(p, r); if (ids.length) { next = { ...p, rows: ids }; break; } }
     const s = next ? { row: next.rows[0], number: next.number, rows: next.rows } : null;
     const done = r.top ? doneAt.get(r.top) : undefined;
     // Stale only when the top was merged by the time of the record; a top the next card named is taken either way.

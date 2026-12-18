@@ -66,6 +66,18 @@ test('merge wait: over 4 hours counts unless excused by the owner\'s yes, a held
   // An after: row done before this was ready is no excuse.
   assert.equal(excuseOf(pr(19, { body: 'Row: R-A-4' }), Date.parse(at(5, 16)), { rows, doneAt }), null);
   assert.equal(OVER_MS, 4 * H);
+  assert.deepEqual(r.missingAfter, []);
+});
+
+test('merge wait: an after: id that names no row is no excuse, and is named', () => {
+  const rows = new Map([['R-B-1', { id: 'R-B-1', status: 'done', after: ['R-GONE'] }]]);
+  const ok = [run('ci', at(5, 9)), review(at(5, 10))];
+  const r = mergeWaitFromReady([pr(20, { mergedAt: at(5, 16), checks: ok, body: 'Row: R-B-1' })], { ...win, rows, doneAt: new Map() });
+  assert.deepEqual(r.over, [{ number: 20, ms: 6 * H }]);
+  assert.deepEqual(r.excused, []);
+  assert.deepEqual(r.missingAfter, [{ number: 20, row: 'R-B-1', after: 'R-GONE' }]);
+  const page = renderKeepsGoing({ keep: { wait: r, dups: null, live: null, top: null, days: 1 } }).join('\n');
+  assert.match(page, /Not an excuse, an after: id that names no row \(counted above as a wait with no reason\): #20 \(R-B-1 after R-GONE\)\./);
 });
 
 // ---------- duplicate builds ----------
@@ -148,20 +160,21 @@ test('top card: each day\'s first record against the next pull request opened th
     ['2026-12-03', 'R-1', 'R-1', true, false],
     ['2026-12-04', 'R-2', 'R-3', false, false],
     ['2026-12-05', null, null, null, false],
-    ['2026-12-06', 'R-7', 'R-3', false, false],
+    // #33 names R-3, which #32 already started, and #34 names R-6, which the 6th's list did not offer: no start yet.
+    ['2026-12-06', 'R-7', null, null, false],
     ['2026-12-07', 'R-8', null, null, 'no-github'],
     ['2026-12-08', 'R-4', null, null, 'no-github'],
   ]);
-  assert.deepEqual([r.recorded, r.compared, r.taken, r.unjudged], [6, 3, 1, 2]);
+  assert.deepEqual([r.recorded, r.compared, r.taken, r.unjudged], [6, 2, 1, 2]);
   const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: { ...r, bad: 0 }, days: 20, topFile: '/f' } }).join('\n');
-  assert.match(page, /\*\*1\*\* of 3 days the next card started was the one on top/);
+  assert.match(page, /\*\*1\*\* of 2 days the next card started was the one on top/);
   assert.match(page, /2026-12-07 \(could not be judged: the first look that day was made without reading GitHub/);
   assert.doesNotMatch(page, /Not the top: .*2026-12-07/);
 });
 
 test('top card: only a top row already merged when the look was made is skipped; one merged after it is still a card to take', () => {
-  const rec = (day, top, hour = 8) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top, ready: [top], prsKnown: true });
-  const records = [rec(10, 'R-DONE'), rec(12, 'R-OPEN'), rec(13, 'R-A', 9), rec(16, 'R-QUICK')];
+  const rec = (day, top, others, hour = 8) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top, ready: [top, ...others], prsKnown: true });
+  const records = [rec(10, 'R-DONE', ['R-NEXT']), rec(12, 'R-OPEN', ['R-OTHER']), rec(13, 'R-A', ['R-B'], 9), rec(16, 'R-QUICK', [])];
   const prs = [
     { number: 40, createdAt: at(10, 9), body: 'Row: R-NEXT' }, // started after the 10th's look
     { number: 41, createdAt: at(12, 9), body: 'Row: R-OTHER' }, // started after the 12th's look
@@ -187,6 +200,23 @@ test('top card: only a top row already merged when the look was made is skipped;
   assert.match(page, /2026-12-10 \(could not be judged: its top row R-DONE had already merged when the look was made/);
   assert.match(page, /Not the top: 2026-12-12 top R-OPEN, started R-OTHER \(#41\); 2026-12-13 top R-A, started R-B \(#43\)\./);
   assert.doesNotMatch(page, /Not the top: .*2026-12-10/);
+});
+
+test('top card: a follow-up for a done row and a replacement for a row already being built are not the next card started', () => {
+  const rec = { at: Date.parse(at(14, 8)), repo: 'o/r', top: 'R-T', ready: ['R-T', 'R-U', 'R-V'], prsKnown: true };
+  const prs = [
+    { number: 50, createdAt: at(13, 10), body: 'Row: R-V' }, // R-V already being built before the look
+    { number: 51, createdAt: at(14, 9), body: 'Row: R-D' }, // a follow-up for R-D, done on the 12th (and not offered)
+    { number: 52, createdAt: at(14, 10), body: 'Row: R-U' }, // R-U merged at 9:30, before this opened: a follow-up
+    { number: 53, createdAt: at(14, 11), body: 'Row: R-V' }, // a replacement for R-V, which #50 started
+    { number: 54, createdAt: at(14, 12), body: 'Row: R-T' }, // the first real start: the top card
+  ];
+  const doneAt = new Map([['R-D', Date.parse(at(12, 12))], ['R-U', Date.parse(at(14, 9, 30))]]);
+  const r = topCardTaken([rec], prs, { repo: 'o/r', ...win, doneAt });
+  assert.deepEqual(r.days.map((d) => [d.day, d.taken, d.started?.number ?? null]), [['2026-12-14', true, 54]]);
+  // Without #54, nothing startable has opened yet: not compared, rather than a miss.
+  const none = topCardTaken([rec], prs.filter((p) => p.number !== 54), { repo: 'o/r', ...win, doneAt });
+  assert.deepEqual(none.days.map((d) => [d.taken, d.started]), [[null, null]]);
 });
 
 test('top card record: ready.mjs\'s line names the repository, the top row and the list; no repository, no line', () => {
