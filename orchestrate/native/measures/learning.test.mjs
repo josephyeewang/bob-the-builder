@@ -11,6 +11,7 @@ import { runCmd } from '../../ao/review/io.mjs';
 import { approvalComment } from '../review/merge-pr.mjs';
 import { trendLines } from './saved.mjs';
 import { FINDING_KINDS } from '../../modules/M5-review-audit/verdict-file.mjs';
+import { RULE_PATTERNS, RULES as GATE_RULES } from '../review/risk.mjs';
 import { CLASS_KINDS, INSTRUCTION_FILES, isInstructionFile, kindOfClass, learningKept, lessonsCaught, listNames, ownerQuotesIn, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
 import { run as scorecard } from './scorecard.mjs';
 
@@ -34,17 +35,19 @@ test('caught: the days from a kind\'s second occurrence to the first list naming
     F(10, '2026-12-02', 'unsorted'), F(11, '2026-12-03', 'unsorted'), // no kind named: never a repeat
     { ...F(12, '2026-12-02', 'unclear-copy'), severity: 'minor' }, { ...F(13, '2026-12-03', 'unclear-copy'), severity: 'minor' },
     { ...F(14, '2026-12-02', 'security'), repo: 'o/other' }, { ...F(15, '2026-12-03', 'security'), repo: 'o/other' },
-    F(16, '2026-11-01', 'missing-case'), F(17, '2026-11-20', 'missing-case'), F(18, '2026-12-02', 'missing-case'), // second in November
+    F(16, '2026-10-20', 'missing-case'), F(18, '2026-12-02', 'missing-case'), // 43 days apart: not a repeat
+    F(19, '2026-10-02', 'shortcut'), F(20, '2026-11-05', 'shortcut'), F(21, '2026-12-04', 'shortcut'), // 4 Dec is 29 days after 5 Nov
   ];
   const lists = [list('2026-11-29', ['wrong-result']), list('2026-12-06', ['wrong-result', 'reproposing-settled-decision']), list('2026-12-13', ['missing-tests'])];
   const r = lessonsCaught(findings, lists, { repo: 'o/r', ...WIN, now: NOW });
   const by = Object.fromEntries(r.kinds.map((k) => [k.kind, k]));
-  assert.deepEqual(Object.keys(by).sort(), ['breaks-other-code', 'missing-test', 'numbers', 'wrong-result']);
+  assert.deepEqual(Object.keys(by).sort(), ['breaks-other-code', 'missing-test', 'numbers', 'shortcut', 'wrong-result']);
+  assert.deepEqual([by.shortcut.first, by.shortcut.second, by.shortcut.status], [{ pr: 20, day: '2026-11-05' }, { pr: 21, day: '2026-12-04' }, 'missed'], 'the earlier time within 30 days is the first');
   assert.deepEqual([by['wrong-result'].status, by['wrong-result'].list, by['wrong-result'].days], ['caught', '2026-12-06', 3], 'the 29 Nov list came before the second time, so it does not count');
   assert.deepEqual([by['missing-test'].status, by['missing-test'].days], ['late', 9], 'a class mapped in CLASS_KINDS names the kind');
   assert.equal(by['breaks-other-code'].status, 'missed');
   assert.equal(by.numbers.status, 'waiting');
-  assert.deepEqual([r.caught, r.judged, r.recordStarts], [1, 3, '2026-10-01']);
+  assert.deepEqual([r.caught, r.judged, r.recordStarts], [1, 4, '2026-10-01']);
   assert.deepEqual(r.unmapped, [{ class: 'reproposing-settled-decision', day: '2026-12-06' }], 'a kept class naming no kind is shown');
 });
 
@@ -135,9 +138,15 @@ test('rules vs checks: read from git at the window\'s two ends', async () => {
 
 // ---------- the AI never edits its own instructions ----------
 
-test('instructions: the rule files, the skill and the worker rules; not templates or other files', () => {
-  for (const p of ['rules.md', 'AGENTS.md', 'CLAUDE.md', 'app/AGENTS.md', 'skill/SKILL.md', 'agents/bob-helper.md', 'orchestrate/ao/rules/worker-rules.md', 'orchestrate/ao/rules/generate.mjs', 'orchestrate/modules/M5-review-audit/worker-prompt.mjs', 'build-protocol-core.md', 'build-protocol.md', 'modes/audit.md']) assert.equal(isInstructionFile(p), true, p);
-  for (const p of ['templates/AGENTS.md', 'docs/rules.md', 'README.md', 'decision-log.md', 'skills/verdict/SKILL.md', 'modes/x/y.md', 'docs/build-protocol.md']) assert.equal(isInstructionFile(p), false, p);
+test('instructions: exactly the merge gate\'s instruction files (risk.mjs RULES), test files never', () => {
+  for (const p of ['rules.md', 'AGENTS.md', 'CLAUDE.md', 'app/AGENTS.md', 'skill/SKILL.md', 'skills/verdict/SKILL.md', 'agents/bob-helper.md', 'orchestrate/ao/rules/worker-rules.md',
+    'orchestrate/ao/rules/generate.mjs', 'orchestrate/modules/M5-review-audit/worker-prompt.mjs', 'orchestrate/modules/M3-lead/lead-wording.mjs', 'build-protocol-core.md',
+    'build-protocol.md', 'modes/audit.md', '.claude/settings.json', 'scripts/hooks/guard.sh', 'orchestrate/policy.yaml']) {
+    assert.equal(isInstructionFile(p), true, p);
+    assert.ok(GATE_RULES(p), `${p} is the merge gate's too`);
+  }
+  for (const p of ['README.md', 'decision-log.md', 'modes/x/y.md', 'orchestrate/modules/M5-review-audit/worker-prompt.test.mjs', 'fixtures/AGENTS.md', 'scripts/hooks/guard.test.mjs']) assert.equal(isInstructionFile(p), false, p);
+  assert.equal(INSTRUCTION_FILES, RULE_PATTERNS, 'one list');
 });
 
 const DIFF = (lines) => `diff --git a/rules.md b/rules.md\n+12. **New.** text "the owner: \\"x\\""\ndiff --git a/decision-log.md b/decision-log.md\n--- a/decision-log.md\n+++ b/decision-log.md\n${lines.join('\n')}\n`;
@@ -153,7 +162,7 @@ test('a decision-log entry quoting the owner is read from the added lines of the
 });
 
 test('instructions: one list, printed on the page', () => {
-  for (const p of ['build-protocol-core.md', 'build-protocol.md', 'modes/*.md', 'skill/SKILL.md', 'rules.md']) assert.ok(INSTRUCTION_FILES.includes(p), p);
+  for (const p of ['**/build-protocol-core.md', '**/build-protocol.md', 'modes/*.md', 'agents/*.md', '**/SKILL.md', '**/rules.md']) assert.ok(INSTRUCTION_FILES.includes(p), p);
   assert.ok(renderLearning({ self: { edits: [], unreadDiffs: [], capped: [] } }).join('\n').includes(INSTRUCTION_FILES.join(', ')));
 });
 
@@ -167,7 +176,7 @@ test('self edits: each merged change to an instruction file in the window, with 
     { number: 4, title: 'rule with a quoted decision', mergedAt: at(6), files: ['rules.md', 'decision-log.md'], comments: [], author: 'owner', body: 'Generated with Claude Code' },
     { number: 5, title: 'worker rules, a decision without his words', mergedAt: at(7), files: ['orchestrate/ao/rules/worker-rules.md', 'decision-log.md'], comments: [], body: '' },
     { number: 6, title: 'diff unreadable', mergedAt: at(8), files: ['skill/SKILL.md', 'decision-log.md'], comments: [], body: '' },
-    { number: 7, title: 'not an instruction', mergedAt: at(8), files: ['templates/AGENTS.md', 'a.mjs'], comments: [], body: '' },
+    { number: 7, title: 'not an instruction', mergedAt: at(8), files: ['docs/notes.md', 'a.mjs', 'scripts/hooks/guard.test.mjs'], comments: [], body: '' },
     { number: 8, title: 'last month', mergedAt: new Date(2026, 10, 28).toISOString(), files: ['rules.md'], comments: [], body: '' },
   ];
   const diffs = { 4: DIFF(['+### D-070: x', '+The owner said: "do it".']), 5: DIFF(['+### D-071: y', '+We did it.']) };

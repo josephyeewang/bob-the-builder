@@ -24,6 +24,7 @@ import { APPROVAL_MARK } from './maximizer.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 import { FINDING_KINDS } from '../../modules/M5-review-audit/verdict-file.mjs';
 import { findingsCover } from './findings.mjs';
+import { isTestPath, RULE_PATTERNS, RULES } from '../review/risk.mjs';
 
 /** A repeated finding kind is caught when a lessons list names it within this many days of its second occurrence. */
 export const CAUGHT_DAYS = 7;
@@ -67,9 +68,9 @@ export function listNames(list, kind) {
 
 /**
  * findings: readFindings().findings; lists: [{ day, bundle, md }] (every list made up to now). For each kind of Material
- * finding of `repo` whose second occurrence (the first finding of it on another pull request than the first one; one
- * finding is one occasion, keyed by its id, or by its pull request when it has none) falls in the window: the first
- * list on or after that day that names the kind, and the days between.
+ * finding of `repo` that repeated in the window (its first occasion in the window with an earlier one on another pull
+ * request at most REPEAT_DAYS before: `second` and `first`; one finding is one occasion, keyed by its id, or by its pull
+ * request when it has none): the first list on or after that day that names the kind, and the days between.
  * A kind is judged only when the findings file covers the REPEAT_DAYS before its first occurrence (findingsCover, the
  * scorecard's own rule): a record that starts later may have missed its real first time, so it is 'unjudged' and the
  * page names the day the record starts.
@@ -93,10 +94,17 @@ export function lessonsCaught(findings, lists, { repo, from, to, now, days = CAU
   const sorted = [...lists].sort((a, b) => a.day.localeCompare(b.day));
   const out = [];
   for (const [kind, m] of occ) {
+    // A repeat as the scorecard's repeat measure counts one (findings.mjs findingRepeats): an occasion in the window
+    // with an earlier one on another pull request at most REPEAT_DAYS before it. Further apart, it is not a repeat here.
     const list = [...m.values()].sort((a, b) => a.day.localeCompare(b.day) || a.pr - b.pr);
-    const first = list[0];
-    const second = list.find((x) => x.pr !== first.pr);
-    if (!second || second.day < startDay || dayStart(second.day) >= to) continue;
+    let first = null;
+    let second = null;
+    for (let j = 1; j < list.length && !second; j += 1) {
+      if (list[j].day < startDay || dayStart(list[j].day) >= to) continue;
+      const near = list.slice(0, j).reverse().find((x) => x.pr !== list[j].pr && dayStart(list[j].day) - dayStart(x.day) <= REPEAT_DAYS * DAY_MS);
+      if (near) { first = near; second = list[j]; }
+    }
+    if (!second) continue;
     if (!findingsCover({ forRepo: 1, firstDay: recordStarts }, { from: dayStart(first.day) }).use) {
       out.push({ kind, first, second, list: null, days: null, status: 'unjudged' });
       continue;
@@ -165,30 +173,14 @@ export async function snapshotAt(io, root, when) {
 
 // ---------- 4. the AI never edits its own instructions ----------
 
-/** The worker rules and the two files they are made from (the generated file's header names both). */
-export const WORKER_RULES = Object.freeze(['orchestrate/ao/rules/worker-rules.md', 'orchestrate/ao/rules/generate.mjs', 'orchestrate/modules/M5-review-audit/worker-prompt.mjs']);
-
 /**
- * The AI's own instructions, the one list (the page prints it, the second-way recount uses it): the rule files, Bob's
- * skill and the protocol it loads first, the mode steps, the helper's file and the worker rules with their sources.
- * `**​/NAME` is that name at any depth; `dir/*.md` is any .md directly in dir. Templates and fixtures are copies for
- * other projects, never these.
+ * The AI's own instructions are the merge gate's instruction files: risk.mjs RULE_PATTERNS, the one list (the page
+ * prints it, the second-way recount uses it). A test file is never one, as there.
  */
-export const INSTRUCTION_FILES = Object.freeze(['rules.md', '**/AGENTS.md', '**/CLAUDE.md', 'skill/SKILL.md', 'build-protocol-core.md',
-  'build-protocol.md', 'modes/*.md', 'agents/bob-helper.md', ...WORKER_RULES]);
+export const INSTRUCTION_FILES = RULE_PATTERNS;
 
-const matches = (pattern, s) => {
-  if (pattern.startsWith('**/')) { const name = pattern.slice(3); return s === name || s.endsWith(`/${name}`); }
-  if (pattern.endsWith('/*.md')) { const dir = pattern.slice(0, -'*.md'.length); return s.startsWith(dir) && s.endsWith('.md') && !s.slice(dir.length).includes('/'); }
-  return s === pattern;
-};
-
-/** Whether a changed file is one of the AI's own instructions (INSTRUCTION_FILES). */
-export function isInstructionFile(p) {
-  const s = String(p);
-  if (/^(templates|fixtures)\//.test(s)) return false;
-  return INSTRUCTION_FILES.some((x) => matches(x, s));
-}
+/** Whether a changed file is one of the AI's own instructions: what risk.mjs flags as a rules change. */
+export const isInstructionFile = (p) => !isTestPath(String(p)) && RULES(String(p)) !== null;
 
 /** A description an AI wrote carries its attribution: the "Generated with" footer, a session link or an AI co-author. */
 export const AI_MARK = /Generated with \[?(?:Claude Code|Codex)|claude\.ai\/code\/session|Co-Authored-By:[^\n]*(?:Claude|Codex|anthropic\.com|openai\.com)/i;
@@ -304,7 +296,7 @@ export function renderLearning({ prune, caught, rvc, self, why = {}, light = fal
     if (unjudged.length) out.push(`Not judged: the findings record for this repository starts ${caught.recordStarts}, less than ${REPEAT_DAYS} days before the first time of ${list(unjudged.map((k) => `\`${k.kind}\` (${k.first.day})`))}, so an earlier time may be missing and which one was the second is not known.`);
   }
   if (caught?.unmapped?.length) out.push(`Classes on the lists in the ${unit} that name no finding kind (add one to CLASS_KINDS in learning.mjs if it is one): ${list(caught.unmapped.map((u) => `\`${u.class}\` (${u.day})`))}.`);
-  out.push(`How it is counted: from the review findings file, for each kind of Material finding whose second occurrence (the first finding of that kind on another pull request than the first one) falls in the ${unit}: the days to the first weekly lessons list on or after that day that names the kind. A list names a kind only by a class it kept (not one it left out) that is the kind or maps to it in a short fixed table (CLASS_KINDS); the list's text is not searched. Within ${CAUGHT_DAYS} days is caught; a kind on no list after ${CAUGHT_DAYS} days is missed; one still inside its week is not judged yet, and neither is one whose first time falls less than ${REPEAT_DAYS} days after the findings record starts (the scorecard's own rule for repeats).`, '');
+  out.push(`How it is counted: from the review findings file, for each kind of Material finding that repeated in the ${unit} (a finding of that kind on another pull request within ${REPEAT_DAYS} days of an earlier one, as the repeats above count it; further apart is not a repeat here), from that second time: the days to the first weekly lessons list on or after that day that names the kind. A list names a kind only by a class it kept (not one it left out) that is the kind or maps to it in a short fixed table (CLASS_KINDS); the list's text is not searched. Within ${CAUGHT_DAYS} days is caught; a kind on no list after ${CAUGHT_DAYS} days is missed; one still inside its week is not judged yet, and neither is one whose first time falls less than ${REPEAT_DAYS} days after the findings record starts (the scorecard's own rule for repeats).`, '');
 
   out.push('**A mistake becomes a check, not a second rule:** ');
   if (!rvc) out[out.length - 1] += `not counted: ${why.rvc ?? 'the history could not be read'}.`;
@@ -330,6 +322,6 @@ export function renderLearning({ prune, caught, rvc, self, why = {}, light = fal
     if (self.ownerUnread) out.push(`Who the owner is on GitHub could not be read, so "the owner as author" was not tested.`);
     if (self.capped?.length) out.push(`GitHub lists only part of the files of ${self.capped.map((n) => `#${n}`).join(', ')} (it shows at most ${self.filesCap}), so an instruction file they changed may be missed.`);
   }
-  out.push(`How it is counted: a merged pull request edits the AI's own instructions when it changes one of ${INSTRUCTION_FILES.join(', ')} (templates and fixtures aside). The owner's yes is any of: the comment merge-pr.mjs posts for --owner-approved; a decision-log entry added in the same change that records his words as such (e.g. "Owner's words (date): …" or "the owner said: …", with the quote closed on the line); or the owner as author, meaning his GitHub account opened it and its description carries no AI attribution (the AI's tabs work under his account, so the account alone proves nothing, and a tool that adds no attribution would pass as him).`, '');
+  out.push(`How it is counted: a merged pull request edits the AI's own instructions when it changes a file the merge gate treats as an instruction file (risk.mjs, the same list): ${INSTRUCTION_FILES.join(', ')}; a test file is never one. The owner's yes is any of: the comment merge-pr.mjs posts for --owner-approved; a decision-log entry added in the same change that records his words as such (e.g. "Owner's words (date): …" or "the owner said: …", with the quote closed on the line); or the owner as author, meaning his GitHub account opened it and its description carries no AI attribution (the AI's tabs work under his account, so the account alone proves nothing, and a tool that adds no attribution would pass as him).`, '');
   return out;
 }
