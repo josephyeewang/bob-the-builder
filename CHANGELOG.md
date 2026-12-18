@@ -6,6 +6,16 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.94 — 2026-12-18 — ORCHESTRATE's promises measured, built while the owner was away on their go "please go autonomously" (D-054):
+- **Bob's objectives follow the owner's design pillars:** O6 Anywhere, O7 One Door, O8 One Truth, O9 Maximizer, O10 Learning and the new O11 Minimizer (#767).
+- **The scorecard measures each promise:**
+  - Keeps going: merge wait from ready, duplicate builds, go to live, and whether the top card was taken (#768).
+  - Minimizer: calls over 300k tokens, model by helper type, workers past 300k with and without compaction, and unreadable usage (#769).
+  - One Door: pastes between tabs, "what do I paste?" questions, commands typed in an AI tab, and AI asks to run something (#771).
+  - Learning: stale rules monthly, repeats caught within a week, rules against checks, and changes to the AI's own instructions without the owner's yes (#775).
+- **Any AI:** `scripts/any-ai-check.mjs` checks that Claude and Codex both start in a Bob project with Bob's rules loaded (#773).
+- **The merge gate's instruction-file list** (`review/risk.mjs`) now also covers `build-protocol.md`, `modes/*.md`, `agents/*.md` and the worker and lead wording sources (#775).
+
 v2.93 — 2026-12-17 — ORCHESTRATE's three waves, on the owner's go of 16 Dec (D-051, D-052, D-053):
 - **One front door (Rule 35):** the tab the owner talks to coordinates every other tab, helper and AI. It writes standing permissions once to `.bob/grants.md`, takes "what's next" from the Blueprint, and runs the ready, stuck and restart lists at session start. Setup and `/bob UPGRADE` give every project `.bob/tabs.md`, `.bob/grants.md`, one Bob line and a Codex merge guard (#740, #742, #750, #752).
 - **One live Blueprint:**
