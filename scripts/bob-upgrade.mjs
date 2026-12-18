@@ -45,6 +45,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findMatrix, projectFiles } from "./lib/capability-matrix.mjs";
 import { installBlueprint } from "./lib/install-blueprint.mjs";
+import { AGENTS_POINTER, CODEX_GUARD, importsAgents } from "./lib/bob-project.mjs";
 
 const BOB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CMD = 'node "$(realpath ~/.claude/skills/bob/..)/scripts/bob-upgrade.mjs"';
@@ -93,8 +94,6 @@ const TODAY = opt.today || (() => { const d = new Date(); return `${d.getFullYea
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 const read = (p) => (existsSync(p) ? readFileSync(p, "utf8") : null);
 const pj = (rel) => join(PROJ, rel);
-// Does this CLAUDE.md text import AGENTS.md (a line that is only "@AGENTS.md")? Read by claude-import and bob-pointer.
-const importsAgents = (text) => /^\s*@(\.\/)?AGENTS\.md\s*$/im.test(text);
 function git(...args) {
   const r = spawnSync("git", ["-C", BOB_ROOT, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return r.status === 0 ? r.stdout : null;
@@ -233,11 +232,11 @@ const PIECES = [
     what: "how to restart each long-lived tab (role, AI, folder, start line), front door first; what is running comes from the AI's own session list, and helpers inside the front door's tab are never listed" },
   { id: "standing-grants", kind: "owned", path: ".bob/grants.md", template: "templates/bob-grants.md", decisions: ["D-041"],
     what: "the owner's standing grants, given once in the front door and read by every tab at start" },
-  { id: "agents-pointer", kind: "block", path: "AGENTS.md", start: "<!-- bob:pointer", end: "<!-- /bob:pointer -->", decisions: ["D-041"],
+  { id: "agents-pointer", kind: "block", path: "AGENTS.md", ...AGENTS_POINTER, decisions: ["D-041"],
     what: "the one Bob line in AGENTS.md, so an AI that reads only the project's own file (Codex, Cursor) finds Bob" },
   { id: "claude-import", kind: "import", path: "CLAUDE.md", decisions: ["D-025"],
     what: "a CLAUDE.md that only imports AGENTS.md (@AGENTS.md), so Claude Code loads the same instructions" },
-  { id: "codex-merge-guard", kind: "block", path: ".codex/config.toml", start: "# >>> Bob merge guard", end: "# <<< Bob merge guard <<<",
+  { id: "codex-merge-guard", kind: "block", path: ".codex/config.toml", ...CODEX_GUARD,
     needs: ["merge-guard", "merge-guard-lib", "required-checks"], decisions: ["D-018"],
     what: "the merge guard for Codex: a hook in .codex/config.toml that runs .claude/hooks/merge-guard.mjs before Codex's shell commands" },
   { id: "capability-matrix-works", kind: "hand", decisions: ["D-036"],
