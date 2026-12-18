@@ -86,7 +86,7 @@ import { duplicateBuilds, goToLive, mergeWaitFromReady, OVER_MS, readTopRecords,
 import { loadRows } from '../next/ready.mjs';
 import { realFs, topRecordFile } from '../next/common.mjs';
 import { isInstructionFile, lessonsCaught, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
-import { pruneList } from './prune-rules.mjs';
+import { NO_RULE_FILE, pruneList } from './prune-rules.mjs';
 import { ownerLogin } from '../review/pr.mjs';
 
 export const USAGE = 'usage: scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM|current | --light [--week YYYY-Www]] [--ledger <audit-ledger.json>] [--lessons <folder>] [--findings <findings.jsonl>] [--save]';
@@ -768,7 +768,10 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
       learning.prune = await pruneList({ io: theIo, dir: root, repo, now, readFile });
       for (const s of learning.prune.sources) notes.push(`prune-rules: ${s}`);
       if (learning.prune.failed) failed = true;
-    } catch (e) { failed = true; learning.why.prune = `prune-rules could not run (${e.message})`; notes.push(`prune-rules: FAILED (${e.message})`); }
+    } catch (e) {
+      if (e?.code === NO_RULE_FILE) learning.why.prune = 'the repository has no rule file (rules.md, AGENTS.md or CLAUDE.md)';
+      else { failed = true; learning.why.prune = `prune-rules could not run (${e.message})`; notes.push(`prune-rules: FAILED (${e.message})`); }
+    }
     if (!lastMerged) learning.why.self = 'the merged pull requests could not be read';
     else {
       let owner = null;

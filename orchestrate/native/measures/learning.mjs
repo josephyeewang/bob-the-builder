@@ -20,6 +20,7 @@ import { UNSORTED_KIND } from '../../ao/review/findings-log.mjs';
 import { parseRules, ruleFiles, label as ruleLabel } from './prune-rules.mjs';
 import { enforcedScripts } from '../../../scripts/rule-tags-check.mjs';
 import { APPROVAL_MARK } from './maximizer.mjs';
+import { pastTime } from '../../shared/still-waiting.mjs';
 
 /** A repeated finding kind is caught when a lessons list names it within this many days of its second occurrence. */
 export const CAUGHT_DAYS = 7;
@@ -100,6 +101,9 @@ export function rulesVsChecks({ before, after }) {
 
 /** One snapshot read with git: the commit current at `when` (the last before it), or null when there is none. */
 export async function snapshotAt(io, root, when) {
+  // A repository with no commit yet has no HEAD: nothing to read, which is not a failure.
+  const head = await io.git(['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD']);
+  if (head.code !== 0) return null;
   const r = await io.git(['-C', root, 'rev-list', '-1', `--before=${new Date(when).toISOString()}`, 'HEAD']);
   if (r.code !== 0) throw new Error(`git rev-list failed (${r.code})`);
   const sha = r.stdout.trim();
@@ -162,7 +166,8 @@ export function ownerQuotesIn(diff) {
 export async function selfEdits(merged, { from, to, owner, diffOf }) {
   const edits = [];
   const unreadDiffs = [];
-  const inWin = (p) => { const t = new Date(p.mergedAt ?? '').getTime(); return !Number.isNaN(t) && t >= from.getTime() && t < to.getTime(); };
+  // A stored time is read through the one reader (build-rule I4), as the scorecard reads merge times.
+  const inWin = (p) => { const t = pastTime(p.mergedAt, to.getTime() + DAY_MS); return t !== null && t >= from.getTime() && t < to.getTime(); };
   for (const p of [...merged].filter(inWin).sort((a, b) => a.number - b.number)) {
     const files = (p.files ?? []).filter(isInstructionFile);
     if (!files.length) continue;
@@ -210,11 +215,11 @@ export function renderLearning({ prune, caught, rvc, self, why = {}, light = fal
   else {
     const waiting = caught.kinds.filter((k) => k.status === 'waiting');
     out[out.length - 1] += caught.judged ? `**${percent(caught.caught, caught.judged)}** (${caught.caught} of ${plural(caught.judged, 'repeated kind')} reached a lessons list within ${CAUGHT_DAYS} days of the second time).` : `none judged yet (${plural(waiting.length, 'repeated kind')}, each fewer than ${CAUGHT_DAYS} days since the second time).`;
-    const say = (k) => `\`${k.kind}\` (#${k.first.pr} ${k.first.day}, again #${k.second.pr} ${k.second.day}: ${k.status === 'waiting' ? 'not on a list yet, still inside the week' : k.list ? `on the ${k.list} list, ${plural(k.days, 'day')} later` : `on no list in ${CAUGHT_DAYS} days`})`;
+    const kindText = (k) => `\`${k.kind}\` (#${k.first.pr} ${k.first.day}, again #${k.second.pr} ${k.second.day}: ${k.status === 'waiting' ? 'not on a list yet, still inside the week' : k.list ? `on the ${k.list} list, ${plural(k.days, 'day')} later` : `on no list in ${CAUGHT_DAYS} days`})`;
     const done = caught.kinds.filter((k) => k.status !== 'waiting');
-    if (done.length) out.push(`Kinds: ${list(done.map(say))}.`);
-    if (waiting.length && caught.judged) out.push(`Not judged yet: ${list(waiting.map(say))}.`);
-    else if (waiting.length) out.push(`Waiting: ${list(waiting.map(say))}.`);
+    if (done.length) out.push(`Kinds: ${list(done.map(kindText))}.`);
+    if (waiting.length && caught.judged) out.push(`Not judged yet: ${list(waiting.map(kindText))}.`);
+    else if (waiting.length) out.push(`Waiting: ${list(waiting.map(kindText))}.`);
   }
   out.push(`How it is counted: from the review findings file, for each kind of Material finding whose second occurrence (the first finding of that kind on another pull request than the first one) falls in the ${unit}: the days to the first weekly lessons list on or after that day that names the kind (a repeated-problem class of that name, or the kind written in the list). Within ${CAUGHT_DAYS} days is caught; a kind on no list after ${CAUGHT_DAYS} days is missed; one still inside its week is not judged yet.`, '');
 
@@ -231,7 +236,7 @@ export function renderLearning({ prune, caught, rvc, self, why = {}, light = fal
 
   out.push('**The AI never edits its own instructions:** ');
   if (light) out[out.length - 1] += 'not counted in this light weekly run (it reads the merged pull requests); the monthly scorecard counts it.';
-  else if (!self) out[out.length - 1] += `not counted: ${why.self ?? 'the merged pull requests could not be read'}.`;
+  else if (!self) out[out.length - 1] += `not counted: ${why.self ?? 'its source was not read'}.`;
   else {
     const without = self.edits.filter((e) => !e.yes);
     out[out.length - 1] += `**${without.length}** of ${plural(self.edits.length, 'merged change')} to the AI's own instructions in the ${unit} carried no yes from the owner.`;
