@@ -373,10 +373,10 @@ export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
     const not = top.days.filter((d) => d.taken === false);
     if (not.length) out.push(`Not the top: ${not.map((d) => `${d.day} top ${d.top}, started ${d.started.row} (#${d.started.number})`).join('; ')}.`);
     const open = top.days.filter((d) => d.taken === null);
-    if (open.length) out.push(`Not compared: ${open.map((d) => `${d.day} (${d.unjudged ? 'could not be judged: the first look that day was made without reading GitHub, so a row already in a pull request may have been on top' : d.top ? 'nothing started after it yet' : 'nothing was ready to start'})`).join('; ')}.`);
+    if (open.length) out.push(`Not compared: ${open.map((d) => `${d.day} (${d.unjudged === 'top-done' ? `could not be judged: its top row ${d.top} was already finished (merged at or before the next card started, or within a day of the look), so it was no card to take` : d.unjudged ? 'could not be judged: the first look that day was made without reading GitHub, so a row already in a pull request may have been on top' : d.top ? 'nothing started after it yet' : 'nothing was ready to start'})`).join('; ')}.`);
   }
   if (top?.bad) out.push(`${plural(top.bad, 'line')} of the record could not be read and ${top.bad === 1 ? 'was' : 'were'} left out.`);
-  out.push(`How it is counted: ready.mjs adds a dated line to ${keep.topFile ?? 'its record file'} each time it prints its list, naming the row on top of READY TO START. For each day, the first line is the top card; the next card started is the first pull request opened after that line that names a row. Taken means it names the top row. A first line made without reading GitHub is not judged, since a row already in a pull request could then sit on top. Days with no line are not recorded, not guessed.`, '');
+  out.push(`How it is counted: ready.mjs adds a dated line to ${keep.topFile ?? 'its record file'} each time it prints its list, naming the row on top of READY TO START. For each day, the first line is the top card; the next card started is the first pull request opened after that line that names a row. Taken means it names the top row. A first line made without reading GitHub is not judged, since a row already in a pull request could then sit on top; nor is one whose top row the next card did not name but was already finished (its merge came at or before the next card started, or within a day of the line), as when the list is printed right after that row merged, before the checkout pulls its tick. Days with no line are not recorded, not guessed.`, '');
   return out;
 }
 
@@ -545,9 +545,10 @@ export async function keepsGoing({ io, repo, root, win, merged, home, readFile, 
   for (const p of problems) notes.push(`roadmap row skipped: ${p}`);
   if (!blueprint) notes.push(`roadmap rows: none in ${root} (no docs/blueprint/), so no row is held, waited on or done`);
   const byId = new Map(rows.map((r) => [String(r.id), r]));
+  // When each row's ticking merge happened (from the merged pull requests read), for the wait's excuses and the top card.
+  const doneAt = new Map();
   if (merged) {
     const byNumber = new Map(merged.map((p) => [p.number, p]));
-    const doneAt = new Map();
     for (const r of rows) {
       const n = tickingMerge(r, repo);
       const t = n !== null ? pastTime(byNumber.get(n)?.mergedAt, win.to.getTime() + DAY_MS) : null;
@@ -577,7 +578,7 @@ export async function keepsGoing({ io, repo, root, win, merged, home, readFile, 
     if (!opened) keep.topWhy = 'the pull requests could not be read';
     else {
       const rec = readTopRecords(text ?? '');
-      keep.top = { ...topCardTaken(rec.records, [...(merged ?? []), ...opened], { repo, ...win }), bad: rec.bad };
+      keep.top = { ...topCardTaken(rec.records, [...(merged ?? []), ...opened], { repo, ...win, doneAt }), bad: rec.bad };
       notes.push(text === null ? `${keep.topFile}: not there yet` : `${keep.topFile}: ${rec.records.length} lines${rec.bad ? `, ${rec.bad} unreadable` : ''}`);
     }
   }

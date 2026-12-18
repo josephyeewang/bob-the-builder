@@ -215,11 +215,14 @@ export function readTopRecords(text, now = new Date()) {
  * card started after it: the earliest pull request opened after the record that names a row. Taken: that row was the
  * top. A day with no record is "not recorded"; a day whose top was nothing, or after which nothing has started yet, is
  * not compared; nor is a day whose first record was made without reading GitHub (a row already in a pull request could
- * then sit on top), which is marked unjudged.
- * → { days: [{ day, top, started: { row, number } | null, taken: bool | null, unjudged }], recorded, compared, taken,
- *     unjudged }
+ * then sit on top), or whose top row, not named by the next card started, was already finished: its ticking merge
+ * (doneAt: Map id → ms) came at or before the next card started, or within a day after the record. merge-pr.mjs runs ready.mjs right after a merge, before the
+ * checkout pulls the tick, so the row just merged can sit on top; it was never a card to take. Both are marked
+ * unjudged, with why ('no-github' | 'top-done').
+ * → { days: [{ day, top, started: { row, number } | null, taken: bool | null, unjudged: false | why }], recorded,
+ *     compared, taken, unjudged }
  */
-export function topCardTaken(records, prs, { repo, from, to }) {
+export function topCardTaken(records, prs, { repo, from, to, doneAt = new Map() }) {
   const mine = records.filter((r) => r.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(r.at, { from, to })).sort((a, b) => a.at - b.at);
   const firstOfDay = new Map();
   for (const r of mine) { const d = localDay(new Date(r.at)); if (!firstOfDay.has(d)) firstOfDay.set(d, r); }
@@ -227,9 +230,15 @@ export function topCardTaken(records, prs, { repo, from, to }) {
     .filter((p) => p.at !== null && p.rows.length).sort((a, b) => a.at - b.at || a.number - b.number);
   const days = [];
   for (const [day, r] of firstOfDay) {
-    if (!r.prsKnown) { days.push({ day, top: r.top, started: null, taken: null, unjudged: true }); continue; }
+    if (!r.prsKnown) { days.push({ day, top: r.top, started: null, taken: null, unjudged: 'no-github' }); continue; }
     const next = r.top ? started.find((p) => p.at >= r.at) : null;
     const s = next ? { row: next.rows[0], number: next.number, rows: next.rows } : null;
+    const done = r.top ? doneAt.get(r.top) : undefined;
+    // A card started and finished within the day is taken, not stale: only a top the next card did not name is checked.
+    if (!(s && s.rows.includes(r.top)) && done !== undefined && done <= Math.max(r.at + DAY_MS, next ? next.at : -Infinity)) {
+      days.push({ day, top: r.top, started: s, taken: null, unjudged: 'top-done' });
+      continue;
+    }
     days.push({ day, top: r.top, started: s, taken: r.top && s ? s.rows.includes(r.top) : null, unjudged: false });
   }
   const compared = days.filter((d) => d.taken !== null);

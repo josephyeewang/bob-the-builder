@@ -68,6 +68,8 @@ export async function openPrsWithBodies(io, repo) {
 
 /** The top-card record: one JSON line per ready.mjs run ({ at, repo, top, ready }); measures/scorecard.mjs reads it (O9). */
 export const topRecordFile = (home) => join(home, '.bob', 'next', 'ready-top.jsonl');
+/** Set to 1 in ready.mjs's environment and it writes no top-card line (merge-pr's after-merge run, review/ready-next.mjs). */
+export const NO_RECORD_ENV = 'BOB_READY_NO_RECORD';
 
 const pad = (n) => String(n).padStart(2, '0');
 export const localDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

@@ -149,14 +149,42 @@ test('top card: each day\'s first record against the next pull request opened th
     ['2026-12-04', 'R-2', 'R-3', false, false],
     ['2026-12-05', null, null, null, false],
     ['2026-12-06', 'R-7', 'R-3', false, false],
-    ['2026-12-07', 'R-8', null, null, true],
-    ['2026-12-08', 'R-4', null, null, true],
+    ['2026-12-07', 'R-8', null, null, 'no-github'],
+    ['2026-12-08', 'R-4', null, null, 'no-github'],
   ]);
   assert.deepEqual([r.recorded, r.compared, r.taken, r.unjudged], [6, 3, 1, 2]);
   const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: { ...r, bad: 0 }, days: 20, topFile: '/f' } }).join('\n');
   assert.match(page, /\*\*1\*\* of 3 days the next card started was the one on top/);
   assert.match(page, /2026-12-07 \(could not be judged: the first look that day was made without reading GitHub/);
   assert.doesNotMatch(page, /Not the top: .*2026-12-07/);
+});
+
+test('top card: a top row that was already finished (merged right after the look, before the tick was pulled) is not a miss', () => {
+  const rec = (day, top) => ({ at: Date.parse(at(day, 8)), repo: 'o/r', top, ready: [top], prsKnown: true });
+  const records = [rec(10, 'R-DONE'), rec(11, 'R-LATE'), rec(12, 'R-OPEN'), rec(16, 'R-QUICK')];
+  const prs = [
+    { number: 40, createdAt: at(10, 9), body: 'Row: R-NEXT' }, // started after the 10th's look
+    { number: 41, createdAt: at(15, 9), body: 'Row: R-OTHER' }, // the next card after the 11th's and 12th's looks
+    { number: 42, createdAt: at(16, 9), body: 'Row: R-QUICK' }, // taken, and finished the same day: still taken
+  ];
+  const doneAt = new Map([
+    ['R-DONE', Date.parse(at(10, 8, 1))], // merged a minute after the look: merge-pr's after-merge run on an unpulled checkout
+    ['R-LATE', Date.parse(at(14, 12))], // merged three days later, but before the next card started (the 15th)
+    ['R-OPEN', Date.parse(at(18, 12))], // merged well after the next card started: a real miss
+    ['R-QUICK', Date.parse(at(16, 15))],
+  ]);
+  const r = topCardTaken(records, prs, { repo: 'o/r', ...win, doneAt });
+  assert.deepEqual(r.days.map((d) => [d.day, d.taken, d.unjudged]), [
+    ['2026-12-10', null, 'top-done'],
+    ['2026-12-11', null, 'top-done'],
+    ['2026-12-12', false, false],
+    ['2026-12-16', true, false],
+  ]);
+  assert.deepEqual([r.compared, r.taken, r.unjudged], [2, 1, 2]);
+  const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: { ...r, bad: 0 }, days: 20, topFile: '/f' } }).join('\n');
+  assert.match(page, /2026-12-10 \(could not be judged: its top row R-DONE was already finished/);
+  assert.match(page, /Not the top: 2026-12-12 top R-OPEN, started R-OTHER \(#41\)\./);
+  assert.doesNotMatch(page, /Not the top: .*2026-12-10/);
 });
 
 test('top card record: ready.mjs\'s line names the repository, the top row and the list; no repository, no line', () => {

@@ -26,7 +26,8 @@
 // Each run from the command line adds one dated line to ~/.bob/next/ready-top.jsonl (common.mjs topRecordFile): the
 // repository, the row that topped READY TO START (or none) and the whole list, so the scorecard can tell whether the
 // top card was the next one started (O9). That line is the only thing it writes; a line it can't write is said on
-// stderr and the report still stands.
+// stderr and the report still stands. merge-pr.mjs's after-merge run (review/ready-next.mjs) sets BOB_READY_NO_RECORD=1
+// and writes none: its checkout has not pulled the tick yet, so the row just merged can top that list.
 //
 // The rows part reads only files, so it works offline. GitHub is read through gh as you; when it can't be read the
 // report says "GitHub not reachable" and the rows part still stands (a row an open pull request may name is then not
@@ -44,7 +45,7 @@ import { ownerLogin, defaultBranch } from '../review/pr.mjs';
 import { decideMerge, rowsNamed } from '../review/merge-pr.mjs';
 import { readStuck, describe as describeStuck } from '../review/stuck.mjs';
 import { stuckFile as stuckFileOf } from '../review/config.mjs';
-import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, topRecordFile } from './common.mjs';
+import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, NO_RECORD_ENV, topRecordFile } from './common.mjs';
 
 const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks]';
 const str = (v) => (v === null || v === undefined ? '' : String(v));
@@ -276,5 +277,5 @@ export async function main(argv = process.argv.slice(2), { io, fs = realFs, prin
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  main(process.argv.slice(2), { recordFile: topRecordFile(homedir()) }).then((code) => { process.exitCode = code; }, (e) => { console.error(`ready: ${e.message}`); process.exitCode = 1; });
+  main(process.argv.slice(2), { recordFile: process.env[NO_RECORD_ENV] === '1' ? null : topRecordFile(homedir()) }).then((code) => { process.exitCode = code; }, (e) => { console.error(`ready: ${e.message}`); process.exitCode = 1; });
 }
