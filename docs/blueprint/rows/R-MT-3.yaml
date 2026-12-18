@@ -1,5 +1,5 @@
 # One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
-id: "R-MT-2"
+id: "R-MT-3"
 what: "Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records"
 module: "MT"
 milestone:

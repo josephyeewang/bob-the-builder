@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `c06c7faac797`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `86feacdc89b3+uncommitted`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -162,7 +162,7 @@ flowchart TB
 
 - **Usable on:** no date yet · **Green on:** no date yet
 - `Done Wed 16 Dec 2026:` One front door per project, and Bob works the same in any AI `R-MT-1`
-- `Building · No date:` Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records (when: the owner said go autonomously on 17 Dec 2026) `R-MT-2`
+- `Building · No date:` Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records (when: the owner said go autonomously on 17 Dec 2026) `R-MT-3`
 
 <details><summary>8 · More detail</summary>
 
@@ -469,7 +469,7 @@ No capabilities listed yet.
 | Stage | Usable on | Green on | Reads from | done-test written yet? | Remaining steps | Known gaps after that |
 |---|---|---|---|---|---|---|
 | `SK` Skill and helpers | — | — | `MT` | yes | none | none |
-| `MT` Protocol and rules | — | — | nothing | yes | `R-MT-2` | Effect on other projects |
+| `MT` Protocol and rules | — | — | nothing | yes | `R-MT-3` | Effect on other projects |
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
 | `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-OR-09` | Wired into every project |
@@ -484,7 +484,7 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records `R-MT-2`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
+**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records `R-MT-3`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -496,7 +496,7 @@ Approved rows (status `building`) with every row in their `after:` list done and
 
 1. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · serves O8 · value 5, size L · Mon 7 Dec 2026
 2. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
-3. Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records `R-MT-2` · serves O11 · value 3, size M · when: the owner said go autonomously on 17 Dec 2026
+3. Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records `R-MT-3` · serves O11 · value 3, size M · when: the owner said go autonomously on 17 Dec 2026
 
 <a id="s-5c-go"></a>
 #### Needs your go
@@ -522,7 +522,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-LS-1` | Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high | `LS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a weekly count of the owner's touches (go, answers, pastes, relays) is shown with its trend | done | merged josephyeewang/bob-the-builder#747 at 3b209beb8306 |
 | `R-LS-2` | Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check | `LS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | the weekly and monthly jobs are printed for the owner's paste; output files are kept; a ticked lesson opens a proposed check | done | merged josephyeewang/bob-the-builder#747 at 3b209beb8306 |
 | `R-MT-1` | One front door per project, and Bob works the same in any AI | `MT` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | Rule 34 says when to do it itself, use helpers, or open a tab; grants are given once; the top ready row is taken first; Claude-only parts are labelled with their Codex way | done | merged josephyeewang/bob-the-builder#742 at c95de22b71bf |
-| `R-MT-2` | Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records | `MT` | — | ORCHESTRATE lead | when: the owner said go autonomously on 17 Dec 2026 | the scorecard shows each Minimizer measure per week and for the month from the local Claude Code and Codex chat records, tested on fixtures and one real number recounted a second way | building | — |
+| `R-MT-3` | Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records | `MT` | — | ORCHESTRATE lead | when: the owner said go autonomously on 17 Dec 2026 | the scorecard shows each Minimizer measure per week and for the month from the local Claude Code and Codex chat records, tested on fixtures and one real number recounted a second way | building | — |
 | `R-OR-01` | Park the heavy setup: the earlier engine and the AO layer, kept and not run | `SK` | — | ORCHESTRATE lead | Tue 1 Dec 2026 | the native tools carry the loop with no separate user or per-product setup | done | — |
 | `R-OR-02` | Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | Bob sizes, plans, splits and merges without being named | done | #709 |
 | `R-OR-03` | Review before every merge | `RG` | — | ORCHESTRATE lead | Fri 4 Dec 2026 | merge-pr refuses a head without a fresh review pass | done | #712, #716, #718, #719, #720 |
@@ -585,6 +585,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `c06c7faac797`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `86feacdc89b3+uncommitted`. Never deleted: the research library and history keep every entry._
 
 _Page weight: 590 lines, 26 rows shown, 0 collapsed._
