@@ -136,7 +136,8 @@ function differencesList(project) {
 function guardPart(project, trust) {
   const name = "Codex merge guard where setup puts it";
   const guard = join(project, ".claude", "hooks", "merge-guard.mjs");
-  const note = trust ? ` (Codex trust for this folder: ${trust})` : "";
+  // Codex reads a project's own .codex/ config only in a folder it trusts; a note, since trust can also be given later.
+  const note = trust ? ` (Codex trust for this folder: ${trust})` : " (Codex lists no trust level for this folder yet)";
   const toml = read(join(project, ".codex", "config.toml"));
   const json = read(join(project, ".codex", "hooks.json"));
   let where = null;
