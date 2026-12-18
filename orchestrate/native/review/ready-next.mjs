@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { originUrlOf } from './launchd.mjs';
 import { repoFromUrl } from './config.mjs';
 import { foldKey } from '../../shared/plan-fingerprint.mjs';
+import { NO_RECORD_ENV } from '../next/common.mjs';
 
 /** Two owner/repo names for the same repository (GitHub ignores letter case): compared by the shared fold. */
 const sameRepo = (a, b) => typeof a === 'string' && foldKey(a) !== null && foldKey(a) === foldKey(String(b));
@@ -33,9 +34,13 @@ export function checkoutHere(repo, startDir = process.cwd(), { has = existsSync,
 }
 
 const readyScriptPath = READY_SCRIPT;
-/** Runs ready.mjs on the checkout. env: the child's environment (tests give it a throwaway HOME). */
+/**
+ * Runs ready.mjs on the checkout. env: the child's environment (tests give it a throwaway HOME). It always runs with
+ * NO_RECORD_ENV set: right after a merge the checkout has not pulled the tick, so the row just merged can top the list,
+ * and that look is not one the scorecard's "top card taken" should read.
+ */
 export const runReady = (checkoutDir, { env = process.env } = {}) => new Promise((resolve) => {
-  execFile(process.execPath, [readyScriptPath, checkoutDir], { encoding: 'utf8', timeout: READY_TIMEOUT_MS, maxBuffer: 1024 * 1024, env }, (e, stdout, stderr) => {
+  execFile(process.execPath, [readyScriptPath, checkoutDir], { encoding: 'utf8', timeout: READY_TIMEOUT_MS, maxBuffer: 1024 * 1024, env: { ...env, [NO_RECORD_ENV]: '1' } }, (e, stdout, stderr) => {
     resolve({ code: e ? (typeof e.code === 'number' ? e.code : 1) : 0, stdout: String(stdout ?? ''), stderr: String(stderr ?? e?.message ?? '') });
   });
 });

@@ -23,13 +23,19 @@
 // Rows are ranked as the Blueprint page ranks them (scripts/blueprint/rules.mjs byValueForSize: late rows first, then
 // value for size, then unsized; ties to the earlier date). A row is late when its date is before today and it is open.
 //
+// Each run from the command line adds one dated line to ~/.bob/next/ready-top.jsonl (common.mjs topRecordFile): the
+// repository, the row that topped READY TO START (or none) and the whole list, so the scorecard can tell whether the
+// top card was the next one started (O9). That line is the only thing it writes; a line it can't write is said on
+// stderr and the report still stands. merge-pr.mjs's after-merge run (review/ready-next.mjs) sets BOB_READY_NO_RECORD=1
+// and writes none: its checkout has not pulled the tick yet, so the row just merged can top that list.
+//
 // The rows part reads only files, so it works offline. GitHub is read through gh as you; when it can't be read the
 // report says "GitHub not reachable" and the rows part still stands (a row an open pull request may name is then not
 // known, which the report says). Exit 0 with a report; 1 for a wrong argument.
 
-import { realpathSync } from 'node:fs';
+import { appendFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 import { CLOSED, afterOf, isDay, isPlaceholder, sizeOf, valueOf, byValueForSize } from '../../../scripts/blueprint/rules.mjs';
@@ -39,7 +45,7 @@ import { ownerLogin, defaultBranch } from '../review/pr.mjs';
 import { decideMerge, rowsNamed } from '../review/merge-pr.mjs';
 import { readStuck, describe as describeStuck } from '../review/stuck.mjs';
 import { stuckFile as stuckFileOf } from '../review/config.mjs';
-import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE } from './common.mjs';
+import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, NO_RECORD_ENV, topRecordFile } from './common.mjs';
 
 const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks]';
 const str = (v) => (v === null || v === undefined ? '' : String(v));
@@ -244,7 +250,20 @@ export function render(r) {
   return L;
 }
 
-export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l), stuckFile = stuckFileOf(homedir()) } = {}) {
+/** The top-card record's line for one report (O9's "top card taken"), or null when the repository is not known. */
+export function topRecordLine(report, now) {
+  if (!report.repo) return null;
+  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, ready: report.start.map((x) => x.id), prsKnown: report.prsKnown === true });
+}
+
+/** Adds one line to the record file, making its folder when needed. */
+export const appendLine = (file, line) => { mkdirSync(dirname(file), { recursive: true }); appendFileSync(file, `${line}\n`); };
+
+/**
+ * recordFile: where the top-card line goes (the command line passes topRecordFile(home); tests and other callers pass
+ * none, so nothing is written).
+ */
+export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l), warn = (l) => console.error(l), stuckFile = stuckFileOf(homedir()), recordFile = null, append = appendLine } = {}) {
   const o = parseArgs(argv, USAGE, { switches: ['--allow-no-checks'] });
   if (o.error) { print(o.error); return 1; }
   if (!fs.isDir(o.root)) { print(`ready: ${o.root} is not a folder\n${USAGE}`); return 1; }
@@ -252,9 +271,11 @@ export async function main(argv = process.argv.slice(2), { io, fs = realFs, prin
   const report = await ready({ root: o.root, io, fs, allowNoChecks: o.switches['--allow-no-checks'] === true, stuckFile });
   if (o.json) print(JSON.stringify(report, null, 2));
   else render(report).forEach((l) => print(l));
+  const line = recordFile ? topRecordLine(report, io.now()) : null;
+  if (line) try { append(recordFile, line); } catch (e) { warn(`ready: the top card could not be recorded in ${recordFile} (${reason(e)})`); }
   return 0;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  main().then((code) => { process.exitCode = code; }, (e) => { console.error(`ready: ${e.message}`); process.exitCode = 1; });
+  main(process.argv.slice(2), { recordFile: process.env[NO_RECORD_ENV] === '1' ? null : topRecordFile(homedir()) }).then((code) => { process.exitCode = code; }, (e) => { console.error(`ready: ${e.message}`); process.exitCode = 1; });
 }

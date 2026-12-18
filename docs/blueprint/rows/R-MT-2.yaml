@@ -1,0 +1,15 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-MT-2"
+what: "Make O9 Keeps going measurable on the scorecard: merge wait from ready, duplicate builds, go to live, top card taken"
+module: "MT"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date:
+trigger: "the owner said go autonomously on 17 Dec 2026"
+done_when: "the scorecard shows O9's four measures, each with how it is counted, and O9's measured_by names them"
+value: "4"
+size: "M"
+serves: ["O9"]
+status: "building"
+receipts: []

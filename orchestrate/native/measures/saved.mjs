@@ -81,6 +81,9 @@ export function trendLines(prev, cur) {
   num('Repeats in the audit ledger', p.ledgerRepeats, c.ledgerRepeats);
   num('Repeats in the lessons lists', p.lessonRepeats, c.lessonRepeats);
   if (Number.isFinite(p.mergeWaitMedianMs) && Number.isFinite(c.mergeWaitMedianMs)) out.push(`Merge wait (median): ${duration(p.mergeWaitMedianMs)} → ${duration(c.mergeWaitMedianMs)}.`);
+  num('Merges that waited over 4 hours after ready, no named reason', p.readyWaitOver, c.readyWaitOver);
+  num('Rows built twice', p.duplicateBuilds, c.duplicateBuilds);
+  num('Go to live (median days)', p.goToLiveMedianDays, c.goToLiveMedianDays);
   pct('Lessons made into checks', p.intoChecks, c.intoChecks);
   if (p.touches && c.touches) {
     num('Owner messages', p.touches.messages, c.touches.messages);
