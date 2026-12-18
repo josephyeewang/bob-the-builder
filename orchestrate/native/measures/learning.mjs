@@ -18,7 +18,7 @@
 import { dayStart, DAY_MS, localDay, percent } from './common.mjs';
 import { UNSORTED_KIND } from '../../ao/review/findings-log.mjs';
 import { parseRules, ruleFiles, label as ruleLabel } from './prune-rules.mjs';
-import { enforcedScripts } from '../../../scripts/rule-tags-check.mjs';
+import { enforcedScripts } from './rule-tags.mjs';
 import { APPROVAL_MARK } from './maximizer.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 
@@ -77,7 +77,9 @@ export function lessonsCaught(findings, lists, { repo, from, to, now, days = CAU
 // ---------- 3. a mistake becomes a check, not a second rule ----------
 
 /** A rule's key across two versions of a file: "Rule N" when the file numbers its rules once each, else its title. */
-const ruleKey = (r) => `${r.file}\u0000${r.unique ? `n${r.number}` : `t${r.title.toLowerCase()}`}`;
+// The rule's file is part of the key as written: the file names come from ruleFiles, never typed by hand.
+const titleKey = (title) => `t${String(title).toLowerCase()}`;
+const ruleKey = (r) => `${r.file}\u0000${r.unique ? `n${r.number}` : titleKey(r.title)}`;
 
 /**
  * Two snapshots of a repository, at the window's start and its end: { tree: Set(path), show: (path) → text | null }.
