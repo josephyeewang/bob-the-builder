@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `57f9dbec0fd7`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `bd459f681795+uncommitted`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -35,7 +35,7 @@
 | `O4` | Clean hardening | Few critical findings are left when a product reaches hardening. | under 10 critical | critical findings in the audit at the hardening step; unmeasured outside Bob today |
 | `O5` | Solo builds | A non-engineer finishes a build end to end without an engineer's help. | yes (qualitative) | users' own reports through the PR-back channel; the author is the only verified case so far |
 | `O6` | Any AI | Phone or laptop, main machine up or briefly down, Claude today or another AI later: the work and the record carry over, and it recovers by itself. Any AI can do a card, its work goes through the same review and merge, and Bob's skill is loaded at session start with nothing pasted. | one card built by a non-Claude AI through the same review and merge; Claude and Codex both start with Bob loaded, nothing pasted; after a restart, exactly the work in flight is listed to pick up; every "the tool can't do this" note names its version and a re-check date | bash scripts/bob-doctor.sh checks Claude's skill link on this Mac, and node orchestrate/native/next/restart.mjs &lt;repo&gt; lists what was in flight after a restart (restart.test.mjs). Not measured yet: nothing checks that another AI starts with Bob loaded, and no card built by a non-Claude AI has gone through the review; a script that opens a fresh session on each AI and confirms Bob's rules loaded, and one such card merged, would show it |
-| `O7` | One front door | The owner talks to one place per project, pastes nothing between tabs and spends their taps only on decisions; they only steer. Any tab stays a place to think things through on the best model. | 0 pastes between tabs, 0 times asked "what do I paste?" and 0 commands typed in a week; the owner's touches counted every week, and a heavy week answered with fewer, larger cards rather than more taps | node orchestrate/native/measures/touches.mjs counts, per project and week, the owner's messages, pastes and messages typed outside that day's busiest tab (a heuristic, from local chat records); the scorecard suggests fewer, larger cards past 10 messages outside the front door in a week. It counts pastes, not which tab they went to, and does not count commands typed or "what do I paste?". Not met yet: a saved week at 0 would show it |
+| `O7` | One front door | The owner talks to one place per project, pastes nothing between tabs and spends their taps only on decisions; they only steer. Any tab stays a place to think things through on the best model. | 0 pastes between tabs, 0 times asked "what do I paste?" and 0 commands typed in a week; the owner's touches counted every week, and a heavy week answered with fewer, larger cards rather than more taps | node orchestrate/native/measures/touches.mjs counts, per project and week, the owner's messages, pastes and messages typed outside that day's busiest tab (a heuristic, from local chat records), and the three One Door targets: pastes between tabs (an owner message repeating about 200 characters, or 3 lines, that another tab's AI wrote in the 7 days before, in any project, matched on text fingerprints, no text kept), "what do I paste?" asks (a fixed phrase list) and commands typed ("!" lines and bare command lines, including ones Bob asked the owner to paste); the scorecard's One Door section shows each per week with how it is counted (one-door.test.mjs), and suggests fewer, larger cards past 10 messages outside the front door in a week. Not met yet: the week of 14 Dec 2026 had pastes between tabs; a saved week at 0 of all three would show it |
 | `O8` | One live Blueprint | One Blueprint and Roadmap per project says what is being built, where it stands and what is next. Every fact has one home, the record updates itself, every wait shows who, what and since when, and it is never stale. | the "fact typed twice" check stays green; the as-of date never more than 7 days behind the newest merge; every change that finishes a row ticks it in that row's own file; every waiting item shows who, what and since when | node scripts/one-home-check.mjs and scripts/blueprint/fact-twice-check.mjs (one home per fact); scripts/blueprint/as-of-check.mjs (warns past 7 days, never blocks); orchestrate/native/review/tick-row-native.mjs ticks a row after its merge; node scripts/blueprint/render-blueprint.mjs . (schema-check.mjs first) builds the page and its "Needs your go" list from the row files; bash scripts/blueprint/selftest-blueprint.sh tests them. Proven for Bob itself; not yet for every project |
 | `O9` | Keeps going | Work keeps moving: ready work starts by itself, the most valuable work comes first, work runs side by side where that is safe, nothing waits silently, and speed never comes from redoing work. | no change waits more than 4 hours to merge without a named reason; no card built twice; the ranked "next" list matches the rows and the top card is taken or the reason written; the rework rate does not rise while the time from the owner's go to live falls | node orchestrate/native/next/ready.mjs &lt;repo&gt; lists ready rows ranked as the Blueprint page ranks them (value for size; ready.test.mjs) and leaves out a row an open pull request already names; review/stuck.mjs flags pull requests going nowhere (stuck.test.mjs); measures/scorecard.mjs counts the merge wait and the rework rate each month (measures.test.mjs), and its Keeps going section (maximizer.mjs, tested by maximizer.test.mjs) counts the merges that waited more than 4 hours after they were ready with no named reason, the rows built twice, the days from the owner's go to the merge that ticked the row, and whether the top ready card was the next one started (ready.mjs records the top card from 17 Dec 2026). Not measured yet: the reason written when the top card is not taken; go to live counts whole days, since a trigger records the day, not the time |
 | `O10` | Learning | Every lesson is caught, written once in the right place, turned into a check rather than another rule where it can be, and stale rules are pruned, so the same mistake does not come back. The AI never edits its own instructions. | no kind of Material finding comes back within 30 days; every Material finding and correction reaches the weekly lessons list within a week; a mistake that happened before becomes a check, not a second rule; rules superseded, duplicated or not cited for 180 days proposed for removal monthly | orchestrate/native/lessons/lessons.mjs (the weekly list; propose.mjs turns a ticked lesson into a planned row); measures/scorecard.mjs counts repeats of a Material finding kind within 30 days (from the review findings file every finished review writes) and the share of lessons made into checks; measures/prune-rules.mjs lists rules to prune (run by hand, no monthly timer); scripts/recurrence-check.mjs refuses a mistake fixed twice without a real check; tested by lessons.test.mjs, propose.test.mjs and measures.test.mjs. Not proven end to end yet: no record shows a lesson becoming a merged check that then caught a repeat |
@@ -163,6 +163,7 @@ flowchart TB
 - **Usable on:** no date yet · **Green on:** no date yet
 - `Done Wed 16 Dec 2026:` One front door per project, and Bob works the same in any AI `R-MT-1`
 - `Done Fri 18 Dec 2026:` Make O9 Keeps going measurable on the scorecard: merge wait from ready, duplicate builds, go to live, top card taken `R-MT-2`
+- `Building · No date:` Make O7 One front door measurable on the scorecard: pastes between tabs, "what do I paste?" asks and commands typed (when: the owner said go autonomously on 17 Dec 2026) `R-MT-4`
 
 <details><summary>8 · More detail</summary>
 
@@ -469,7 +470,7 @@ No capabilities listed yet.
 | Stage | Usable on | Green on | Reads from | done-test written yet? | Remaining steps | Known gaps after that |
 |---|---|---|---|---|---|---|
 | `SK` Skill and helpers | — | — | `MT` | yes | none | none |
-| `MT` Protocol and rules | — | — | nothing | yes | none | Effect on other projects |
+| `MT` Protocol and rules | — | — | nothing | yes | `R-MT-4` | Effect on other projects |
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
 | `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-OR-09` | Wired into every project |
@@ -484,7 +485,7 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
+**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Make O7 One front door measurable on the scorecard: pastes between tabs, "what do I paste?" asks and commands typed `R-MT-4`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -496,6 +497,7 @@ Approved rows (status `building`) with every row in their `after:` list done and
 
 1. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · serves O8 · value 5, size L · Mon 7 Dec 2026
 2. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
+3. Make O7 One front door measurable on the scorecard: pastes between tabs, "what do I paste?" asks and commands typed `R-MT-4` · serves O7 · value 3, size M · when: the owner said go autonomously on 17 Dec 2026
 
 <a id="s-5c-go"></a>
 #### Needs your go
@@ -508,7 +510,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 
 #### Rows under no milestone
 
-<details><summary>Rows (26)</summary>
+<details><summary>Rows (27)</summary>
 
 | ID | What | Module | Capability | Owner | Date or trigger | Done when | Status | Receipts |
 |---|---|---|---|---|---|---|---|---|
@@ -522,6 +524,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-LS-2` | Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check | `LS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | the weekly and monthly jobs are printed for the owner's paste; output files are kept; a ticked lesson opens a proposed check | done | merged josephyeewang/bob-the-builder#747 at 3b209beb8306 |
 | `R-MT-1` | One front door per project, and Bob works the same in any AI | `MT` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | Rule 34 says when to do it itself, use helpers, or open a tab; grants are given once; the top ready row is taken first; Claude-only parts are labelled with their Codex way | done | merged josephyeewang/bob-the-builder#742 at c95de22b71bf |
 | `R-MT-2` | Make O9 Keeps going measurable on the scorecard: merge wait from ready, duplicate builds, go to live, top card taken | `MT` | — | ORCHESTRATE lead | Fri 18 Dec 2026 | the scorecard shows O9's four measures, each with how it is counted, and O9's measured\_by names them | done | merged josephyeewang/bob-the-builder#768 at 57f9dbec0fd7 |
+| `R-MT-4` | Make O7 One front door measurable on the scorecard: pastes between tabs, "what do I paste?" asks and commands typed | `MT` | — | ORCHESTRATE lead | when: the owner said go autonomously on 17 Dec 2026 | the scorecard's One Door section shows the three counts per week, each with how it is counted, and O7's measured\_by names them | building | — |
 | `R-OR-01` | Park the heavy setup: the earlier engine and the AO layer, kept and not run | `SK` | — | ORCHESTRATE lead | Tue 1 Dec 2026 | the native tools carry the loop with no separate user or per-product setup | done | — |
 | `R-OR-02` | Bob always on: Rule 34 in every build ask, with helpers and a main-tab merge | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | Bob sizes, plans, splits and merges without being named | done | #709 |
 | `R-OR-03` | Review before every merge | `RG` | — | ORCHESTRATE lead | Fri 4 Dec 2026 | merge-pr refuses a head without a fresh review pass | done | #712, #716, #718, #719, #720 |
@@ -584,6 +587,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `57f9dbec0fd7`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `bd459f681795+uncommitted`. Never deleted: the research library and history keep every entry._
 
-_Page weight: 589 lines, 26 rows shown, 0 collapsed._
+_Page weight: 592 lines, 27 rows shown, 0 collapsed._
