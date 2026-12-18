@@ -250,7 +250,7 @@ export async function reviewPr({ cfg, io, repo, pr, contextOf = cardContext, rea
       for (const f of ans.notes) notes.push((await quoteFound(f, readFile, readBase, squashed)) ? f : { ...f, quote_found: false });
     } catch { /* unlabelled: the finding stands as written */ }
     // base: the merge base the review package's diff started from (what the reviewer actually read).
-    notes = notes.map((f) => ({ ...f, id: findingId(f) }));
+    notes = notes.map((f) => ({ ...f, id: findingId(f, { repo, pr: n }) }));
     return { outcome: ans.passed ? 'pass' : 'blocked', role, material: ans.material, notes, ask: ans.ask, modelsUsed, scoped: scope.scoped, base: pkg.base, reviewer, changed: pkg.files.map((f) => f.path), localLog };
   } catch (e) {
     return { outcome: 'error', reason: e.message };
@@ -279,8 +279,8 @@ export const isBobComment = (body) => BOB_COMMENT_MARKERS.some((m) => m.test.tes
  * The findings comment of a review Codex gave (R-RG-3). Codex's own words never leave this Mac, and what does is
  * narrowed to fixed words: the counts, each finding's level, its kind from the fixed list (findings-log.mjs kindOf),
  * its FILE when the change itself touches it (never a line number: a number is a free channel), at most
- * CODEX_ITEMS_SHOWN items, the reviewer label and where the local log is. A determined injection could still signal a
- * few bits through which kinds and files it lists; it can't send file contents. pr.mjs earlierFindings never reads
+ * CODEX_ITEMS_SHOWN items, the reviewer label and where the local log is. A determined injection could still signal tens
+ * of bytes per review through which kinds and files it lists and how many; it can't send a file's contents in bulk. pr.mjs earlierFindings never reads
  * this comment back (CODEX_COMMENT): the next review's earlier findings come from this Mac's mark.
  */
 /** How a Codex review's findings comment is told from any other (native/review/pr.mjs earlierFindings skips it). */
