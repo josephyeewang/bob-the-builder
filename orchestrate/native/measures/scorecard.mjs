@@ -36,10 +36,11 @@
 //   Merge wait from opened  from opened (draft time included) to merged, median and longest, over the month's merges.
 //   Keeps going (O9)   maximizer.mjs's four lines: merge wait from ready (checks green and a bob/review pass on the
 //                      final head) to merged, over 4 hours unless a named reason excuses it; duplicate builds (a row
-//                      named by two or more pull requests merged in the window or open); go to live (the go date in a
-//                      done row's trigger to the merge that ticked it, in whole days, and from the row file's first
-//                      commit as a second reading); top card taken (ready.mjs's dated record of what topped READY TO
-//                      START against the next pull request opened that names a row; days with no record say so).
+//                      named by two or more pull requests opened in the window in any state, merged in it, or open;
+//                      copies closed unmerged are named); go to live (the go date in a done row's trigger to the merge
+//                      that ticked it, in whole days); top card taken (ready.mjs's dated record of what topped READY TO
+//                      START against the next pull request opened that names a row; days with no record say so, and a
+//                      first record made without reading GitHub is not judged).
 //   Lessons made into checks  of every repeated-problem class in the lessons lists made by the month's end, the share
 //                      that has a check: the list confirmed an existing check, or a fix commit in --dir names the class
 //                      on a Class: line closed at rung 2 or higher (a check, a fresh review or the mistake made
@@ -345,25 +346,24 @@ export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
   }
   if (wait?.left.length) out.push(`Left out, not ready by this test: ${plural(wait.left.length, 'merge')} (${[...new Set(wait.left.map((x) => x.why))].map((w) => `${wait.left.filter((x) => x.why === w).length} ${w}`).join('; ')}): ${prList(wait.left.map((x) => `#${x.number}`), 12)}.`);
   if (wait?.readyAfterMerge.length) out.push(`Ready only after the merge (a check finished later), counted as no wait: ${wait.readyAfterMerge.map((n) => `#${n}`).join(', ')}.`);
-  out.push(`How it is counted: a pull request is ready when every check on its final head has ended well and a bob/review pass is on that head (a roadmap tick, branch bob/tick-…, merges on checks alone, so only its checks count); ready is when the last of them finished, as GitHub records it. The wait is from ready to merged. A wait over ${OVER_MS / 3_600_000} hours is excused only by a named reason: the owner's yes recorded on the pull request (an ask-first change), or a row it names that is held (waiting on the owner, or parked) or waits on an after: row that was not done yet. A merge with no bob/review pass, or with a check that did not end green, on its final head was never ready by this test, so it is left out and named.`, '');
+  out.push(`How it is counted: a pull request is ready when every check on its final head has ended well and a bob/review pass is on that head (a roadmap tick, branch bob/tick-…, merges on checks alone, so only its checks count); ready is when the last of them finished, as GitHub records it. The wait is from ready to merged. A wait over ${OVER_MS / 3_600_000} hours is excused only by a named reason: the owner's yes recorded on the pull request (an ask-first change), or a row it names that is held (waiting on the owner, or parked) or waits on an after: row that was not done yet. Rows are read as they stand when the scorecard runs, so a row held or parked later also excuses an earlier wait; the excused merges are listed so that can be checked. A merge with no bob/review pass, or with a check that did not end green, on its final head was never ready by this test, so it is left out and named.`, '');
 
   out.push(`**Duplicate builds:** `);
   if (!dups) out[out.length - 1] += `not counted: ${keep.prsWhy ?? 'the pull requests could not be read'}.`;
-  else out[out.length - 1] += `**${dups.duplicates.length}** row${dups.duplicates.length === 1 ? '' : 's'} named by more than one pull request, of ${dups.considered} pull requests merged in the ${unit} or open${dups.duplicates.length ? ` (${dups.duplicates.map((d) => `${d.row}: ${d.prs.map((n) => `#${n}`).join(', ')}`).join('; ')})` : ''}.`;
-  out.push(`How it is counted: every pull request merged in the ${unit}, and every one still open, is read for its \`Row: R-…\` lines; a row named by two or more of them counts once. A follow-up that names the same row on purpose counts too, so read the list before calling it redone work.`, '');
+  else out[out.length - 1] += `**${dups.duplicates.length}** row${dups.duplicates.length === 1 ? '' : 's'} named by more than one pull request, of ${dups.considered} pull requests opened or merged in the ${unit}, or open${dups.duplicates.length ? ` (${dups.duplicates.map((d) => `${d.row}: ${d.prs.map((n) => `#${n}`).join(', ')}${d.closed.length ? `, of which ${d.closed.map((n) => `#${n}`).join(', ')} closed unmerged` : ''}`).join('; ')})` : ''}.`;
+  out.push(`How it is counted: every pull request opened in the ${unit}, whatever state it ended in (merged, open, or closed without merging), every one merged in it, and every one still open, is read for its \`Row: R-…\` lines; a row named by two or more of them counts once. A copy closed unmerged still counts, since the card was started twice, and is named, so a deliberate replacement can be told apart; a follow-up that names the same row on purpose counts too. "Still open" means open when the scorecard runs, so a past ${unit}'s count can change if it is run again later.`, '');
 
   out.push(`**Go to live:** `);
   if (!live) out[out.length - 1] += `not counted: ${keep.liveWhy ?? 'the rows or the merged pull requests could not be read'}.`;
   else if (!live.done.length) out[out.length - 1] += `no row was done in the ${unit}${live.left.length ? ` with a go date (${live.left.length} left out, below)` : ''}.`;
   else {
     const days = (d) => (d === 0 ? 'the same day' : `${d} day${d === 1 ? '' : 's'}`);
-    const hrs = live.done.filter((d) => Number.isFinite(d.fromRowMs));
-    out[out.length - 1] += `median **${days(live.median)}** from the owner's go to the merge that ticked the row, longest ${days(live.longest.days)} (${live.longest.id}), over ${plural(live.done.length, 'row')} done in the ${unit}.${hrs.length ? ` From the row being written to that merge: median ${duration(median(hrs.map((d) => d.fromRowMs)))} (${hrs.length} rows).` : ''}`;
+    out[out.length - 1] += `median **${days(live.median)}** from the owner's go to the merge that ticked the row, longest ${days(live.longest.days)} (${live.longest.id}), over ${plural(live.done.length, 'row')} done in the ${unit}.`;
     out.push(`Rows: ${live.done.map((d) => `${d.id} (go ${d.goDay}, #${d.number}, ${days(d.days)})`).join('; ')}.`);
   }
   if (live?.left.length) out.push(`Left out: ${live.left.map((x) => `${x.id} (${x.why})`).join('; ')}.`);
   if (live?.noReceipt.length) out.push(`Done rows with no merge receipt, so when they were done is not recorded: ${live.noReceipt.join(', ')}.`);
-  out.push(`How it is counted: a row is done in the ${unit} when its status is done and the last merge its receipts name ("merged owner/repo#N") merged in the ${unit}. The go is the first date its trigger names; the trigger records the day, not the time, so this counts whole days (the same day is 0). The second reading, from the row file's first commit in this checkout to that merge, has the time of day; a row written before the owner's go, or long after it, makes it differ.`, '');
+  out.push(`How it is counted: a row is done in the ${unit} when its status is done and the last merge its receipts name ("merged owner/repo#N") merged in the ${unit}. The go is the first date its trigger names; the trigger records the day, not the time, so this counts whole days (the same day is 0). There is no reading to the hour: the row file's first commit is no stand-in for the go, because a row added inside its own pull request first reaches main in the squash merge itself.`, '');
 
   out.push(`**Top card taken:** `);
   if (!top) out[out.length - 1] += `not counted: ${keep.topWhy ?? 'the top-card record could not be read'}.`;
@@ -373,10 +373,10 @@ export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
     const not = top.days.filter((d) => d.taken === false);
     if (not.length) out.push(`Not the top: ${not.map((d) => `${d.day} top ${d.top}, started ${d.started.row} (#${d.started.number})`).join('; ')}.`);
     const open = top.days.filter((d) => d.taken === null);
-    if (open.length) out.push(`Not compared: ${open.map((d) => `${d.day} (${d.top ? 'nothing started after it yet' : 'nothing was ready to start'})`).join('; ')}.`);
+    if (open.length) out.push(`Not compared: ${open.map((d) => `${d.day} (${d.unjudged ? 'could not be judged: the first look that day was made without reading GitHub, so a row already in a pull request may have been on top' : d.top ? 'nothing started after it yet' : 'nothing was ready to start'})`).join('; ')}.`);
   }
   if (top?.bad) out.push(`${plural(top.bad, 'line')} of the record could not be read and ${top.bad === 1 ? 'was' : 'were'} left out.`);
-  out.push(`How it is counted: ready.mjs adds a dated line to ${keep.topFile ?? 'its record file'} each time it prints its list, naming the row on top of READY TO START. For each day, the first line is the top card; the next card started is the first pull request opened after that line that names a row. Taken means it names the top row. Days with no line are not recorded, not guessed.`, '');
+  out.push(`How it is counted: ready.mjs adds a dated line to ${keep.topFile ?? 'its record file'} each time it prints its list, naming the row on top of READY TO START. For each day, the first line is the top card; the next card started is the first pull request opened after that line that names a row. Taken means it names the top row. A first line made without reading GitHub is not judged, since a row already in a pull request could then sit on top. Days with no line are not recorded, not guessed.`, '');
   return out;
 }
 
@@ -555,12 +555,6 @@ export async function keepsGoing({ io, repo, root, win, merged, home, readFile, 
     }
     keep.wait = mergeWaitFromReady(merged, { ...win, rows: byId, doneAt });
     keep.live = goToLive(rows, byNumber, { repo, ...win });
-    for (const d of keep.live.done) {
-      const g = await io.git(['-C', root, 'log', '--diff-filter=A', '--format=%cI', '--', `docs/blueprint/rows/${d.id}.yaml`]);
-      const first = g.code === 0 ? g.stdout.trim().split('\n').filter(Boolean).pop() : null;
-      const t = first ? pastTime(first, win.to.getTime() + DAY_MS) : null;
-      if (t !== null) d.fromRowMs = Math.max(0, d.mergedAt - t);
-    }
     notes.push(`roadmap rows in ${root}: ${rows.length} (${keep.live.done.length} done in the ${win.unit ?? 'month'})`);
   } else {
     keep.waitWhy = 'the merged pull requests could not be read';
@@ -630,7 +624,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
   } catch (e) { failed = true; notes.push(`merged pull requests in ${repo}: FAILED (${e.message})`); }
 
   // O9 "Keeps going": the merged pull requests above, the pull requests opened in the window and every open one, the
-  // roadmap rows, the row files' first commits and the top-card record ready.mjs writes.
+  // roadmap rows and the top-card record ready.mjs writes.
   let keep = null;
   if (!light) {
     const r = await keepsGoing({ io: theIo, repo, root, win, merged: lastMerged, home, readFile, notes });

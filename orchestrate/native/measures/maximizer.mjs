@@ -1,6 +1,6 @@
 // O9 "Keeps going" (design v4 pillar P6, the Maximizer): the four measures the monthly scorecard counts for it. Pure
-// functions over what scorecard.mjs reads (merged and open pull requests, the roadmap rows, the row files' first
-// commits and the top-card record ready.mjs writes); nothing here reads GitHub or writes anything.
+// functions over what scorecard.mjs reads (merged, opened and open pull requests, the roadmap rows and the top-card
+// record ready.mjs writes); nothing here reads GitHub or writes anything.
 //
 //   mergeWaitFromReady(prs, { from, to, rows, doneAt })  each merge in the window: from ready to merged; over 4 hours
 //                    counts unless a named reason excuses it (the owner's yes, a held row, an after: row not done yet)
@@ -106,8 +106,11 @@ export function mergeWaitFromReady(prs, { from, to, rows = new Map(), doneAt = n
 }
 
 /**
- * Pull requests in the window: merged in it, or open (state OPEN) and opened before its end. A row named on a `Row:`
- * line by two or more of them was built twice. → { considered, duplicates: [{ row, prs: [number] }] }
+ * Pull requests in the window: opened in it, whatever state they ended in (merged, open or closed unmerged); merged in
+ * it; or still open and opened before its end. A row named on a `Row:` line by two or more of them was built twice: a
+ * copy closed unmerged (two tabs started the same card, one gave up) is building twice too, so it counts, and the
+ * closed copies are named, so a deliberate replacement can be read as one.
+ * → { considered, duplicates: [{ row, prs: [number], closed: [number] }] }
  */
 export function duplicateBuilds(prs, { from, to }) {
   const seen = new Map();
@@ -115,12 +118,15 @@ export function duplicateBuilds(prs, { from, to }) {
   for (const p of prs) {
     if (seen.has(p.number)) continue;
     const merged = readTime(p.mergedAt, to);
-    const open = str(p.state).toUpperCase() === 'OPEN' && (readTime(p.createdAt, to) ?? 0) < to.getTime();
-    if (!inWindow(merged, { from, to }) && !open) continue;
-    seen.set(p.number, p);
+    const opened = readTime(p.createdAt, to);
+    const state = str(p.state).toUpperCase();
+    const open = state === 'OPEN' && (opened ?? 0) < to.getTime();
+    if (!inWindow(merged, { from, to }) && !inWindow(opened, { from, to }) && !open) continue;
+    seen.set(p.number, { closed: state === 'CLOSED' && merged === null });
     for (const id of rowsNamed(p.body)) by.set(id, [...(by.get(id) ?? []), p.number]);
   }
-  const duplicates = [...by].filter(([, ns]) => ns.length > 1).map(([row, ns]) => ({ row, prs: ns.sort((a, b) => a - b) }))
+  const duplicates = [...by].filter(([, ns]) => ns.length > 1)
+    .map(([row, ns]) => ({ row, prs: ns.sort((a, b) => a - b), closed: ns.filter((n) => seen.get(n).closed) }))
     .sort((a, b) => (a.row < b.row ? -1 : 1));
   return { considered: seen.size, duplicates };
 }
@@ -185,7 +191,10 @@ export function goToLive(rows, merged, { repo, from, to }) {
   return out;
 }
 
-/** The top-card record's lines → [{ at (ms), repo, top, ready }]; a line that can't be read is counted in `bad`. */
+/**
+ * The top-card record's lines → [{ at (ms), repo, top, ready, prsKnown }]; a line that can't be read is counted in
+ * `bad`. prsKnown: the open pull requests were read when the line was made; a line without the field counts as not read.
+ */
 export function readTopRecords(text, now = new Date()) {
   const records = [];
   let bad = 0;
@@ -195,7 +204,7 @@ export function readTopRecords(text, now = new Date()) {
       const x = JSON.parse(line);
       const at = pastTime(x.at, now.getTime());
       if (at === null || !str(x.repo)) throw new Error('no time or repository');
-      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, ready: Array.isArray(x.ready) ? x.ready.map(str) : [] });
+      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, ready: Array.isArray(x.ready) ? x.ready.map(str) : [], prsKnown: x.prsKnown === true });
     } catch { bad += 1; }
   }
   return { records, bad };
@@ -205,7 +214,10 @@ export function readTopRecords(text, now = new Date()) {
  * For each local day of the window: the first record of the day for `repo` (what topped READY TO START), and the next
  * card started after it: the earliest pull request opened after the record that names a row. Taken: that row was the
  * top. A day with no record is "not recorded"; a day whose top was nothing, or after which nothing has started yet, is
- * not compared. → { days: [{ day, top, started: { row, number } | null, taken: bool | null }], recorded, compared, taken }
+ * not compared; nor is a day whose first record was made without reading GitHub (a row already in a pull request could
+ * then sit on top), which is marked unjudged.
+ * → { days: [{ day, top, started: { row, number } | null, taken: bool | null, unjudged }], recorded, compared, taken,
+ *     unjudged }
  */
 export function topCardTaken(records, prs, { repo, from, to }) {
   const mine = records.filter((r) => r.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(r.at, { from, to })).sort((a, b) => a.at - b.at);
@@ -215,10 +227,11 @@ export function topCardTaken(records, prs, { repo, from, to }) {
     .filter((p) => p.at !== null && p.rows.length).sort((a, b) => a.at - b.at || a.number - b.number);
   const days = [];
   for (const [day, r] of firstOfDay) {
+    if (!r.prsKnown) { days.push({ day, top: r.top, started: null, taken: null, unjudged: true }); continue; }
     const next = r.top ? started.find((p) => p.at >= r.at) : null;
     const s = next ? { row: next.rows[0], number: next.number, rows: next.rows } : null;
-    days.push({ day, top: r.top, started: s, taken: r.top && s ? s.rows.includes(r.top) : null });
+    days.push({ day, top: r.top, started: s, taken: r.top && s ? s.rows.includes(r.top) : null, unjudged: false });
   }
   const compared = days.filter((d) => d.taken !== null);
-  return { days, recorded: days.length, compared: compared.length, taken: compared.filter((d) => d.taken).length };
+  return { days, recorded: days.length, compared: compared.length, taken: compared.filter((d) => d.taken).length, unjudged: days.filter((d) => d.unjudged).length };
 }
