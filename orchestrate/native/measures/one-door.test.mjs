@@ -65,8 +65,18 @@ test('one door: a short shared phrase is not a paste; 3 whole lines from one oth
 
 test('one door: the "what do I paste?" phrases, one fixed list', () => {
   assert.ok(PASTE_ASKS.length >= 10 && PASTE_ASKS.every((p) => p === p.toLowerCase() && !/[^a-z ]/.test(p)), 'normalised phrases');
-  for (const yes of ['ok what do I paste?', 'What should I run now', "where do i paste it", 'what am I supposed to type here', 'Which tab do I use?', 'what do I tell the other tab', 'let me know what to paste to start it', "what's next... what do I copy"]) assert.equal(asksWhatToPaste(yes), true, yes);
-  for (const no of ['what are you asking?', 'please paste the summary into the PR', 'run the tests', '<pasted_content id="1">what do I paste</pasted_content id="1">']) assert.equal(asksWhatToPaste(no), false, no);
+  for (const yes of ['ok what do I paste?', 'What should I run now', "where do i paste it", 'what am I supposed to type here', 'Which tab do I use?', 'what do I tell the other tab', 'can you let me know what to paste to start it?', "what's next... what do I copy", 'what do I paste into the other tab?', 'Done. So where do I paste this']) assert.equal(asksWhatToPaste(yes), true, yes);
+  for (const no of ['what are you asking?', 'please paste the summary into the PR', 'run the tests', '<pasted_content id="1">what do I paste</pasted_content id="1">',
+    "I'll paste what Terminal printed", 'paste what you have into the PR', 'you know what to run, go', 'let me know what to paste when you are ready', 'I asked what to paste. Done now.']) assert.equal(asksWhatToPaste(no), false, no);
+});
+
+test('one door: a paste is one unbroken run of matched text, not pieces added up', () => {
+  // Two 70-letter pieces of one tab's text, joined by owner words: 140 letters matched in all, but no run of 120.
+  const a = normalise(PROSE).slice(0, 70);
+  const b = normalise(PROSE).slice(80, 150);
+  const x = indexOf(['tab-a', T0 - DAY, PROSE]);
+  assert.equal(x.relayed('tab-b', T0, pieces(`${a} zzzz qqqq my own words here and more of them ${b}`)), false);
+  assert.equal(x.relayed('tab-b', T0, pieces(normalise(PROSE).slice(0, 170))), true, 'one run of 170');
 });
 
 // ---------- commands typed ----------

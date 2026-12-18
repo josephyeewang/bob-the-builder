@@ -148,10 +148,10 @@ const SAID_TABS = 6;
 /** The owner asking what to paste, run or type, or which tab: phrases matched in the owner's own words (pasted blocks
  * left out), lower case, punctuation and apostrophes taken out, as whole words. The one list; the page names it. */
 export const PASTE_ASKS = Object.freeze([
-  'what do i paste', 'what should i paste', 'what do i need to paste', 'where do i paste', 'where should i paste', 'what am i pasting', 'what am i supposed to paste', 'paste what', 'what to paste', 'where to paste',
+  'what do i paste', 'what should i paste', 'what do i need to paste', 'where do i paste', 'where should i paste', 'what am i pasting', 'what am i supposed to paste', 'what to paste', 'where to paste',
   'what do i copy', 'what should i copy', 'where do i copy',
-  'what do i run', 'what should i run', 'what do i need to run', 'where do i run', 'where should i run', 'what am i supposed to run', 'tell me what to run', 'know what to run',
-  'what do i type', 'what should i type', 'where do i type', 'where should i type', 'what am i supposed to type', 'tell me what to type', 'know what to type',
+  'what do i run', 'what should i run', 'what do i need to run', 'where do i run', 'where should i run', 'what am i supposed to run', 'tell me what to run',
+  'what do i type', 'what should i type', 'where do i type', 'where should i type', 'what am i supposed to type', 'tell me what to type',
   'what do i do in the other tab', 'what do i say in the other tab', 'what do i tell the other tab', 'what do i say to the other tab',
   'which tab do i', 'which tab should i', 'which window do i', 'which terminal do i',
 ]);
@@ -176,9 +176,17 @@ const words = (text) => ` ${String(text ?? '').toLowerCase().replace(/['’`]/g,
 
 /** Whether the owner's own words (pasted blocks left out) ask what to paste, run or type, or which tab. */
 export function asksWhatToPaste(text) {
-  const w = words(String(text ?? '').replace(PASTE, ' '));
-  return PASTE_ASKS.some((p) => w.includes(` ${p} `));
+  // Only a question counts: the sentence holding the phrase ends in "?" or starts with a question word, so "I'll paste
+  // what Terminal printed" or "let me know what to run when you are back" is not an ask.
+  const own = String(text ?? '').replace(PASTE, ' ');
+  for (const m of own.matchAll(/[^.!?\n]+([.!?]|\n|$)/g)) {
+    const w = words(m[0]);
+    if (!PASTE_ASKS.some((p) => w.includes(` ${p} `))) continue;
+    if (m[1] === '?' || QUESTION_START.test(w)) return true;
+  }
+  return false;
 }
+const QUESTION_START = /^ (?:(?:ok|okay|so|and|but|then|um|hmm|wait) )*(?:what|where|which|how|should)\b/;
 
 /** Whether the owner's message is a shell command: a Claude Code "!" line (<bash-input>), a line starting with "!", or
  * one bare command line. */
@@ -333,11 +341,16 @@ export class SaidIndex {
   /** Whether an owner message ({ fp, lines } from pieces()) in tab `session` at `at` (ms) is a paste between tabs. */
   relayed(session, at, { fp, lines }) {
     const s = this.ids.has(String(session)) ? this.ids.get(String(session)) : -1;
-    const hit = fp.filter(([h]) => this.#from(this.grams.get(h), s, at).length).map(([, pos]) => pos).sort((a, b) => a - b);
-    let cover = 0;
+    // One unbroken run: matched fingerprints in a row, each starting where the one before still covers (k letters on),
+    // with no unmatched fingerprint between. The run covers from its first fingerprint to the last one's end.
+    let start = -1;
     let end = -1;
-    for (const p of hit) { const from = Math.max(p, end); if (p + RELAY_K > from) cover += p + RELAY_K - from; end = Math.max(end, p + RELAY_K); }
-    if (cover >= RELAY_MIN_CHARS) return true;
+    for (const [h, p] of [...fp].sort((a, b) => a[1] - b[1])) {
+      if (!this.#from(this.grams.get(h), s, at).length) { start = -1; continue; }
+      if (start < 0 || p > end) start = p;
+      end = p + RELAY_K;
+      if (end - start >= RELAY_MIN_CHARS) return true;
+    }
     const per = new Map();
     for (const h of lines) for (const o of new Set(this.#from(this.lines.get(h), s, at))) { const n = (per.get(o) ?? 0) + 1; if (n >= RELAY_MIN_LINES) return true; per.set(o, n); }
     return false;
@@ -371,8 +384,8 @@ export function oneDoorLines(touches, unit = 'month') {
 
 /** How each One Door count is counted, for the page and the command. */
 export const ONE_DOOR_HOW = {
-  relays: `an owner message, typed or pasted, counts once when it repeats a block that another tab's AI wrote in the ${RELAY_DAYS} days before it, in any project: about 200 characters in a row (found by fingerprints, so a shared run is caught from about ${RELAY_MIN_CHARS} letters and digits and always from about ${RELAY_MIN_CHARS + RELAY_W * 2}, and the run may be pieced together from more than one other tab; spacing, punctuation, markdown and line breaks are ignored, so a copy out of a terminal still matches), or ${RELAY_MIN_LINES} or more whole lines from one other tab. It is matched on fingerprints (hashes) of the text made in memory; no text is kept. A tab's own earlier text does not count. It cannot see where the owner copied from, only that another tab wrote the block first, so a block copied from a file another tab had also shown counts too. Text shown in more than ${SAID_TABS} tabs is matched against the first ${SAID_TABS} only`,
-  pasteAsks: `an owner message whose own words (pasted blocks left out) hold one of a fixed list of phrases (PASTE_ASKS in touches.mjs, ${PASTE_ASKS.length} phrases), such as "what do I paste", "what should I run", "where do I type" or "which tab do I"; other wording is missed`,
+  relays: `an owner message, typed or pasted, counts once when it repeats a block that another tab's AI wrote in the ${RELAY_DAYS} days before it, in any project: about 200 characters in a row (one unbroken run of matched text covering ${RELAY_MIN_CHARS} or more letters and digits; it is found by fingerprints, so a run that long is usually caught and one of about ${RELAY_MIN_CHARS + RELAY_W * 2} always is; spacing, punctuation, markdown and line breaks are ignored, so a copy out of a terminal still matches), or ${RELAY_MIN_LINES} or more whole lines from one other tab. It is matched on fingerprints (hashes) of the text made in memory; no text is kept. A tab's own earlier text does not count. It cannot see where the owner copied from, only that another tab wrote the block first, so a block copied from a file another tab had also shown counts too. Text shown in more than ${SAID_TABS} tabs is matched against the first ${SAID_TABS} only`,
+  pasteAsks: `an owner message whose own words (pasted blocks left out) hold one of a fixed list of phrases (PASTE_ASKS in touches.mjs, ${PASTE_ASKS.length} phrases), such as "what do I paste", "what should I run", "where do I type" or "which tab do I", in a question: the sentence ends in "?" or starts with what, where, which, how or should. Other wording is missed`,
   commands: 'an owner message in a Claude Code or Codex tab that is a shell command: a "!" line in Claude Code, a message starting with "!", or one bare command line (its first word a known shell command such as git, npm or cd, and no ordinary English word such as "the" or "is"). Commands typed or pasted into a Terminal window leave no record that can be read here, so they are NOT counted: a 0 here does not mean the owner ran no command. The next line is the visible proxy for them',
   runAsks: `an AI message (Claude Code or Codex, in the project's tabs) that asks the owner to run something himself, counted once per message: a fixed list of patterns (RUN_ASKS in touches.mjs, ${RUN_ASKS.length} patterns) such as "paste … into Terminal", "in a new Terminal window", "open Terminal and paste" or "in the Claude Code prompt", or a "! <cmd>" for the Claude Code prompt (bangAsk: a line of its own starting "! " and a known shell command, or one in backticks with "Claude Code prompt" or "type" nearby; code such as "!seen.has(id)" does not count). Headless runs (entrypoint sdk) are left out. Other wording is missed, and a message that only quotes such words counts too. The target is 0: Bob runs commands itself`,
 };
