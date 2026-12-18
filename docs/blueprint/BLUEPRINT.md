@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `f4ecb649f213`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `e862da015889`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -15,7 +15,7 @@
 - **One-line purpose:** Let a product leader who does not write code build, audit and evolve real products with an AI coding assistant, to a standard that holds up.
 - **Overall health (counts per light):** ● Green 3 · ◐ Amber 6 · ○ Red 0 · ◌ Not scored 1
 - **Target dates for "done":** no milestones yet
-- **Recently shipped:** Every open roadmap row names which of the five promises it serves, so side quests show and are refused `R-BP-6` · The Blueprint reads as a numbered slide deck in the owner's design, with scoping sheets `R-BP-5` · Setup and UPGRADE give every project its tab list, grants file, Bob pointer and Codex merge guard `R-TS-1`
+- **Recently shipped:** A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3` · Every open roadmap row names which of the five promises it serves, so side quests show and are refused `R-BP-6` · The Blueprint reads as a numbered slide deck in the owner's design, with scoping sheets `R-BP-5`
 - **Late:** Make M8 real: the Blueprint wired into every project `R-OR-09`, due Mon 7 Dec 2026
 - **Waiting on you:** 1, listed in [5d](#s-5d); live list: kept privately by the owner, outside this public repo
 - **As of 2026-12-16;** newer changes are written down in the row files and the changelog
@@ -309,7 +309,7 @@ flowchart TB
 - `Done Fri 4 Dec 2026:` Review before every merge `R-OR-03`
 - `Done Wed 16 Dec 2026:` A script sorts every risky change `R-RG-1`
 - `Done Wed 16 Dec 2026:` Every merge names its roadmap step, and the tick lands though main refuses direct pushes `R-RG-2`
-- `Building · No date:` A second reviewer when Claude is unavailable; reviews record each finding's kind (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-RG-3`
+- `Done Fri 18 Dec 2026:` A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3`
 
 <details><summary>8 · More detail</summary>
 
@@ -471,7 +471,7 @@ No capabilities listed yet.
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
 | `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-OR-09` | Wired into every project |
-| `RG` Review and merge gate | — | — | nothing | yes | `R-RG-3` | Last-second window |
+| `RG` Review and merge gate | — | — | nothing | yes | none | Last-second window |
 | `RT` Review timer | — | — | `RG` | yes | none | Scheduled job |
 | `AM` After-merge alarm | — | — | `RG` | yes | none | Advisory only |
 | `LS` Lessons list | — | — | `RG` | yes | none | Scheduled job |
@@ -482,7 +482,7 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Make M8 real: the Blueprint wired into every project `R-OR-09`, A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
+**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -494,7 +494,6 @@ Approved rows (status `building`) with every row in their `after:` list done and
 
 1. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · serves O8 · value 5, size L · Mon 7 Dec 2026
 2. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
-3. A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3` · serves quality, O9, O10 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 
 <a id="s-5c-go"></a>
 #### Needs your go
@@ -531,7 +530,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-OR-09` | Make M8 real: the Blueprint wired into every project | `BP` | — | ORCHESTRATE lead | Mon 7 Dec 2026 | every Bob project has a Blueprint its checks keep true, Bob's own first | building | #726, #727, #728 |
 | `R-RG-1` | A script sorts every risky change | `RG` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | rules files, messages to people and first customer launches are flagged by a script from the changed files, as deletions, database and hosting changes already are | done | merged josephyeewang/bob-the-builder#741 at 87e9dbdd1f84 |
 | `R-RG-2` | Every merge names its roadmap step, and the tick lands though main refuses direct pushes | `RG` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | merge-pr refuses a change with no Row line unless it says why; the tick lands through a tick-only change | done | merged josephyeewang/bob-the-builder#746 at cda7e7b4244b |
-| `R-RG-3` | A second reviewer when Claude is unavailable; reviews record each finding's kind | `RG` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | review-pr falls back to Codex read-only, labelled, still needing 0 Material; each review appends its findings' kinds to \~/.bob/review/findings.jsonl, which the scorecard reads | building | — |
+| `R-RG-3` | A second reviewer when Claude is unavailable; reviews record each finding's kind | `RG` | — | ORCHESTRATE lead | Fri 18 Dec 2026 | review-pr falls back to Codex read-only, labelled, still needing 0 Material; each review appends its findings' kinds to \~/.bob/review/findings.jsonl, which the scorecard reads | done | merged josephyeewang/bob-the-builder#761 at e862da015889 |
 | `R-RT-1` | The review timer covers every Bob project and flags stuck work | `RT` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a change waiting on checks or review over an hour is listed at session start by the ready list | done | merged josephyeewang/bob-the-builder#742 at c95de22b71bf |
 | `R-SK-1` | Approved work starts by itself: a check at session start and after each merge | `SK` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a card the owner said go on starts without another prompt once what it depends on has merged; nothing without a go ever starts | done | merged josephyeewang/bob-the-builder#744 at 0562c91405e0 |
 | `R-SK-2` | Pick up after a restart | `SK` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | after a Mac restart, the first session lists every unfinished card (open pull requests, work copies with changes, helpers that stopped) and offers to resume each | done | merged josephyeewang/bob-the-builder#744 at 0562c91405e0 |
@@ -582,6 +581,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `f4ecb649f213`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `e862da015889`. Never deleted: the research library and history keep every entry._
 
-_Page weight: 587 lines, 25 rows shown, 0 collapsed._
+_Page weight: 586 lines, 25 rows shown, 0 collapsed._
