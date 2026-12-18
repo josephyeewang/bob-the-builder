@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
-import { asksWhatToPaste, countTouches, fingerprints, fromDays, normalise, oneDoorLines, ONE_DOOR_HOW, PASTE_ASKS, pieces, RELAY_K, RELAY_W, run as touches, SaidIndex, summary, typedCommand, weekly } from './touches.mjs';
+import { asksOwnerToRun, asksWhatToPaste, countTouches, fingerprints, fromDays, normalise, oneDoorLines, ONE_DOOR_HOW, PASTE_ASKS, pieces, RELAY_K, RELAY_W, RUN_ASKS, run as touches, SaidIndex, summary, typedCommand, weekly } from './touches.mjs';
 import { trendLines } from './saved.mjs';
 
 const DAY = 86_400_000;
@@ -76,6 +76,28 @@ test('one door: commands typed are "!" lines and bare command lines, not sentenc
   for (const no of ['git is weird today', 'open the blueprint', 'find the bug in /src', 'yes', 'what does git status say?', 'cd into it and look', 'go', '!', 'git status\nand also tell me why', '<pasted_content id="1">git status</pasted_content id="1">']) assert.equal(typedCommand(no), false, no);
 });
 
+// ---------- AI tabs asking the owner to run something ----------
+
+test('one door: AI messages asking the owner to run something, one fixed list, once per message', () => {
+  assert.ok(RUN_ASKS.length >= 4 && RUN_ASKS.every((r) => r instanceof RegExp));
+  for (const yes of [
+    'Paste this block into Terminal and press Return.',
+    'Then paste the three lines below into the Terminal app.',
+    'In a new Terminal window, run:',
+    'Open Terminal and paste this.',
+    'Run this in Terminal: brew update',
+    'Type `! git status` in the Claude Code prompt to see the output here.',
+    'Step 2:\n\n! npm run build\n\nthen tell me what it says.',
+  ]) assert.equal(asksOwnerToRun(yes), true, yes);
+  for (const no of [
+    'I ran the tests in my own shell; all pass.',
+    'The terminal output shows 3 failures, which I am fixing now.',
+    'Paste is not needed: I merged it.',
+    'Wow! That worked.',
+    'I opened a new tab for the reviewer.',
+  ]) assert.equal(asksOwnerToRun(no), false, no);
+});
+
 // ---------- end to end, from the record folders ----------
 
 const lines = (list) => `${list.map((o) => JSON.stringify(o)).join('\n')}\n`;
@@ -97,6 +119,7 @@ function fakeHome() {
     owner('tab-b', T0 + 120_000, '<bash-input>git pull</bash-input>'), // a command
     owner('tab-b', T0 + 180_000, 'npm run build'), // a command
     owner('tab-b', T0 + 240_000, 'looks good, go'),
+    ai('tab-b', T0 + 245_000, 'One step for you: type `! git pull` in the Claude Code prompt.', '/work/demo-app'), // an ask to run something
     ai('tab-b', T0 + 250_000, PROSE, '/work/demo-app'),
     owner('tab-b', T0 + 300_000, PROSE), // its own tab's text: not a paste between tabs
   ]));
@@ -118,10 +141,13 @@ test('one door: from the record folders, counted per project and week, with no t
   assert.deepEqual([demo.relays, demo.pasteAsks, demo.commands], [2, 1, 2], 'the block pasted from tab A and the Codex text pasted into tab C; one ask; two commands');
   const other = summary(r.weeks['2026-W51']['/work/other-app']);
   assert.deepEqual([other.relays, other.pasteAsks, other.commands], [0, 0, 1], 'the Codex "!" line');
+  assert.equal(demo.runAsks, 1, 'tab B asked the owner to run git pull');
+  assert.equal(other.runAsks, 0, 'tab A told the owner to open Terminal and paste, but before the window');
+  assert.deepEqual(r.asked.map((a) => a.project), ['/work/demo-app']);
   assert.ok(r.turns.every((t) => !('match' in t)), 'fingerprints dropped after the check');
   const kept = JSON.stringify(r);
   for (const s of ['Terminal app', 'merge queue', 'what do I paste']) assert.equal(kept.includes(s), false, s);
-  assert.ok(r.notes.some((n) => /AI text checked for pastes between tabs: 3 messages/.test(n)), r.notes.join(' | '));
+  assert.ok(r.notes.some((n) => /AI text checked for pastes between tabs: 4 messages/.test(n)), r.notes.join(' | '));
 });
 
 test('one door: the command prints the three counts per project and week, and how each is counted', async () => {
@@ -129,9 +155,9 @@ test('one door: the command prints the three counts per project and week, and ho
   const out = [];
   await touches({ argv: ['--weeks', '1'], home, now: new Date(2026, 11, 16, 12), print: (l) => out.push(l), warn: () => {} });
   const text = out.join('\n');
-  assert.match(text, /pastes between tabs\s+"what do I paste\?"\s+commands typed/);
+  assert.match(text, /pastes between tabs\s+"what do I paste\?"\s+commands typed in an AI tab\s+AI asked to run/);
   const row = out.find((l) => l.startsWith('2026-W51') && l.includes('demo-app'));
-  assert.match(row, /\|\s+2\s+1\s+2$/);
+  assert.match(row, /\|\s+2\s+1\s+2\s+1$/);
   assert.ok(text.includes(ONE_DOOR_HOW.relays));
   assert.equal(text.includes('Terminal app'), false);
 });
@@ -139,30 +165,37 @@ test('one door: the command prints the three counts per project and week, and ho
 // ---------- saved days and the page ----------
 
 test('one door: a day saved before these counts existed is named, never read as 0', () => {
-  const c = fromDays({ '2026-12-01': { tabs: 1, messages: 2, outside: 0, pastes: 0, pasteOnly: 0 }, '2026-12-02': { tabs: 1, messages: 1, outside: 0, pastes: 0, pasteOnly: 0, relays: 1, pasteAsks: 0, commands: 2 } });
-  assert.deepEqual([c.relays, c.commands, c.doorMissing], [1, 2, ['2026-12-01']]);
+  const c = fromDays({ '2026-12-01': { tabs: 1, messages: 2, outside: 0, pastes: 0, pasteOnly: 0 }, '2026-12-02': { tabs: 1, messages: 1, outside: 0, pastes: 0, pasteOnly: 0, relays: 1, pasteAsks: 0, commands: 2, runAsks: 3 } });
+  assert.deepEqual([c.relays, c.commands, c.runAsks, c.doorMissing], [1, 2, 3, ['2026-12-01']]);
   const turns = [{ session: 'a', at: new Date(2026, 11, 14, 9), project: '/p', typed: true, pastes: 0, relay: true, asks: true, command: false }];
   assert.deepEqual(summary(weekly(turns)['2026-W51']['/p']).doorMissing, []);
 });
 
 test('one door: the scorecard section has a line per measure with how it is counted, per week, and names days not counted', () => {
-  const week = (w, o) => ({ week: w, partial: false, unfinished: false, missing: 0, relays: 0, pasteAsks: 0, commands: 0, doorMissing: [], ...o });
+  const week = (w, o) => ({ week: w, partial: false, unfinished: false, missing: 0, relays: 0, pasteAsks: 0, commands: 0, runAsks: 0, doorMissing: [], ...o });
   const page = oneDoorLines({
-    weeks: [week('2026-W49', { relays: 3, commands: 1, doorMissing: ['2026-11-30'] }), week('2026-W50', { pasteAsks: 2 })],
-    total: { relays: 3, pasteAsks: 2, commands: 1, doorMissing: ['2026-11-30'] },
+    weeks: [week('2026-W49', { relays: 3, commands: 1, runAsks: 4, doorMissing: ['2026-11-30'] }), week('2026-W50', { pasteAsks: 2 })],
+    total: { relays: 3, pasteAsks: 2, commands: 1, runAsks: 4, doorMissing: ['2026-11-30'] },
     coverage: { missing: [] },
   }, 'month').join('\n');
   assert.match(page, /## One Door: nothing to relay \(objective O7\)/);
-  assert.match(page, /\*\*3\*\* pastes between tabs, asked "what do I paste\?" \*\*2\*\* times, \*\*1\*\* command typed/);
-  assert.match(page, /\| 2026-W49 \(1 day not counted\) \| 3 \| 0 \| 1 \|/);
+  assert.match(page, /\*\*3\*\* pastes between tabs, asked "what do I paste\?" \*\*2\*\* times, \*\*1\*\* command typed in an AI tab; AI tabs asked the owner to run something \*\*4\*\* times/);
+  assert.match(page, /\| 2026-W49 \(1 day not counted\) \| 3 \| 0 \| 1 \| 4 \|/);
   assert.match(page, /Not counted on 1 day:\*\* 2026-11-30 \(1 saved before these counts existed\)/);
-  for (const k of ['relays', 'pasteAsks', 'commands']) assert.ok(page.includes(`How it is counted: ${ONE_DOOR_HOW[k]}.`), k);
-  assert.match(page, /Commands Bob asked the owner to paste count too: the target is 0/);
+  for (const k of ['relays', 'pasteAsks', 'commands', 'runAsks']) assert.ok(page.includes(`How it is counted: ${ONE_DOOR_HOW[k]}.`), k);
+  assert.match(page, /Commands typed or pasted into a Terminal window leave no record that can be read here, so they are NOT counted/);
+  assert.equal(page.includes('Commands Bob asked the owner to paste count too'), false);
   assert.match(oneDoorLines(null).join('\n'), /Not counted: the chat records could not be read/);
 });
 
-test('one door: the trend compares the three counts page against page', () => {
-  const prev = { measures: { oneDoor: { relays: 4, pasteAsks: 1, commands: 6 } } };
-  assert.deepEqual(trendLines(prev, { oneDoor: { relays: 1, pasteAsks: 1, commands: 2 } }), ['Pastes between tabs: 4 → 1 (down 3).', 'Asked "what do I paste?": 1 → 1 (no change).', 'Commands typed: 6 → 2 (down 4).']);
+test('one door: the trend compares the four counts page against page, only when both pages counted every day', () => {
+  const prev = { measures: { oneDoor: { relays: 4, pasteAsks: 1, commands: 6, runAsks: 5, daysNotCounted: 0 } } };
+  assert.deepEqual(trendLines(prev, { oneDoor: { relays: 1, pasteAsks: 1, commands: 2, runAsks: 2, daysNotCounted: 0 } }), ['Pastes between tabs: 4 → 1 (down 3).', 'Asked "what do I paste?": 1 → 1 (no change).', 'Commands typed in an AI tab: 6 → 2 (down 4).', 'Times an AI tab asked the owner to run something: 5 → 2 (down 3).']);
   assert.deepEqual(trendLines(prev, { oneDoor: null }), []);
+  // Days not counted on either page: no change is claimed, the line says why.
+  const gappy = { measures: { oneDoor: { relays: 0, pasteAsks: 0, commands: 0, runAsks: 0, daysNotCounted: 3 } } };
+  const lines = trendLines(gappy, { oneDoor: { relays: 4, pasteAsks: 0, commands: 0, runAsks: 1, daysNotCounted: 0 } });
+  assert.deepEqual(lines, ['One Door counts (pastes between tabs, "what do I paste?", commands typed, asks to run): not comparable: 3 days not counted (the earlier page 3, this page 0).']);
+  assert.equal(lines.some((l) => /0 → 4|up 4/.test(l)), false);
+  assert.match(trendLines(prev, { oneDoor: { relays: 1, pasteAsks: 0, commands: 0, runAsks: 0, daysNotCounted: 1 } })[0], /not comparable: 1 day not counted \(the earlier page 0, this page 1\)/);
 });

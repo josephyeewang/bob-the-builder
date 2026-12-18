@@ -92,9 +92,18 @@ export function trendLines(prev, cur) {
     num('Pastes', p.touches.pastes, c.touches.pastes);
   }
   if (p.oneDoor && c.oneDoor) {
-    num('Pastes between tabs', p.oneDoor.relays, c.oneDoor.relays);
-    num('Asked "what do I paste?"', p.oneDoor.pasteAsks, c.oneDoor.pasteAsks);
-    num('Commands typed', p.oneDoor.commands, c.oneDoor.commands);
+    // A page with One Door days not counted (saved before these counts existed, or with no record left) is low by
+    // whatever happened then, so its counts are not compared: the line says so instead.
+    const gap = (x) => (Number.isFinite(x.daysNotCounted) ? x.daysNotCounted : 0);
+    if (gap(p.oneDoor) || gap(c.oneDoor)) {
+      const n = gap(p.oneDoor) + gap(c.oneDoor);
+      out.push(`One Door counts (pastes between tabs, "what do I paste?", commands typed, asks to run): not comparable: ${n} day${n === 1 ? '' : 's'} not counted (the earlier page ${gap(p.oneDoor)}, this page ${gap(c.oneDoor)}).`);
+    } else {
+      num('Pastes between tabs', p.oneDoor.relays, c.oneDoor.relays);
+      num('Asked "what do I paste?"', p.oneDoor.pasteAsks, c.oneDoor.pasteAsks);
+      num('Commands typed in an AI tab', p.oneDoor.commands, c.oneDoor.commands);
+      num('Times an AI tab asked the owner to run something', p.oneDoor.runAsks, c.oneDoor.runAsks);
+    }
   }
   return out;
 }
