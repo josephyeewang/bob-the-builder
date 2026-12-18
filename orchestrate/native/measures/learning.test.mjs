@@ -25,12 +25,12 @@ const list = (day, classes = [], md = '') => ({ day, bundle: { result: { groups:
 /** A minor finding on 1 Oct: the findings record starts there, so it covers 30 days before every first time below. */
 const START = { ...F(99, '2026-10-01', 'other'), severity: 'minor' };
 
-test('caught: the days from a kind\'s second occurrence to the first list naming it; within 7 caught, later late, none missed, recent waiting', () => {
+test('caught: the days from a kind\'s second occurrence to the first list naming it; within 7 caught, later late, none missed, a deadline after the window judged next period', () => {
   const findings = [START,
     F(1, '2026-12-01', 'wrong-result'), F(2, '2026-12-03', 'wrong-result'), // second 3 Dec, a class on the 6 Dec list: 3 days
     F(3, '2026-12-02', 'missing-test'), F(4, '2026-12-04', 'missing-test'), // second 4 Dec, kept as `missing-tests` on 13 Dec: 9 days
     F(5, '2026-12-02', 'breaks-other-code'), F(6, '2026-12-05', 'breaks-other-code'), // on no list: missed
-    F(7, '2026-12-17', 'numbers'), F(8, '2026-12-18', 'numbers'), // 2 days ago: waiting
+    F(7, '2026-12-17', 'numbers'), F(8, '2026-12-18', 'numbers'), // deadline 25 Dec, after the window: next period
     F(9, '2026-12-02', 'docs-drift', { id: 'a' }), F(9, '2026-12-03', 'docs-drift', { id: 'b' }), // one pull request: no repeat
     F(10, '2026-12-02', 'unsorted'), F(11, '2026-12-03', 'unsorted'), // no kind named: never a repeat
     { ...F(12, '2026-12-02', 'unclear-copy'), severity: 'minor' }, { ...F(13, '2026-12-03', 'unclear-copy'), severity: 'minor' },
@@ -46,9 +46,31 @@ test('caught: the days from a kind\'s second occurrence to the first list naming
   assert.deepEqual([by['wrong-result'].status, by['wrong-result'].list, by['wrong-result'].days], ['caught', '2026-12-06', 3], 'the 29 Nov list came before the second time, so it does not count');
   assert.deepEqual([by['missing-test'].status, by['missing-test'].days], ['late', 9], 'a class mapped in CLASS_KINDS names the kind');
   assert.equal(by['breaks-other-code'].status, 'missed');
-  assert.equal(by.numbers.status, 'waiting');
+  assert.deepEqual([by.numbers.status, by.numbers.deadline], ['next', '2026-12-25']);
   assert.deepEqual([r.caught, r.judged, r.recordStarts], [1, 4, '2026-10-01']);
   assert.deepEqual(r.unmapped, [{ class: 'reproposing-settled-decision', day: '2026-12-06' }], 'a kept class naming no kind is shown');
+});
+
+test('caught: each repeat is judged once, on the page whose window holds its 7-day deadline; a month-end repeat goes to the next month', () => {
+  const month = (y, m) => ({ from: new Date(y, m, 1), to: new Date(y, m + 1, 1), unit: 'month' });
+  const findings = [START,
+    F(1, '2026-12-20', 'wrong-result'), F(2, '2026-12-31', 'wrong-result'), // second on the month's last day: deadline 7 Jan
+    F(3, '2026-11-20', 'missing-test'), F(4, '2026-11-28', 'missing-test'), // second 28 Nov: deadline 5 Dec
+    F(5, '2026-12-10', 'numbers'), F(6, '2026-12-24', 'numbers'), // deadline 31 Dec, the month's last day: December
+  ];
+  const lists = [list('2027-01-04', ['wrong-result']), list('2026-12-03', ['missing-test'])];
+  const opts = { repo: 'o/r', now: new Date(2027, 1, 15) };
+  const nov = lessonsCaught(findings, lists, { ...opts, ...month(2026, 10) });
+  const dec = lessonsCaught(findings, lists, { ...opts, ...month(2026, 11) });
+  const jan = lessonsCaught(findings, lists, { ...opts, ...month(2027, 0) });
+  const st = (r) => Object.fromEntries(r.kinds.map((k) => [k.kind, k.status]));
+  assert.deepEqual(st(nov), { 'missing-test': 'next' }, 'November lists its 28 Nov repeat as judged next period');
+  assert.deepEqual(st(dec), { 'missing-test': 'caught', numbers: 'missed', 'wrong-result': 'next' });
+  assert.deepEqual(st(jan), { 'wrong-result': 'caught' }, 'January judges the 31 Dec repeat; the December repeats are not judged again');
+  // Over the three pages each repeat is judged exactly once.
+  const judgedOn = [nov, dec, jan].flatMap((r) => r.kinds.filter((k) => k.status !== 'next').map((k) => k.kind)).sort();
+  assert.deepEqual(judgedOn, ['missing-test', 'numbers', 'wrong-result']);
+  assert.match(renderLearning({ caught: dec, light: true }).join('\n'), /Judged next period \(1\): `wrong-result` \(#1 2026-12-20, again #2 2026-12-31: its 7 days end 2027-01-07, after this page's window\)/);
 });
 
 test('caught: a kind is judged only when the findings record covers 30 days before its first time (findingsCover)', () => {
@@ -202,7 +224,7 @@ test('render: each line says how it is counted; the light run leaves out the two
   const light = renderLearning({ caught: { kinds: [], caught: 0, judged: 0 }, rvc: { ruleFiles: ['rules.md'], added: [], checks: [] }, light: true, unit: 'week' }).join('\n');
   assert.match(light, /\*\*Stale rules proposed for removal:\*\* not counted in this light weekly run/);
   assert.match(light, /\*\*The AI never edits its own instructions:\*\* not counted in this light weekly run/);
-  assert.match(light, /no kind of Material finding came back in the week/);
+  assert.match(light, /no repeat of a Material finding kind had its 7-day deadline in the week, and none is waiting for the next/);
   assert.equal((light.match(/How it is counted:/g) ?? []).length, 4);
 });
 

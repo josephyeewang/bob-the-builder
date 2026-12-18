@@ -67,18 +67,20 @@ export function listNames(list, kind) {
 }
 
 /**
- * findings: readFindings().findings; lists: [{ day, bundle, md }] (every list made up to now). For each kind of Material
- * finding of `repo` that repeated in the window (its first occasion in the window with an earlier one on another pull
- * request at most REPEAT_DAYS before: `second` and `first`; one finding is one occasion, keyed by its id, or by its pull
- * request when it has none): the first list on or after that day that names the kind, and the days between.
- * A kind is judged only when the findings file covers the REPEAT_DAYS before its first occurrence (findingsCover, the
+ * findings: readFindings().findings; lists: [{ day, bundle, md }] (every list made up to now). A repeat of a kind of
+ * Material finding of `repo` is an occasion with an earlier one on another pull request at most REPEAT_DAYS before it
+ * (`second` and `first`, as the scorecard's repeat measure counts one; one finding is one occasion, keyed by its id, or
+ * by its pull request when it has none). Its deadline is the day CAUGHT_DAYS after the second time. Each repeat is
+ * judged exactly once, on the page whose window holds its whole deadline day, so a page judges the repeats whose
+ * deadline fell in it, whenever their second time was; one whose deadline is after the window ends is 'next' (judged
+ * on the next page), never dropped. For each kind, the earliest repeat not judged on an earlier page counts.
+ * A repeat is judged only when the findings file covers the REPEAT_DAYS before its first time (findingsCover, the
  * scorecard's own rule): a record that starts later may have missed its real first time, so it is 'unjudged' and the
  * page names the day the record starts.
- * → { kinds: [{ kind, first, second, list, days, status: 'caught' | 'late' | 'missed' | 'waiting' | 'unjudged' }],
+ * → { kinds: [{ kind, first, second, deadline, list, days, status: 'caught' | 'late' | 'missed' | 'next' | 'unjudged' }],
  *     caught, judged, recordStarts, unmapped: [{ class, day }] }
- * 'waiting': no list names it yet and fewer than CAUGHT_DAYS days have passed, so it is not judged yet.
  */
-export function lessonsCaught(findings, lists, { repo, from, to, now, days = CAUGHT_DAYS }) {
+export function lessonsCaught(findings, lists, { repo, from, to, days = CAUGHT_DAYS }) {
   const occ = new Map();
   let recordStarts = null;
   for (const f of findings) {
@@ -92,32 +94,41 @@ export function lessonsCaught(findings, lists, { repo, from, to, now, days = CAU
   }
   const startDay = localDay(from);
   const sorted = [...lists].sort((a, b) => a.day.localeCompare(b.day));
+  const deadlineOf = (day) => localDay(new Date(dayStart(day).getFullYear(), dayStart(day).getMonth(), dayStart(day).getDate() + days));
+  // Where a deadline falls: before this window (judged on an earlier page), in it (its whole day inside), or after it.
+  const placeOf = (deadline) => {
+    if (deadline < startDay) return 'before';
+    const end = new Date(dayStart(deadline).getFullYear(), dayStart(deadline).getMonth(), dayStart(deadline).getDate() + 1);
+    return end <= to ? 'in' : 'after';
+  };
   const out = [];
   for (const [kind, m] of occ) {
-    // A repeat as the scorecard's repeat measure counts one (findings.mjs findingRepeats): an occasion in the window
-    // with an earlier one on another pull request at most REPEAT_DAYS before it. Further apart, it is not a repeat here.
     const list = [...m.values()].sort((a, b) => a.day.localeCompare(b.day) || a.pr - b.pr);
-    let first = null;
-    let second = null;
-    for (let j = 1; j < list.length && !second; j += 1) {
-      if (list[j].day < startDay || dayStart(list[j].day) >= to) continue;
+    let pick = null;
+    for (let j = 1; j < list.length; j += 1) {
+      if (dayStart(list[j].day) >= to) break; // a second time after the window is for a later page entirely
       const near = list.slice(0, j).reverse().find((x) => x.pr !== list[j].pr && dayStart(list[j].day) - dayStart(x.day) <= REPEAT_DAYS * DAY_MS);
-      if (near) { first = near; second = list[j]; }
+      if (!near) continue;
+      const deadline = deadlineOf(list[j].day);
+      const place = placeOf(deadline);
+      if (place === 'before') continue;
+      pick = { first: near, second: list[j], deadline, place };
+      break;
     }
-    if (!second) continue;
+    if (!pick) continue;
+    const { first, second, deadline } = pick;
+    if (pick.place === 'after') { out.push({ kind, first, second, deadline, list: null, days: null, status: 'next' }); continue; }
     if (!findingsCover({ forRepo: 1, firstDay: recordStarts }, { from: dayStart(first.day) }).use) {
-      out.push({ kind, first, second, list: null, days: null, status: 'unjudged' });
+      out.push({ kind, first, second, deadline, list: null, days: null, status: 'unjudged' });
       continue;
     }
     const named = sorted.find((l) => l.day >= second.day && listNames(l, kind));
     const gap = named ? Math.round((dayStart(named.day) - dayStart(second.day)) / DAY_MS) : null;
-    let status;
-    if (named) status = gap <= days ? 'caught' : 'late';
-    else status = now.getTime() - dayStart(second.day).getTime() > days * DAY_MS ? 'missed' : 'waiting';
-    out.push({ kind, first, second, list: named?.day ?? null, days: gap, status });
+    const status = !named ? 'missed' : named.day <= deadline ? 'caught' : 'late';
+    out.push({ kind, first, second, deadline, list: named?.day ?? null, days: gap, status });
   }
   out.sort((a, b) => a.second.day.localeCompare(b.second.day) || a.kind.localeCompare(b.kind));
-  const judged = out.filter((x) => x.status !== 'waiting' && x.status !== 'unjudged').length;
+  const judged = out.filter((x) => x.status !== 'next' && x.status !== 'unjudged').length;
   const unmapped = [];
   for (const l of sorted.filter((x) => x.day >= startDay)) for (const c of keptClasses(l)) if (!kindOfClass(c)) unmapped.push({ class: c, day: l.day });
   return { kinds: out, caught: out.filter((x) => x.status === 'caught').length, judged, recordStarts, unmapped };
@@ -284,19 +295,19 @@ export function renderLearning({ prune, caught, rvc, self, why = {}, light = fal
 
   out.push(`**Lessons caught within a week:** `);
   if (!caught) out[out.length - 1] += `not counted: ${why.caught ?? 'the review findings file could not be read'}.`;
-  else if (!caught.kinds.length) out[out.length - 1] += `no kind of Material finding came back in the ${unit}, so none was due on a lessons list.`;
+  else if (!caught.kinds.length) out[out.length - 1] += `no repeat of a Material finding kind had its ${CAUGHT_DAYS}-day deadline in the ${unit}, and none is waiting for the next.`;
   else {
-    const waiting = caught.kinds.filter((k) => k.status === 'waiting');
+    const waiting = caught.kinds.filter((k) => k.status === 'next');
     const unjudged = caught.kinds.filter((k) => k.status === 'unjudged');
-    out[out.length - 1] += caught.judged ? `**${percent(caught.caught, caught.judged)}** (${caught.caught} of ${plural(caught.judged, 'repeated kind')} reached a lessons list within ${CAUGHT_DAYS} days of the second time).` : `none judged yet (${plural(caught.kinds.length, 'repeated kind')}: ${[waiting.length ? `${waiting.length} still inside ${CAUGHT_DAYS} days of the second time` : '', unjudged.length ? `${unjudged.length} seen before the findings record covers ${REPEAT_DAYS} days` : ''].filter(Boolean).join('; ')}).`;
-    const kindText = (k) => `\`${k.kind}\` (#${k.first.pr} ${k.first.day}, again #${k.second.pr} ${k.second.day}: ${k.status === 'waiting' ? 'not on a list yet, still inside the week' : k.list ? `on the ${k.list} list, ${plural(k.days, 'day')} later` : `on no list in ${CAUGHT_DAYS} days`})`;
-    const done = caught.kinds.filter((k) => k.status !== 'waiting' && k.status !== 'unjudged');
+    out[out.length - 1] += caught.judged ? `**${percent(caught.caught, caught.judged)}** (${caught.caught} of ${plural(caught.judged, 'repeated kind')} reached a lessons list within ${CAUGHT_DAYS} days of the second time).` : `none judged yet (${plural(caught.kinds.length, 'repeated kind')}: ${[waiting.length ? `${waiting.length} judged next period` : '', unjudged.length ? `${unjudged.length} seen before the findings record covers ${REPEAT_DAYS} days` : ''].filter(Boolean).join('; ')}).`;
+    const kindText = (k) => `\`${k.kind}\` (#${k.first.pr} ${k.first.day}, again #${k.second.pr} ${k.second.day}: ${k.status === 'next' ? `its ${CAUGHT_DAYS} days end ${k.deadline}, after this page's window` : k.list ? `on the ${k.list} list, ${plural(k.days, 'day')} later` : `on no list in ${CAUGHT_DAYS} days`})`;
+    const done = caught.kinds.filter((k) => k.status !== 'next' && k.status !== 'unjudged');
     if (done.length) out.push(`Kinds: ${list(done.map(kindText))}.`);
-    if (waiting.length) out.push(`Not judged yet, still inside the week: ${list(waiting.map(kindText))}.`);
+    if (waiting.length) out.push(`Judged next period (${waiting.length}): ${list(waiting.map(kindText))}.`);
     if (unjudged.length) out.push(`Not judged: the findings record for this repository starts ${caught.recordStarts}, less than ${REPEAT_DAYS} days before the first time of ${list(unjudged.map((k) => `\`${k.kind}\` (${k.first.day})`))}, so an earlier time may be missing and which one was the second is not known.`);
   }
   if (caught?.unmapped?.length) out.push(`Classes on the lists in the ${unit} that name no finding kind (add one to CLASS_KINDS in learning.mjs if it is one): ${list(caught.unmapped.map((u) => `\`${u.class}\` (${u.day})`))}.`);
-  out.push(`How it is counted: from the review findings file, for each kind of Material finding that repeated in the ${unit} (a finding of that kind on another pull request within ${REPEAT_DAYS} days of an earlier one, as the repeats above count it; further apart is not a repeat here), from that second time: the days to the first weekly lessons list on or after that day that names the kind. A list names a kind only by a class it kept (not one it left out) that is the kind or maps to it in a short fixed table (CLASS_KINDS); the list's text is not searched. Within ${CAUGHT_DAYS} days is caught; a kind on no list after ${CAUGHT_DAYS} days is missed; one still inside its week is not judged yet, and neither is one whose first time falls less than ${REPEAT_DAYS} days after the findings record starts (the scorecard's own rule for repeats).`, '');
+  out.push(`How it is counted: from the review findings file, for each kind of Material finding that repeated (a finding of that kind on another pull request within ${REPEAT_DAYS} days of an earlier one, as the repeats above count it; further apart is not a repeat here), from that second time: the days to the first weekly lessons list on or after that day that names the kind. A list names a kind only by a class it kept (not one it left out) that is the kind or maps to it in a short fixed table (CLASS_KINDS); the list's text is not searched. Within ${CAUGHT_DAYS} days is caught; on no list by then is missed (late if a list named it afterwards). Each repeat is judged once, on the page whose ${unit} holds its deadline (the ${CAUGHT_DAYS}th day after the second time), whenever its second time was; one whose deadline is after this ${unit} is listed as judged next period, never dropped. Not judged either is one whose first time falls less than ${REPEAT_DAYS} days after the findings record starts (the scorecard's own rule for repeats).`, '');
 
   out.push('**A mistake becomes a check, not a second rule:** ');
   if (!rvc) out[out.length - 1] += `not counted: ${why.rvc ?? 'the history could not be read'}.`;
