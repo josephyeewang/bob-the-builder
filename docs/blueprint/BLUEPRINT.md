@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `dd26cc026dc2`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `70cf167ad871`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -34,7 +34,7 @@
 | `O3` | Steadier phases | Deviations from the plan fall from one build phase to the next. | falling each phase | the Build Manifest's deviation column per phase; unmeasured at adoption scale |
 | `O4` | Clean hardening | Few critical findings are left when a product reaches hardening. | under 10 critical | critical findings in the audit at the hardening step; unmeasured outside Bob today |
 | `O5` | Solo builds | A non-engineer finishes a build end to end without an engineer's help. | yes (qualitative) | users' own reports through the PR-back channel; the author is the only verified case so far |
-| `O6` | Any AI | Phone or laptop, main machine up or briefly down, Claude today or another AI later: the work and the record carry over, and it recovers by itself. Any AI can do a card, its work goes through the same review and merge, and Bob's skill is loaded at session start with nothing pasted. | one card built by a non-Claude AI through the same review and merge; Claude and Codex both start with Bob loaded, nothing pasted; after a restart, exactly the work in flight is listed to pick up; every "the tool can't do this" note names its version and a re-check date | bash scripts/bob-doctor.sh checks Claude's skill link on this Mac, and node orchestrate/native/next/restart.mjs &lt;repo&gt; lists what was in flight after a restart (restart.test.mjs). Not measured yet: nothing checks that another AI starts with Bob loaded, and no card built by a non-Claude AI has gone through the review; a script that opens a fresh session on each AI and confirms Bob's rules loaded, and one such card merged, would show it |
+| `O6` | Any AI | Phone or laptop, main machine up or briefly down, Claude today or another AI later: the work and the record carry over, and it recovers by itself. Any AI can do a card, its work goes through the same review and merge, and Bob's skill is loaded at session start with nothing pasted. | one card built by a non-Claude AI through the same review and merge; Claude and Codex both start with Bob loaded, nothing pasted; after a restart, exactly the work in flight is listed to pick up; every "the tool can't do this" note names its version and a re-check date | node scripts/any-ai-check.mjs &lt;project&gt; answers, for Claude and for Codex, pass, fail or can't tell, naming the evidence: Claude's skill link (through bash scripts/bob-doctor.sh), CLAUDE.md importing AGENTS.md, the Bob line in AGENTS.md and the helper agent; Codex's config parsing with instructions naming rules 34 and 35, the same Bob line and the project's Codex merge guard; with --live, one read-only Codex session must name rules.md (can't tell with no Codex installed). CI runs it on a project bob-init sets up (any-ai-check.test.mjs, in selftest-gate-scripts.sh). node orchestrate/native/next/restart.mjs &lt;repo&gt; lists what was in flight after a restart (restart.test.mjs). Not measured yet: a live Claude session (only its files are checked), and no card built by a non-Claude AI has gone through the review; one such card merged would show it |
 | `O7` | One front door | The owner talks to one place per project, pastes nothing between tabs and spends their taps only on decisions; they only steer. Any tab stays a place to think things through on the best model. | 0 pastes between tabs, 0 times asked "what do I paste?" and 0 commands typed in a week; the owner's touches counted every week, and a heavy week answered with fewer, larger cards rather than more taps | node orchestrate/native/measures/touches.mjs counts, per project and week, the owner's messages, pastes and messages typed outside that day's busiest tab (a heuristic, from local chat records); the scorecard suggests fewer, larger cards past 10 messages outside the front door in a week. It counts pastes, not which tab they went to, and does not count commands typed or "what do I paste?". Not met yet: a saved week at 0 would show it |
 | `O8` | One live Blueprint | One Blueprint and Roadmap per project says what is being built, where it stands and what is next. Every fact has one home, the record updates itself, every wait shows who, what and since when, and it is never stale. | the "fact typed twice" check stays green; the as-of date never more than 7 days behind the newest merge; every change that finishes a row ticks it in that row's own file; every waiting item shows who, what and since when | node scripts/one-home-check.mjs and scripts/blueprint/fact-twice-check.mjs (one home per fact); scripts/blueprint/as-of-check.mjs (warns past 7 days, never blocks); orchestrate/native/review/tick-row-native.mjs ticks a row after its merge; node scripts/blueprint/render-blueprint.mjs . (schema-check.mjs first) builds the page and its "Needs your go" list from the row files; bash scripts/blueprint/selftest-blueprint.sh tests them. Proven for Bob itself; not yet for every project |
 | `O9` | Keeps going | Work keeps moving: ready work starts by itself, the most valuable work comes first, work runs side by side where that is safe, nothing waits silently, and speed never comes from redoing work. | no change waits more than 4 hours to merge without a named reason; no card built twice; the ranked "next" list matches the rows and the top card is taken or the reason written; the rework rate does not rise while the time from the owner's go to live falls | node orchestrate/native/next/ready.mjs &lt;repo&gt; lists ready rows ranked as the Blueprint page ranks them (value for size; ready.test.mjs) and leaves out a row an open pull request already names; review/stuck.mjs flags pull requests going nowhere (stuck.test.mjs); measures/scorecard.mjs counts the merge wait and the rework rate each month (measures.test.mjs), and its Keeps going section (maximizer.mjs, tested by maximizer.test.mjs) counts the merges that waited more than 4 hours after they were ready with no named reason, the rows built twice, the days from the owner's go to the merge that ticked the row, and whether the top ready card was the next one started (ready.mjs records the top card from 17 Dec 2026). Not measured yet: the reason written when the top card is not taken; go to live counts whole days, since a trigger records the day, not the time |
@@ -127,6 +127,7 @@ flowchart TB
 - `Done Thu 3 Dec 2026:` First real use: a personal site's downloads, links and descriptions `R-OR-07`
 - `Done Wed 16 Dec 2026:` Approved work starts by itself: a check at session start and after each merge `R-SK-1`
 - `Done Wed 16 Dec 2026:` Pick up after a restart `R-SK-2`
+- `Building · No date:` Check that Claude and Codex start with Bob loaded (when: the owner said go autonomously on 17 Dec 2026) `R-SK-3`
 
 <details><summary>8 · More detail</summary>
 
@@ -469,7 +470,7 @@ No capabilities listed yet.
 
 | Stage | Usable on | Green on | Reads from | done-test written yet? | Remaining steps | Known gaps after that |
 |---|---|---|---|---|---|---|
-| `SK` Skill and helpers | — | — | `MT` | yes | none | none |
+| `SK` Skill and helpers | — | — | `MT` | yes | `R-SK-3` | none |
 | `MT` Protocol and rules | — | — | nothing | yes | none | Effect on other projects |
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
@@ -485,7 +486,7 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
+**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Make M8 real: the Blueprint wired into every project `R-OR-09`, Check that Claude and Codex start with Bob loaded `R-SK-3` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -496,7 +497,8 @@ No capabilities listed yet.
 Approved rows (status `building`) with every row in their `after:` list done and nothing asked of you, ranked by value (1 to 5) for size (S counts 1, M 2, L 4). Late rows come first; ties go to the earlier date.
 
 1. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · serves O8 · value 5, size L · Mon 7 Dec 2026
-2. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
+2. Check that Claude and Codex start with Bob loaded `R-SK-3` · serves O6 · value 3, size S · when: the owner said go autonomously on 17 Dec 2026
+3. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 
 <a id="s-5c-go"></a>
 #### Needs your go
@@ -509,7 +511,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 
 #### Rows under no milestone
 
-<details><summary>Rows (27)</summary>
+<details><summary>Rows (28)</summary>
 
 | ID | What | Module | Capability | Owner | Date or trigger | Done when | Status | Receipts |
 |---|---|---|---|---|---|---|---|---|
@@ -539,6 +541,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-RT-1` | The review timer covers every Bob project and flags stuck work | `RT` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a change waiting on checks or review over an hour is listed at session start by the ready list | done | merged josephyeewang/bob-the-builder#742 at c95de22b71bf |
 | `R-SK-1` | Approved work starts by itself: a check at session start and after each merge | `SK` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a card the owner said go on starts without another prompt once what it depends on has merged; nothing without a go ever starts | done | merged josephyeewang/bob-the-builder#744 at 0562c91405e0 |
 | `R-SK-2` | Pick up after a restart | `SK` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | after a Mac restart, the first session lists every unfinished card (open pull requests, work copies with changes, helpers that stopped) and offers to resume each | done | merged josephyeewang/bob-the-builder#744 at 0562c91405e0 |
+| `R-SK-3` | Check that Claude and Codex start with Bob loaded | `SK` | — | Bob upkeep | when: the owner said go autonomously on 17 Dec 2026 | node scripts/any-ai-check.mjs &lt;project&gt; answers pass, fail or can't tell for Claude and for Codex with the evidence, CI runs it on a project bob-init sets up without Codex, and O6's measured\_by names it | building | — |
 | `R-TS-1` | Setup and UPGRADE give every project its tab list, grants file, Bob pointer and Codex merge guard | `TS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | bob-init and /bob UPGRADE write .bob/tabs.md, .bob/grants.md, an AGENTS.md Bob line and the Codex merge-guard hook | done | merged josephyeewang/bob-the-builder#740 at 6f618d0c7e15 |
 
 </details>
@@ -586,6 +589,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `dd26cc026dc2`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `70cf167ad871`. Never deleted: the research library and history keep every entry._
 
-_Page weight: 591 lines, 27 rows shown, 0 collapsed._
+_Page weight: 594 lines, 28 rows shown, 0 collapsed._

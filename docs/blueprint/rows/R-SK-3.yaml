@@ -1,0 +1,15 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-SK-3"
+what: "Check that Claude and Codex start with Bob loaded"
+module: "SK"
+milestone:
+capability:
+owner: "Bob upkeep"
+date:
+trigger: "the owner said go autonomously on 17 Dec 2026"
+done_when: "node scripts/any-ai-check.mjs <project> answers pass, fail or can't tell for Claude and for Codex with the evidence, CI runs it on a project bob-init sets up without Codex, and O6's measured_by names it"
+value: "3"
+size: "S"
+serves: ["O6"]
+status: "building"
+receipts: []
