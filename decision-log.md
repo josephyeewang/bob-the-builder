@@ -861,3 +861,23 @@ Owner's words (2026-12-07, Bob main session): Joe chose "Prune old rules" and "S
 **Why:** on 16 Dec a helper rebased and force-pushed its own pull request branch, which the owner's standing rule forbids. Helpers met invariant and shellcheck failures only in CI, overwrote each other's scratch files, and the tick timed out three times.
 
 **What would change it:** CI gets much faster or slower (re-time the wait), or a project's tooling needs rebasing (record it in that project's `.bob/differences.md`).
+
+### D-054: Bob's objectives O6 to O11 follow the owner's ORCHESTRATE design pillars
+
+**Date:** 2026-12-17
+
+**Decision:** D-052 wrote objectives O6 to O10 from the owner's five promises of 16 Dec 2026 (D-051) without reading the owner's ORCHESTRATE design, where those promises were already written as pillars with measurable targets (eight pillars, decided by the owner on 28 Oct 2026). Each objective now uses its pillar's promise, reworded generically, and its targets:
+- **O6 Any AI** follows the "Anywhere" pillar: any device, any AI, recovery after a restart, and capability notes that expire.
+- **O7 One front door** follows "One Door": nothing relayed between tabs, the owner's touches counted weekly, a heavy week answered with larger cards.
+- **O8 One live Blueprint** follows "One Truth": one home per fact, never more than 7 days stale, the record updating itself, every wait showing who, what and since when.
+- **O9 Keeps going** follows "Maximizer": a merge wait of at most 4 hours without a named reason, no card built twice, the ranked "next" list matching the rows, and a rework rate that does not rise while speed improves.
+- **O10 Learning** follows "Learning": no kind of Material finding repeats within 30 days, lessons caught within a week, a repeated mistake made into a check, stale rules pruned, and the AI never edits its own instructions.
+- **O11 Minimizer is new.** The owner's 16 Dec message named Learning, the maximizer and the minimizer separately, so the minimizer gets its own objective instead of sharing O10: the right model at the right effort, no runaway runs (under 10% of calls past 300k of conversation), and a card whose usage can't be read counts as a failed attempt.
+
+Targets the owner has since dropped are left out: slowing down before the usage limit, not wasting an idle allowance, and showing allowance per finished card (all dropped 3 Dec 2026, "don't factor in usage limits"; D-050); the cap of three review rounds (dropped 3 Dec 2026: Material findings are fixed and re-reviewed until zero); and "every push needs a decision" (alerts dropped, D-050).
+
+O10's old "measured by" said what the maximizer and the minimizer count "is not yet written down with the owner". That was wrong: the owner's design has listed both since 28 Oct 2026. The ids O6 to O10 are kept, so every row's `serves:` stays valid. Every open row was re-checked; none is minimizer work, so none moves to O11.
+
+**Why:** objectives that don't match the owner's own design measure the wrong things, and the gap was found by the owner, not by a check. The design was the source; it should have been read first.
+
+**What would change it:** the owner changes a pillar or its targets, or revives a dropped one.
