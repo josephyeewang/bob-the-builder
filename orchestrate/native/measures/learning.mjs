@@ -185,6 +185,24 @@ export async function selfEdits(merged, { from, to, owner, diffOf }) {
   return { edits, unreadDiffs };
 }
 
+// ---------- the saved numbers ----------
+
+/**
+ * The Learning numbers a saved page keeps for the trend (saved.mjs trendLines): each null when not counted, so the
+ * trend compares only what both pages counted. → { pruneProposals, caught: { part, whole }, rulesAdded, checksAdded,
+ * selfEditsWithoutYes } | null
+ */
+export function learningKept(l) {
+  if (!l) return null;
+  return {
+    pruneProposals: l.prune ? l.prune.result.proposals.length : null,
+    caught: l.caught?.judged ? { part: l.caught.caught, whole: l.caught.judged } : null,
+    rulesAdded: l.rvc ? l.rvc.added.length : null,
+    checksAdded: l.rvc?.checks ? l.rvc.checks.length : null,
+    selfEditsWithoutYes: l.self ? l.self.edits.filter((e) => !e.yes).length : null,
+  };
+}
+
 // ---------- the section ----------
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

@@ -58,6 +58,12 @@
 //                      (prune-rules.mjs, full run only), the share of repeated Material finding kinds that reached a
 //                      lessons list within 7 days, rules added against checks added, and merged changes to the AI's
 //                      own instructions with no yes from the owner (full run only), each named.
+//   One Door           (objective O7; touches.mjs, ONE_DOOR_HOW says how each is counted) per ISO week, from the same
+//                      days: pastes between tabs (an owner message repeating a block another tab's AI wrote in the 7
+//                      days before, matched on fingerprints), "what do I paste?" asks (PASTE_ASKS), commands typed in
+//                      an AI tab (a Terminal window can't be seen) and, as their visible proxy, AI messages asking the
+//                      owner to run something (RUN_ASKS); target 0 of each. Days saved before these counts existed are
+//                      named, not read as 0, and the trend then says the counts are not comparable.
 //   Minimizer          (objective O11; usage.mjs, which says how each is counted) per ISO week and for the window, from
 //                      every project's local Claude Code and Codex chat records, usage fields only: the share of model
 //                      calls with more than 300k tokens of conversation (overall, the owner's tabs, helpers), calls by
@@ -78,6 +84,7 @@ import { pastTime } from '../../shared/still-waiting.mjs';
 import { fixCommits, logArgs } from '../lessons/fix-commits.mjs';
 import { REPEAT_DAYS, addDays, dayStart, DAY_MS, duration, localDay, median, parseOptions, percent, repoOf, SEARCH_CAP, searchAll } from './common.mjs';
 import { tickedClasses } from '../lessons/ticks.mjs';
+import { oneDoorLines } from './touches.mjs';
 import { CHAT_KEEP_DAYS, countTouches, fromDays, githubComments, HEURISTIC, isoWeek, liveHolds, measuresDir, mondayOf, projectOf, readWeek, saveWeeks, summary, weekly, weekStart } from './touches.mjs';
 import { findingRepeats, findingsCover, findingsFile, readFindings } from './findings.mjs';
 import { readSaved, savedBase, saveScorecard, trendLines, windowKey } from './saved.mjs';
@@ -85,7 +92,7 @@ import { countUsage, usageKept, usageMeasures, usageSection } from './usage.mjs'
 import { duplicateBuilds, goToLive, mergeWaitFromReady, OVER_MS, readTopRecords, tickingMerge, topCardTaken } from './maximizer.mjs';
 import { loadRows } from '../next/ready.mjs';
 import { realFs, topRecordFile } from '../next/common.mjs';
-import { isInstructionFile, lessonsCaught, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
+import { isInstructionFile, learningKept, lessonsCaught, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
 import { NO_RULE_FILE, pruneList } from './prune-rules.mjs';
 import { ownerLogin } from '../review/pr.mjs';
 
@@ -490,6 +497,7 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
     out.push('', `How it is counted: messages the owner typed in Claude Code tabs whose folder is ${touches.project} (or one of its worktrees), and in Codex sessions run there; tool results, system and hook text, compaction summaries, messages from other sessions or agents, and pasted blocks are left out; pastes are counted on their own. Weeks are ISO weeks (Monday to Sunday); a week the ${unit} covers only in part is marked "(part)" ("(not over)" while it runs) and counts only its days inside the ${unit}. ${HEURISTIC[0].toUpperCase()}${HEURISTIC.slice(1)}. Only counts are read out; no message text.`);
   }
   out.push('');
+  out.push(...oneDoorLines(touches, unit));
 
   // The minimizer (O11): model calls, conversation size and model per job, from usage.mjs.
   if (usage) out.push(...usageSection({ m: usage.measures, win, now, unreadable: usage.unreadable, unit }));
@@ -500,7 +508,7 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
     if (!trend.prev) out.push(`No earlier saved ${light ? 'light weekly' : 'full monthly'} scorecard of this repository covering a whole ${unit} before this one, so there is no trend yet. A ${light ? 'weekly' : 'monthly'} page is compared only with an earlier ${light ? 'weekly' : 'monthly'} page.`);
     else {
       out.push(`Against ${trend.prev.label} (saved ${trend.prev.made.slice(0, 10)}).${win.toDate ? ` This page covers the ${unit} only to date, so its totals are for fewer days; the shares and the per-day figure compare fairly.` : ''}`, '');
-      if (trend.incomplete) out.push(`The touch lines are incomplete: ${trend.incomplete}.`, '');
+      if (trend.incomplete) out.push(`The touch and One Door lines are incomplete: ${trend.incomplete}.`, '');
       if (!trend.lines.length) out.push('No measure was counted on both.');
       for (const l of trend.lines) out.push(`- ${l}`);
     }
@@ -713,7 +721,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     counted = await countTouchesFn({ home, since: weekStart(win.from) });
     // Day by day: a saved weekly count when one covers the day, else the chat records while they still hold it.
     const live = {};
-    for (const ps of Object.values(weekly(counted.turns.filter((t) => t.project === project)))) Object.assign(live, ps[project]?.days ?? {});
+    for (const ps of Object.values(weekly(counted.turns.filter((t) => t.project === project), (counted.asked ?? []).filter((a) => a.project === project)))) Object.assign(live, ps[project]?.days ?? {});
     const saved = {};
     for (const w of weeksIn(win)) {
       const f = readWeek(home, w, readFile);
@@ -797,15 +805,19 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     duplicateBuilds: keep?.dups ? keep.dups.duplicates.length : null,
     goToLiveMedianDays: keep?.live?.done.length ? keep.live.median : null,
     intoChecks: intoChecks?.classes?.length ? { part: intoChecks.classes.filter((c) => c.check).length, whole: intoChecks.classes.length } : null,
+    oneDoor: touches ? { relays: touches.total.relays, pasteAsks: touches.total.pasteAsks, commands: touches.total.commands, runAsks: touches.total.runAsks, daysNotCounted: touches.coverage.missing.length + touches.total.doorMissing.length } : null,
     touches: touches ? { messages: touches.total.messages, outside: touches.total.outside, pastes: touches.total.pastes, perActiveDay: touches.total.perActiveDay, complete: !touches.coverage.missing.length, daysMissing: touches.coverage.missing.length } : null,
     usage: usageKept(usage?.measures),
+    learning: learningKept(learning),
   };
   const save = flags.has('--save');
   const keptDir = measuresDir(home);
   const base = savedBase(keptDir, repo, win, light, readFile);
   const prev = readSaved(keptDir, repo, { light, from: win.from, exceptBase: save ? base : null, readDir, readFile });
   const short = (x, when) => (x && x.complete === false ? `${when} left out ${x.daysMissing} day${x.daysMissing === 1 ? '' : 's'}` : null);
-  const gaps = prev ? [short(prev.measures?.touches, 'the earlier page'), short(measures.touches, 'this page')].filter(Boolean) : [];
+  // The One Door counts also leave out days saved before they existed (doorMissing): named here too, not only the touch days.
+  const door = (x, when) => (x && x.daysNotCounted ? `${when} has ${x.daysNotCounted} day${x.daysNotCounted === 1 ? '' : 's'} without One Door counts` : null);
+  const gaps = prev ? [short(prev.measures?.touches, 'the earlier page'), short(measures.touches, 'this page'), door(prev.measures?.oneDoor, 'the earlier page'), door(measures.oneDoor, 'this page')].filter(Boolean) : [];
   const trend = { prev, lines: prev ? trendLines(prev, measures) : [], incomplete: gaps.length && prev?.measures?.touches && measures.touches ? gaps.join('; ') : null };
   const page = render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light, found, touches, trend, keep, usage, learning, now }).trimEnd();
   print(page);

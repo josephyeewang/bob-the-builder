@@ -397,7 +397,7 @@ test('touches: weekly saves hold per-day counts; a week not over is partial and 
   const w49 = readWeek(home, '2026-W49');
   assert.equal(w49.covered.length, 7);
   assert.deepEqual([w49.partial, w49.unfinished], [false, false]);
-  assert.deepEqual(w49.projects['/work/demo-app'].days['2026-12-01'], { tabs: 2, messages: 3, outside: 1, pastes: 1, pasteOnly: 0 });
+  assert.deepEqual(w49.projects['/work/demo-app'].days['2026-12-01'], { tabs: 2, messages: 3, outside: 1, pastes: 1, pasteOnly: 0, relays: 0, pasteAsks: 0, commands: 0, runAsks: 0 });
   assert.equal(w49.projects['/work/demo-app'].messages, 9);
   const w50 = readWeek(home, '2026-W50');
   assert.deepEqual(w50.covered, ['2026-12-07', '2026-12-08']);
@@ -444,7 +444,33 @@ test('scorecard: a month whose first days\' chat records are gone is counted fro
   // The next month's page compares with it and says its touch lines are incomplete.
   const feb = capture();
   await scorecard({ argv: ['--dir', dir, '--repo', 'o/r'], io: fakeGh().io, now: new Date(2027, 1, 1, 8), home: bare, countTouchesFn: async () => ({ weeks: {}, turns: [], notes: [], partial: false }), ...feb });
-  assert.match(feb.lines.join('\n'), /The touch lines are incomplete: the earlier page left out 2 days/);
+  assert.match(feb.lines.join('\n'), /The touch and One Door lines are incomplete: the earlier page left out 2 days/);
+});
+
+test('scorecard: days saved before the One Door counts existed are named, mark the page incomplete, and make the One Door trend not comparable', async () => {
+  const dir = repo();
+  const project = realpathSync(dir);
+  const all = turnsOn(project, { 1: 3, 2: 2, 20: 5 });
+  const live = async () => { const turns = all.filter((t) => t.at >= new Date(2026, 11, 3)); return { weeks: weekly(turns), turns, notes: ['fake records'], partial: false }; };
+  const home = tempDir('orch-keep-home-');
+  saveWeeks(home, weekly(all.filter((t) => t.at < new Date(2026, 11, 7))), { now: new Date(2026, 11, 7, 8, 30), since: new Date(2026, 10, 30) });
+  // An older save: the same file without the One Door counts.
+  const f = join(home, '.bob', 'measures', 'touches-2026-W49.json');
+  const old = JSON.parse(readFileSync(f, 'utf8'));
+  for (const p of Object.values(old.projects)) for (const d of Object.values(p.days)) for (const k of ['relays', 'pasteAsks', 'commands', 'runAsks']) delete d[k];
+  writeFileSync(f, JSON.stringify(old));
+  const dec = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--save'], io: fakeGh().io, now: new Date(2027, 0, 1, 8), home, countTouchesFn: live, ...dec });
+  const t = dec.lines.join('\n');
+  assert.match(t, /\*\*Not counted on 2 days:\*\* 2026-12-01, 2026-12-02 \(2 saved before these counts existed\)/);
+  const kept = JSON.parse(readFileSync(join(home, '.bob', 'measures', 'scorecard-2026-12-full.json'), 'utf8'));
+  assert.equal(kept.measures.oneDoor.daysNotCounted, 2);
+  const jan = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r'], io: fakeGh().io, now: new Date(2027, 1, 1, 8), home, countTouchesFn: async () => ({ weeks: {}, turns: [], notes: [], partial: false }), ...jan });
+  const j = jan.lines.join('\n');
+  assert.match(j, /The touch and One Door lines are incomplete: .*the earlier page has 2 days without One Door counts/);
+  assert.match(j, /One Door counts \(pastes between tabs, "what do I paste\?", commands typed, asks to run\): not comparable: \d+ days not counted \(the earlier page 2, /);
+  assert.doesNotMatch(j, /Pastes between tabs: \d+ →/);
 });
 
 test('trend: the repeat count is compared only when both pages used the same source', () => {

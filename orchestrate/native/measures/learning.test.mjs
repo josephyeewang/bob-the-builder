@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { runCmd } from '../../ao/review/io.mjs';
 import { approvalComment } from '../review/merge-pr.mjs';
-import { isInstructionFile, lessonsCaught, listNames, ownerQuotesIn, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
+import { trendLines } from './saved.mjs';
+import { isInstructionFile, learningKept, lessonsCaught, listNames, ownerQuotesIn, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
 import { run as scorecard } from './scorecard.mjs';
 
 const NOW = new Date(2026, 11, 20, 12, 0, 0); // 20 Dec 2026, local noon
@@ -155,6 +156,20 @@ test('render: each line says how it is counted; the light run leaves out the two
   assert.match(light, /\*\*The AI never edits its own instructions:\*\* not counted in this light weekly run/);
   assert.match(light, /no kind of Material finding came back in the week/);
   assert.equal((light.match(/How it is counted:/g) ?? []).length, 4);
+});
+
+test('trend: the saved Learning numbers trend only where both pages counted them, beside One Door\'s', () => {
+  const kept = learningKept({ prune: { result: { proposals: [1, 2] } }, caught: { caught: 1, judged: 2 }, rvc: { added: ['a'], checks: [] }, self: { edits: [{ yes: null }, { yes: 'x' }] } });
+  assert.deepEqual(kept, { pruneProposals: 2, caught: { part: 1, whole: 2 }, rulesAdded: 1, checksAdded: 0, selfEditsWithoutYes: 1 });
+  const light = learningKept({ prune: null, caught: { caught: 0, judged: 0 }, rvc: { added: [], checks: null }, self: null });
+  assert.deepEqual(light, { pruneProposals: null, caught: null, rulesAdded: 0, checksAdded: null, selfEditsWithoutYes: null });
+  const lines = trendLines({ measures: { learning: kept, oneDoor: { relays: 1, pasteAsks: 0, commands: 0, runAsks: 0, daysNotCounted: 0 } } }, { learning: { ...kept, pruneProposals: 0, caught: { part: 2, whole: 2 }, selfEditsWithoutYes: 0 }, oneDoor: { relays: 0, pasteAsks: 0, commands: 0, runAsks: 0, daysNotCounted: 0 } });
+  assert.ok(lines.some((l) => /^Stale rules proposed for removal: 2 → 0/.test(l)), lines.join('\n'));
+  assert.ok(lines.some((l) => /^Repeated finding kinds on a lessons list within 7 days: 50% → 100%/.test(l)));
+  assert.ok(lines.some((l) => /^Changes to the AI's own instructions with no yes from the owner: 1 → 0/.test(l)));
+  assert.ok(lines.some((l) => /^Pastes between tabs: 1 → 0/.test(l)), 'One Door still trends');
+  assert.ok(!trendLines({ measures: { learning: light } }, { learning: kept }).some((l) => /Stale rules|Checks added|within 7 days/.test(l)), 'not counted on one page: no line');
+  assert.deepEqual(trendLines({ measures: {} }, { learning: kept }), [], 'an older page with no Learning numbers');
 });
 
 // ---------- end to end in the scorecard ----------

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Touch count (roadmap row R-LS-1): how often the owner has to step in, per project and ISO week, counted from the
 // owner's own local chat records. It reads ONLY the fields it needs (who sent a turn, when, in which tab and folder,
-// and whether its text is a paste); it never prints, saves or sends any message text, only counts.
+// whether its text is a paste, and for One Door (below) the text's fingerprints, its phrases and whether it is a
+// command, all in memory); it never prints, saves or sends any message text, only counts.
 //
 //   node orchestrate/native/measures/touches.mjs [--weeks 4] [--project <folder>] [--save] [--json]
 //
@@ -24,6 +25,16 @@
 //   outside the front door   A HEURISTIC: for each project-day, the tab with the most owner messages is taken as that
 //                   day's front door; every message in any other tab of that project that day counts as a touch
 //                   outside it. A day with one tab has none.
+//   One Door (objective O7; the target is 0 of each in a week; ONE_DOOR_HOW says how each is counted):
+//   relays          pastes between tabs: owner messages (typed or pasted) repeating a block another tab's AI wrote in
+//                   the RELAY_DAYS before, in any project. To match, the AI's text is read too (Claude Code "assistant"
+//                   text blocks, Codex "output_text"), from RELAY_DAYS before the window; only fingerprints (hashes)
+//                   of it are kept, in memory, never the text.
+//   pasteAsks       owner messages asking what to paste, run or type, or which tab (PASTE_ASKS, a fixed list).
+//   commands        owner messages in an AI tab that are a shell command: a "!" line, or one bare command line
+//                   (SHELL_COMMANDS). Commands pasted into a Terminal window leave no record here and can't be seen.
+//   runAsks         the visible proxy for those: AI messages asking the owner to run something (RUN_ASKS: paste into
+//                   Terminal, a new Terminal window, a "! <cmd>" line), counted under the tab's project.
 //
 // A record copied into another file (a resumed or forked session) is counted once, by its record id.
 //
@@ -119,8 +130,270 @@ export function textCounts(text) {
   return { typed: rest.length > 0 && !NOT_TYPED_START.test(rest), pastes };
 }
 
+// ---------- One Door (objective O7): pastes between tabs, "what do I paste?", commands typed ----------
+
+/** How far back a paste between tabs looks for the AI text it copies. */
+export const RELAY_DAYS = 7;
+/** Fingerprints: hashes of RELAY_K letters and digits in a row, the smallest of each RELAY_W in a row kept (winnowing). */
+export const RELAY_K = 24;
+export const RELAY_W = 24;
+/** A copied block: this many letters and digits in a row matched (about 200 characters of text) … */
+export const RELAY_MIN_CHARS = 120;
+/** … or this many whole lines (each with LINE_MIN letters or digits) from one other tab. */
+export const RELAY_MIN_LINES = 3;
+const LINE_MIN = 8;
+/** At most this many tabs are kept for one fingerprint; text shown in more tabs than that is boilerplate. */
+const SAID_TABS = 6;
+
+/** The owner asking what to paste, run or type, or which tab: phrases matched in the owner's own words (pasted blocks
+ * left out), lower case, punctuation and apostrophes taken out, as whole words. The one list; the page names it. */
+export const PASTE_ASKS = Object.freeze([
+  'what do i paste', 'what should i paste', 'what do i need to paste', 'where do i paste', 'where should i paste', 'what am i pasting', 'what am i supposed to paste', 'what to paste', 'where to paste',
+  'what do i copy', 'what should i copy', 'where do i copy',
+  'what do i run', 'what should i run', 'what do i need to run', 'where do i run', 'where should i run', 'what am i supposed to run', 'tell me what to run',
+  'what do i type', 'what should i type', 'where do i type', 'where should i type', 'what am i supposed to type', 'tell me what to type',
+  'what do i do in the other tab', 'what do i say in the other tab', 'what do i tell the other tab', 'what do i say to the other tab',
+  'which tab do i', 'which tab should i', 'which window do i', 'which terminal do i',
+]);
+
+/** First words that make a one-line message a shell command. STRICT ones count alone ("git status"); the rest need a
+ * shell sign in the line (a flag, a path, a pipe, a redirect, an "=" or "$"). */
+export const SHELL_COMMANDS = Object.freeze({
+  strict: ['git', 'gh', 'gcloud', 'npm', 'npx', 'node', 'python', 'python3', 'pip', 'pip3', 'brew', 'cd', 'ls', 'pwd', 'launchctl', 'vercel', 'supabase', 'tailscale', 'pnpm', 'yarn', 'bun', 'jq', 'shellcheck', 'pmset', 'caffeinate', 'killall', 'pkill'],
+  withSign: ['cat', 'rm', 'cp', 'mv', 'mkdir', 'chmod', 'chown', 'sudo', 'curl', 'defaults', 'grep', 'find', 'tail', 'head', 'touch', 'ln', 'export', 'source', 'bash', 'sh', 'zsh', 'open', 'echo', 'claude', 'codex', 'which', 'docker', 'ssh', 'scp', 'rsync', 'xattr', 'osascript', 'tmux', 'code', 'ps', 'kill', 'deno'],
+});
+const STRICT = new Set(SHELL_COMMANDS.strict);
+const WITH_SIGN = new Set(SHELL_COMMANDS.withSign);
+// Ordinary English words: a line holding one is a sentence about a command, not a command.
+const ENGLISH = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'it', 'this', 'that', 'please', 'why', 'what', 'how', 'my', 'you', 'i', 'to', 'of', 'and', 'for', 'in', 'on', 'not', 'did', 'does', 'do', 'should', 'can', 'still', 'again', 'now']);
+const SHELL_SIGN = /(^|\s)--?[A-Za-z]|[/~|<>=$`;&]|\s\.\.?(\s|$)/;
+const PASTE_TAG = /<\/?(pasted_content|bash-input|command-[a-z]+)\b[^>]*>/g;
+
+/** Text as the fingerprints see it: lower case, letters and digits only, so line wraps, markdown and a terminal's
+ * indentation do not change it. */
+export const normalise = (text) => String(text ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+const words = (text) => ` ${String(text ?? '').toLowerCase().replace(/['’`]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+
+/** Whether the owner's own words (pasted blocks left out) ask what to paste, run or type, or which tab. */
+export function asksWhatToPaste(text) {
+  // Only a question counts: the sentence holding the phrase ends in "?" or starts with a question word, so "I'll paste
+  // what Terminal printed" or "let me know what to run when you are back" is not an ask.
+  const own = String(text ?? '').replace(PASTE, ' ');
+  for (const m of own.matchAll(/[^.!?\n]+([.!?]|\n|$)/g)) {
+    const w = words(m[0]);
+    if (!PASTE_ASKS.some((p) => w.includes(` ${p} `))) continue;
+    if (m[1] === '?' || QUESTION_START.test(w)) return true;
+  }
+  return false;
+}
+const QUESTION_START = /^ (?:(?:ok|okay|so|and|but|then|um|hmm|wait) )*(?:what|where|which|how|should)\b/;
+
+/** Whether the owner's message is a shell command: a Claude Code "!" line (<bash-input>), a line starting with "!", or
+ * one bare command line. */
+export function typedCommand(text) {
+  const t = String(text ?? '');
+  if (/^\s*<bash-input>/.test(t)) return true;
+  const own = t.replace(PASTE, ' ').trim();
+  if (!own) return false;
+  if (own.startsWith('!') && own.length > 1 && !/^!\s*$/.test(own)) return true;
+  if (own.includes('\n') || own.length > 400 || own.endsWith('?')) return false;
+  const line = own.replace(/^\$\s+/, '');
+  const tokens = line.split(/\s+/);
+  const first = tokens[0];
+  if (line.replace(/(["']).*?\1/g, ' ').split(/\s+/).some((x) => ENGLISH.has(x.toLowerCase()))) return false; // quoted text (a commit message) left out
+  if (/^(\.{1,2}|~)?\/[\w.-]/.test(first)) return true;
+  if (STRICT.has(first)) return true;
+  return WITH_SIGN.has(first) && SHELL_SIGN.test(line.slice(first.length));
+}
+
 /**
- * One Claude Code record → null (not the owner's) or { id, session, at, project, typed, pastes }.
+ * An AI message asking the owner to run something himself: patterns matched on its words (lower case, punctuation and
+ * apostrophes taken out), and a "! <cmd>" instruction in its raw text. The one list; the page names it. A message counts
+ * once however many it holds.
+ */
+export const RUN_ASKS = Object.freeze([
+  /\bpaste\b(?: \S+){0,8} (?:in|into) (?:a |the |your )?(?:new )?terminal\b/,
+  /\b(?:in|open) (?:a |the )?new terminal (?:window|tab)\b/,
+  /\bopen (?:the )?terminal(?: app)? and (?:paste|run|type)\b/,
+  /\b(?:run|type|paste) (?:this|these|it|the following)(?: \S+){0,4} in (?:the )?terminal(?: app)?\b/,
+  /\bin the claude code prompt\b/,
+]);
+/**
+ * A "! <cmd>" the owner is told to type in an AI tab (BANG_ASK). Code such as `!seen.has(id)` or `if (!x)` is not one:
+ * - a line of its own (in a fenced block or not) that starts "! " and then a known shell command (SHELL_COMMANDS);
+ * - or "! <cmd>" in backticks, the command a known shell command, with "Claude Code prompt" or the word "type" within
+ *   BANG_NEAR characters of it.
+ */
+const BANG_LINE = /^[ \t]*![ \t]+([A-Za-z][\w.-]*)/gm;
+const BANG_INLINE = /`![ \t]?([A-Za-z][\w.-]*)[^`\n]*`/g;
+const BANG_NEAR = 160;
+const BANG_SAYS = /claude code prompt|\btype\b/i;
+const isShell = (w) => STRICT.has(w) || WITH_SIGN.has(w);
+export function bangAsk(text) {
+  const t = String(text ?? '');
+  for (const m of t.matchAll(BANG_LINE)) if (isShell(m[1])) return true;
+  for (const m of t.matchAll(BANG_INLINE)) {
+    if (!isShell(m[1])) continue;
+    if (BANG_SAYS.test(t.slice(Math.max(0, m.index - BANG_NEAR), m.index + m[0].length + BANG_NEAR))) return true;
+  }
+  return false;
+}
+
+/** Whether an AI message asks the owner to run something himself (RUN_ASKS, bangAsk). */
+export function asksOwnerToRun(text) {
+  const t = String(text ?? '');
+  if (bangAsk(t)) return true;
+  const w = words(t);
+  return RUN_ASKS.some((r) => r.test(w));
+}
+
+// Two rolling hashes, joined into one number below 2^53: a collision needs both to collide.
+const P1 = 2147483647;
+const P2 = 1000000007;
+const B1 = 131;
+const B2 = 137;
+const LOW = 4194304; // 2^22
+
+function kgrams(s, k) {
+  const n = s.length - k + 1;
+  if (n <= 0) return [];
+  let p1 = 1;
+  let p2 = 1;
+  for (let i = 0; i < k - 1; i += 1) { p1 = (p1 * B1) % P1; p2 = (p2 * B2) % P2; }
+  let h1 = 0;
+  let h2 = 0;
+  for (let i = 0; i < k; i += 1) { const c = s.charCodeAt(i); h1 = (h1 * B1 + c) % P1; h2 = (h2 * B2 + c) % P2; }
+  const out = new Array(n);
+  out[0] = h1 * LOW + (h2 % LOW);
+  for (let i = 1; i < n; i += 1) {
+    const o = s.charCodeAt(i - 1);
+    const c = s.charCodeAt(i + k - 1);
+    h1 = ((((h1 - ((o * p1) % P1) + P1) % P1) * B1) + c) % P1;
+    h2 = ((((h2 - ((o * p2) % P2) + P2) % P2) * B2) + c) % P2;
+    out[i] = h1 * LOW + (h2 % LOW);
+  }
+  return out;
+}
+
+/**
+ * Winnowed fingerprints of normalised text: [[hash, position]], the smallest k-gram hash of every w in a row (the
+ * rightmost on a tie), each kept once. Any run of at least k + w − 1 letters and digits two texts share gives both the
+ * same fingerprint, and a longer run gives one at least every w positions.
+ */
+export function fingerprints(norm, k = RELAY_K, w = RELAY_W) {
+  const h = kgrams(norm, k);
+  const out = [];
+  if (!h.length) return out;
+  if (h.length < w) { let m = 0; for (let i = 1; i < h.length; i += 1) if (h[i] <= h[m]) m = i; out.push([h[m], m]); return out; }
+  const dq = [];
+  let last = -1;
+  for (let i = 0; i < h.length; i += 1) {
+    while (dq.length && h[dq[dq.length - 1]] >= h[i]) dq.pop();
+    dq.push(i);
+    if (dq[0] <= i - w) dq.shift();
+    if (i >= w - 1 && dq[0] !== last) { last = dq[0]; out.push([h[last], last]); }
+  }
+  return out;
+}
+
+/** The hashes of a text's lines that hold at least LINE_MIN letters or digits, each once. */
+export function lineHashes(text) {
+  const out = new Set();
+  for (const l of String(text ?? '').split('\n')) {
+    const n = normalise(l);
+    if (n.length < LINE_MIN) continue;
+    out.add(kgrams(n, n.length)[0]);
+  }
+  return [...out];
+}
+
+/** What a text's paste check needs: its fingerprints and line hashes. The text itself is not kept. */
+export const pieces = (text) => { const t = String(text ?? '').replace(PASTE_TAG, '\n'); return { fp: fingerprints(normalise(t)), lines: lineHashes(t) }; };
+
+function put(map, h, s, at) {
+  const e = map.get(h);
+  if (!e) { map.set(h, [s, at, at]); return; }
+  for (let i = 0; i < e.length; i += 3) if (e[i] === s) { if (at < e[i + 1]) e[i + 1] = at; if (at > e[i + 2]) e[i + 2] = at; return; }
+  if (e.length < 3 * SAID_TABS) e.push(s, at, at);
+}
+
+/**
+ * What the AI wrote, as fingerprints and line hashes, with the tab and the first and last time each was written.
+ * relayed() says whether an owner message repeats a block another tab wrote in the RELAY_DAYS before it.
+ */
+export class SaidIndex {
+  constructor() { this.grams = new Map(); this.lines = new Map(); this.ids = new Map(); }
+  #id(session) { if (!this.ids.has(session)) this.ids.set(session, this.ids.size); return this.ids.get(session); }
+  /** One AI message: { session, at (ms), fp, lines } (from pieces()). */
+  add({ session, at, fp, lines }) {
+    const s = this.#id(String(session));
+    for (const [h] of fp) put(this.grams, h, s, at);
+    for (const h of lines) put(this.lines, h, s, at);
+  }
+  /** The other tabs that wrote a hash in the RELAY_DAYS before `at`. */
+  #from(e, s, at) {
+    const out = [];
+    if (!e) return out;
+    const back = at - RELAY_DAYS * 86_400_000;
+    for (let i = 0; i < e.length; i += 3) if (e[i] !== s && e[i + 1] < at && e[i + 2] >= back) out.push(e[i]);
+    return out;
+  }
+  /** Whether an owner message ({ fp, lines } from pieces()) in tab `session` at `at` (ms) is a paste between tabs. */
+  relayed(session, at, { fp, lines }) {
+    const s = this.ids.has(String(session)) ? this.ids.get(String(session)) : -1;
+    // One unbroken run: matched fingerprints in a row, each starting where the one before still covers (k letters on),
+    // with no unmatched fingerprint between. The run covers from its first fingerprint to the last one's end.
+    let start = -1;
+    let end = -1;
+    for (const [h, p] of [...fp].sort((a, b) => a[1] - b[1])) {
+      if (!this.#from(this.grams.get(h), s, at).length) { start = -1; continue; }
+      if (start < 0 || p > end) start = p;
+      end = p + RELAY_K;
+      if (end - start >= RELAY_MIN_CHARS) return true;
+    }
+    const per = new Map();
+    for (const h of lines) for (const o of new Set(this.#from(this.lines.get(h), s, at))) { const n = (per.get(o) ?? 0) + 1; if (n >= RELAY_MIN_LINES) return true; per.set(o, n); }
+    return false;
+  }
+}
+
+/**
+ * The scorecard's One Door section (objective O7), from its touches: { weeks: [{ week, partial, unfinished, missing,
+ * relays, pasteAsks, commands, runAsks, doorMissing }], total, coverage } (null when the chat records could not be read).
+ * → [line]
+ */
+export function oneDoorLines(touches, unit = 'month') {
+  const out = ['## One Door: nothing to relay (objective O7)', ''];
+  if (!touches) return [...out, 'Not counted: the chat records could not be read (see "What was read").', ''];
+  const t = touches.total;
+  const gaps = [...(touches.coverage?.missing ?? []), ...(t.doorMissing ?? [])].sort();
+  out.push(`Target: 0 of each in a week. This ${unit}: **${t.relays}** paste${t.relays === 1 ? '' : 's'} between tabs, asked "what do I paste?" **${t.pasteAsks}** time${t.pasteAsks === 1 ? '' : 's'}, **${t.commands}** command${t.commands === 1 ? '' : 's'} typed in an AI tab; AI tabs asked the owner to run something **${t.runAsks}** time${t.runAsks === 1 ? '' : 's'}.`);
+  if (gaps.length) out.push(`**Not counted on ${gaps.length} day${gaps.length === 1 ? '' : 's'}:** ${gaps.join(', ')}${t.doorMissing?.length ? ` (${t.doorMissing.length} saved before these counts existed)` : ''}${touches.coverage?.missing?.length ? ` (${touches.coverage.missing.length} with no record left)` : ''}; the numbers are low by whatever happened then.`);
+  out.push('', '| Week | Pastes between tabs | Asked "what do I paste?" | Commands typed in an AI tab | AI asked the owner to run something |', '|---|---|---|---|---|');
+  for (const w of touches.weeks) {
+    const not = (w.missing ?? 0) + (w.doorMissing?.length ?? 0);
+    out.push(`| ${w.week}${w.unfinished ? ' (not over)' : w.partial ? ' (part)' : ''}${not ? ` (${not} day${not === 1 ? '' : 's'} not counted)` : ''} | ${w.relays} | ${w.pasteAsks} | ${w.commands} | ${w.runAsks} |`);
+  }
+  out.push('', `- **Pastes between tabs.** How it is counted: ${ONE_DOOR_HOW.relays}.`);
+  out.push(`- **Asked "what do I paste?".** How it is counted: ${ONE_DOOR_HOW.pasteAsks}.`);
+  out.push(`- **Commands typed in an AI tab.** How it is counted: ${ONE_DOOR_HOW.commands}.`);
+  out.push(`- **AI asked the owner to run something.** How it is counted: ${ONE_DOOR_HOW.runAsks}.`);
+  out.push('', `Counted for this project's tabs, as the touches above; a paste counts here when the owner pasted into this project, wherever the block came from. Only counts are read out; no message text.`, '');
+  return out;
+}
+
+/** How each One Door count is counted, for the page and the command. */
+export const ONE_DOOR_HOW = {
+  relays: `an owner message, typed or pasted, counts once when it repeats a block that another tab's AI wrote in the ${RELAY_DAYS} days before it, in any project: about 200 characters in a row (one unbroken run of matched text covering ${RELAY_MIN_CHARS} or more letters and digits; it is found by fingerprints, so a run that long is usually caught and one of about ${RELAY_MIN_CHARS + RELAY_W * 2} always is; spacing, punctuation, markdown and line breaks are ignored, so a copy out of a terminal still matches), or ${RELAY_MIN_LINES} or more whole lines from one other tab. It is matched on fingerprints (hashes) of the text made in memory; no text is kept. A tab's own earlier text does not count. It cannot see where the owner copied from, only that another tab wrote the block first, so a block copied from a file another tab had also shown counts too. Text shown in more than ${SAID_TABS} tabs is matched against the first ${SAID_TABS} only`,
+  pasteAsks: `an owner message whose own words (pasted blocks left out) hold one of a fixed list of phrases (PASTE_ASKS in touches.mjs, ${PASTE_ASKS.length} phrases), such as "what do I paste", "what should I run", "where do I type" or "which tab do I", in a question: the sentence ends in "?" or starts with what, where, which, how or should. Other wording is missed`,
+  commands: 'an owner message in a Claude Code or Codex tab that is a shell command: a "!" line in Claude Code, a message starting with "!", or one bare command line (its first word a known shell command such as git, npm or cd, and no ordinary English word such as "the" or "is"). Commands typed or pasted into a Terminal window leave no record that can be read here, so they are NOT counted: a 0 here does not mean the owner ran no command. The next line is the visible proxy for them',
+  runAsks: `an AI message (Claude Code or Codex, in the project's tabs) that asks the owner to run something himself, counted once per message: a fixed list of patterns (RUN_ASKS in touches.mjs, ${RUN_ASKS.length} patterns) such as "paste … into Terminal", "in a new Terminal window", "open Terminal and paste" or "in the Claude Code prompt", or a "! <cmd>" for the Claude Code prompt (bangAsk: a line of its own starting "! " and a known shell command, or one in backticks with "Claude Code prompt" or "type" nearby; code such as "!seen.has(id)" does not count). Headless runs (entrypoint sdk) are left out. Other wording is missed, and a message that only quotes such words counts too. The target is 0: Bob runs commands itself`,
+};
+
+/**
+ * One Claude Code record → null (not the owner's) or { id, session, at, project, typed, pastes, asks, command, match }:
+ * asks and command are the One Door tests; match is the message's fingerprints for the paste check (pieces()), dropped
+ * once countTouches has checked it.
  * Reads only: type, isSidechain, isMeta, isCompactSummary, isVisibleInTranscriptOnly, toolUseResult (present or not),
  * origin.kind, turnOrigin, promptSource, uuid, sessionId, timestamp, cwd and message.content.
  */
@@ -143,7 +416,20 @@ export function ownerTurn(o) {
   if (Number.isNaN(at.getTime())) return null;
   const { typed, pastes } = textCounts(text);
   if (!typed && !pastes) return null;
-  return { id: o.uuid ? String(o.uuid) : null, session: String(o.sessionId ?? ''), at, project: projectOf(o.cwd), typed, pastes };
+  return { id: o.uuid ? String(o.uuid) : null, session: String(o.sessionId ?? ''), at, project: projectOf(o.cwd), typed, pastes, asks: asksWhatToPaste(text), command: typedCommand(text), match: pieces(text) };
+}
+
+/** One Claude Code record → null, or the AI's own text in it as { id, session, at (ms), fp, lines } (pieces()). Reads
+ * only: type, isSidechain, entrypoint, uuid, sessionId, timestamp, cwd and the text blocks of message.content. A
+ * headless run (entrypoint "sdk…", an orchestrated helper; usage.mjs reads it the same way) is no tab the owner reads. */
+export function aiSaid(o) {
+  if (!o || o.type !== 'assistant' || o.isSidechain === true) return null;
+  if (String(o.entrypoint ?? '').startsWith('sdk')) return null;
+  const c = o.message?.content;
+  const text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x?.type === 'text').map((x) => String(x.text ?? '')).join('\n') : '';
+  const at = pastTime(o.timestamp, Date.now()) ?? NaN;
+  if (!text.trim() || !Number.isFinite(at)) return null;
+  return { id: o.uuid ? String(o.uuid) : null, session: String(o.sessionId ?? ''), at, project: projectOf(o.cwd), runAsk: asksOwnerToRun(text), ...pieces(text) };
 }
 
 async function eachLine(file, fn) {
@@ -156,14 +442,18 @@ async function eachLine(file, fn) {
  * file under the same record id; the copy is dropped and the record kept in the file where it first appeared: the file
  * made first (its creation time, then its first record's time, then when it last changed, then its name), so a copy
  * never moves the original tab's messages to the new tab, whatever order the folder lists the files in. Files not
- * changed since `since` are not opened. → { turns, files, unreadable, copies }
+ * changed since `since` are not opened. The AI's own text is read too, from RELAY_DAYS before `since` (so files changed
+ * since then are opened), as fingerprints only, each record once in the same way, for the paste-between-tabs check.
+ * → { turns, said, files, unreadable, unreadableFiles, copies }
  */
 export async function readClaude({ home, since }) {
   const root = join(home, '.claude', 'projects');
   let files = 0;
   let unreadable = 0;
+  const unreadableFiles = [];
+  const back = addDays(since, -RELAY_DAYS).getTime();
   let dirs = [];
-  try { dirs = readdirSync(root); } catch { return { turns: [], files, unreadable, copies: 0, missing: true }; }
+  try { dirs = readdirSync(root); } catch { return { turns: [], said: [], files, unreadable, unreadableFiles, copies: 0, missing: true }; }
   const read = [];
   for (const d of dirs) {
     let names = [];
@@ -171,35 +461,47 @@ export async function readClaude({ home, since }) {
     for (const n of names) {
       const f = join(root, d, n);
       let st;
-      try { st = statSync(f); if (st.mtimeMs < since.getTime()) continue; } catch { continue; }
+      try { st = statSync(f); if (st.mtimeMs < back) continue; } catch { continue; }
       files += 1;
-      const one = { name: `${d}/${n}`, born: st.birthtimeMs > 0 ? st.birthtimeMs : Infinity, mtime: st.mtimeMs, first: Infinity, turns: [] };
+      const one = { name: `${d}/${n}`, born: st.birthtimeMs > 0 ? st.birthtimeMs : Infinity, mtime: st.mtimeMs, first: Infinity, turns: [], said: [] };
       try {
         await eachLine(f, (line) => {
           if (one.first === Infinity && line.includes('"timestamp"')) {
             try { const ts = pastTime(JSON.parse(line)?.timestamp, Date.now()); if (ts !== null) one.first = ts; } catch { /* not a record */ }
           }
-          if (!line.includes('"user"')) return;
+          const ai = line.includes('"assistant"');
+          if (!ai && !line.includes('"user"')) return;
           let o;
           try { o = JSON.parse(line); } catch { return; }
+          if (ai && o?.type === 'assistant') {
+            const a = aiSaid(o);
+            if (a && a.at >= back) one.said.push({ ...a, session: a.session || n.slice(0, -'.jsonl'.length) });
+            return;
+          }
           const t = ownerTurn(o);
           if (t && t.at >= since) one.turns.push({ ...t, session: t.session || n.slice(0, -'.jsonl'.length), source: 'claude' });
         });
-      } catch { unreadable += 1; }
+      } catch { unreadable += 1; unreadableFiles.push(`${d}/${n}`); }
       read.push(one);
     }
   }
   read.sort((x, y) => x.born - y.born || x.first - y.first || x.mtime - y.mtime || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
   const turns = [];
+  const said = [];
   const seen = new Set();
+  const seenSaid = new Set();
   let copies = 0;
   for (const one of read) {
     for (const t of one.turns) {
       if (t.id) { if (seen.has(t.id)) { copies += 1; continue; } seen.add(t.id); }
       turns.push(t);
     }
+    for (const a of one.said) {
+      if (a.id) { if (seenSaid.has(a.id)) continue; seenSaid.add(a.id); }
+      said.push(a);
+    }
   }
-  return { turns, files, unreadable, copies, missing: false };
+  return { turns, said, files, unreadable, unreadableFiles, copies, missing: false };
 }
 
 function firstLine(file) {
@@ -235,10 +537,50 @@ export function codexFolders(home, since) {
 
 export const CODEX_UNKNOWN = '(Codex, folder unknown)';
 
-/** Codex messages from `since` on. → { turns, missing } */
+/**
+ * The Codex AI's own text from `since` on, as fingerprints only: each session file changed since then, its
+ * "response_item" assistant messages ("output_text" parts). → { said, unreadableFiles }
+ */
+export async function codexSaid(home, since) {
+  const said = [];
+  const unreadableFiles = [];
+  const files = [];
+  const root = join(home, '.codex', 'sessions');
+  const walk = (d, depth) => {
+    let names = [];
+    try { names = readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of names) {
+      const p = join(d, e.name);
+      if (e.isDirectory() && depth < 4) walk(p, depth + 1);
+      else if (e.isFile() && e.name.endsWith('.jsonl')) { try { if (statSync(p).mtimeMs >= since.getTime()) files.push(p); } catch { /* gone */ } }
+    }
+  };
+  walk(root, 0);
+  for (const p of files) {
+    let session = null;
+    let cwd = '';
+    try {
+      await eachLine(p, (line) => {
+        if (session === null) { session = ''; try { const o = JSON.parse(line); if (o?.type === 'session_meta') { session = String(o.payload?.id ?? o.payload?.session_id ?? ''); cwd = String(o.payload?.cwd ?? ''); } } catch { /* not a session record */ } return; }
+        if (!line.includes('"assistant"')) return;
+        let o;
+        try { o = JSON.parse(line); } catch { return; }
+        const m = o?.payload;
+        if (o?.type !== 'response_item' || m?.type !== 'message' || m.role !== 'assistant' || !Array.isArray(m.content)) return;
+        const text = m.content.filter((x) => x?.type === 'output_text').map((x) => String(x.text ?? '')).join('\n');
+        const at = pastTime(o.timestamp, Date.now()) ?? NaN;
+        if (!text.trim() || !Number.isFinite(at) || at < since.getTime()) return;
+        said.push({ session: `codex:${session || basename(p)}`, at, project: cwd ? projectOf(cwd) : CODEX_UNKNOWN, runAsk: asksOwnerToRun(text), ...pieces(text) });
+      });
+    } catch { unreadableFiles.push(p.slice(root.length + 1)); }
+  }
+  return { said, unreadableFiles };
+}
+
+/** Codex messages from `since` on, and the Codex AI's text from RELAY_DAYS before. → { turns, said, missing } */
 export async function readCodex({ home, since }) {
   const file = join(home, '.codex', 'history.jsonl');
-  if (!existsSync(file)) return { turns: [], missing: true };
+  if (!existsSync(file)) return { turns: [], said: [], missing: true };
   const folders = codexFolders(home, addDays(since, -2));
   const turns = [];
   try {
@@ -250,18 +592,26 @@ export async function readCodex({ home, since }) {
       const { typed, pastes } = textCounts(o.text);
       if (!typed && !pastes) return;
       const cwd = folders.get(String(o.session_id));
-      turns.push({ source: 'codex', session: `codex:${o.session_id}`, at, project: cwd ? projectOf(cwd) : CODEX_UNKNOWN, typed, pastes });
+      turns.push({ source: 'codex', session: `codex:${o.session_id}`, at, project: cwd ? projectOf(cwd) : CODEX_UNKNOWN, typed, pastes, asks: asksWhatToPaste(o.text), command: typedCommand(o.text), match: pieces(o.text) });
     });
-  } catch { return { turns, missing: false, unreadable: true }; }
-  return { turns, missing: false };
+  } catch { return { turns, said: [], missing: false, unreadable: true }; }
+  const s = await codexSaid(home, addDays(since, -RELAY_DAYS));
+  return { turns, said: s.said, unreadableFiles: s.unreadableFiles, missing: false };
 }
 
-const ZERO_DAY = () => ({ tabs: 0, messages: 0, outside: 0, pastes: 0, pasteOnly: 0 });
+const ZERO_DAY = () => ({ tabs: 0, messages: 0, outside: 0, pastes: 0, pasteOnly: 0, relays: 0, pasteAsks: 0, commands: 0, runAsks: 0 });
+/** The One Door counts of a day. A day saved before they existed lacks them: it is named, never read as 0. */
+export const DOOR_KEYS = ['relays', 'pasteAsks', 'commands', 'runAsks'];
 
-/** A week-project cell's totals from its days. */
+/** A week-project cell's totals from its days. doorMissing: the days that lack the One Door counts. */
 export function fromDays(days) {
-  const c = { messages: 0, pastes: 0, pasteOnly: 0, outside: 0, days };
-  for (const d of Object.values(days)) { c.messages += d.messages; c.pastes += d.pastes; c.pasteOnly += d.pasteOnly; c.outside += d.outside; }
+  const c = { messages: 0, pastes: 0, pasteOnly: 0, outside: 0, relays: 0, pasteAsks: 0, commands: 0, runAsks: 0, doorMissing: [], days };
+  for (const [day, d] of Object.entries(days)) {
+    c.messages += d.messages; c.pastes += d.pastes; c.pasteOnly += d.pasteOnly; c.outside += d.outside;
+    if (DOOR_KEYS.some((k) => !Number.isFinite(d[k]))) { c.doorMissing.push(day); continue; }
+    for (const k of DOOR_KEYS) c[k] += d[k];
+  }
+  c.doorMissing.sort();
   return c;
 }
 
@@ -271,15 +621,24 @@ export function fromDays(days) {
  * A turn with words of its own is a message (and its pastes count too); a turn of pastes only adds to pastes and
  * pasteOnly. Tabs and the front door are judged on messages.
  */
-export function weekly(turns) {
+export function weekly(turns, asked = []) {
   const bySession = new Map(); // project|day → Map session → messages
   const days = {}; // week → project → day → counts
+  for (const a of asked) {
+    const at = new Date(a.at);
+    const w = isoWeek(at);
+    days[w] ??= {};
+    ((days[w][a.project] ??= {})[localDay(at)] ??= ZERO_DAY()).runAsks += 1;
+  }
   for (const t of turns) {
     const day = localDay(t.at);
     const w = isoWeek(t.at);
     days[w] ??= {};
     const d = ((days[w][t.project] ??= {})[day] ??= ZERO_DAY());
     d.pastes += t.pastes;
+    if (t.relay) d.relays += 1;
+    if (t.asks) d.pasteAsks += 1;
+    if (t.command) d.commands += 1;
     if (!t.typed) { d.pasteOnly += 1; continue; }
     d.messages += 1;
     const k = `${t.project}\u0000${day}`;
@@ -309,6 +668,7 @@ export function summary(c) {
   const tabs = days.map((d) => d.tabs);
   return {
     messages: c?.messages ?? 0, pastes: c?.pastes ?? 0, pasteOnly: c?.pasteOnly ?? 0, outside: c?.outside ?? 0, activeDays: days.length,
+    relays: c?.relays ?? 0, pasteAsks: c?.pasteAsks ?? 0, commands: c?.commands ?? 0, runAsks: c?.runAsks ?? 0, doorMissing: c?.doorMissing ?? [],
     tabsPerDayMean: tabs.length ? Math.round((10 * tabs.reduce((a, b) => a + b, 0)) / tabs.length) / 10 : 0,
     tabsPerDayMost: tabs.length ? Math.max(...tabs) : 0,
   };
@@ -318,11 +678,25 @@ export function summary(c) {
 export async function countTouches({ home = homedir(), since, read = { claude: readClaude, codex: readCodex } } = {}) {
   const notes = [];
   const c = await read.claude({ home, since });
-  notes.push(c.missing ? 'Claude Code records: none (~/.claude/projects is missing)' : `Claude Code records: ${c.files} file${c.files === 1 ? '' : 's'} changed since ${localDay(since)} read, ${c.turns.length} owner turn${c.turns.length === 1 ? '' : 's'}${c.copies ? ` (${c.copies} copied into a resumed or forked session counted once)` : ''}${c.unreadable ? `, ${c.unreadable} could not be read` : ''}`);
+  notes.push(c.missing ? 'Claude Code records: none (~/.claude/projects is missing)' : `Claude Code records: ${c.files} file${c.files === 1 ? '' : 's'} changed since ${localDay(addDays(since, -RELAY_DAYS))} read (from ${RELAY_DAYS} days early, for the paste check), ${c.turns.length} owner turn${c.turns.length === 1 ? '' : 's'} from ${localDay(since)}${c.copies ? ` (${c.copies} copied into a resumed or forked session counted once)` : ''}${c.unreadable ? `, ${c.unreadable} could not be read` : ''}`);
   const x = await read.codex({ home, since });
   notes.push(x.missing ? 'Codex records: none (~/.codex/history.jsonl is missing)' : `Codex records: ${x.turns.length} owner message${x.turns.length === 1 ? '' : 's'}${x.unreadable ? ' (read in part)' : ''}`);
   const turns = [...c.turns, ...x.turns];
-  return { weeks: weekly(turns), turns, notes, since, partial: Boolean(c.unreadable || x.unreadable) };
+  // Pastes between tabs: every owner message against what the AI wrote in every tab and project (fingerprints only).
+  const index = new SaidIndex();
+  const said = [...(c.said ?? []), ...(x.said ?? [])];
+  for (const a of said) index.add(a);
+  for (const t of turns) {
+    if (t.match) t.relay = index.relayed(t.session, t.at.getTime(), t.match);
+    delete t.match;
+  }
+  notes.push(`AI text checked for pastes between tabs: ${said.length} message${said.length === 1 ? '' : 's'} from ${localDay(addDays(since, -RELAY_DAYS))} on (fingerprints only, no text kept)`);
+  const bad = [...(c.unreadableFiles ?? []), ...(x.unreadableFiles ?? []).map((f) => `Codex ${f}`)];
+  if (bad.length) notes.push(`could not be read, so their messages are not counted: ${bad.join(', ')}`);
+  // Asks to run something: AI messages in the window (not the look-back) whose text asks the owner to run a command.
+  const asked = said.filter((a) => a.runAsk && a.at >= since.getTime()).map((a) => ({ at: a.at, project: a.project ?? CODEX_UNKNOWN }));
+  notes.push(`AI messages asking the owner to run something: ${asked.length} from ${localDay(since)} on`);
+  return { weeks: weekly(turns, asked), turns, asked, notes, since, partial: Boolean(c.unreadable || x.unreadable || bad.length) };
 }
 
 /**
@@ -438,13 +812,14 @@ export async function run({ argv = [], home = homedir(), now = new Date(), read,
   if (o.json) { print(JSON.stringify({ weeks, rows, notes: r.notes, heuristic: HEURISTIC }, null, 1)); return r.partial ? 1 : 0; }
   print(`Owner touches, ${weeks[0]} to ${weeks[weeks.length - 1]} (counts only; no message text is read out)`);
   print('');
-  print('week      project                         messages  pastes  tabs/day (mean, most)  outside the front door*');
+  print('week      project                         messages  pastes  tabs/day (mean, most)  outside the front door*  | One Door: pastes between tabs  "what do I paste?"  commands typed in an AI tab  AI asked to run');
   for (const x of rows.sort((a, b) => a.week.localeCompare(b.week) || b.messages - a.messages)) {
-    print(`${x.week}${x.unfinished ? '*' : ' '} ${basename(x.project).padEnd(30).slice(0, 30)}  ${String(x.messages).padStart(8)}  ${String(x.pastes).padStart(6)}  ${`${x.tabsPerDayMean}, ${x.tabsPerDayMost}`.padStart(21)}  ${String(x.outside).padStart(5)}`);
+    print(`${x.week}${x.unfinished ? '*' : ' '} ${basename(x.project).padEnd(30).slice(0, 30)}  ${String(x.messages).padStart(8)}  ${String(x.pastes).padStart(6)}  ${`${x.tabsPerDayMean}, ${x.tabsPerDayMost}`.padStart(21)}  ${String(x.outside).padStart(23)}  | ${String(x.relays).padStart(29)}  ${String(x.pasteAsks).padStart(18)}  ${String(x.commands).padStart(26)}  ${String(x.runAsks).padStart(15)}`);
   }
   if (!rows.length) print('(no owner messages in these weeks)');
   print('');
   print(`* ${HEURISTIC}. A week marked * after its name is not over yet.`);
+  print(`One Door (target 0 of each a week). Pastes between tabs: ${ONE_DOOR_HOW.relays}. "What do I paste?": ${ONE_DOOR_HOW.pasteAsks}. Commands typed in an AI tab: ${ONE_DOOR_HOW.commands}. AI asked the owner to run something: ${ONE_DOOR_HOW.runAsks}.`);
   for (const n of r.notes) print(`- ${n}`);
   return r.partial ? 1 : 0;
 }

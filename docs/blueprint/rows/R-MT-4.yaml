@@ -1,0 +1,16 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-MT-4"
+what: "Make O7 One front door measurable on the scorecard: pastes between tabs, \"what do I paste?\" asks and commands typed"
+module: "MT"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date: "2026-12-18"
+trigger: "the owner said go autonomously on 17 Dec 2026"
+done_when: "the scorecard's One Door section shows the three counts per week, each with how it is counted, and O7's measured_by names them"
+value: "3"
+size: "M"
+serves: ["O7"]
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#771 at 30ba60c148d6"
