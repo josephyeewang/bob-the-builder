@@ -47,6 +47,11 @@
 //                      The owner's own GitHub comments are not counted: Bob's tools post under his name (left out by
 //                      BOB_COMMENT_MARKERS) and so do AI tabs, by hand, with no marker; the page lists them under "Not
 //                      counted yet" with the window's raw figures.
+//   Minimizer          (objective O11; usage.mjs, which says how each is counted) per ISO week and for the window, from
+//                      every project's local Claude Code and Codex chat records, usage fields only: the share of model
+//                      calls with more than 300k tokens of conversation (overall, the owner's tabs, helpers), calls by
+//                      model and effort against the model-per-job rule, workers past 300k without compaction, and runs
+//                      whose usage can't be read (counted as failed attempts).
 //
 // Exit: 0 = printed, every source read · 1 = printed, but a source failed or was read in part (it says which) ·
 //       2 = cannot run.
@@ -65,6 +70,7 @@ import { tickedClasses } from '../lessons/ticks.mjs';
 import { CHAT_KEEP_DAYS, countTouches, fromDays, githubComments, HEURISTIC, isoWeek, liveHolds, measuresDir, mondayOf, projectOf, readWeek, saveWeeks, summary, weekly, weekStart } from './touches.mjs';
 import { findingRepeats, findingsCover, findingsFile, readFindings } from './findings.mjs';
 import { readSaved, savedBase, saveScorecard, trendLines, windowKey } from './saved.mjs';
+import { countUsage, usageKept, usageMeasures, usageSection } from './usage.mjs';
 
 export const USAGE = 'usage: scorecard.mjs [--dir <repo folder>] [--repo owner/repo] [--month YYYY-MM|current | --light [--week YYYY-Www]] [--ledger <audit-ledger.json>] [--lessons <folder>] [--findings <findings.jsonl>] [--save]';
 /** More messages than this outside the front door in one week, and the page suggests fewer, larger cards (R-LS-1). */
@@ -301,7 +307,7 @@ export function readLessons(folder, untilDay, readDir = (d) => readdirSync(d), r
 
 const clip = (t, n = 60) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
 
-export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light = false, found = null, touches = null, trend = null }) {
+export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light = false, found = null, touches = null, trend = null, usage = null, now = new Date() }) {
   const unit = win.unit ?? 'month';
   const out = [`# Scorecard: ${repo}, ${win.label}${light ? ' (light weekly run)' : ''}`, ''];
   out.push(`From ${localDay(win.from)} to ${localDay(new Date(win.to.getTime() - (win.toDate ? 0 : 1)))}. Each measure says how it is counted.`, '');
@@ -390,6 +396,9 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
   }
   out.push('');
 
+  // The minimizer (O11): model calls, conversation size and model per job, from usage.mjs.
+  if (usage) out.push(...usageSection({ m: usage.measures, win, now, unreadable: usage.unreadable, unit }));
+
   if (trend) {
     out.push(`## Change since the last ${light ? 'light weekly' : 'full monthly'} scorecard`, '');
     out.push(`Saved pages are named by the ${unit} they cover (scorecard-${windowKey(win, light)}-${light ? 'light' : 'full'}); saving this ${unit} again replaces its earlier page.`, '');
@@ -449,7 +458,7 @@ function weeksIn(win) {
   return out;
 }
 
-export async function run({ argv = [], io = null, now = new Date(), home = homedir(), readFile = (f) => readFileSync(f, 'utf8'), readDir = (d) => readdirSync(d), countTouchesFn = countTouches, print = console.log, warn = console.error } = {}) {
+export async function run({ argv = [], io = null, now = new Date(), home = homedir(), readFile = (f) => readFileSync(f, 'utf8'), readDir = (d) => readdirSync(d), countTouchesFn = countTouches, countUsageFn = countUsage, print = console.log, warn = console.error } = {}) {
   let o;
   let win;
   const flags = new Set(argv.filter((a) => FLAGS.includes(a)));
@@ -572,6 +581,15 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     if (counted.partial) failed = true;
   } catch (e) { failed = true; notes.push(`chat records: FAILED (${e.message})`); }
 
+  // The minimizer (O11): every project's model calls in the window, from the local chat records (usage.mjs).
+  let usage = null;
+  try {
+    const u = await countUsageFn({ home, since: win.from, now });
+    usage = { measures: usageMeasures(u.runs, win), unreadable: u.unreadable };
+    for (const n of u.notes) notes.push(n);
+    if (u.partial) failed = true;
+  } catch (e) { failed = true; usage = { measures: null, unreadable: [] }; notes.push(`model usage: FAILED (${e.message})`); }
+
   // The same choice the page makes (findingsCover): the file only when it covers the whole window.
   const useFindings = Boolean(found && !found.missing && findingsCover(found.result, win).use);
   const measures = {
@@ -583,6 +601,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     mergeWaitMedianMs: wait?.count ? wait.median : null,
     intoChecks: intoChecks?.classes?.length ? { part: intoChecks.classes.filter((c) => c.check).length, whole: intoChecks.classes.length } : null,
     touches: touches ? { messages: touches.total.messages, outside: touches.total.outside, pastes: touches.total.pastes, perActiveDay: touches.total.perActiveDay, complete: !touches.coverage.missing.length, daysMissing: touches.coverage.missing.length } : null,
+    usage: usageKept(usage?.measures),
   };
   const save = flags.has('--save');
   const keptDir = measuresDir(home);
@@ -591,7 +610,7 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
   const short = (x, when) => (x && x.complete === false ? `${when} left out ${x.daysMissing} day${x.daysMissing === 1 ? '' : 's'}` : null);
   const gaps = prev ? [short(prev.measures?.touches, 'the earlier page'), short(measures.touches, 'this page')].filter(Boolean) : [];
   const trend = { prev, lines: prev ? trendLines(prev, measures) : [], incomplete: gaps.length && prev?.measures?.touches && measures.touches ? gaps.join('; ') : null };
-  const page = render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light, found, touches, trend }).trimEnd();
+  const page = render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes, light, found, touches, trend, usage, now }).trimEnd();
   print(page);
   if (save) {
     try {
