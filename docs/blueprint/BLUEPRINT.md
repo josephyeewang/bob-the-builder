@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `b2858bb1e833`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-16, built from `9d399adf2041`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -15,7 +15,7 @@
 - **One-line purpose:** Let a product leader who does not write code build, audit and evolve real products with an AI coding assistant, to a standard that holds up.
 - **Overall health (counts per light):** ● Green 3 · ◐ Amber 6 · ○ Red 0 · ◌ Not scored 1
 - **Target dates for "done":** no milestones yet
-- **Recently shipped:** A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3` · Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records `R-MT-3` · Make O9 Keeps going measurable on the scorecard: merge wait from ready, duplicate builds, go to live, top card taken `R-MT-2`
+- **Recently shipped:** Check that Claude and Codex start with Bob loaded `R-SK-3` · A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3` · Minimizer measures in the scorecard: count calls above 300k tokens (overall, the owner's tabs, helpers), calls by model and effort against the model-per-job rule, workers past 300k and runs with unknown usage, weekly and monthly, from the local chat records `R-MT-3`
 - **Late:** Make M8 real: the Blueprint wired into every project `R-OR-09`, due Mon 7 Dec 2026
 - **Waiting on you:** 1, listed in [5d](#s-5d); live list: kept privately by the owner, outside this public repo
 - **As of 2026-12-16;** newer changes are written down in the row files and the changelog
@@ -127,7 +127,7 @@ flowchart TB
 - `Done Thu 3 Dec 2026:` First real use: a personal site's downloads, links and descriptions `R-OR-07`
 - `Done Wed 16 Dec 2026:` Approved work starts by itself: a check at session start and after each merge `R-SK-1`
 - `Done Wed 16 Dec 2026:` Pick up after a restart `R-SK-2`
-- `Building · No date:` Check that Claude and Codex start with Bob loaded (when: the owner said go autonomously on 17 Dec 2026) `R-SK-3`
+- `Done Fri 18 Dec 2026:` Check that Claude and Codex start with Bob loaded `R-SK-3`
 
 <details><summary>8 · More detail</summary>
 
@@ -471,7 +471,7 @@ No capabilities listed yet.
 
 | Stage | Usable on | Green on | Reads from | done-test written yet? | Remaining steps | Known gaps after that |
 |---|---|---|---|---|---|---|
-| `SK` Skill and helpers | — | — | `MT` | yes | `R-SK-3` | none |
+| `SK` Skill and helpers | — | — | `MT` | yes | none | none |
 | `MT` Protocol and rules | — | — | nothing | yes | `R-MT-4` | Effect on other projects |
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
@@ -487,7 +487,7 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Make O7 One front door measurable on the scorecard: pastes between tabs, "what do I paste?" asks and commands typed `R-MT-4`, Make M8 real: the Blueprint wired into every project `R-OR-09`, Check that Claude and Codex start with Bob loaded `R-SK-3` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
+**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, Make O7 One front door measurable on the scorecard: pastes between tabs, "what do I paste?" asks and commands typed `R-MT-4`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -498,9 +498,8 @@ No capabilities listed yet.
 Approved rows (status `building`) with every row in their `after:` list done and nothing asked of you, ranked by value (1 to 5) for size (S counts 1, M 2, L 4). Late rows come first; ties go to the earlier date.
 
 1. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · serves O8 · value 5, size L · Mon 7 Dec 2026
-2. Check that Claude and Codex start with Bob loaded `R-SK-3` · serves O6 · value 3, size S · when: the owner said go autonomously on 17 Dec 2026
-3. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
-4. Make O7 One front door measurable on the scorecard: pastes between tabs, "what do I paste?" asks and commands typed `R-MT-4` · serves O7 · value 3, size M · when: the owner said go autonomously on 17 Dec 2026
+2. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
+3. Make O7 One front door measurable on the scorecard: pastes between tabs, "what do I paste?" asks and commands typed `R-MT-4` · serves O7 · value 3, size M · when: the owner said go autonomously on 17 Dec 2026
 
 <a id="s-5c-go"></a>
 #### Needs your go
@@ -544,7 +543,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-RT-1` | The review timer covers every Bob project and flags stuck work | `RT` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a change waiting on checks or review over an hour is listed at session start by the ready list | done | merged josephyeewang/bob-the-builder#742 at c95de22b71bf |
 | `R-SK-1` | Approved work starts by itself: a check at session start and after each merge | `SK` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a card the owner said go on starts without another prompt once what it depends on has merged; nothing without a go ever starts | done | merged josephyeewang/bob-the-builder#744 at 0562c91405e0 |
 | `R-SK-2` | Pick up after a restart | `SK` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | after a Mac restart, the first session lists every unfinished card (open pull requests, work copies with changes, helpers that stopped) and offers to resume each | done | merged josephyeewang/bob-the-builder#744 at 0562c91405e0 |
-| `R-SK-3` | Check that Claude and Codex start with Bob loaded | `SK` | — | Bob upkeep | when: the owner said go autonomously on 17 Dec 2026 | node scripts/any-ai-check.mjs &lt;project&gt; answers pass, fail or can't tell for Claude and for Codex with the evidence, CI runs it on a project bob-init sets up without Codex, and O6's measured\_by names it | building | — |
+| `R-SK-3` | Check that Claude and Codex start with Bob loaded | `SK` | — | Bob upkeep | Fri 18 Dec 2026 | node scripts/any-ai-check.mjs &lt;project&gt; answers pass, fail or can't tell for Claude and for Codex with the evidence, CI runs it on a project bob-init sets up without Codex, and O6's measured\_by names it | done | merged josephyeewang/bob-the-builder#773 at 3d8dbd79b088 |
 | `R-TS-1` | Setup and UPGRADE give every project its tab list, grants file, Bob pointer and Codex merge guard | `TS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | bob-init and /bob UPGRADE write .bob/tabs.md, .bob/grants.md, an AGENTS.md Bob line and the Codex merge-guard hook | done | merged josephyeewang/bob-the-builder#740 at 6f618d0c7e15 |
 
 </details>
@@ -592,6 +591,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `b2858bb1e833`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-16, built from `9d399adf2041`. Never deleted: the research library and history keep every entry._
 
-_Page weight: 597 lines, 29 rows shown, 0 collapsed._
+_Page weight: 596 lines, 29 rows shown, 0 collapsed._
