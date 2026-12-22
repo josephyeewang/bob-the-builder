@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-16, built from `54a602b23583`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-22, built from `09cb474a7e70+uncommitted`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -18,9 +18,9 @@
 - **Recently shipped:** Check that Claude and Codex start with Bob loaded `R-SK-3` · A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3` · Make O7 One front door measurable on the scorecard: pastes between tabs, "what do I paste?" asks and commands typed `R-MT-4`
 - **Late:** Make M8 real: the Blueprint wired into every project `R-OR-09`, due Mon 7 Dec 2026
 - **Waiting on you:** 1, listed in [5d](#s-5d); live list: kept privately by the owner, outside this public repo
-- **As of 2026-12-16;** newer changes are written down in the row files and the changelog
+- **As of 2026-12-22;** newer changes are written down in the row files and the changelog
 - **Biggest risk:** Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user.
-- **The one-line read:** ORCHESTRATE runs as Bob always on, with a review before every merge; three waves are being built: one status home, one front door per project, the same method in any AI, work that keeps going, and learning that runs on a schedule.
+- **The one-line read:** ORCHESTRATE runs as Bob always on, with a review before every merge; each of the owner's promises (any AI, one front door, one live Blueprint, keeps going, learning, minimizer) now has a weekly measure, and the first readings show where to work next: too many very long conversations, and tabs still asking the owner to run things.
 
 <a id="s-2"></a>
 ## 2 · Objectives
@@ -606,7 +606,7 @@ No dated milestones yet.
 <a id="s-5d"></a>
 ## 5d · Waiting on you
 
-As of 2026-12-16. Generated from the row files: every row not yet approved (status `planned`), every row that names what you must give (`waiting_on_owner`), and every row waiting on a row that was dropped, parked or not done. Late rows first.
+As of 2026-12-22. Generated from the row files: every row not yet approved (status `planned`), every row that names what you must give (`waiting_on_owner`), and every row waiting on a row that was dropped, parked or not done. Late rows first.
 
 - Live re-check of shown numbers, per product `R-OR-08` · needs your go to start (planned, not yet approved)
 
@@ -625,12 +625,12 @@ No research entries yet.
 <a id="s-older"></a>
 ## Older rows
 
-Rows done or dropped more than 30 days before the as-of day (2026-12-16), by their newest date: the row's date or a date in a receipt. They stay in the row files; here they are folded, so the page stays short.
+Rows done or dropped more than 30 days before the as-of day (2026-12-22), by their newest date: the row's date or a date in a receipt. They stay in the row files; here they are folded, so the page stays short.
 
 Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-16, built from `54a602b23583`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-22, built from `09cb474a7e70+uncommitted`. Never deleted: the research library and history keep every entry._
 
 _Page weight: 636 lines, 31 rows shown, 0 collapsed._
