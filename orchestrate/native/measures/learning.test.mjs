@@ -163,7 +163,8 @@ test('rules vs checks: read from git at the window\'s two ends', async () => {
 test('instructions: exactly the merge gate\'s instruction files (risk.mjs RULES), test files never', () => {
   for (const p of ['rules.md', 'AGENTS.md', 'CLAUDE.md', 'app/AGENTS.md', 'skill/SKILL.md', 'skills/verdict/SKILL.md', 'agents/bob-helper.md', 'orchestrate/ao/rules/worker-rules.md',
     'orchestrate/ao/rules/generate.mjs', 'orchestrate/modules/M5-review-audit/worker-prompt.mjs', 'orchestrate/modules/M3-lead/lead-wording.mjs', 'build-protocol-core.md',
-    'build-protocol.md', 'modes/audit.md', '.claude/settings.json', 'scripts/hooks/guard.sh', 'orchestrate/policy.yaml']) {
+    'build-protocol.md', 'modes/audit.md', '.claude/settings.json', 'scripts/hooks/guard.sh', 'orchestrate/policy.yaml',
+    'orchestrate/native/review/risk.mjs']) {
     assert.equal(isInstructionFile(p), true, p);
     assert.ok(GATE_RULES(p), `${p} is the merge gate's too`);
   }

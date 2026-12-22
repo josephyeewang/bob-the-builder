@@ -46,7 +46,8 @@ test('rules: the explicit instruction files plus any *-rules.md', () => {
   for (const p of ['AGENTS.md', 'CLAUDE.md', 'packages/x/CLAUDE.md', 'rules.md', 'build-protocol-core.md', 'orchestrate/ao/rules/worker-rules.md',
     'orchestrate/ao/rules/planner-rules.md', '.claude/settings.json', '.claude/agents/helper.md', '.codex/config.toml', 'scripts/hooks/pre-commit.sh',
     '.husky/pre-push', 'skill/SKILL.md', '.mcp.json', 'build-protocol.md', 'modes/audit.md', 'agents/bob-helper.md', 'skills/verdict/SKILL.md',
-    'orchestrate/modules/M5-review-audit/worker-prompt.mjs', 'orchestrate/modules/M3-lead/lead-wording.mjs', 'orchestrate/ao/rules/generate.mjs']) {
+    'orchestrate/modules/M5-review-audit/worker-prompt.mjs', 'orchestrate/modules/M3-lead/lead-wording.mjs', 'orchestrate/ao/rules/generate.mjs',
+    'orchestrate/native/review/risk.mjs']) {
     assert.ok(RULES(p), p);
     assert.ok(one(f(p, 'modified', ['x'])).some((x) => x.kind === 'rules' && x.ask === 'rules or instructions files'), p);
   }
@@ -151,7 +152,16 @@ test('removedAndPaths reads the one list with its diffs; withRisk unions by name
 test('the risk module carries no live sender address or import in its own text', async () => {
   const { readFileSync } = await import('node:fs');
   const text = readFileSync(new URL('./risk.mjs', import.meta.url), 'utf8').split('\n');
-  assert.deepEqual(classifyFiles([{ path: 'orchestrate/native/review/risk.mjs', status: 'added', patch: text.map((l) => `+${l}`).join('\n') }]).kinds, []);
+  // risk.mjs is itself an instruction file (D-055), so 'rules' is its one kind: no sender, deploy or database kind.
+  assert.deepEqual(classifyFiles([{ path: 'orchestrate/native/review/risk.mjs', status: 'added', patch: text.map((l) => `+${l}`).join('\n') }]).kinds, ['rules']);
+});
+
+test('a change to risk.mjs, where the instruction-file list lives, is an instruction-file change (D-055)', () => {
+  // Removing a pattern from RULE_PATTERNS would shrink what needs the owner's yes; the change itself must need it.
+  const shrink = f('orchestrate/native/review/risk.mjs', 'modified', ["  'orchestrate/policy.yaml',"]);
+  assert.ok(RULES('orchestrate/native/review/risk.mjs'));
+  assert.ok(one(shrink).some((x) => x.kind === 'rules' && x.ask === 'rules or instructions files'));
+  assert.deepEqual(kindsOf([f('orchestrate/native/review/risk.test.mjs', 'modified', ['x'])]), [], 'its test is not one');
 });
 
 // End to end through merge-pr: the script's kinds are unioned with the reviewer's, so a pass that names none still waits,

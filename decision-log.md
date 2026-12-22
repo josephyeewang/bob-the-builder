@@ -881,3 +881,17 @@ O10's old "measured by" said what the maximizer and the minimizer count "is not 
 **Why:** objectives that don't match the owner's own design measure the wrong things, and the gap was found by the owner, not by a check. The design was the source; it should have been read first.
 
 **What would change it:** the owner changes a pillar or its targets, or revives a dropped one.
+
+### D-055: Bob's own folder runs the Codex merge guard; the instruction-file list covers the file that defines it
+
+**Date:** 2026-12-22
+
+**Owner's words (22 Dec 2026):** "Sure, make your call on what you think we should do. Do them, finish them out so I can do a deep review later."
+
+**Decision:** Two small changes, under that go:
+- **Bob's own folder gets the Codex merge guard every project gets** (D-018). `.codex/config.toml` holds exactly Bob's block, written by `bob-upgrade.mjs --apply codex-merge-guard` (run from a copy of Bob, since bob-upgrade refuses Bob's own folder). The block runs `.claude/hooks/merge-guard.mjs` and fails closed when that file is missing, so Bob's folder also carries the files a project gets: `.claude/hooks/merge-guard.mjs` and `.claude/hooks/lib/merge-guard.mjs` (byte-for-byte copies of `scripts/hooks/`, which stays the source) and `.claude/required-checks.json` (the template, with no checks named yet, so the guard lets merges through with a notice). The copies cannot be links: the guard finds `required-checks.json` relative to its own real location. `scripts/codex-guard-copies.test.mjs` fails when a copy drifts from its source. No install record (`.bob/installed.json`) is kept: Bob's folder is the source bob-upgrade compares against, not a project it upgrades. Codex runs the hook only after the owner types /hooks in Codex once and approves it.
+- **`orchestrate/native/review/risk.mjs` is in its own `RULE_PATTERNS`.** That list says which files need the owner's yes before a merge, and the scorecard's Learning section counts changes to the same list. Before this, a change to risk.mjs could shrink the list without the owner's yes.
+
+**Why:** `any-ai-check.mjs` reported Codex failing in Bob's own folder for want of the guard, and the gate's list of instruction files did not protect itself.
+
+**What would change it:** Bob's CI checks get named in `.claude/required-checks.json` (the owner's choice: then the guard refuses a red merge from Codex), or the merge guard learns to find its list from the project root, at which point the copies could become links.
