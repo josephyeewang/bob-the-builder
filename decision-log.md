@@ -882,7 +882,7 @@ O10's old "measured by" said what the maximizer and the minimizer count "is not 
 
 **What would change it:** the owner changes a pillar or its targets, or revives a dropped one.
 
-### D-055: Bob's own folder runs the Codex merge guard; the instruction-file list covers the file that defines it
+### D-056: Bob's own folder runs the Codex merge guard; the instruction-file list covers the file that defines it
 
 **Date:** 2026-12-22
 

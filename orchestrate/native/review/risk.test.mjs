@@ -152,11 +152,11 @@ test('removedAndPaths reads the one list with its diffs; withRisk unions by name
 test('the risk module carries no live sender address or import in its own text', async () => {
   const { readFileSync } = await import('node:fs');
   const text = readFileSync(new URL('./risk.mjs', import.meta.url), 'utf8').split('\n');
-  // risk.mjs is itself an instruction file (D-055), so 'rules' is its one kind: no sender, deploy or database kind.
+  // risk.mjs is itself an instruction file (D-056), so 'rules' is its one kind: no sender, deploy or database kind.
   assert.deepEqual(classifyFiles([{ path: 'orchestrate/native/review/risk.mjs', status: 'added', patch: text.map((l) => `+${l}`).join('\n') }]).kinds, ['rules']);
 });
 
-test('a change to risk.mjs, where the instruction-file list lives, is an instruction-file change (D-055)', () => {
+test('a change to risk.mjs, where the instruction-file list lives, is an instruction-file change (D-056)', () => {
   // Removing a pattern from RULE_PATTERNS would shrink what needs the owner's yes; the change itself must need it.
   const shrink = f('orchestrate/native/review/risk.mjs', 'modified', ["  'orchestrate/policy.yaml',"]);
   assert.ok(RULES('orchestrate/native/review/risk.mjs'));
