@@ -881,3 +881,16 @@ O10's old "measured by" said what the maximizer and the minimizer count "is not 
 **Why:** objectives that don't match the owner's own design measure the wrong things, and the gap was found by the owner, not by a check. The design was the source; it should have been read first.
 
 **What would change it:** the owner changes a pillar or its targets, or revives a dropped one.
+
+### D-055: The owner answers only in the front door; it relays their exact words to other tabs
+
+**Date:** 2026-12-22. **Rule:** 35 ("Grants are given once").
+
+A project tab's safety rules wanted some yeses (lifting a pause, a large data write, a first customer-visible switch) in the owner's own words, and tabs kept sending the owner to type them in other tabs. Rule 35 now says: the owner answers only in the front door; the front door relays their exact words with the time, and the receiving tab acts on that quote as the owner's yes; a relay never gets around a session's own safety check, so a check that wrongly blocks work is fixed rather than sending the owner elsewhere.
+
+Owner's words (2026-12-22, relayed verbatim by a project tab): "the whole point of our setup is this is the tab that i interact with and this tab controls the otehrs."
+Owner's words (2026-12-22, Bob main session): "sure on all those items, and ensure they're updated in the blueprint so I can review them later."
+
+**Why:** the front door exists so the owner talks to one place; a rule that sends them to another tab for a yes defeats it.
+
+**What would change it:** a yes that cannot safely travel as a quoted relay, found in practice.
