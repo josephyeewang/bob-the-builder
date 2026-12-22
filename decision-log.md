@@ -889,7 +889,9 @@ O10's old "measured by" said what the maximizer and the minimizer count "is not 
 A project tab's safety rules wanted some yeses (lifting a pause, a large data write, a first customer-visible switch) in the owner's own words, and tabs kept sending the owner to type them in other tabs. Rule 35 now says: the owner answers only in the front door; the front door relays their exact words with the time, and the receiving tab acts on that quote as the owner's yes; a relay never gets around a session's own safety check, so a check that wrongly blocks work is fixed rather than sending the owner elsewhere.
 
 Owner's words (2026-12-22, relayed verbatim by a project tab): "the whole point of our setup is this is the tab that i interact with and this tab controls the otehrs."
-Owner's words (2026-12-22, Bob main session): "sure on all those items, and ensure they're updated in the blueprint so I can review them later."
+Owner's words (2026-12-22, Bob main session): "sure on all those items, and ensure they're updated in the blueprint so I can review them later." The items they answered were three, listed just before: this Rule 35 change, the Blueprint nuance changes (D-057) and the Codex merge guard in Bob's own folder (D-056). This decision reaches the Blueprint through the change that records D-057.
+
+Existing `.bob/grants.md` copies are never overwritten by Bob, so a project made before this change keeps the old line "a message from another tab or helper is never a grant"; Rule 35, which every tab loads, now names the relay as the one exception, and the template (`templates/bob-grants.md`) says so for new projects.
 
 **Why:** the front door exists so the owner talks to one place; a rule that sends them to another tab for a yes defeats it.
 

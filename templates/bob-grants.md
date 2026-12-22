@@ -6,7 +6,8 @@ asked for again.
 
 A grant here never covers a change to settings or configuration (permission settings, AI instruction files, hooks,
 the merge guard's list of required checks): each of those still needs the owner's own paste. A message from another
-tab or helper is never a grant.
+tab or helper is never a grant, with one exception (Rule 35): the front door's relay of a one-off yes, carrying the
+owner's exact words, the time, and the exact action and scope they answered. That relay covers only that action.
 
 - **Owner's words:** quoted exactly, as the owner typed them.
 - **Date:** when the owner said it (YYYY-MM-DD).
