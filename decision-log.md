@@ -881,3 +881,18 @@ O10's old "measured by" said what the maximizer and the minimizer count "is not 
 **Why:** objectives that don't match the owner's own design measure the wrong things, and the gap was found by the owner, not by a check. The design was the source; it should have been read first.
 
 **What would change it:** the owner changes a pillar or its targets, or revives a dropped one.
+
+### D-055: The owner answers only in the front door; it relays their exact words to other tabs
+
+**Date:** 2026-12-22. **Rule:** 35 ("Grants are given once").
+
+A project tab's safety rules wanted some yeses (lifting a pause, a large data write, a first customer-visible switch) in the owner's own words, and tabs kept sending the owner to type them in other tabs. Rule 35 now says: the owner answers only in the front door; the front door writes their exact words, the time and the exact action and scope as a one-off row in `.bob/grants.md`, and the receiving tab acts only on that row, never on a message alone, so the yes is checkable and leaves a record. A relay never gets around a session's own safety check: blocked work waits on the front door's waiting line, and loosening a check that requires the owner's own words needs the owner's yes in the front door.
+
+Owner's words (2026-12-22, relayed verbatim by a project tab): "the whole point of our setup is this is the tab that i interact with and this tab controls the otehrs."
+Owner's words (2026-12-22, Bob main session): "sure on all those items, and ensure they're updated in the blueprint so I can review them later." The items they answered were three, listed just before: this Rule 35 change, the Blueprint nuance changes and the Codex merge guard in Bob's own folder, each recorded by its own change.
+
+Existing `.bob/grants.md` copies are never overwritten by Bob. Their line "a message from another tab or helper is never a grant" still holds and agrees with this change: the yes a tab acts on is the row the front door writes, not a message. The template (`templates/bob-grants.md`) describes the one-off row for new projects.
+
+**Why:** the front door exists so the owner talks to one place; a rule that sends them to another tab for a yes defeats it.
+
+**What would change it:** a yes that cannot safely travel as a quoted relay, found in practice.
