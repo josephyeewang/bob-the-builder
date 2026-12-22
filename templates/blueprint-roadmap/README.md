@@ -56,6 +56,12 @@ serves and lists the rest under "Side quests: need your yes" in Needs your go, a
 check warns about a side quest; it fails one when `decided.yaml` sets `rows_must_serve: true`. Closed rows need no
 `serves`. `add-row-native.mjs --serves O1,safety` writes the field.
 
+**When objectives conflict: the ladder.** `decided.yaml` may carry `ladder:`, a list of objective ids (and/or `safety`,
+`quality`) highest first, each with an optional `why`, and `conflicts:`, the conflicts already met, each with
+`between`, `wins` and `how`. The higher objective wins a real conflict. Both are optional; the schema check fails a
+ladder id that is not an objective or `safety`/`quality`, and one listed twice. The page shows them under Objectives,
+and the deck on its own sheet. Like every decided fact, they change only with the owner's yes.
+
 **Ranking the roadmap: value and size.** A row may carry `value` (1 to 5: how much finishing it matters) and `size`
 (`S`, `M` or `L`: how much work it is). Both are optional. Each Next list is ranked by value divided by size (S counts
 1, M 2, L 4), ties going to the earlier date; rows without both fields are listed after them as "not yet sized". Mark

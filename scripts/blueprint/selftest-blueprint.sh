@@ -295,6 +295,19 @@ expect "with rows_must_serve, an open row serving an objective and safety passes
 expect "... and says nothing about side quests" 0 '' -- bash -c '! node "$1" "$2" | grep -q "side quest"' _ "$SC" "$TMP/s11"
 product "$TMP/s12"; printf 'rows_must_serve: yes\n' >> "$TMP/s12/docs/blueprint/decided.yaml"
 expect "planted rows_must_serve that is not true or false fails" 1 '"rows_must_serve" must be true or false' -- node "$SC" "$TMP/s12"
+# The ladder and its conflicts (D-055): optional; a ladder rung must be an objective id or safety, quality, once each.
+# ladder <product> <second rung> <how line or empty>
+ladder() { printf 'ladder:\n  - id: safety\n    why: "Nothing later can undo it"\n  - id: %s\n  - id: quality\nconflicts:\n  - between: "Speed vs review"\n    wins: "quality"\n%s' "$2" "$3" >> "$1/docs/blueprint/decided.yaml"; }
+HOW='    how: "reviewed until clean"
+'
+product "$TMP/s13"; ladder "$TMP/s13" O1 "$HOW"
+expect "a ladder of objectives and safety, quality, with a conflict, passes" 0 'every fact file has its shape' -- node "$SC" "$TMP/s13"
+product "$TMP/s14"; ladder "$TMP/s14" O9 "$HOW"
+expect "planted ladder rung that is no objective fails" 1 'ladder\[1\]: "O9" is not an objective id' -- node "$SC" "$TMP/s14"
+product "$TMP/s15"; ladder "$TMP/s15" safety "$HOW"
+expect "planted ladder rung listed twice fails" 1 'ladder\[1\]: "safety" is on the ladder twice' -- node "$SC" "$TMP/s15"
+product "$TMP/s16"; ladder "$TMP/s16" O1 ''
+expect "planted conflict missing its how fails" 1 'conflicts\[0\]: missing "how"' -- node "$SC" "$TMP/s16"
 
 echo "template links — every link in Bob's chapter and card templates resolves in a product laid out as the README says"
 LT="$TMP/links"; product "$LT"
@@ -391,6 +404,14 @@ product "$TMP/rs"; printf 'serves: [O1, safety]\n' >> "$TMP/rs/docs/blueprint/ro
 expect "an open row's serves ids show on its line" 0 '^\*\*Not yet sized:\*\* Drag a task to another day `R-M1-1` \(serves O1, safety\)$' -- cat "$TMP/rs/docs/blueprint/BLUEPRINT.md"
 expect "... on the rich page too" 0 'R-M1-1</code> \(serves O1, safety\)' -- cat "$TMP/rs/pages/index.html"
 expect "... and a row that serves something is no side quest" 0 '' -- bash -c '! grep -q "Side quests" "$1" "$2"' _ "$TMP/rs/docs/blueprint/BLUEPRINT.md" "$TMP/rs/docs/blueprint/BLUEPRINT-deck.html"
+# The ladder (D-055) shows under Objectives on the page, and on its own deck sheet; a product without one shows neither.
+render "$TMP/s13" >/dev/null
+expect "the ladder's order shows under Objectives, objectives by id and name" 0 '^\*\*When two objectives pull against each other, the higher one wins:\*\* Safety > O1 Fast > Quality\.' -- cat "$TMP/s13/docs/blueprint/BLUEPRINT.md"
+expect "... each rung's why in its table" 0 '^\| 1 \| Safety \| Nothing later can undo it \|$' -- cat "$TMP/s13/docs/blueprint/BLUEPRINT.md"
+expect "... and the conflicts table" 0 '^\| Speed vs review \| quality \| reviewed until clean \|$' -- cat "$TMP/s13/docs/blueprint/BLUEPRINT.md"
+expect "... on the rich page too" 0 'Safety &gt; O1 Fast &gt; Quality' -- cat "$TMP/s13/pages/index.html"
+expect "... and on its own deck sheet" 0 '<h2>When objectives conflict</h2>' -- cat "$TMP/s13/docs/blueprint/BLUEPRINT-deck.html"
+expect "a product with no ladder shows none" 0 '' -- bash -c '! grep -q "pull against each other\|When objectives conflict" "$1" "$2" "$3"' _ "$PV" "$TMP/r1/pages/index.html" "$TMP/r1/docs/blueprint/BLUEPRINT-deck.html"
 expect "product name comes from blueprint.yaml, not the folder" 0 '^# Weekplan: Blueprint & Roadmap$' -- cat "$PV"
 expect "map light = the worst part (green + amber → amber)" 0 '<br/>Where the week is typed<br/>◐ Amber"\]$' -- cat "$PV"
 expect "module with no parts is not scored" 0 '<br/>Keeps every saved plan<br/>◌ Not scored"\]$' -- cat "$PV"
