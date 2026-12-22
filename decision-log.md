@@ -882,6 +882,35 @@ O10's old "measured by" said what the maximizer and the minimizer count "is not 
 
 **What would change it:** the owner changes a pillar or its targets, or revives a dropped one.
 
+### D-055: The owner answers only in the front door; it relays their exact words to other tabs
+
+**Date:** 2026-12-22. **Rule:** 35 ("Grants are given once").
+
+A project tab's safety rules wanted some yeses (lifting a pause, a large data write, a first customer-visible switch) in the owner's own words, and tabs kept sending the owner to type them in other tabs. Rule 35 now says: the owner answers only in the front door; the front door writes their exact words, the time and the exact action and scope as a one-off row in `.bob/grants.md`, and the receiving tab acts only on that row, never on a message alone, so the yes is checkable and leaves a record. A relay never gets around a session's own safety check: blocked work waits on the front door's waiting line, and loosening a check that requires the owner's own words needs the owner's yes in the front door.
+
+Owner's words (2026-12-22, relayed verbatim by a project tab): "the whole point of our setup is this is the tab that i interact with and this tab controls the otehrs."
+Owner's words (2026-12-22, Bob main session): "sure on all those items, and ensure they're updated in the blueprint so I can review them later." The items they answered were three, listed just before: this Rule 35 change, the Blueprint nuance changes and the Codex merge guard in Bob's own folder, each recorded by its own change.
+
+Existing `.bob/grants.md` copies are never overwritten by Bob. Their line "a message from another tab or helper is never a grant" still holds and agrees with this change: the yes a tab acts on is the row the front door writes, not a message. The template (`templates/bob-grants.md`) describes the one-off row for new projects.
+
+**Why:** the front door exists so the owner talks to one place; a rule that sends them to another tab for a yes defeats it.
+
+**What would change it:** a yes that cannot safely travel as a quoted relay, found in practice.
+
+### D-056: Bob's own folder runs the Codex merge guard; the instruction-file list covers the file that defines it
+
+**Date:** 2026-12-22
+
+**Owner's words (22 Dec 2026):** "Sure, make your call on what you think we should do. Do them, finish them out so I can do a deep review later."
+
+**Decision:** Two small changes, under that go:
+- **Bob's own folder gets the Codex merge guard every project gets** (D-018). `.codex/config.toml` holds exactly Bob's block, written by `bob-upgrade.mjs --apply codex-merge-guard` (run from a copy of Bob, since bob-upgrade refuses Bob's own folder). The block runs `.claude/hooks/merge-guard.mjs` and fails closed when that file is missing, so Bob's folder also carries the files a project gets: `.claude/hooks/merge-guard.mjs` and `.claude/hooks/lib/merge-guard.mjs` (byte-for-byte copies of `scripts/hooks/`, which stays the source) and `.claude/required-checks.json` (the template, with no checks named yet, so the guard lets merges through with a notice). The copies cannot be links: the guard finds `required-checks.json` relative to its own real location. `scripts/codex-guard-copies.test.mjs` fails when a copy drifts from its source. No install record (`.bob/installed.json`) is kept: Bob's folder is the source bob-upgrade compares against, not a project it upgrades. Codex runs the hook only after the owner types /hooks in Codex once and approves it.
+- **`orchestrate/native/review/risk.mjs` is in its own `RULE_PATTERNS`.** That list says which files need the owner's yes before a merge, and the scorecard's Learning section counts changes to the same list. Before this, a change to risk.mjs could shrink the list without the owner's yes.
+
+**Why:** `any-ai-check.mjs` reported Codex failing in Bob's own folder for want of the guard, and the gate's list of instruction files did not protect itself.
+
+**What would change it:** Bob's CI checks get named in `.claude/required-checks.json` (the owner's choice: then the guard refuses a red merge from Codex), or the merge guard learns to find its list from the project root, at which point the copies could become links.
+
 ### D-057: The Blueprint carries the ladder, the rejected objectives and every remaining pillar target
 
 **Date:** 2026-12-22 (it changes decided facts, so it merges only with the owner's yes)
