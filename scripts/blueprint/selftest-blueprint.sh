@@ -295,7 +295,7 @@ expect "with rows_must_serve, an open row serving an objective and safety passes
 expect "... and says nothing about side quests" 0 '' -- bash -c '! node "$1" "$2" | grep -q "side quest"' _ "$SC" "$TMP/s11"
 product "$TMP/s12"; printf 'rows_must_serve: yes\n' >> "$TMP/s12/docs/blueprint/decided.yaml"
 expect "planted rows_must_serve that is not true or false fails" 1 '"rows_must_serve" must be true or false' -- node "$SC" "$TMP/s12"
-# The ladder and its conflicts (D-055): optional; a ladder rung must be an objective id or safety, quality, once each.
+# The ladder and its conflicts (D-057): optional; a ladder rung must be an objective id or safety, quality, once each.
 # ladder <product> <second rung> <how line or empty>
 ladder() { printf 'ladder:\n  - id: safety\n    why: "Nothing later can undo it"\n  - id: %s\n  - id: quality\nconflicts:\n  - between: "Speed vs review"\n    wins: "quality"\n%s' "$2" "$3" >> "$1/docs/blueprint/decided.yaml"; }
 HOW='    how: "reviewed until clean"
@@ -404,7 +404,7 @@ product "$TMP/rs"; printf 'serves: [O1, safety]\n' >> "$TMP/rs/docs/blueprint/ro
 expect "an open row's serves ids show on its line" 0 '^\*\*Not yet sized:\*\* Drag a task to another day `R-M1-1` \(serves O1, safety\)$' -- cat "$TMP/rs/docs/blueprint/BLUEPRINT.md"
 expect "... on the rich page too" 0 'R-M1-1</code> \(serves O1, safety\)' -- cat "$TMP/rs/pages/index.html"
 expect "... and a row that serves something is no side quest" 0 '' -- bash -c '! grep -q "Side quests" "$1" "$2"' _ "$TMP/rs/docs/blueprint/BLUEPRINT.md" "$TMP/rs/docs/blueprint/BLUEPRINT-deck.html"
-# The ladder (D-055) shows under Objectives on the page, and on its own deck sheet; a product without one shows neither.
+# The ladder (D-057) shows under Objectives on the page, and on its own deck sheet; a product without one shows neither.
 render "$TMP/s13" >/dev/null
 expect "the ladder's order shows under Objectives, objectives by id and name" 0 '^\*\*When two objectives pull against each other, the higher one wins:\*\* Safety > O1 Fast > Quality\.' -- cat "$TMP/s13/docs/blueprint/BLUEPRINT.md"
 expect "... each rung's why in its table" 0 '^\| 1 \| Safety \| Nothing later can undo it \|$' -- cat "$TMP/s13/docs/blueprint/BLUEPRINT.md"

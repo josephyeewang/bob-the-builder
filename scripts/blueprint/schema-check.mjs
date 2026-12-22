@@ -33,7 +33,7 @@ export const SCHEMA = {
     capabilities_adopted: 'k',
     // Optional: true makes an open row (planned or building) with no serves: a failure, not a warning (D-052).
     rows_must_serve: 'o',
-    // Optional: the ladder, which wins when two objectives pull against each other (D-055). Its order is the
+    // Optional: the ladder, which wins when two objectives pull against each other (D-057). Its order is the
     // priority, highest first; each id is an objective id or safety, quality (what a row may serve). conflicts: the
     // conflicts already met and how each is settled.
     ladder: optional({ id: 'r', why: 'o' }),

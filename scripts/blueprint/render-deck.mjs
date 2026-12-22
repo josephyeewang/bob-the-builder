@@ -443,7 +443,7 @@ function sheets(m, data, scoping) {
     S.push({ section: 'Decided', name: 'Objectives and rules', title: 'Objectives and rules', sub: filled(m.goal), body: B.join('') });
   }
 
-  // 9b · the ladder: which objective wins a conflict (decided.yaml, optional; D-055)
+  // 9b · the ladder: which objective wins a conflict (decided.yaml, optional; D-057)
   if (m.ladder.length || m.conflicts.length) {
     const B = [];
     if (m.ladder.length) B.push(tbl(['#', 'Objective', 'Why it sits here'], m.ladder.map((r, i) => tr([num(String(i + 1)), `<b>${esc(r.label)}</b>`, esc(r.why)]))));

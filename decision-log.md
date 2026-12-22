@@ -882,7 +882,7 @@ O10's old "measured by" said what the maximizer and the minimizer count "is not 
 
 **What would change it:** the owner changes a pillar or its targets, or revives a dropped one.
 
-### D-055: The Blueprint carries the ladder, the rejected objectives and every remaining pillar target
+### D-057: The Blueprint carries the ladder, the rejected objectives and every remaining pillar target
 
 **Date:** 2026-12-22 (it changes decided facts, so it merges only with the owner's yes)
 

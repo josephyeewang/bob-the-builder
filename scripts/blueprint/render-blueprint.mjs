@@ -183,7 +183,7 @@ const filled = (v) => { const t = str(v).trim(); return t && !isPlaceholder(t) ?
 // A row's newest date: its own date or a YYYY-MM-DD written inside a receipt, whichever is later.
 const newestDay = (r) => [r.date, ...list(r.receipts).flatMap((x) => str(x).match(/\d{4}-\d{2}-\d{2}/g) || [])].filter(isDay).sort().pop() || null;
 
-// The ladder (decided.yaml, optional; D-055): which wins when two objectives pull against each other, highest first.
+// The ladder (decided.yaml, optional; D-057): which wins when two objectives pull against each other, highest first.
 // Each rung is an objective id or safety, quality; its label is the objective's id and name, or the word itself.
 function ladderOf(decided) {
   const byId = new Map(list(decided.objectives).map((o) => [str(o.id), o]));
