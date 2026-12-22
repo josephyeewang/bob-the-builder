@@ -884,7 +884,9 @@ O10's old "measured by" said what the maximizer and the minimizer count "is not 
 
 ### D-055: The Blueprint carries the ladder, the rejected objectives and every remaining pillar target
 
-**Date:** 2026-12-22 (needs the owner's yes before it merges: it changes decided facts)
+**Date:** 2026-12-22 (it changes decided facts, so it merges only with the owner's yes)
+
+Owner's words (22 Dec 2026): "sure on all those items, and ensure they're updated in the blueprint so I can review them later." (Given in the front door and relayed by it to the helper that wrote this entry; the merge records the yes itself with --owner-approved.)
 
 **Decision:** The owner said on 22 Dec 2026: "I want to make sure the nuances are captured properly." D-054 moved each pillar's promise and main targets into O6 to O11, but read against the owner's ORCHESTRATE design (§1.1 to §1.6) several parts were still missing. Added, all written generically:
 - **The ladder.** `decided.yaml` gains an optional `ladder:` (objective ids, or `safety`, `quality`, highest first, each with why it sits there) and `conflicts:` (each conflict already met, who wins and how). Bob's order is the owner's: safety, quality, O8 one truth, O7 one door, O10 learning, O9 keeps going, O11 minimizer, O6 any AI. The conflicts that still apply are kept; those that relied on something dropped, parked or never put in force are left out and named in a comment: the 08:00 and 17:00 batching of asks, the one-tap-a-day job approvals, the 07:00 to 22:00 window for number work, and the usage bands (D-050). The field is generic: `schema-check.mjs` checks it (each rung an objective id or `safety`, `quality`, never twice; each conflict needs between, wins and how), the page shows it under Objectives, the deck on its own sheet, and the template documents it, so any project's Blueprint can carry one.
