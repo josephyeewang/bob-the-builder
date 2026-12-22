@@ -7,8 +7,9 @@ asked for again.
 A grant here never covers a change to settings or configuration (permission settings, AI instruction files, hooks,
 the merge guard's list of required checks): each of those still needs the owner's own paste. A message from another
 tab or helper is never a grant. A one-off yes the owner gives in the front door for another tab's action (Rule 35) is
-written here as its own row, with the exact action as its scope and "when done" as its expiry; the tab acts on the
-row, not on a message.
+written here, in the main checkout, as its own row naming the tab it is for, with the exact action as its scope and
+"when done" as its expiry; that tab acts on the row once, not on a message, and the front door strikes it through
+when the tab reports it done.
 
 - **Owner's words:** quoted exactly, as the owner typed them.
 - **Date:** when the owner said it (YYYY-MM-DD).
