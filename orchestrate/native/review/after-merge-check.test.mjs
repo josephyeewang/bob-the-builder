@@ -12,6 +12,7 @@ import {
   check, commitVerdict, issueFor, isMaterial, noMaterialVerdict, onlyTickFiles, pushProblem, reviewProblem, tickPathsFrom,
 } from './after-merge-check.mjs';
 import { STATUS_CONTEXT } from '../../ao/review/stamp.mjs';
+import { diffConfinedToBlocks } from '../../../scripts/blueprint/rules.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
 import { PASSED as PR_PASSED, passedDescription } from './pr.mjs';
 
@@ -348,17 +349,21 @@ test('D-060: a tick that refills a spec\'s roadmap block passes; one that edits 
   for (const [name, after, flagged] of cases) {
     // A direct push (no pull request)...
     const push = fakeRun({ commits: [C(TICK)], pulls: {}, files: { [TICK]: [...TICK_FILES, SPEC] }, contents: { [`${SPEC}@${BEFORE}`]: before, [`${SPEC}@${TICK}`]: after } });
-    assert.equal(check({ ...ENV, CHECK_SHA: TICK }, { run: push.run }), 0);
+    assert.equal(check({ ...ENV, CHECK_SHA: TICK }, { run: push.run, judge: diffConfinedToBlocks }), 0);
     assert.equal(push.created().length, flagged, `direct push, ${name}`);
     // ...and a merged tick pull request.
     const TICK_PR = { number: 9, merged_at: '2026-12-16T10:00:00Z', merge_commit_sha: TICK, head: { sha: sha('9'), ref: 'bob/tick-R-1-7', repo: { full_name: 'Acme/App' } } };
     const pr = fakeRun({ commits: [C(TICK)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: [...TICK_FILES, SPEC] }, statuses: [], contents: { [`${SPEC}@${BEFORE}`]: before, [`${SPEC}@${TICK}`]: after } });
-    check({ ...ENV, CHECK_SHA: TICK }, { run: pr.run });
+    check({ ...ENV, CHECK_SHA: TICK }, { run: pr.run, judge: diffConfinedToBlocks });
     assert.equal(pr.created().length, flagged, `tick pull request, ${name}`);
   }
   // A spec that could not be read is never a tick.
   const unread = fakeRun({ commits: [C(TICK)], pulls: {}, files: { [TICK]: [...TICK_FILES, SPEC] } });
-  check({ ...ENV, CHECK_SHA: TICK }, { run: unread.run });
+  check({ ...ENV, CHECK_SHA: TICK }, { run: unread.run, judge: diffConfinedToBlocks });
   assert.equal(unread.created().length, 1);
+  // With no judge (a product whose checkout has no rules.mjs), even a refill is not a tick.
+  const nojudge = fakeRun({ commits: [C(TICK)], pulls: {}, files: { [TICK]: [...TICK_FILES, SPEC] }, contents: { [`${SPEC}@${BEFORE}`]: before, [`${SPEC}@${TICK}`]: specText('_No open roadmap row yet._') } });
+  check({ ...ENV, CHECK_SHA: TICK }, { run: nojudge.run });
+  assert.equal(nojudge.created().length, 1);
   assert.equal(tickPathsFrom(''), DEFAULT_TICK_PATHS, 'TICK_PATHS is not widened');
 });

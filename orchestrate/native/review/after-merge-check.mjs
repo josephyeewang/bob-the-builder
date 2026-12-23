@@ -47,18 +47,21 @@ import { existsSync, realpathSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // "Diff confined to Blueprint blocks" lives once, in the Blueprint's scripts/blueprint/rules.mjs (D-060). This file is
-// copied alone into a product's .github/workflows/, so it is found beside the checkout either way: two folders up from
-// there, or three from orchestrate/native/review/ in Bob. Not found (a product without the Blueprint checks), no file
-// outside the tick paths ever passes as a tick: the safe answer.
-let confinedTest = null;
-for (const rel of ['../../scripts/blueprint/rules.mjs', '../../../scripts/blueprint/rules.mjs']) {
-  const u = new URL(rel, import.meta.url);
-  if (!existsSync(fileURLToPath(u))) continue;
-  try { confinedTest = (await import(u.href)).diffConfinedToBlocks ?? null; } catch { confinedTest = null; }
-  if (confinedTest) break;
+// copied alone into a product's .github/workflows/, so the judge is found beside the checkout when the program starts
+// (loadBlockJudge: three folders up from orchestrate/native/review/ in Bob, two from .github/workflows/ in a product)
+// and handed to check(); importing this module loads nothing more. Not found (a product without the Blueprint checks),
+// no file outside the tick paths ever passes as a tick: the safe answer.
+const NO_JUDGE = () => false;
+/** → the "diff confined to Blueprint blocks" test from the checkout's rules.mjs, or a judge that always says no. */
+export async function loadBlockJudge() {
+  const beside = (rel) => existsSync(fileURLToPath(new URL(rel, import.meta.url)));
+  try {
+    // Each import names its file as a plain string, so node and the install-closure test can follow it.
+    if (beside('../../../scripts/blueprint/rules.mjs')) return (await import('../../../scripts/blueprint/rules.mjs')).diffConfinedToBlocks ?? NO_JUDGE;
+    if (beside('../../scripts/blueprint/rules.mjs')) return (await import('../../scripts/blueprint/rules.mjs')).diffConfinedToBlocks ?? NO_JUDGE;
+  } catch { /* unreadable: no judge */ }
+  return NO_JUDGE;
 }
-/** Whether a file's change (whole text before and after) is only a Blueprint block refill. → bool, false when unsure. */
-export const diffConfined = (before, after) => (typeof confinedTest === 'function' ? confinedTest(before, after) === true : false);
 
 export const DEFAULT_BRANCH = 'main';
 export const CONTEXT = 'bob/review'; // ao/review/stamp.mjs STATUS_CONTEXT; this file is copied alone, so it is named here
@@ -105,7 +108,7 @@ export function fileAt(run, repo, file, ref) {
   try { return run('gh', ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${at}?ref=${ref}`]); } catch { return null; }
 }
 /** → (path) => whether that file's change from `parent` to `sha` is confined to its Blueprint blocks. */
-export const confinedAt = (run, repo, sha, parent) => (file) => diffConfined(fileAt(run, repo, file, parent), fileAt(run, repo, file, sha));
+export const confinedAt = (run, repo, sha, parent, judge = NO_JUDGE) => (file) => judge(fileAt(run, repo, file, parent), fileAt(run, repo, file, sha)) === true;
 
 /**
  * The push itself. → { ignore: reason } | { flag: reason } | null (go on and compare)
@@ -205,7 +208,7 @@ const readJson = (run, args) => JSON.parse(run('gh', args) || 'null');
  * another branch), its merge commit is the only commit of the push that came from it, has one parent (a squash, not a
  * merge) and changes nothing but the tick paths, read whole. → bool
  */
-export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths }) {
+export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths, judge = NO_JUDGE }) {
   const parent = byMerge.get(pr.merge_commit_sha)?.parents?.[0]?.sha;
   if (!String(pr.head?.ref ?? '').startsWith(TICK_BRANCH_PREFIX)) return false;
   if (String(pr.head?.repo?.full_name ?? '').toLowerCase() !== String(repo).toLowerCase()) return false;
@@ -217,7 +220,7 @@ export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })
   // place changes too.
   if (files.some((f) => f?.status === 'removed' || (f?.previous_filename && !onlyTickFiles([f.previous_filename], tickPaths)))) return false;
   // A file outside the tick paths passes only when its change is the page builder's block refill (D-060).
-  return files.length < FILES_MAX && tickChange(files.map((f) => f?.filename), tickPaths, confinedAt(run, repo, pr.merge_commit_sha, parent));
+  return files.length < FILES_MAX && tickChange(files.map((f) => f?.filename), tickPaths, confinedAt(run, repo, pr.merge_commit_sha, parent, judge));
 }
 
 /**
@@ -226,7 +229,7 @@ export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })
  * up again, all together, after one wait: LOOKUPS rounds at most, so a long push waits no longer than a short one.
  * → exit code.
  */
-export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
+export function check(env, { run, log = () => {}, wait = () => {}, judge = NO_JUDGE } = {}) {
   const repo = env.GITHUB_REPOSITORY;
   const branch = env.CHECK_BRANCH || DEFAULT_BRANCH;
   const sha = env.CHECK_SHA;
@@ -258,7 +261,7 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
             const v = commitVerdict({ commit, prs: readJson(run, ['api', `repos/${repo}/commits/${commit.sha}/pulls`]), inPush, files: null, tickPaths });
             if (v.pr) { found.set(commit.sha, v); continue; }
             if (!files.has(commit.sha)) files.set(commit.sha, (readJson(run, ['api', `repos/${repo}/commits/${commit.sha}`])?.files ?? []).map((f) => f?.filename));
-            const w = commitVerdict({ commit, prs: [], inPush, files: files.get(commit.sha), tickPaths, confined: confinedAt(run, repo, commit.sha, commit.parents?.[0]?.sha) });
+            const w = commitVerdict({ commit, prs: [], inPush, files: files.get(commit.sha), tickPaths, confined: confinedAt(run, repo, commit.sha, commit.parents?.[0]?.sha, judge) });
             found.set(commit.sha, w);
             if (!w.tick) still.push(commit); // a roadmap tick needs no pull request, so no wait for one
           }
@@ -290,7 +293,7 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
             }
           }
           // A Material verdict is never waved through as a tick, nor a head whose statuses could not all be read.
-          if (why && noMaterialVerdict(statuses) && tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })) {
+          if (why && noMaterialVerdict(statuses) && tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths, judge })) {
             log(`after-merge check: #${pr.number} is a roadmap tick (it changes only ${tickPaths}), so it needs no review`);
             why = null;
           }
@@ -313,5 +316,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   const { GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, CHECK_WORKFLOW, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS } = process.env;
-  process.exitCode = check({ GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, CHECK_WORKFLOW, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS }, { run, wait, log: (m) => console.log(m) });
+  process.exitCode = check({ GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, CHECK_WORKFLOW, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS }, { run, wait, log: (m) => console.log(m), judge: await loadBlockJudge() });
 }
