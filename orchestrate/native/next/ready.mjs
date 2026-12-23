@@ -51,7 +51,7 @@ import { pathToFileURL } from 'node:url';
 import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 import { CLOSED, afterOf, filesOf, isDay, isPlaceholder, sizeOf, valueOf, byValueForSize } from '../../../scripts/blueprint/rules.mjs';
 import { riskyWorktrees } from './restart.mjs';
-import { readPr, checksGreen } from '../../ao/gate/github.mjs';
+import { readPr, checksGreen, json } from '../../ao/gate/github.mjs';
 import { realIo } from '../../ao/review/io.mjs';
 import { ownerLogin, defaultBranch } from '../review/pr.mjs';
 import { decideMerge, rowsNamed } from '../review/merge-pr.mjs';
@@ -230,12 +230,31 @@ export function rowFromBranch(branch, ids) {
  * rows its description names, plus each worktree under <root>/.claude/worktrees with uncommitted or unpushed work whose
  * branch no open pull request has (restart.mjs riskyWorktrees), named by its branch, with the row its unpushed
  * commits' `Row:` lines name, or else its branch name carries (ids: the Blueprint's row ids). A helper that has changed
- * nothing yet, or pushed without opening its pull request, is not seen.
- * → { count, prs: [{ number, rows }], worktrees: [{ branch, path, rows }], why: null | text }
+ * nothing yet, or pushed without opening its pull request, is not seen. A worktree whose branch's pull request already
+ * merged or closed is a leftover copy, not running: it is listed in `leftover` and neither counts nor blocks. When the
+ * pull requests of all states can't be read (repo: 'owner/name'), every such worktree still counts, and `leftoverWhy`
+ * says why.
+ * → { count, prs: [{ number, rows }], worktrees: [{ branch, path, rows }], leftover: [{ branch, number, state }],
+ *     leftoverWhy: null | text, why: null | text }
  */
-export async function runningWork(io, root, prs, fs = realFs, ids = new Set()) {
-  const out = { count: 0, prs: prs.filter(isBuildingPr).map((p) => ({ number: p.number, rows: rowsNamed(p.body) })), worktrees: [], why: null };
+export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), repo = null) {
+  const out = { count: 0, prs: prs.filter(isBuildingPr).map((p) => ({ number: p.number, rows: rowsNamed(p.body) })), worktrees: [], leftover: [], leftoverWhy: null, why: null };
   const branches = new Set(prs.map((p) => str(p.branch)).filter(Boolean));
+  let landed = null; // branch → its newest merged or closed pull request, read once, only when needed
+  const landedOf = async (branch) => {
+    if (landed === null) {
+      landed = new Map();
+      try {
+        if (!repo) throw new Error('the repository is not known');
+        const all = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--limit', '200', '--json', 'number,state,headRefName']), `list the pull requests of ${repo}`);
+        for (const p of Array.isArray(all) ? all : []) {
+          const st = str(p.state).toUpperCase();
+          if ((st === 'MERGED' || st === 'CLOSED') && (!landed.has(p.headRefName) || landed.get(p.headRefName).number < p.number)) landed.set(p.headRefName, { number: p.number, state: st.toLowerCase() });
+        }
+      } catch (e) { out.leftoverWhy = `pull requests in every state not read (${reason(e)}), so a leftover copy of landed work may be counted as running`; }
+    }
+    return branch ? landed.get(branch) ?? null : null;
+  };
   try {
     const w = await riskyWorktrees(io, root, fs);
     if (w.why) out.why = `worktrees not read: ${w.why}`;
@@ -243,6 +262,8 @@ export async function runningWork(io, root, prs, fs = realFs, ids = new Set()) {
       if (x.branch && branches.has(x.branch)) continue;
       // A worktree whose folder is gone is not running; one git can't read may be, so it counts, is named, and blocks.
       if (x.why && /folder is gone/.test(x.why)) continue;
+      const done = await landedOf(x.branch);
+      if (done) { out.leftover.push({ branch: x.branch, ...done }); continue; }
       if (x.why) {
         const fromBranch = rowFromBranch(x.branch, ids);
         out.worktrees.push({ branch: x.branch, path: x.path, rows: fromBranch ? [fromBranch] : [], unreadable: true });
@@ -325,7 +346,7 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
   Object.assign(report, sortRows(rows, { named, today }));
   report.prsKnown = named !== null;
   const byId = new Map(rows.map((r) => [str(r.id), r]));
-  const work = prs ? await runningWork(io, root, prs, fs, new Set(byId.keys())) : null;
+  const work = prs ? await runningWork(io, root, prs, fs, new Set(byId.keys()), report.repo) : null;
   report.running = work;
   // A row a helper worktree is already building is in progress, never ready to start (it has no pull request yet).
   report.inWorktree = [];
@@ -361,6 +382,7 @@ export function planLines(p, running = null) {
   if (p.afterSolo.length) L.push(`  ${p.afterSolo.join(', ')}: waits for ${p.solo}, which lists no files`);
   for (const c of p.clash) L.push(`  not side by side: ${c.id} shares ${c.file} with ${c.with}`);
   if (running?.why) L.push(`  (${running.why}, so nothing is offered beside them)`);
+  if (running?.leftoverWhy) L.push(`  (${running.leftoverWhy})`);
   return L;
 }
 
@@ -381,6 +403,7 @@ export function render(r) {
   for (const x of r.waiting) L.push(`  waiting: ${x.id} waits on ${x.waitsOn.join(', ')}`);
   for (const x of r.inPr) L.push(`  in progress: ${x.id} (pull request ${x.prs.map((n) => `#${n}`).join(', ')})`);
   for (const x of r.inWorktree ?? []) L.push(`  in progress: ${x.id} (worktree ${x.branch}, no pull request yet)`);
+  if (r.running?.leftover?.length) L.push(`  leftover copies (landed, safe to remove): ${r.running.leftover.map((x) => `${x.branch} (#${x.number} ${x.state})`).join(', ')}`);
   L.push('');
 
   L.push('READY TO MERGE');

@@ -353,7 +353,7 @@ test('rowFromBranch: a row id in a branch name, only when that row exists', () =
   assert.equal(rowFromBranch(null, ids), null);
 });
 
-function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {}, prs = [] } = {}) {
+function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {}, prs = [], landed = [], landedDown = false } = {}) {
   const files = {};
   for (const [id, f] of Object.entries(rowFiles)) files[`docs/blueprint/rows/${id}.yaml`] = row(id, { value: '5', size: 'S' }).replace('receipts: []', `${f ? `files: [${f.join(', ')}]\n` : ''}receipts: []`);
   const root = tempCheckout(files);
@@ -369,6 +369,7 @@ function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {},
   };
   const plainGh = io.gh;
   io.gh = async (args) => {
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('all')) return landedDown ? { code: 1, stdout: '', stderr: 'gh: network down' } : { code: 0, stdout: JSON.stringify(landed), stderr: '' };
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('number,body,author')) return { code: 0, stdout: JSON.stringify(prs.map((p) => ({ number: p.number, body: p.body, author: { login: 'sample-owner' } }))), stderr: '' };
     if (args[0] === 'pr' && args[1] === 'list') return { code: 0, stdout: JSON.stringify(prs.map((p) => ({ number: p.number, headRefOid: 'a'.repeat(40), headRefName: p.branch, baseRefName: 'main', isDraft: true, title: 't', statusCheckRollup: [] }))), stderr: '' };
     if (args[0] === 'api' && String(args[1]).startsWith('repos/')) return { code: 0, stdout: JSON.stringify({ default_branch: 'main' }), stderr: '' };
@@ -427,4 +428,34 @@ test('knownFilesOf: a pattern is not a path, so a row listing one counts as list
   const byId = new Map([R('R-1', { files: ['src/a.mjs'] }), R('R-RUN', { files: ['src/*.mjs'] })].map((x) => [x.id, x]));
   const running = work([{ number: 4, rows: ['R-RUN'] }]);
   assert.deepEqual(runPlan({ start: [{ id: 'R-1' }], byId, work: running }).unknown, ['#4 (R-RUN)']);
+});
+
+test('ready: a leftover worktree whose pull request merged or closed is not running, and is listed as safe to remove', async () => {
+  const opts = {
+    worktrees: ['wt-merged', 'wt-closed', 'wt-new'],
+    states: { 'wt-merged': { status: '?? stray.txt\n' }, 'wt-closed': { ahead: 1 }, 'wt-new': { status: ' M x.mjs\n' } },
+    landed: [
+      { number: 50, state: 'MERGED', headRefName: 'wt-merged' }, { number: 51, state: 'CLOSED', headRefName: 'wt-closed' },
+      { number: 52, state: 'OPEN', headRefName: 'feat-other' },
+    ],
+  };
+  const rows = { 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'] };
+  // wt-new has no pull request in any state: still running, still blocking.
+  const r = await ready(runningWorld(rows, opts));
+  assert.deepEqual(r.running.leftover, [{ branch: 'wt-merged', number: 50, state: 'merged' }, { branch: 'wt-closed', number: 51, state: 'closed' }]);
+  assert.deepEqual(r.running.worktrees.map((w) => w.branch), ['wt-new']);
+  assert.equal(r.plan.running, 1);
+  assert.deepEqual(r.plan.start, []);
+  const text = render(r).join('\n');
+  assert.match(text, /leftover copies \(landed, safe to remove\): wt-merged \(#50 merged\), wt-closed \(#51 closed\)/);
+  assert.match(text, /can't show these share nothing: worktree wt-new lists no files/);
+  // Only the leftovers: nothing is running, so the ready rows start side by side.
+  const only = await ready(runningWorld(rows, { ...opts, worktrees: ['wt-merged', 'wt-closed'] }));
+  assert.equal(only.plan.running, 0);
+  assert.deepEqual(only.plan.start, ['R-A', 'R-B']);
+  // The lookup fails: the safe behaviour stays (counted, named, blocking), and why is said.
+  const down = await ready(runningWorld(rows, { ...opts, worktrees: ['wt-merged'], landedDown: true }));
+  assert.deepEqual(down.running.worktrees.map((w) => w.branch), ['wt-merged']);
+  assert.deepEqual(down.plan.start, []);
+  assert.match(render(down).join('\n'), /pull requests in every state not read \(.*network down.*\), so a leftover copy of landed work may be counted as running/);
 });
