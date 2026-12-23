@@ -112,7 +112,7 @@ test('propose: a ticked lesson opens one pull request adding a planned row that 
   const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow, factTwice: w.factTwice, privateWords: [] });
   assert.equal(r.code, 0, r.lines.join('\n'));
   const seq = w.calls.map((c) => `${c.cmd} ${c.args[0]}`);
-  assert.deepEqual(seq, ['git rev-parse', 'git remote', 'git symbolic-ref', 'gh repo', 'git fetch', 'git ls-remote', 'git worktree', 'git add', 'git commit', 'git push', 'gh api', 'git worktree']);
+  assert.deepEqual(seq, ['git rev-parse', 'git remote', 'git symbolic-ref', 'gh repo', 'git fetch', 'git ls-remote', 'git worktree', 'git add', 'git add', 'git commit', 'git push', 'gh api', 'git worktree']);
   // Nothing from the lessons list is on a command line: only fixed words, the worktree's path and the branch.
   for (const c of w.calls) assert.equal(c.args.some((x) => /check|lesson 2026|test beside/.test(x)), false, c.args.join(' '));
   const wt = join(w.root, '.claude', 'worktrees', 'lesson-missing-test-20261214');
@@ -286,16 +286,15 @@ test('lessons run: proposes after writing the list, keeps stdout to the path, an
   assert.equal(skipped.length, 0);
 });
 
-// D-060: the files the page builder refilled outside docs/blueprint/ are staged with the row, as the tick and add-row do.
-test('propose: the files the page builder refilled are staged with the row', async () => {
+// D-060: the files the page builder refilled outside docs/blueprint/ are staged with the row, as the tick and add-row do,
+// by fixed words (git add -u in the fresh worktree), so no path from a file reaches the command line.
+test('propose: the files the page builder refilled are staged with the row, by fixed words', async () => {
   const home = lessonsHome();
   const w = fakeWorld();
   const wt = join(w.root, '.claude', 'worktrees', 'lesson-missing-test-20261214');
-  const addRow = (o) => { const r = w.addRow(o); return { ...r, changed: [...r.changed, join(o.root, 'docs', 'product-spec.md')] }; };
-  const refresh = (o) => ({ ...w.refresh(o), refilled: [join(o.root, 'README.md')] });
-  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh, addRow, factTwice: w.factTwice });
+  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh: w.refresh, addRow: w.addRow, factTwice: w.factTwice });
   assert.equal(r.code, 0, r.lines.join('\n'));
-  const add = w.calls.find((c) => c.cmd === 'git' && c.args[0] === 'add');
-  assert.deepEqual(add.args, ['add', '--', 'docs/blueprint', 'docs/product-spec.md', 'README.md']);
-  assert.equal(add.cwd, wt);
+  const adds = w.calls.filter((c) => c.cmd === 'git' && c.args[0] === 'add');
+  assert.deepEqual(adds.map((c) => c.args), [['add', '--', 'docs/blueprint'], ['add', '-u']]);
+  assert.ok(adds.every((c) => c.cwd === wt));
 });
