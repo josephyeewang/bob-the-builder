@@ -226,6 +226,11 @@ export async function proposeOne({ t, tg, run, now, refresh = refreshBlueprint, 
       const checked = refresh({ root: wt, now: now.toISOString(), factTwiceBefore: before });
       if (!checked.ok) throw new Error(`the Blueprint checks fail with the row: ${checked.problems.join(' ')}`);
       must(await run('git', ['add', '--', 'docs/blueprint'], { cwd: wt }), 'staging the row');
+      // The files the page builder refilled outside docs/blueprint/ (a spec's roadmap block, D-060) are staged with the
+      // row, as the tick, add-row and Go land them; left out, the committed block would go stale. They are files the
+      // repo already tracks, and this fresh worktree holds no other change, so fixed words stage them: no path from a
+      // file goes on the command line.
+      must(await run('git', ['add', '-u'], { cwd: wt }), 'staging the refilled Blueprint blocks');
       must(await run('git', ['commit', '-q', '-F', '-'], { cwd: wt, input: `Roadmap: proposed check from lesson ${t.lesson} (needs your go)\n\nNo row: proposed check from lesson ${t.lesson}\n` }), 'committing the row');
       must(await run('git', ['push', '-q', '-u', 'origin', 'HEAD'], { cwd: wt }), 'pushing the branch');
     }

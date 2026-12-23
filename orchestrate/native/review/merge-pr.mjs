@@ -79,6 +79,7 @@ import { nodeFs } from '../../ao/front-door/config.mjs';
 import { markProblem, markRowDone, receiptFor, runScript } from '../../ao/blueprint/rows.mjs';
 import { NO_BLUEPRINT } from './add-row-native.mjs';
 import { DEFAULT_TICK_PATHS, TICK_BRANCH_PREFIX, onlyTickFiles } from './after-merge-check.mjs';
+import { diffConfinedToBlocks } from './blocks-judge.mjs';
 import { foldKey } from '../../shared/plan-fingerprint.mjs';
 import { tickByPr, isPushRefused } from './tick-pr.mjs';
 import { readyNext } from './ready-next.mjs';
@@ -113,7 +114,7 @@ export function mayMerge(view, { allowNoChecks = false, base, login, review = nu
     const own = typeof repo === 'string' && foldKey(String(view.headRepo ?? '')) === foldKey(repo);
     if (!String(view.branch ?? '').startsWith(TICK_BRANCH_PREFIX) || !own) return { merge: false, why: `it was sent as a roadmap tick (--tick), but it comes from ${view.headRepo || 'an unknown repository'}'s branch ${view.branch || '(none)'}, not ${repo}'s own ${TICK_BRANCH_PREFIX}… branch that merge-pr makes; it needs a normal review, so run this without --tick` };
     const tickWhy = tickFilesProblem(tickFiles);
-    if (tickWhy) return { merge: false, why: `it was sent as a roadmap tick (--tick), but ${tickWhy}. A tick may change only ${DEFAULT_TICK_PATHS}; anything else needs a normal review, so run this without --tick` };
+    if (tickWhy) return { merge: false, why: `it was sent as a roadmap tick (--tick), but ${tickWhy}. A tick may change only ${DEFAULT_TICK_PATHS}, and inside another file's Blueprint blocks; anything else needs a normal review, so run this without --tick` };
   }
   if (typeof message !== 'string') return { merge: false, why: 'its head commit\'s message was not read' };
   const skip = skipMarker(message);
@@ -174,18 +175,40 @@ export function rowProblem(body) {
   return `its description names no roadmap row, so the roadmap would fall behind. ${add}`;
 }
 
-/** Why a pull request sent as a roadmap tick is not one → why | null. files: removedAndPaths's { paths, removed }. */
+/**
+ * Why a pull request sent as a roadmap tick is not one → why | null. files: removedAndPaths's { paths, removed }, plus
+ * `confined` ({ path: true }, from blockOnlyEdits) for each file outside the tick paths whose change sits wholly inside
+ * its Blueprint blocks (the page builder's refill, D-060). Any other file outside the tick paths refuses the tick.
+ */
 export function tickFilesProblem(files) {
   if (!files || !Array.isArray(files.paths)) return 'its list of changed files was not read';
   if (files.removed?.length) return `it removes ${files.removed[0]}`;
   // A file renamed into the roadmap folder changes the file it came from too.
   const moved = (files.files ?? []).find((f) => f?.previous_path && !onlyTickFiles([f.previous_path], DEFAULT_TICK_PATHS));
   if (moved) return `it moves ${moved.previous_path} to ${moved.path}`;
-  if (!onlyTickFiles(files.paths, DEFAULT_TICK_PATHS)) {
-    const other = files.paths.find((f) => !onlyTickFiles([f], DEFAULT_TICK_PATHS));
-    return other ? `it changes ${other}` : 'it changes no file';
-  }
+  if (!files.paths.length) return 'it changes no file';
+  const other = files.paths.find((f) => !onlyTickFiles([f], DEFAULT_TICK_PATHS) && files.confined?.[f] !== true);
+  if (other) return `it changes ${other}`;
   return null;
+}
+
+/**
+ * For a tick pull request: each changed file outside the tick paths, modified in place, judged by "diff confined to
+ * Blueprint blocks" on its whole text at the merge base and at the head. → { path: bool }; a file not read is false.
+ */
+export async function blockOnlyEdits(io, repo, v, files) {
+  const out = {};
+  const outside = (files.files ?? []).filter((f) => f?.status === 'modified' && !onlyTickFiles([f.path], DEFAULT_TICK_PATHS));
+  if (!outside.length) return out;
+  const cmp = await io.gh(['api', `repos/${repo}/compare/${v.base}...${v.head}`, '--jq', '.merge_base_commit.sha']);
+  const base = cmp.code === 0 ? String(cmp.stdout).trim() : '';
+  const raw = async (file, ref) => {
+    if (!HEX40.test(ref)) return null;
+    const r = await io.gh(['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${String(file).split('/').map(encodeURIComponent).join('/')}?ref=${ref}`]);
+    return r.code === 0 ? String(r.stdout) : null;
+  };
+  for (const f of outside) out[f.path] = diffConfinedToBlocks(await raw(f.path, base), await raw(f.path, v.head));
+  return out;
 }
 
 /**
@@ -361,7 +384,7 @@ export async function decideMerge(io, repo, v, { into, login, allowNoChecks = fa
   // merge-pr refuses a description that names no roadmap row (rowProblem).
   const text = typeof body === 'string' ? body : await prBody(io, repo, v.number);
   let tickFiles = null;
-  if (tickPr) { try { tickFiles = await removedAndPaths(io, repo, v.number); } catch { tickFiles = null; } }
+  if (tickPr) { try { tickFiles = await removedAndPaths(io, repo, v.number); tickFiles.confined = await blockOnlyEdits(io, repo, v, tickFiles); } catch { tickFiles = null; } }
   // A roadmap tick has no review pass to read ask-first kinds from: only its labels, paths and removed files count.
   const ask = !hex ? null : tickPr ? await tickAskOf(io, repo, v, tickFiles) : review ? await askFirstOf(io, repo, v, review) : null;
   return mayMerge(v, { allowNoChecks, base: into, login, review, ci, drift, message, actions, comments, ask, ownerApproved, body: text, tickPr, tickFiles, repo });

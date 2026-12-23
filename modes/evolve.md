@@ -39,6 +39,7 @@ Before building anything:
 - Read the Behavioral Core (if this changes AI behavior)
 - Read recent entries in decision-log.md (has a related decision already been made?)
 - Determine: Does this change require spec updates? Which ones?
+- **Keep the Blueprint in step (D-060).** The goal, objectives, "not doing", modules and roadmap live only in the Blueprint's fact files (`docs/blueprint/decided.yaml`, `blueprint.yaml`, `rows/`); the spec shows them through `<!-- blueprint:<kind> -->` blocks and never types them. When the change moves scope, the same change edits those fact files (a decided fact with its decision-log entry and the owner's words) and adds or edits the roadmap row it delivers, then re-renders (`node <bob>/scripts/blueprint/render-blueprint.mjs .`), which rebuilds the page and refills the spec's blocks. Never write a goal, objectives, modules or roadmap section into the spec, AGENTS.md, README or the build manifest by hand: `fact-twice-check.mjs` reports one, and fails it once the project has `.bob/truth.json`.
 - Run the learning preflight in `reference/field-learning.md`: bring relevant prior failure classes, applicable invariants, discovered callers and prevention checks into the change plan before coding. Missing history is unassessed, not evidence of no repeat failures.
 
 `→ HG (Medium/Large):` Present which specs are affected and what changes are anticipated
@@ -81,6 +82,7 @@ When it fires: run the same scan as NEW Step 3a-pre but scoped tightly to the *s
 ### Step E5: Reconcile (Medium + Large)
 
 - Update affected domain spec(s) to reflect the change
+- Confirm the Blueprint moved with it (E2, D-060): the row this change delivers is ticked or edited, any decided fact it changed is in `decided.yaml`, and the page and the spec's blocks were re-rendered in the same change
 - Record the evolution in the Blueprint: the row it delivers is ticked done with its receipts and `date:` set to the day it was done (the merge tick sets it; set it yourself on a hand tick) (the row is the dated record: what, which module, when). The Build Manifest may keep build notes only (affected subsystems, technical deviations), never a status or date entry (D-059)
 - Run the learning close check from `reference/field-learning.md` for recorded incidents; preserve unknown adoption and unresolved Material. Review built-but-inactive work in the existing capability matrix before expanding the next phase.
 - Log decision in decision-log.md if a non-obvious choice was made
@@ -111,6 +113,6 @@ NEW mode has explicit hardening after all build phases. EVOLVE mode accumulates 
 1. **Security audit** — scoped to areas changed since last hardening
 2. **Integration seam audit** — scoped to boundaries between changed and unchanged subsystems
 3. **Spec-code consistency** — full walk of changed domain specs only
-4. Fix findings; the hardening pass is itself a Blueprint row, filed under the build's Hardening milestone (its `milestone:` field; or a new dated hardening milestone for this evolution, added to `blueprint.yaml`), so the progress count includes it. Tick it done with its scope in `done_when` and its receipts, so its date lives in the row.
+4. Fix findings; the hardening pass is itself a Blueprint row, filed under the build's Hardening milestone (its `milestone:` field; or a new dated hardening milestone for this evolution, added to `blueprint.yaml`), so `progress.mjs` counts it. Tick it done with its scope in `done_when` and its receipts, so its date lives in the row.
 
 Claude counts the evolutions from the Blueprint's rows: only rows marked `evolution: true` (E1), sized `M` or `L`, done after the latest done row in a Hardening milestone (with no Hardening milestone at all, since the first row). Size alone is not enough, because build rows carry a size too. `node <bob>/scripts/blueprint/progress.mjs <repo>` prints it as "evolutions since last hardening: N of 5"; "unknown" when an evolution row has no size or no done date; and "not tracked yet" when no row is marked `evolution: true`, never a number then. When the threshold is approaching (evolution 4 of 5), Claude proactively flags: "This is evolution 4 since the last hardening pass. One more Medium+ evolution will trigger a targeted hardening. Consider scheduling it."

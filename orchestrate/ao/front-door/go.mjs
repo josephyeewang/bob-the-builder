@@ -197,20 +197,25 @@ export async function goIdea({ planText, code, config, configFile = null, fs, ao
   let changed = [];
   if (ops.length) {
     const apply = async (dir, { head }) => {
+      // The fact-twice result before Go's first row is written, as the tick and add-row read it: a check already failing
+      // is reported, not blamed on this change. Nothing runs when no row changes.
+      let before = null;
       const wrote = [];
       for (const op of ops) {
         const cur = readRow(dir, op.id, fs);
         if (!cur.ok && !cur.missing) return { ok: false, reason: cur.reason };
         const next = op.make(cur.ok ? cur.row : null);
         if (!next) continue;
+        if (!before) before = run('fact-twice-check.mjs', [dir]);
         const w = writeRow(dir, next, fs);
         if (!w.ok) return { ok: false, reason: `the roadmap row ${op.id} can't be written (${w.reason})` };
         if (!wrote.includes(w.path)) wrote.push(w.path);
       }
       if (!wrote.length) return { ok: true, paths: [] };
-      const r = refreshBlueprint({ root: dir, commit: head.slice(0, 12), now, run });
+      const r = refreshBlueprint({ root: dir, commit: head.slice(0, 12), now, run, factTwiceBefore: before });
       if (!r.ok) return { ok: false, reason: r.problems.join(' ') };
-      return { ok: true, paths: [...wrote, ...pagePaths(dir)].map((p) => relative(dir, p)), notes: r.notes };
+      // The page builder's refilled Blueprint blocks land with the rows (D-060), or they go stale on main.
+      return { ok: true, paths: [...wrote, ...pagePaths(dir), ...(r.refilled ?? [])].map((p) => relative(dir, p)), notes: r.notes };
     };
     landed = await land({ repo: config.repo, base: config.base ?? 'main', files: apply, message: `Roadmap: add rows for ${plan.idea}` });
     if (landed.ok) { changed = landed.paths; notes.push(...(landed.notes ?? [])); }

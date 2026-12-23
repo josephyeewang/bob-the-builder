@@ -33,7 +33,7 @@
 //   does not exist: the pointer would be a broken link.
 // WARNS BY DEFAULT (exit 0; on GitHub Actions also a warning note per section), so a project that just took the check
 //   is shown its copies without being blocked. --strict exits 1 on any finding, for a project that has cleaned up.
-// Needs yaml-lite.mjs (to read the handwritten: list) and rules.mjs (the note escape) beside it, and ../lib/truth.mjs. With no blueprint.yaml it still reads
+// Needs yaml-lite.mjs (to read the handwritten: list) and rules.mjs (the note escape and the pointer test) beside it, and ../lib/truth.mjs. With no blueprint.yaml it still reads
 //   the fixed files above.
 // LIMIT, said plainly: it finds status sections by their labels. Status written under another heading, or in plain
 //   prose, is not caught; the review checks for that.
@@ -46,23 +46,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { escapeNote } from './rules.mjs';
-import { readTruth, resolveTruthPath, truthPaths } from '../lib/truth.mjs';
+import { escapeNote, POINTER_LINK, POINTER_MAX_LINES, POINTER_MAX_WORDS, plainText, wordCount, pointerProblem } from './rules.mjs';
+import { pointerLinks, readTruth, truthPaths } from '../lib/truth.mjs';
 
 // "What's next" with a straight or curly apostrophe, or none.
 const STATUS_RE = /\b(where we are|current status|next steps|what['’]?s next|open items|current continuation)\b/i;
 const ESCAPE_RE = /^<!--\s*status-twice:\s*ok\b\s*(.*?)\s*-->$/i;
-const POINTER_LINK = 'blueprint/BLUEPRINT.md';
-// Set from .bob/truth.json when it exists: the other texts a pointer may link to (D-059).
+// What a pointer is (POINTER_LINK, at most POINTER_MAX_LINES lines and POINTER_MAX_WORDS words) lives in rules.mjs, shared
+// with fact-twice-check.mjs.
+// Set from the project's truth file when it exists: the other texts a pointer may link to (D-059).
 const EXTRA_LINKS = [];
 const STRICT_FILE = 'docs/build-manifest.md';
-const NAMED = new Set(); // repo paths .bob/truth.json names (spec, originals, page)
+const NAMED = new Set(); // repo paths the truth file names (spec, originals, page)
 // In the build manifest, the labels its old status sections used count too ("Current phase", "Progress", "Phase
 // status"), so the manifest's own copy of the phase status is caught.
 const MANIFEST_RE = /\b(current phase|progress(?: tracker)?|phase status)\b/i;
-const POINTER_MAX_LINES = 3;
-// One long line can restate as much as a page, so a pointer is also short: at most this many words.
-const POINTER_MAX_WORDS = 60;
 
 function setupError(msg) {
   console.error(`status-twice-check: ${msg}`);
@@ -94,9 +92,6 @@ const isStatusLabel = (t) => STATUS_RE.test(t.replace(/[*_`]/g, '')) || (extraLa
 // The word alone, or followed by ":", "(" or a dash; never "Status codes", "Status values" or "status=behind".
 const isBareStatusLabel = (t) => /^(project\s+)?status\s*($|[:(—–-])/i.test(t.replace(/[*_`]/g, '').trim());
 const FIELD_MAX_WORDS = 12;
-// A section's text as read: its lines joined, link targets and *_` marks dropped. Both word limits count with it.
-const plainText = (body) => body.join(' ').replace(/\]\([^)]*\)/g, ']').replace(/[*_`]/g, '');
-const wordCount = (body) => plainText(body).split(/\s+/).filter(Boolean).length;
 function runsPastField(body) {
   // A sentence end inside the text: . ! or ? followed by a space and more text. An abbreviation ("e.g. ") counts as
   // one too; a short field rarely holds one.
@@ -108,12 +103,7 @@ function runsPastField(body) {
 function judgeSection(body, escapeLine) {
   const esc = escapeLine ? ESCAPE_RE.exec(escapeLine) : null;
   if (esc) return esc[1] ? null : 'its status-twice escape gives no reason; write one after "ok"';
-  const links = body.some((l) => l.includes(POINTER_LINK) || EXTRA_LINKS.some((x) => l.includes(x)));
-  const words = wordCount(body);
-  if (!links) return `it does not link to ${POINTER_LINK}`;
-  if (body.length > POINTER_MAX_LINES) return `it links to ${POINTER_LINK} but has ${body.length} lines (a pointer has at most ${POINTER_MAX_LINES})`;
-  if (words > POINTER_MAX_WORDS) return `it links to ${POINTER_LINK} but runs to ${words} words (a pointer has at most ${POINTER_MAX_WORDS})`;
-  return null;
+  return pointerProblem(body, EXTRA_LINKS);
 }
 
 // A long bold lead-in is shown cut, so the report stays one readable line.
@@ -193,9 +183,7 @@ function main() {
   const truth = readTruth(root);
   if (truth.truth) {
     for (const p of truthPaths(root, truth.truth)) if (p.inRepo) NAMED.add(p.rel);
-    EXTRA_LINKS.push('.bob/truth.json');
-    const page = resolveTruthPath(root, truth.truth.page);
-    if (page.inRepo) EXTRA_LINKS.push(page.rel);
+    EXTRA_LINKS.push(...pointerLinks(root, truth));
   }
   let handwritten = [];
   const yamlFile = path.join(bpDir, 'blueprint.yaml');

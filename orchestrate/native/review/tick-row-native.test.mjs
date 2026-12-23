@@ -1,13 +1,15 @@
 // The roadmap tick with no AO: a named row is marked done on a real copy of the Blueprint template, once.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { nodeFs } from '../../ao/front-door/config.mjs';
 import { readRow, receiptFor } from '../../ao/blueprint/rows.mjs';
 import { parseArgs, tickRowNative } from './tick-row-native.mjs';
+import { copyBlueprintTemplate } from '../../shared/blueprint-template.test-helper.mjs';
 
 const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const NOW = '2026-12-01T10:00:00.000Z';
@@ -54,4 +56,46 @@ test('arguments: the repo path, the row id and --pr owner/repo#number', () => {
   assert.match(parseArgs(['/p', 'R-M1-1', '--pr', 'a/b#1']).error, /--sha/);
   assert.match(parseArgs(['/p']).error, /repo path and the row id/);
   assert.match(parseArgs(['/p', 'R-1', '--pr', 'a/b#1', '--what']).error, /unknown/);
+});
+
+// D-060: the page builder refills <!-- blueprint:roadmap --> blocks in hand-written files, so the tick commits those
+// files too; committing only the row and the pages would leave a stale block that fails the fact-twice check.
+test('a spec with a roadmap block: the tick refills it, lists it among the files to commit, and the stale-block check passes', () => {
+  const root = copyBlueprintTemplate(tempDir('orch-native-tick-block-'));
+  const rowFile = join(root, 'docs', 'blueprint', 'rows', 'R-M1-1.yaml');
+  writeFileSync(rowFile, readFileSync(rowFile, 'utf8').replace(/^what: .*$/m, 'what: "Drag a task to another day"').replace(/^date: .*$/m, 'date: "2026-12-10"'));
+  const spec = join(root, 'docs', 'product-spec.md');
+  writeFileSync(spec, '# Product\n\n<!-- blueprint:roadmap -->\n<!-- /blueprint:roadmap -->\n');
+  const render = spawnSync(process.execPath, [join(BOB, 'scripts', 'blueprint', 'render-blueprint.mjs'), root, '--now', NOW, '--out', join(root, '.pages')], { encoding: 'utf8' });
+  assert.equal(render.status, 0, render.stdout + render.stderr);
+  assert.match(readFileSync(spec, 'utf8'), /^\| R-M1-1 \| Drag a task to another day \| planned \|/m, 'the block shows the open row before the tick');
+  const r = tickRowNative({ root, rowId: 'R-M1-1', repo: 'acme/shop', number: 12, sha: SHA, now: NOW });
+  assert.equal(r.ok, true, r.text);
+  assert.ok(r.changed.includes(spec), `the spec is among the files to commit: ${r.changed.join(', ')}`);
+  assert.ok(r.changed.includes(rowFile));
+  assert.doesNotMatch(readFileSync(spec, 'utf8'), /R-M1-1/, 'the done row has left the open-rows block');
+  const check = spawnSync(process.execPath, [join(BOB, 'scripts', 'blueprint', 'fact-twice-check.mjs'), root], { encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stdout + check.stderr);
+  assert.doesNotMatch(check.stdout, /differs from a fresh fill/);
+});
+
+// D-060: the spec .bob/truth.json names, whatever its path, is refilled by the page builder and judged by fact-twice
+// through the same resolver (truth.mjs truthSpecFile), so a tick keeps it fresh.
+test('a spec named docs/PRD.md by .bob/truth.json: render refills its roadmap block, and the tick keeps it passing', () => {
+  const root = copyBlueprintTemplate(tempDir('orch-native-tick-prd-'));
+  const rowFile = join(root, 'docs', 'blueprint', 'rows', 'R-M1-1.yaml');
+  writeFileSync(rowFile, readFileSync(rowFile, 'utf8').replace(/^what: .*$/m, 'what: "Drag a task to another day"'));
+  mkdirSync(join(root, '.bob'), { recursive: true });
+  writeFileSync(join(root, '.bob', 'truth.json'), JSON.stringify({ blueprint: 'docs/blueprint', page: 'docs/blueprint/BLUEPRINT.md', spec: 'docs/PRD.md', status: 'blueprint' }));
+  const prd = join(root, 'docs', 'PRD.md');
+  writeFileSync(prd, '# PRD\n\nWhy it exists.\n\n<!-- blueprint:roadmap -->\n<!-- /blueprint:roadmap -->\n');
+  const render = spawnSync(process.execPath, [join(BOB, 'scripts', 'blueprint', 'render-blueprint.mjs'), root, '--now', NOW, '--out', join(root, '.pages')], { encoding: 'utf8' });
+  assert.equal(render.status, 0, render.stdout + render.stderr);
+  assert.match(render.stdout, /refilled Blueprint blocks in: docs\/PRD\.md/);
+  assert.match(readFileSync(prd, 'utf8'), /^\| R-M1-1 \| Drag a task to another day \| planned \|/m);
+  const r = tickRowNative({ root, rowId: 'R-M1-1', repo: 'acme/shop', number: 12, sha: SHA, now: NOW });
+  assert.equal(r.ok, true, r.text);
+  assert.ok(r.changed.includes(prd), r.changed.join(', '));
+  const check = spawnSync(process.execPath, [join(BOB, 'scripts', 'blueprint', 'fact-twice-check.mjs'), root], { encoding: 'utf8' });
+  assert.equal(check.status, 0, check.stdout + check.stderr);
 });

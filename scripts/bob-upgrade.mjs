@@ -183,7 +183,13 @@ const PIECES = [
   // A product copies the after-merge flag by hand (orchestrate/native/README.md); Bob refreshes a copy it finds, since an
   // old copy misreads a newer review pass (D-045 added "ask=" to it) and flags every merge. Never added where absent.
   { id: "after-merge-check", kind: "file", path: ".github/workflows/after-merge-check.mjs", source: "orchestrate/native/review/after-merge-check.mjs", bobPath: "orchestrate/native/review/after-merge-check.mjs", decisions: ["D-045"], onlyIfPresent: true,
+    needs: ["after-merge-blocks-judge"],
     what: "the after-merge flag's script (opens an issue when a merge skipped review); an old copy misreads the current review pass" },
+  // The judge the after-merge flag imports from beside itself (D-060): a roadmap tick may carry a spec's refilled Blueprint
+  // blocks and nothing else. It sits in .github/workflows/, never read from the pushed code, so a push can't rewrite it
+  // without the workflows permission. Shown only where the flag itself is.
+  { id: "after-merge-blocks-judge", kind: "file", path: ".github/workflows/blocks-judge.mjs", source: "orchestrate/native/review/blocks-judge.mjs", bobPath: "orchestrate/native/review/blocks-judge.mjs", decisions: ["D-060"], onlyBeside: "after-merge-check",
+    what: "the after-merge flag's block judge: a roadmap tick may change another file only inside its Blueprint blocks" },
 
   { id: "guard-settings-block-no-verify", kind: "setting", event: "PreToolUse", matcher: "Bash", marker: "block-no-verify.js", hookFile: "block-no-verify.js",
     needs: ["guard-block-no-verify", "guard-shell-scan"], warnable: true, decisions: ["D-017"], equiv: "no-verify",
@@ -204,8 +210,8 @@ const PIECES = [
   { id: "blueprint-schema-check", kind: "file", path: "scripts/blueprint/schema-check.mjs", source: "scripts/blueprint/schema-check.mjs", decisions: ["D-029", "D-043"], with: "blueprint",
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
     what: "the Blueprint's first check: every fact file in docs/blueprint/ has its fields" },
-  { id: "blueprint-fact-twice-check", kind: "file", path: "scripts/blueprint/fact-twice-check.mjs", source: "scripts/blueprint/fact-twice-check.mjs", decisions: ["D-029", "D-043"], with: "blueprint",
-    needs: ["blueprint-rules", "blueprint-yaml-reader"],
+  { id: "blueprint-fact-twice-check", kind: "file", path: "scripts/blueprint/fact-twice-check.mjs", source: "scripts/blueprint/fact-twice-check.mjs", decisions: ["D-029", "D-043", "D-060"], with: "blueprint",
+    needs: ["blueprint-rules", "blueprint-yaml-reader", "blueprint-truth-reader"],
     what: "the Blueprint's second check: no date, target, rule or capability is typed twice" },
   { id: "blueprint-as-of-check", kind: "file", path: "scripts/blueprint/as-of-check.mjs", source: "scripts/blueprint/as-of-check.mjs", decisions: ["D-046"], with: "blueprint",
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
@@ -222,7 +228,7 @@ const PIECES = [
     needs: ["blueprint-truth-reader"],
     what: "the Blueprint's one-truth check: .bob/truth.json names THE Blueprint, page and spec, they exist, and no instruction file or second document claims to be the status or the source of truth" },
   { id: "blueprint-truth-reader", kind: "file", path: "scripts/lib/truth.mjs", source: "scripts/lib/truth.mjs", decisions: ["D-059"], with: "blueprint",
-    what: "the one reader of .bob/truth.json, which the one-truth and status checks load" },
+    what: "the one reader of .bob/truth.json, which the one-truth, status and fact checks load" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the small file reader the four Blueprint checks use" },
   // The shared date, placeholder, value and size rules. Its own piece, needed by each check that reads it, so a project
@@ -603,6 +609,7 @@ function statusOf(piece, { runChecks = true } = {}) {
     }
     if (piece.onlyIfWarn && cur === null && !settingsWarn) return { status: "hidden" };
     if (piece.onlyIfPresent && cur === null) return { status: "hidden" };
+    if (piece.onlyBeside && cur === null && projectContent(byId[piece.onlyBeside]) === null) return { status: "hidden" };
     const bob = bobContent(piece);
     if (cur === null) {
       if (DIFFS[piece.id] !== undefined) return { status: "purpose" };
@@ -799,18 +806,36 @@ let blueprintNote = null;
 // writes nothing and asks the owner which is THE Blueprint and which is THE spec; their answer comes back as flags.
 // Once the pointer exists, the one-truth and status checks hold the project to it: an AGENTS or README line naming
 // the build manifest as status, or another spec as the product context, and a status section in the build manifest,
-// now fail. Run Bob's copies of both here and say what they find, so the owner hears it now, not from a red check.
+// now fail. So does the fact-twice check's restated-section test (D-060), which is strict once the pointer exists: a
+// goal, objectives, modules, roadmap or status section that is neither a pointer nor a generated block. Run Bob's copies
+// of all three here and say what they find, so the owner hears it now, not from a red check.
+const AFTER_POINTER = [
+  ["truth-check.mjs", "turn these into pointers to .bob/truth.json"],
+  ["status-twice-check.mjs", "turn these into pointers to .bob/truth.json"],
+  ["fact-twice-check.mjs", "turn each into a pointer to the Blueprint, a <!-- blueprint:<kind> --> block the page builder fills, or, for true history, <!-- fact-twice: ok <reason> -->"],
+];
 function afterPointerNote() {
   const out = [];
-  for (const [name, args] of [["truth-check.mjs", [PROJ]], ["status-twice-check.mjs", [PROJ]]]) {
-    const r = spawnSync(process.execPath, [join(BOB_ROOT, "scripts", "blueprint", name), ...args], { encoding: "utf8" });
+  for (const [name, fix] of AFTER_POINTER) {
+    const r = spawnSync(process.execPath, [join(BOB_ROOT, "scripts", "blueprint", name), PROJ], { encoding: "utf8" });
     if (r.status === 0) continue;
     const lines = (r.stdout + r.stderr).split("\n").filter((l) => /^\s+\S/.test(l)).slice(0, 12);
-    out.push(`${name} now fails here; turn these into pointers to .bob/truth.json before the next pull request:`, ...lines);
+    out.push(`${name} now fails here; ${fix} before the next pull request:`, ...lines);
   }
   if (out.length) pointerNote = out.join("\n");
 }
 let pointerNote = null;
+// Whenever the pointer exists, the fact-twice check is strict here (D-060): every run of UPGRADE, not only the one that
+// writes the pointer, says what it fails on, so the owner hears it from the report, not from a red check.
+function strictFactsNote() {
+  if (!readTruth(PROJ).exists) return null;
+  const r = spawnSync(process.execPath, [join(BOB_ROOT, "scripts", "blueprint", "fact-twice-check.mjs"), PROJ], { encoding: "utf8" });
+  if (r.status === 0) return null;
+  // Exit 2 is a setup error (a fact file it can't read), not findings: say so, in the check's own words.
+  if (r.status !== 1) return `\nfact-twice-check.mjs could not run here (exit ${r.status}), so its strict test is not known; its own words:\n${(r.stdout + r.stderr).trim().split("\n").slice(0, 6).map((l) => `  ${l}`).join("\n")}`;
+  const lines = (r.stdout + r.stderr).split("\n").filter((l) => /^\s+\S/.test(l)).slice(0, 12);
+  return `\nThis project has .bob/truth.json, so fact-twice-check.mjs is strict here and fails on these; turn each into a pointer to the Blueprint, a <!-- blueprint:<kind> --> block the page builder fills, or, for true history, <!-- fact-twice: ok <reason> -->:\n${lines.map((l) => `  ${l.trim()}`).join("\n")}`;
+}
 function applyTruth() {
   if (readTruth(PROJ).exists) return "already present — left alone";
   if (opt.blueprint || opt.original) return applyBlueprint();
@@ -929,15 +954,8 @@ function applySweep() {
 const UP_TO_DATE = new Set(["current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "truth-present", "truth-na", "sweep-block", "hand-done", "hand-na"]);
 const OWN_NOTE = (own) => `this project has its own version (${own}) — left alone; if it's a deliberate difference, list it in .bob/differences.md`;
 const named = (p) => `${p.what} [${p.id}]`;
-function applyOne(piece, st, { explicit }) {
-  if (st.status === "purpose") return explicit ? `left alone — listed in .bob/differences.md ("${DIFFS[piece.id] || "no reason given"}"). Remove that line first if you want Bob's version.` : null;
-  if (st.status === "blueprint-present") return explicit ? "already present — left alone (Bob never overwrites a Blueprint)" : null;
-  if (UP_TO_DATE.has(st.status)) return explicit ? "already up to date" : null;
-  if (st.status === "own" && !explicit) return null;
-  if (st.status === "import-unlinked") return explicit ? `not changed — ${IMPORT_HAND}` : null;
-  if (st.status === "block-hand") return explicit ? `not changed — ${st.why}:\n${indentLines(st.lines, "        ")}` : null;
-  if (st.status === "needs-testcmd" && (!explicit || piece.kind === "setting")) return explicit ? `not switched on — ${NEEDS_TESTCMD}` : null;
-  if (!explicit && !SAFE_FOR_ALL.has(st.status)) return null;
+// The pieces a piece needs, brought in when missing or older; each says so on its own line.
+function bringNeeds(piece) {
   for (const dep of piece.needs || []) {
     const d = byId[dep];
     const ds = statusOf(d, { runChecks: false });
@@ -946,6 +964,18 @@ function applyOne(piece, st, { explicit }) {
       console.log(`  ${named(d)}: ${res} (needed by ${piece.id})`);
     }
   }
+}
+function applyOne(piece, st, { explicit }) {
+  if (st.status === "purpose") return explicit ? `left alone — listed in .bob/differences.md ("${DIFFS[piece.id] || "no reason given"}"). Remove that line first if you want Bob's version.` : null;
+  if (st.status === "blueprint-present") return explicit ? "already present — left alone (Bob never overwrites a Blueprint)" : null;
+  // Named on its own, a piece that is up to date still brings what it needs (the after-merge flag's block judge, D-060).
+  if (UP_TO_DATE.has(st.status)) { if (explicit) bringNeeds(piece); return explicit ? "already up to date" : null; }
+  if (st.status === "own" && !explicit) return null;
+  if (st.status === "import-unlinked") return explicit ? `not changed — ${IMPORT_HAND}` : null;
+  if (st.status === "block-hand") return explicit ? `not changed — ${st.why}:\n${indentLines(st.lines, "        ")}` : null;
+  if (st.status === "needs-testcmd" && (!explicit || piece.kind === "setting")) return explicit ? `not switched on — ${NEEDS_TESTCMD}` : null;
+  if (!explicit && !SAFE_FOR_ALL.has(st.status)) return null;
+  bringNeeds(piece);
   if (piece.kind === "file") return applyFile(piece);
   if (piece.kind === "block") return applyBlock(piece);
   if (piece.kind === "import") return applyImport();
@@ -1072,6 +1102,7 @@ if (opt.apply || opt.interactive) {
   }
   if (blueprintNote) console.log(`\nThe new Blueprint holds only the template so far:\n${blueprintNote}`);
   if (pointerNote) console.log(`\nThe one pointer is written (D-059), so the checks now hold this project to it:\n${indentLines(pointerNote, "  ")}`);
+  else { const facts = strictFactsNote(); if (facts) console.log(facts); }
   if (changedFiles.length) {
     console.log(`\nFiles changed: ${changedFiles.join(", ")}`);
     if (existsSync(backupDir)) console.log(`Backups of the previous copies: ${join(".bob", "backups", TODAY)}/`);
@@ -1180,6 +1211,8 @@ if (CITED.size) {
 }
 const goalNote = goalSourceNote();
 if (goalNote) console.log(goalNote);
+const factsNote = strictFactsNote();
+if (factsNote) console.log(factsNote);
 const actionable = PIECES.filter((p) => SAFE_FOR_ALL.has(statuses[p.id].status));
 console.log("\nWhat to do next");
 if (actionable.length) {

@@ -1,6 +1,11 @@
 > **Chapter of the Blueprint:** short facts live there; this page holds depth.
 
 <!--
+  OPTIONAL. Keep this chapter only when the project does real market
+  work (competitors to track, positioning to argue). Otherwise delete
+  it and remove "Market" from blueprint.yaml's chapters: an empty
+  chapter is a second, blank home for facts nobody keeps.
+
   Copy to docs/market.md (the path blueprint.yaml names for
   "Market"). This chapter holds DEPTH only. Short facts have one home
   in docs/blueprint/ and are linked or generated, never re-typed:
