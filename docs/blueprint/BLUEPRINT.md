@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-22, built from `736ef3fc88bc`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-22, built from `b46246b9a2e7`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -312,6 +312,7 @@ flowchart TB
 - `Done Thu 17 Dec 2026:` Every open roadmap row names which of the five promises it serves, so side quests show and are refused `R-BP-6`
 - `Tue 22 Dec 2026:` The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`
 - `Building · No date:` Every project's Blueprint is filled and is its only status home (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-4`
+- `Building · No date:` A Blueprint's goal can't drift from the owner's words (when: the owner, 23 Dec 2026: make sure Bob Orchestrate doesn't allow this to ever happen again) `R-BP-8`
 
 <details><summary>8 · More detail</summary>
 
@@ -512,7 +513,7 @@ No capabilities listed yet.
 | `MT` Protocol and rules | — | — | nothing | yes | none | Effect on other projects |
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
-| `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-BP-7` `R-OR-09` | Wired into every project |
+| `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-BP-7` `R-BP-8` `R-OR-09` | Wired into every project |
 | `RG` Review and merge gate | — | — | nothing | yes | none | Last-second window |
 | `RT` Review timer | — | — | `RG` | yes | none | Scheduled job |
 | `AM` After-merge alarm | — | — | `RG` | yes | none | Advisory only |
@@ -524,7 +525,7 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
+**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, A Blueprint's goal can't drift from the owner's words `R-BP-8`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -536,7 +537,8 @@ Approved rows (status `building`) with every row in their `after:` list done and
 
 1. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · serves O8 · value 5, size L · Mon 7 Dec 2026
 2. The Blueprint carries every nuance of the owner's eight pillars `R-BP-7` · serves O8 · value 5, size M · Tue 22 Dec 2026
-3. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
+3. A Blueprint's goal can't drift from the owner's words `R-BP-8` · serves O8 · value 5, size M · when: the owner, 23 Dec 2026: make sure Bob Orchestrate doesn't allow this to ever happen again
+4. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 
 <a id="s-5c-go"></a>
 #### Needs your go
@@ -549,7 +551,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 
 #### Rows under no milestone
 
-<details><summary>Rows (31)</summary>
+<details><summary>Rows (32)</summary>
 
 | ID | What | Module | Capability | Owner | Date or trigger | Done when | Status | Receipts |
 |---|---|---|---|---|---|---|---|---|
@@ -560,6 +562,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-BP-5` | The Blueprint reads as a numbered slide deck in the owner's design, with scoping sheets | `BP` | — | ORCHESTRATE lead | Thu 17 Dec 2026 | render-deck draws every Blueprint sheet and the scoping sheets in the owner's design; Bob's own deck is generated and checked | done | merged josephyeewang/bob-the-builder#749 at f02a63e42447 |
 | `R-BP-6` | Every open roadmap row names which of the five promises it serves, so side quests show and are refused | `BP` | — | ORCHESTRATE lead | Thu 17 Dec 2026 | decided.yaml holds O6 to O10 for the five promises; every open row has serves:; the schema check fails an open row with none in Bob; the page and the deck list side quests under Needs your go | done | merged josephyeewang/bob-the-builder#762 at 95a3dbdd8b2a |
 | `R-BP-7` | The Blueprint carries every nuance of the owner's eight pillars | `BP` | — | ORCHESTRATE lead | Tue 22 Dec 2026 | decided.yaml holds the ladder and the conflicts that still apply, the rejected objectives under not doing, and each pillar's remaining targets in O6 to O11, each saying honestly what is not measured yet; the page and the deck show them; the owner has reviewed it | building | — |
+| `R-BP-8` | A Blueprint's goal can't drift from the owner's words | `BP` | — | ORCHESTRATE lead | when: the owner, 23 Dec 2026: make sure Bob Orchestrate doesn't allow this to ever happen again | the goal cites where the owner said it and the schema check holds it to that sentence; a placeholder goal fails once work is open; a change to the goal needs a decision-log entry with the owner's words; engineering objectives show under How we get there; Rule 35 restates the goal when work is re-planned; UPGRADE asks the owner, never picks | building | — |
 | `R-LS-1` | Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high | `LS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a weekly count of the owner's touches (go, answers, pastes, relays) is shown with its trend | done | merged josephyeewang/bob-the-builder#747 at 3b209beb8306 |
 | `R-LS-2` | Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check | `LS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | the weekly and monthly jobs are printed for the owner's paste; output files are kept; a ticked lesson opens a proposed check | done | merged josephyeewang/bob-the-builder#747 at 3b209beb8306 |
 | `R-LS-3` | Learning (O10) measured in the scorecard: the monthly scorecard proposes stale rules, counts lessons caught within a week, rules added against checks added, and changes to the AI's own instructions without the owner's yes | `LS` | — | owner | Fri 18 Dec 2026 | the scorecard's Learning section shows the four O10 measures, each with how it is counted, tested on fixtures | done | merged josephyeewang/bob-the-builder#775 at bb066c86f02a |
@@ -631,6 +634,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-22, built from `736ef3fc88bc`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-22, built from `b46246b9a2e7`. Never deleted: the research library and history keep every entry._
 
-_Page weight: 636 lines, 31 rows shown, 0 collapsed._
+_Page weight: 639 lines, 32 rows shown, 0 collapsed._
