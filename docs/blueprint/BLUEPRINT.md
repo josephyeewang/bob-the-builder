@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-23, built from `0e7f6de8c8ec`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-23, built from `cb26826732e7`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -15,7 +15,7 @@
 - **One-line purpose:** Let a product leader who does not write code build, audit and evolve real products with an AI coding assistant, to a standard that holds up.
 - **Overall health (counts per light):** ● Green 3 · ◐ Amber 6 · ○ Red 0 · ◌ Not scored 1
 - **Target dates for "done":** no milestones yet
-- **Recently shipped:** One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9` · A Blueprint's goal can't drift from the owner's words `R-BP-8` · Check that Claude and Codex start with Bob loaded `R-SK-3`
+- **Recently shipped:** One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9` · A Blueprint's goal can't drift from the owner's words `R-BP-8` · One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails `R-BP-10`
 - **Late:** The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, due Tue 22 Dec 2026 · Make M8 real: the Blueprint wired into every project `R-OR-09`, due Mon 7 Dec 2026
 - **Waiting on you:** 1, listed in [5d](#s-5d); live list: kept privately by the owner, outside this public repo
 - **As of 2026-12-23;** newer changes are written down in the row files and the changelog
@@ -311,9 +311,9 @@ flowchart TB
 - `Done Thu 17 Dec 2026:` The Blueprint reads as a numbered slide deck in the owner's design, with scoping sheets `R-BP-5`
 - `Done Thu 17 Dec 2026:` Every open roadmap row names which of the five promises it serves, so side quests show and are refused `R-BP-6`
 - `Tue 22 Dec 2026:` The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`
+- `Done Wed 23 Dec 2026:` One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails `R-BP-10`
 - `Done Wed 23 Dec 2026:` A Blueprint's goal can't drift from the owner's words `R-BP-8`
 - `Done Wed 23 Dec 2026:` One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9`
-- `Building · No date:` One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails (when: the owner, 23 Dec 2026: go for it (one-truth plan)) `R-BP-10`
 - `Building · No date:` Every project's Blueprint is filled and is its only status home (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-4`
 
 <details><summary>8 · More detail</summary>
@@ -515,7 +515,7 @@ No capabilities listed yet.
 | `MT` Protocol and rules | — | — | nothing | yes | none | Effect on other projects |
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
-| `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-10` `R-BP-4` `R-BP-7` `R-OR-09` | Wired into every project |
+| `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-BP-7` `R-OR-09` | Wired into every project |
 | `RG` Review and merge gate | — | — | nothing | yes | none | Last-second window |
 | `RT` Review timer | — | — | `RG` | yes | none | Scheduled job |
 | `AM` After-merge alarm | — | — | `RG` | yes | none | Advisory only |
@@ -527,7 +527,7 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails `R-BP-10`, Every project's Blueprint is filled and is its only status home `R-BP-4`, The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
+**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -539,8 +539,7 @@ Approved rows (status `building`) with every row in their `after:` list done and
 
 1. **Late** · The Blueprint carries every nuance of the owner's eight pillars `R-BP-7` · serves O8 · value 5, size M · Tue 22 Dec 2026
 2. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · serves O8 · value 5, size L · Mon 7 Dec 2026
-3. One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails `R-BP-10` · serves O8 · value 5, size M · when: the owner, 23 Dec 2026: go for it (one-truth plan)
-4. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
+3. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 
 <a id="s-5c-go"></a>
 #### Needs your go
@@ -558,7 +557,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | ID | What | Module | Capability | Owner | Date or trigger | Done when | Status | Receipts |
 |---|---|---|---|---|---|---|---|---|
 | `R-BP-1` | One status home: the page alone answers what's next and what waits on the owner | `BP` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | Next splits ready-to-build from needs-your-go; rows waiting on the owner fill Waiting on you; late rows show as late and rank first; the plan doc and handoff point here | done | merged josephyeewang/bob-the-builder#745 at 2bd036d283d7 |
-| `R-BP-10` | One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails | `BP` | — | ORCHESTRATE lead | when: the owner, 23 Dec 2026: go for it (one-truth plan) | a spec shows the goal, objectives, not-doing, modules and roadmap through blocks the page builder fills, and a stale block fails; a reworded goal, objectives, modules, roadmap or phase section outside the Blueprint fails where the project has .bob/truth.json and warns elsewhere; "Product 2 may" is not read as a date; EVOLVE updates the fact files and rows in the same change | building | — |
+| `R-BP-10` | One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails | `BP` | — | ORCHESTRATE lead | Wed 23 Dec 2026 | a spec shows the goal, objectives, not-doing, modules and roadmap through blocks the page builder fills, and a stale block fails; a reworded goal, objectives, modules, roadmap or phase section outside the Blueprint fails where the project has .bob/truth.json and warns elsewhere; "Product 2 may" is not read as a date; EVOLVE updates the fact files and rows in the same change | done | merged josephyeewang/bob-the-builder#784 at cb26826732e7 |
 | `R-BP-2` | The page stays short as the project ages | `BP` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | done and dropped rows older than 30 days collapse to a count linked to history; the page shows its own weight | done | merged josephyeewang/bob-the-builder#745 at 2bd036d283d7 |
 | `R-BP-3` | Blueprint checks catch an unfilled template and status kept in a second place | `BP` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a still-placeholder Blueprint warns instead of passing; a where-we-are or next-steps block outside the page is flagged | done | merged josephyeewang/bob-the-builder#743 at 6f3cb1e24b23 |
 | `R-BP-4` | Every project's Blueprint is filled and is its only status home | `BP` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | each of the owner's other Bob projects has a filled Blueprint, and the status files it replaces become pointers | building | — |
@@ -638,6 +637,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-23, built from `0e7f6de8c8ec`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-23, built from `cb26826732e7`. Never deleted: the research library and history keep every entry._
 
-_Page weight: 643 lines, 34 rows shown, 0 collapsed._
+_Page weight: 642 lines, 34 rows shown, 0 collapsed._
