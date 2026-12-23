@@ -200,6 +200,9 @@ const PIECES = [
   { id: "blueprint-status-twice-check", kind: "file", path: "scripts/blueprint/status-twice-check.mjs", source: "scripts/blueprint/status-twice-check.mjs", decisions: ["D-043"], with: "blueprint",
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
     what: "the Blueprint's status check: warns when AGENTS.md, README.md or docs/ keep their own status section instead of a pointer to the Blueprint" },
+  { id: "blueprint-goal-change-check", kind: "file", path: "scripts/blueprint/goal-change-check.mjs", source: "scripts/blueprint/goal-change-check.mjs", decisions: ["D-058"], with: "blueprint",
+    needs: ["blueprint-rules", "blueprint-yaml-reader"],
+    what: "the Blueprint's goal check: a pull request that changes the goal must cite an owner's-words quote holding the new goal sentence" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the small file reader the four Blueprint checks use" },
   // The shared date, placeholder, value and size rules. Its own piece, needed by each check that reads it, so a project
@@ -207,8 +210,8 @@ const PIECES = [
   { id: "blueprint-rules", kind: "file", path: "scripts/blueprint/rules.mjs", source: "scripts/blueprint/rules.mjs", decisions: ["D-046"], with: "blueprint",
     what: "the Blueprint's shared rules (dates, placeholders, value and size) the Blueprint checks read" },
   { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-043"], with: "blueprint",
-    needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-status-twice-check", "blueprint-deck-check", "blueprint-rules", "blueprint-yaml-reader"],
-    what: "runs the five Blueprint checks (shape, facts typed twice, freshness and not-filled-in warning, status kept twice, saved deck in step) on GitHub on every push" },
+    needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-status-twice-check", "blueprint-deck-check", "blueprint-goal-change-check", "blueprint-rules", "blueprint-yaml-reader"],
+    what: "runs the six Blueprint checks (shape, facts typed twice, freshness and not-filled-in warning, status kept twice, saved deck in step, the goal changed only with the owner's words) on GitHub on every push" },
 
   { id: "required-checks", kind: "owned", path: ".claude/required-checks.json", template: "templates/required-checks.json", decisions: ["D-018"],
     equiv: "merge-guard", what: "this project's list of checks a merge must pass (starts empty = \"no automatic checks on GitHub yet\")" },
@@ -726,6 +729,56 @@ function applyBlueprint() {
   return `created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)${page}`;
 }
 let blueprintNote = null;
+
+// ── The goal cites the owner's words (D-058) ──────────────────────────────────────────────────────────────────────
+// An existing Blueprint whose goal names no goal_source: UPGRADE never edits decided.yaml. It shows the current goal
+// beside the lines in the project's chapters that state a mission or goal, and asks the owner which is the goal, in
+// their words. It never picks: choosing the goal is the owner's call, and the choice goes in with its decision entry.
+const GOAL_WORDS = /\b(mission|goal|purpose|vision|what (?:this|the) product is for)\b/i;
+function goalSourceNote() {
+  const decided = read(pj("docs/blueprint/decided.yaml"));
+  if (decided === null) return null;
+  const goal = /^goal:\s*"?(.*?)"?\s*$/m.exec(decided)?.[1] ?? "";
+  if (!goal || /^<.*>$/.test(goal.trim())) {
+    // A placeholder goal with real rows open fails the schema check (and new rows are refused): say so, and the step.
+    const dir = pj("docs/blueprint/rows");
+    const open = existsSync(dir) ? readdirSync(dir).filter((n) => n.endsWith(".yaml")).filter((n) => {
+      const t = read(join(dir, n)) ?? "";
+      return /^status:\s*"?(planned|building)\b/m.test(t) && !/^what:\s*"?</m.test(t);
+    }).map((n) => n.slice(0, -5)) : [];
+    if (!open.length) return null;
+    return [
+      "\n⚠ The Blueprint's goal is still the template's placeholder while rows are open (D-058)",
+      `      Open rows: ${open.join(", ")}. The Blueprint checks fail until the goal is written, and no new row can be added.`,
+      "      Next step for the owner: name the goal in your own words, one sentence on what the product achieves for the",
+      "      people it serves. Record it as a decision-log entry with an \"Owner's words\" line, then set goal: to that sentence",
+      "      and goal_source: \"<decision-log file>#D-<n>\" in docs/blueprint/decided.yaml.",
+    ].join("\n");
+  }
+  if (/^goal_source:\s*"?[^"<\s]/m.test(decided)) return null;
+  const chapters = [...(read(pj("docs/blueprint/blueprint.yaml")) ?? "").matchAll(/^\s+path:\s*"?([^"\n]+?)"?\s*$/gm)].map((m) => m[1]);
+  const files = [...new Set(chapters.flatMap((c) => {
+    const abs = pj(c);
+    if (!existsSync(abs)) return [];
+    return statSync(abs).isDirectory() ? readdirSync(abs).filter((n) => n.endsWith(".md")).map((n) => join(c, n)) : c.endsWith(".md") ? [c] : [];
+  }))];
+  const lines = [];
+  for (const f of files) {
+    (read(pj(f)) ?? "").split("\n").forEach((l, i) => {
+      if (lines.length < 5 && GOAL_WORDS.test(l) && l.trim().length > 12) lines.push(`        ${f}:${i + 1}: ${l.trim().slice(0, 200)}`);
+    });
+  }
+  return [
+    "\nThe Blueprint's goal cites no source in the owner's words (D-058)",
+    `      Current goal (docs/blueprint/decided.yaml): ${goal}`,
+    lines.length ? "      What the project's chapters say the mission or goal is:\n" + lines.join("\n") : "      No chapter line states a mission or goal; the product spec, if there is one, is the place to look.",
+    "      Ask the owner which sentence is the goal, in their words; never pick one for them. Record their answer as a",
+    "      decision-log entry with an \"Owner's words\" line, set goal: to it, and set goal_source: \"<decision-log file>#D-<n>\"",
+    "      (a spec line counts only if it is itself an owner's-words quote holding the goal).",
+    "      node scripts/blueprint/schema-check.mjs . then checks that quote holds the goal; strict_goal: true makes a missing",
+    "      source fail. Until then it only warns.",
+  ].join("\n");
+}
 // The Bob section goes in AGENTS.md, the file every AI reads (D-025), when there is no CLAUDE.md (claude-import then
 // makes it the one line @AGENTS.md) or CLAUDE.md already imports AGENTS.md, so the two files never disagree. A CLAUDE.md
 // of the owner's own that does not import AGENTS.md gets the section itself, so Claude Code still sees it; AGENTS.md
@@ -1022,6 +1075,8 @@ if (CITED.size) {
   console.log("\nBob's reasons (decision-log.md in Bob — each entry says what went wrong without it)");
   for (const d of [...CITED].sort()) console.log(`  ${d} — ${DECISIONS[d] || "see decision-log.md"}`);
 }
+const goalNote = goalSourceNote();
+if (goalNote) console.log(goalNote);
 const actionable = PIECES.filter((p) => SAFE_FOR_ALL.has(statuses[p.id].status));
 console.log("\nWhat to do next");
 if (actionable.length) {

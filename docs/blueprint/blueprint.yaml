@@ -2,7 +2,7 @@
 # capabilities, competitors, research, chapter paths and the as-of date. Changed by the daily roadmap change.
 # Dates are written once, here or in a row file; hand-written text links to them instead of re-typing them.
 product: Bob
-as_of: "2026-12-22"
+as_of: "2026-12-23"
 summary:
   risk: "Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user."
   read: "ORCHESTRATE runs as Bob always on, with a review before every merge; each of the owner's promises (any AI, one front door, one live Blueprint, keeps going, learning, minimizer) now has a weekly measure, and the first readings show where to work next: too many very long conversations, and tabs still asking the owner to run things."

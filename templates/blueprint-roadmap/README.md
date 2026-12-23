@@ -30,9 +30,24 @@ Owner's words (YYYY-MM-DD, <where it was said>): "<the exact words>"
 
 The date is the day the owner said it, as `YYYY-MM-DD`; the place names where it was said (for example, the session or
 thread); the quote is the owner's own words, never empty. Every check that looks for the owner's approval reads this
-line and nothing else. No such check is copied into a project, so until a project runs one, whoever reviews the change
+line and nothing else. One such check is copied into a project: `goal-change-check.mjs` refuses a change to the goal
+unless the goal sentence sits inside the quote marks of such a line, new or older, in the section `goal_source` names
+(below). For every other decided fact, whoever reviews the change
 looks for the line. A check can tell that the line is there and well formed; it can't tell a real quote from an
 invented one, so the owner reading the change is what catches that.
+
+**The goal is the owner's sentence (D-058).** `goal:` is what the product achieves for the people it serves, in the
+owner's words; `goal_source: "<file>#<heading>"` names where they said it: by default the decision-log entry whose
+"Owner's words" line holds the goal (`docs/decision-log.md#D-001`, which names the heading `### D-001: ...`; anchors match exactly), or a spec section whose line is itself an
+owner's-words quote (the Product chapter template has no mission of its own: the goal lives in `decided.yaml`). The
+schema check fails when no owner's-words line there holds the goal inside its quote marks, and
+fails the template's placeholder goal once a real row is planned or building; with `strict_goal: true` (the template's
+setting) it also fails a goal with no source, and without it only warns. `goal-change-check.mjs` holds every pull request
+to one rule: a goal change or first fill passes only if the goal sentence sits inside the quote marks of an owner's-words line (Owner's words (date): "..."), added by this change or older, in the section goal_source names. Text outside the quote marks, or any other
+document's sentence however old, does not count. Each objective may say `kind: engineering` for a
+quality of how the product is built (fast, accurate, tested); those show under "How we get there", never as the goal,
+and at least one objective must be an outcome (no `kind` means outcome). A chapter that states its own "overall goal"
+is warned about: a module's goal for itself is fine, said as that module's.
 
 **What a row's status means.** `planned` means not approved yet: the row needs the owner's go. `building` means
 approved: ready to start, or in progress. The owner's go moves a row from `planned` to `building`. `done`, `not done`,

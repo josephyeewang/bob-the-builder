@@ -6,6 +6,12 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.96 — 2026-12-23 — A Blueprint's goal can't drift from the owner's words (D-058, R-BP-8):
+- **The goal cites the owner:** `decided.yaml` may name `goal_source:`, where the owner said the goal; the schema check fails when that place does not hold the goal sentence, and fails a placeholder goal once a real row is open. A goal with no source warns, or fails with `strict_goal: true` (the template's setting).
+- **A goal change needs the owner's yes:** `scripts/blueprint/goal-change-check.mjs` passes a pull request that changes or first fills the goal only if the goal sentence sits inside the quote marks of an owner's-words line in the section `goal_source` names; projects run it from their Blueprint workflow, Bob from its self-test in CI. The owner's-words recogniser now lives once, in `scripts/blueprint/rules.mjs`.
+- **Outcome vs how:** objectives may say `kind: engineering`; those show under "How we get there", at least one objective must be an outcome, and a second "overall goal" in a chapter or the root README warns.
+- **Rule 35:** re-dating or re-planning restates the goal and names the part the plan serves. `/bob UPGRADE` shows an unsourced goal beside the chapters' mission lines and asks the owner which is the goal.
+
 v2.95 — 2026-12-22 — The Blueprint carries every nuance of the owner's eight pillars (D-057, R-BP-7):
 - **A ladder for every Blueprint:** `decided.yaml` may carry `ladder:` (which objective wins a conflict, highest first) and `conflicts:` (how each conflict met so far is settled). The schema check, the page, the deck and the template all know it.
 - **Bob's own Blueprint:** the owner's ladder and the conflicts that still apply; the rejected objectives and the design's other not-doing lines; and the pillar targets still missing from O6 to O11, each saying what is not measured yet.

@@ -1,7 +1,8 @@
 # The Blueprint checks (Bob D-029, D-043) — copied by bob-init (and /bob UPGRADE) to .github/workflows/blueprint-check.yml.
 #
 # Runs on pull requests and pushes to the default branch once the repo is on GitHub. Two checks keep docs/blueprint/ true, a third
-# keeps it fresh, a fourth keeps it the only status home, and a fifth keeps the saved deck in step:
+# keeps it fresh, a fourth keeps it the only status home, a fifth keeps the saved deck in step, and a sixth keeps the goal
+# the owner's:
 #   - scripts/blueprint/schema-check.mjs: every fact file has its fields (a missing field fails, never "nothing found")
 #   - scripts/blueprint/fact-twice-check.mjs: no owned fact (a date, a target, a rule, a capability) is typed again
 #     in a chapter or a card
@@ -11,12 +12,16 @@
 #   - scripts/blueprint/status-twice-check.mjs: WARNS (never fails) when AGENTS.md, CLAUDE.md, README.md or docs/*.md keeps
 #     its own status section ("Where we are", "Next steps", "Open items" and the like) instead of a short pointer to
 #     docs/blueprint/BLUEPRINT.md. Add --strict once the project has turned its copies into pointers.
+#   - scripts/blueprint/goal-change-check.mjs: on a pull request, FAILS a change to the goal in decided.yaml (or its first
+#     fill, or a new goal_source) unless the goal sentence sits inside the quote marks of an "Owner's words (date): \"...\""
+#     line in the section goal_source names (D-058).
 #   - scripts/blueprint/deck-check.mjs: WARNS (never fails) when the saved slide deck, docs/blueprint/BLUEPRINT-deck.html,
 #     no longer matches the fact files it was built from or was edited by hand; skipped while there is no deck yet.
 #     Add --strict to make it fail instead.
-# All five are copies of Bob's scripts with no dependencies; /bob UPGRADE brings newer versions. Run them by hand with:
+# All six are copies of Bob's scripts with no dependencies; /bob UPGRADE brings newer versions. Run them by hand with:
 #   node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs . && node scripts/blueprint/as-of-check.mjs .
 #   node scripts/blueprint/status-twice-check.mjs . && node scripts/blueprint/deck-check.mjs .
+#   node scripts/blueprint/goal-change-check.mjs . --base origin/main
 # READ-ONLY: it reads files in the repo and needs no secrets. A project with no docs/blueprint/ skips them, saying so.
 # The full history is fetched so the freshness check can see the default branch's newest change.
 name: Blueprint checks
@@ -63,3 +68,11 @@ jobs:
         run: |
           if [ ! -d docs/blueprint ] || [ ! -f scripts/blueprint/deck-check.mjs ]; then echo "No docs/blueprint/ or no deck check yet — skipped (/bob UPGRADE adds it)."; exit 0; fi
           node scripts/blueprint/deck-check.mjs .
+      # Last, so a goal failure never skips the warn-only steps above.
+      - name: A change to the goal carries the owner's words (pull requests)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ ! -d docs/blueprint ] || [ ! -f scripts/blueprint/goal-change-check.mjs ]; then echo "No docs/blueprint/ or no goal check yet — skipped (/bob UPGRADE adds it)."; exit 0; fi
+          node scripts/blueprint/goal-change-check.mjs . --base "$BASE"

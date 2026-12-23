@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, NO_DATE, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, isFilledItem, isPlaceholder, isSideQuest, mustServe, servesOf } from './rules.mjs';
+import { ISO, NO_DATE, OBJECTIVE_KINDS, OPEN_STATUS, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, goalSourceOf, isEngineering, isFilledItem, isPlaceholder, isSideQuest, mustServe, ownerLinesHoldingGoal, sectionOf, servesOf, strictGoal } from './rules.mjs';
 
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required);
@@ -27,7 +27,12 @@ const optional = (shape) => ({ ...shape, [IS_OPTIONAL]: true });
 export const SCHEMA = {
   'decided.yaml': {
     goal: 'r', for_whom: 'r',
-    objectives: { id: 'r', name: 'r', promise: 'r', target: 'r', measured_by: 'r' },
+    // Optional (D-058): where the owner said the goal, "path" or "path#anchor" in the project: the decision entry, or the
+    // spec section, holding an owner's-words line whose quote holds the goal as whole sentences. strict_goal: true makes
+    // a filled goal with no goal_source a failure, not a warning (the template ships it on).
+    goal_source: 'o', strict_goal: 'o',
+    // kind: outcome (the default) or engineering; at least one objective must be an outcome (D-058).
+    objectives: { id: 'r', name: 'r', promise: 'r', target: 'r', measured_by: 'r', kind: 'o' },
     not_doing: { what: 'r', why: 'r', revisit_if: 'r' },
     rules: { id: 'r', name: 'r', text: 'r' },
     capabilities_adopted: 'k',
@@ -212,6 +217,7 @@ function main() {
       seen.add(id);
     });
   }
+  goalChecks(root, decided, out, warnings);
   const rowsDir = path.join(bp, 'rows');
   const rowFiles = fs.existsSync(rowsDir) ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')).sort() : [];
   const rowIds = new Set(rowFiles.map((n) => n.slice(0, -'.yaml'.length)));
@@ -244,6 +250,12 @@ function main() {
       else warnings.push(msg);
     }
   }
+  // No placeholder goal once work is open (D-058): a real row planned or building, under a goal nobody has written,
+  // is work for a goal the owner never stated.
+  if (decided && isPlaceholder(decided.goal)) {
+    const open = [...statusOf.values()].filter(({ row }) => OPEN_STATUS.includes(String(row.status ?? '').trim()) && typeof row.what === 'string' && !isPlaceholder(row.what));
+    if (open.length) out.push(`docs/blueprint/decided.yaml: the goal is still the template's placeholder while ${open.length} row(s) are planned or building (${open.map(({ row }) => row.id).join(', ')}); write the goal in the owner's words, with goal_source naming where they said it`);
+  }
   // A warning, not a finding: a row waiting on a row that will never be done is held until the owner decides.
   for (const { where, row } of statusOf.values()) {
     if (['done', 'dropped', 'not done'].includes(row.status)) continue;
@@ -259,6 +271,44 @@ function main() {
     process.exit(1);
   }
   console.log(`schema-check: every fact file has its shape (3 files, ${rowFiles.length} row file(s))`);
+}
+
+// The goal stays the owner's (D-058). The goal cites where the owner said it (goal_source), and that place holds an
+// owner's-words line whose quote holds the goal sentence (rules.mjs ownerLinesHoldingGoal, the one rule); objectives carry a kind, and at least one is an outcome, so the goal is never only how it is built.
+function goalChecks(root, decided, out, warnings) {
+  if (!decided || typeof decided !== 'object') return;
+  const where = 'docs/blueprint/decided.yaml';
+  if (!empty(decided.strict_goal) && !['true', 'false'].includes(String(decided.strict_goal).trim())) {
+    out.push(`${where}: "strict_goal" must be true or false, not "${decided.strict_goal}"`);
+  }
+  const objectives = Array.isArray(decided.objectives) ? decided.objectives : [];
+  objectives.forEach((o, i) => {
+    if (o && !empty(o.kind) && !isPlaceholder(o.kind) && !OBJECTIVE_KINDS.includes(String(o.kind).trim())) {
+      out.push(`${where} objectives[${i}]${o.id ? ` (${o.id})` : ''}: kind "${o.kind}" is not one of ${OBJECTIVE_KINDS.join(', ')}`);
+    }
+  });
+  if (objectives.length && objectives.every(isEngineering)) {
+    out.push(`${where}: every objective is kind: engineering; at least one must be an outcome, what the product achieves for the people it serves (engineering objectives show under "How we get there", never as the goal)`);
+  }
+  if (typeof decided.goal !== 'string' || !decided.goal.trim() || isPlaceholder(decided.goal)) return; // nothing to cite yet
+  const src = goalSourceOf(decided);
+  if (!src) {
+    const msg = `${where}: the goal cites no source; add goal_source: "<path>#<anchor>" naming where the owner said it (the decision-log entry whose "Owner's words" line holds the goal, e.g. docs/decision-log.md#D-001, or a spec line that is itself an owner's-words quote), so the goal can't drift from them`;
+    if (strictGoal(decided)) out.push(`${msg} (decided.yaml sets strict_goal: true)`);
+    else warnings.push(msg);
+    return;
+  }
+  // A goal_source that is written is checked always: a citation that does not hold the goal is worse than none.
+  const abs = path.resolve(root, src.path);
+  if (!src.path || !abs.startsWith(root + path.sep) || !fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
+    out.push(`${where}: goal_source "${decided.goal_source}" names no file in the project`);
+    return;
+  }
+  const section = sectionOf(fs.readFileSync(abs, 'utf8'), src.anchor);
+  if (section === null) { out.push(`${where}: goal_source "${decided.goal_source}": ${src.path} has no heading "${src.anchor}"`); return; }
+  if (!ownerLinesHoldingGoal(section, decided.goal).length) {
+    out.push(`${where}: the goal is not in its source, ${decided.goal_source}: no owner's-words line there (Owner's words (date): "...") holds the goal sentence inside its quote marks`);
+  }
 }
 
 // Compared as real paths: run through a linked folder (macOS temp folders are), the two differ otherwise, and the

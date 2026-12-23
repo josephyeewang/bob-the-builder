@@ -28,6 +28,9 @@
 //   page builder's own output is generated, and it writes no chapter or card; a generated block in a hand-written
 //   file is therefore hand-typed, so it is reported and its facts are checked like any other text. Link to the
 //   Blueprint page instead.
+// WARNS, NEVER FAILS, when a line in that text states a second overall goal ("The overall goal: …", "Goal: …") that is
+//   not decided.yaml's goal (D-058), in that text or in the root README.md, AGENTS.md or CLAUDE.md: the goal has one home, and a chapter's own goal is how a Blueprint drifts from
+//   the owner's words. A back-end chapter's goal for itself is fine once it says so without "overall".
 // WARNS, NEVER FAILS, when a path under chapters: or handwritten: doesn't exist or holds no .md file, and when no file
 //   was read at all. A check that scanned nothing must not look like one that found nothing.
 // Needs rules.mjs and yaml-lite.mjs beside it (the date and placeholder rules live in rules.mjs, once).
@@ -94,6 +97,15 @@ for (const o of list(decided.objectives)) if (filled(o?.promise)) sentences.push
 for (const r of list(decided.rules)) if (filled(r?.text)) sentences.push({ kind: `rule ${r.id}`, text: r.text });
 for (const k of list(blueprint.competitors)) if (filled(k?.one_liner)) sentences.push({ kind: `competitor ${k.id}'s one-liner`, text: k.one_liner });
 const owned = sentences.map((s) => ({ ...s, n: normOwned(s.text) })).filter((s) => s.n.length >= 20);
+
+// A line that states an overall goal (D-058), and the goal it must be if it does.
+const GOAL_LINE = /\b(?:overall|top[- ]level|product(?:'s)?|main|primary|north[- ]star|ultimate)\s+goal\b|^[\W_]*(?:the\s+)?goal\s*(?:[:—]|\s-\s)/i;
+const goalN = filled(decided.goal) ? normOwned(decided.goal) : null;
+const goalNotes = [];
+const GOAL_NOTE = "states an overall goal that is not decided.yaml's goal; the goal has one home (docs/blueprint/decided.yaml, cited to the owner's words), so link to it, or say whose goal this is (a module's own goal is not \"overall\")";
+const checkGoalLine = (raw, at) => {
+  if (goalN && GOAL_LINE.test(raw.trim().replace(/^[#\s\-*>|]+/, '')) && !norm(raw).includes(goalN)) goalNotes.push(`${at}: ${GOAL_NOTE}`);
+};
 
 const capNames = list(blueprint.capabilities)
   .filter((c) => filled(c?.name) && norm(c.name).length >= 4)
@@ -197,6 +209,7 @@ for (const file of [...targets].sort()) {
       }
     }
     const n = norm(live);
+    checkGoalLine(raw, at);
     for (const s of owned) {
       if (n.includes(s.n)) findings.push(`${at}: ${s.kind} re-typed — "${s.text}" lives in docs/blueprint/; link to it instead`);
     }
@@ -215,6 +228,23 @@ if (targets.size === 0) notes.push('no hand-written file was read, so this check
 for (const note of notes) {
   console.log(`fact-twice-check: warning (does not block) — ${note}`);
   if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=Blueprint documents not checked::${escapeNote(note)}`);
+}
+// The status pages the status-twice check reads at the root are read for a second overall goal too (only that).
+for (const name of ['README.md', 'AGENTS.md', 'CLAUDE.md']) {
+  const file = path.join(root, name);
+  if (targets.has(file) || !fs.existsSync(file)) continue;
+  let frozenS = false;
+  fs.readFileSync(file, 'utf8').split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.trim();
+    if (/<!--\s*frozen\s*-->/i.test(line)) { frozenS = true; return; }
+    if (/<!--\s*\/frozen\s*-->/i.test(line)) { frozenS = false; return; }
+    if (frozenS || line.startsWith('>')) return;
+    checkGoalLine(raw, `${name}:${i + 1}`);
+  });
+}
+for (const g of goalNotes) {
+  console.log(`fact-twice-check: warning (does not block) — ${g}`);
+  if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=A second overall goal::${escapeNote(g)}`);
 }
 if (findings.length) {
   console.log(`fact-twice-check: ${findings.length} owned fact(s) typed twice in ${targets.size} hand-written file(s):`);

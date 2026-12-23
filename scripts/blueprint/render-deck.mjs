@@ -436,9 +436,12 @@ function sheets(m, data, scoping) {
   // 9 · objectives and rules
   const rules = real(data.decided.rules, 'name');
   const objectives = real(m.objectives, 'name');
-  if (objectives.length || rules.length) {
+  if (objectives.length || real(m.how, 'name').length || rules.length) {
     const B = [];
     if (objectives.length) B.push(tbl(['ID', 'Objective', 'Promise', 'Target', 'Measured by'], objectives.map((o) => tr([num(esc(o.id)), `<b>${esc(o.name)}</b>`, esc(o.promise), esc(o.target), esc(o.measured_by)]))));
+    // Engineering objectives (D-058): below the outcomes, under their own label, never as the goal.
+    const how = real(m.how, 'name');
+    if (how.length) B.push(`<div class="cols c1">${lab('How we get there')}</div>`, tbl(['ID', 'Objective', 'Promise', 'Target', 'Measured by'], how.map((o) => tr([num(esc(o.id)), `<b>${esc(o.name)}</b>`, esc(o.promise), esc(o.target), esc(o.measured_by)]))));
     if (rules.length) B.push(`<div class="cols c1">${lab('Rules')}${ul(rules.map((r) => `<b>${esc(r.name)}</b> ${esc(r.text)} <span class="id">${esc(r.id)}</span>`))}</div>`);
     S.push({ section: 'Decided', name: 'Objectives and rules', title: 'Objectives and rules', sub: filled(m.goal), body: B.join('') });
   }
@@ -622,7 +625,7 @@ ${all.map((s) => sheetHtml(s, all.length, m, all)).join('\n\n')}
 `;
 }
 
-const MODEL_FIELDS = ['title', 'asOf', 'goal', 'forWhom', 'risk', 'read', 'waiting', 'objectives', 'ladder', 'conflicts', 'notDoing', 'modules', 'planes', 'capabilities', 'open', 'done', 'loop', 'milestones', 'research', 'recentlyShipped', 'ready', 'go', 'held', 'sideQuests', 'waitingRows', 'late', 'shown', 'older'];
+const MODEL_FIELDS = ['title', 'asOf', 'goal', 'forWhom', 'risk', 'read', 'waiting', 'objectives', 'how', 'ladder', 'conflicts', 'notDoing', 'modules', 'planes', 'capabilities', 'open', 'done', 'loop', 'milestones', 'research', 'recentlyShipped', 'ready', 'go', 'held', 'sideQuests', 'waitingRows', 'late', 'shown', 'older'];
 
 // The saved deck's path under a product root; render-blueprint.mjs writes it there on every build.
 export const deckPath = (root) => path.join(root, 'docs', 'blueprint', 'BLUEPRINT-deck.html');

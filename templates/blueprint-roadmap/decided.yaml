@@ -3,7 +3,15 @@
 # Changes ONLY through a decision change the owner approves, with its decision-log entry in the same change.
 # Tier 1, protected. Chapters and other hand-written text must not re-type these facts:
 # scripts/blueprint/fact-twice-check.mjs fails a change that does.
-goal: "<one sentence: what the product is for>"
+goal: "<one sentence: what the product is for, as the owner said it: an outcome for the people it serves, not how it is built>"
+# Where the owner said the goal: a file in the project and, after #, the heading of the part that holds it: by default
+# the decision-log entry whose line Owner's words (date): "..." holds the goal sentence inside its quote marks (e.g.
+# docs/decision-log.md#D-001), or a spec section whose line is itself such a quote (this template's product-spec chapter
+# has no mission of its own: the goal lives here). The schema check fails when no owner's-words line there holds the
+# goal; goal-change-check.mjs refuses a change to the goal that does not meet the same rule. strict_goal: true makes a
+# missing goal_source fail.
+goal_source: "<docs/decision-log.md#D-001: the entry with the owner's words>"
+strict_goal: true
 for_whom: "<one line: who it is for>"
 objectives:
   - id: O1
@@ -11,6 +19,8 @@ objectives:
     promise: "<one-line promise>"
     target: "<a number>"
     measured_by: "<how it is measured>"
+    kind: outcome   # outcome (what the product achieves; the default) or engineering (how it is built: fast, accurate,
+                    # tested). Engineering objectives show under "How we get there"; at least one must be an outcome.
 # Optional. true: an open roadmap row (planned or building) whose serves: names no objective fails the schema check;
 # without it, the check only warns. Either way the page lists such rows as side quests that need your yes.
 rows_must_serve: false
