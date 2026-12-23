@@ -27,7 +27,7 @@ If the user requests 3+ changes simultaneously:
 1. **Assess independence:** Are the changes independent (touch different subsystems, no shared data model changes) or interdependent (one change affects another)?
 2. **Independent changes:** Run each as a separate sequential E1-E5/E6 flow. Complete one fully before starting the next. Order by: dependencies first, then highest-risk first.
 3. **Interdependent changes:** Batch into a single evolution with combined scope. Classify the batch (the batch size is usually one tier above the largest individual change).
-4. **If the batch would be Large AND touches 5+ subsystems:** This is no longer an evolution — it's a mini build. Create a Build Manifest with phases (like NEW mode Step 5) and execute as build phases with full [N]a/[N]b/[N]c cycles.
+4. **If the batch would be Large AND touches 5+ subsystems:** This is no longer an evolution — it's a mini build. Plan its phases as roadmap rows in the Blueprint (`docs/blueprint/rows/`, one row per phase, ordered with `after:`; like NEW mode Step 5) and execute them as build phases with full [N]a/[N]b/[N]c cycles. The phases and their status live in the rows, never in a phase table in the Build Manifest (D-059).
 
 ### Step E2: Spec Check
 
@@ -37,6 +37,7 @@ Before building anything:
 - Read the Behavioral Core (if this changes AI behavior)
 - Read recent entries in decision-log.md (has a related decision already been made?)
 - Determine: Does this change require spec updates? Which ones?
+- **Keep the Blueprint in step (D-059).** The goal, objectives, "not doing", modules and roadmap live only in the Blueprint's fact files (`docs/blueprint/decided.yaml`, `blueprint.yaml`, `rows/`); the spec shows them through `<!-- blueprint:<kind> -->` blocks and never types them. When the change moves scope, the same change edits those fact files (a decided fact with its decision-log entry and the owner's words) and adds or edits the roadmap row it delivers, then re-renders (`node <bob>/scripts/blueprint/render-blueprint.mjs .`), which rebuilds the page and refills the spec's blocks. Never write a goal, objectives, modules or roadmap section into the spec, AGENTS.md, README or the build manifest by hand: `fact-twice-check.mjs` reports one, and fails it once the project has `.bob/truth.json`.
 - Run the learning preflight in `reference/field-learning.md`: bring relevant prior failure classes, applicable invariants, discovered callers and prevention checks into the change plan before coding. Missing history is unassessed, not evidence of no repeat failures.
 
 `→ HG (Medium/Large):` Present which specs are affected and what changes are anticipated
@@ -79,7 +80,8 @@ When it fires: run the same scan as NEW Step 3a-pre but scoped tightly to the *s
 ### Step E5: Reconcile (Medium + Large)
 
 - Update affected domain spec(s) to reflect the change
-- Update Build Manifest (add an evolution entry with date, description, affected subsystems)
+- Confirm the Blueprint moved with it (E2): the row this change delivers is ticked or edited, any decided fact it changed is in `decided.yaml`, and the page and the spec's blocks were re-rendered in the same change
+- Record the evolution in the Blueprint: the row it delivers is ticked done with its receipts (the row is the dated record: what, which module, when). The Build Manifest may keep build notes only (affected subsystems, technical deviations), never a status or date entry (D-059)
 - Run the learning close check from `reference/field-learning.md` for recorded incidents; preserve unknown adoption and unresolved Material. Review built-but-inactive work in the existing capability matrix before expanding the next phase.
 - Log decision in decision-log.md if a non-obvious choice was made
 - If this change affects the Behavioral Core: update it and flag for extra review
@@ -100,7 +102,7 @@ When it fires: run the same scan as NEW Step 3a-pre but scoped tightly to the *s
 NEW mode has explicit hardening after all build phases. EVOLVE mode accumulates changes that can drift without a hardening check. To prevent silent accumulation:
 
 **Trigger a targeted hardening pass when ANY of these conditions are met:**
-- **5th Medium+ evolution** since the last hardening pass (count tracked in Build Manifest)
+- **5th Medium+ evolution** since the last hardening pass (counted from the Blueprint's done rows since the last hardening row)
 - **Any single evolution that touches 3+ subsystems**
 - **Any evolution that modifies the Behavioral Core** (AI products)
 - **6 months since last hardening pass** (calendar trigger)
@@ -109,6 +111,6 @@ NEW mode has explicit hardening after all build phases. EVOLVE mode accumulates 
 1. **Security audit** — scoped to areas changed since last hardening
 2. **Integration seam audit** — scoped to boundaries between changed and unchanged subsystems
 3. **Spec-code consistency** — full walk of changed domain specs only
-4. Fix findings, update Build Manifest with hardening date and scope.
+4. Fix findings; the hardening pass is itself a Blueprint row, filed under the build's Hardening milestone (its `milestone:` field; or a new dated hardening milestone for this evolution, added to `blueprint.yaml`), so the progress count includes it. Tick it done with its scope in `done_when` and its receipts, so its date lives in the row.
 
-Claude tracks the evolution count in the Build Manifest. When the threshold is approaching (evolution 4 of 5), Claude proactively flags: "This is evolution 4 since the last hardening pass. One more Medium+ evolution will trigger a targeted hardening. Consider scheduling it."
+Claude counts the evolutions from the Blueprint's rows (Medium+ rows done since the last hardening row). When the threshold is approaching (evolution 4 of 5), Claude proactively flags: "This is evolution 4 since the last hardening pass. One more Medium+ evolution will trigger a targeted hardening. Consider scheduling it."
