@@ -179,20 +179,21 @@ export function runPlan({ start, byId, work, cap = CAPS.editingPerProject }) {
   const busy = new Set();
   const note = (what, rows) => {
     for (const id of rows) busy.add(id);
-    const listed = rows.length > 0 && rows.every((id) => filesOf(byId.get(id)).length);
+    const listed = rows.length > 0 && rows.every((id) => knownFilesOf(byId.get(id)).length);
     if (!listed) out.unknown.push(`${what}${rows.length ? ` (${rows.join(', ')})` : ''}`);
-    else for (const id of rows) for (const f of filesOf(byId.get(id))) taken.push({ f, id });
+    else for (const id of rows) for (const f of knownFilesOf(byId.get(id))) taken.push({ f, id });
   };
   for (const p of work?.prs ?? []) note(`#${p.number}`, p.rows ?? []);
   // A worktree with no pull request: what it touches is never known, whatever its row lists.
   for (const w of work?.worktrees ?? []) {
     const rows = w.rows ?? [];
     for (const id of rows) busy.add(id);
-    out.unknown.push(`worktree ${w.branch ?? w.path}${rows.length ? ` (${rows.join(', ')})` : ''}`);
+    const rowNote = rows.length ? ` (${rows.join(', ')})` : '';
+    out.unknown.push(w.unreadable ? `${w.branch ?? w.path}${rowNote}: git could not read it` : `worktree ${w.branch ?? w.path}${rowNote}`);
   }
   if (work?.why) out.unknown.push('helper worktrees (they could not be read)');
   start.filter((x) => !busy.has(x.id)).forEach((x, i) => {
-    const files = filesOf(byId.get(x.id));
+    const files = knownFilesOf(byId.get(x.id));
     if (!files.length) { if (i === 0) out.solo = x.id; else out.unlisted.push(x.id); return; }
     if (out.solo) { out.afterSolo.push(x.id); return; } // the solo row's files are not known, so nothing runs beside it
     const hit = files.map((f) => ({ f, t: taken.find((t) => sharesFile(f, t.f)) })).find((h) => h.t);
@@ -205,6 +206,15 @@ export function runPlan({ start, byId, work, cap = CAPS.editingPerProject }) {
   else out.start = out.sideBySide.slice(0, out.free);
   return out;
 }
+
+/**
+ * A row's `files:` as plain paths, or none when any entry is a pattern (src/*.mjs): a pattern is not compared as text,
+ * so such a row counts as listing no files, never as sharing none.
+ */
+export const knownFilesOf = (row) => {
+  const f = filesOf(row);
+  return f.some((x) => /[*?[\]{}]/.test(x)) ? [] : f;
+};
 
 /** A row id a branch name carries (bob/r-bp-7-pillar-nuances → R-BP-7), when that row exists; else null. */
 export function rowFromBranch(branch, ids) {
@@ -230,7 +240,14 @@ export async function runningWork(io, root, prs, fs = realFs, ids = new Set()) {
     const w = await riskyWorktrees(io, root, fs);
     if (w.why) out.why = `worktrees not read: ${w.why}`;
     for (const x of w.atRisk) {
-      if (x.why || (x.branch && branches.has(x.branch))) continue;
+      if (x.branch && branches.has(x.branch)) continue;
+      // A worktree whose folder is gone is not running; one git can't read may be, so it counts, is named, and blocks.
+      if (x.why && /folder is gone/.test(x.why)) continue;
+      if (x.why) {
+        const fromBranch = rowFromBranch(x.branch, ids);
+        out.worktrees.push({ branch: x.branch, path: x.path, rows: fromBranch ? [fromBranch] : [], unreadable: true });
+        continue;
+      }
       const log = await io.git(['-C', x.path, 'log', '--format=%B', 'HEAD', '--not', '--remotes']);
       const fromLog = log.code === 0 ? rowsNamed(str(log.stdout)).filter((id) => ids.has(id)) : [];
       const fromBranch = rowFromBranch(x.branch, ids);
@@ -388,10 +405,13 @@ export function render(r) {
   return L;
 }
 
-/** The top-card record's line for one report (O9's "top card taken"), or null when the repository is not known. */
+/**
+ * The top-card record's line for one report, or null when the repository is not known. top and ready feed O9's "top
+ * card taken"; start, what the "how to run" line told the front door to start now, feeds "free slots left idle".
+ */
 export function topRecordLine(report, now) {
   if (!report.repo) return null;
-  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, ready: report.start.map((x) => x.id), prsKnown: report.prsKnown === true });
+  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, ready: report.start.map((x) => x.id), start: report.plan?.start ?? [], prsKnown: report.prsKnown === true });
 }
 
 /** Adds one line to the record file, making its folder when needed. */

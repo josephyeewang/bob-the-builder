@@ -4,7 +4,7 @@ import '../../shared/test-tmp.mjs';
 import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterCheck, rankRows, sortRows, loadRows, ready, render, main, runPlan, planLines, sharesFile, rowFromBranch } from './ready.mjs';
+import { afterCheck, rankRows, sortRows, loadRows, ready, render, main, runPlan, planLines, sharesFile, rowFromBranch, knownFilesOf } from './ready.mjs';
 import { fakeIo, tempCheckout, row } from './fake.test-helper.mjs';
 import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-helper.mjs';
 import { nativeGh } from '../review/fake-native.test-helper.mjs';
@@ -407,4 +407,24 @@ test('ready: running work with its files listed lets ready rows run beside it', 
   });
   const r = await ready({ root, io });
   assert.match(render(r).join('\n'), /how to run: Can run side by side now: R-A, R-B \(no shared files\); running: 1 of cap 3 \(#7\); start: R-A, R-B\n/);
+});
+
+test('ready: a helper worktree git cannot read counts as running, is named, and blocks every side-by-side start', async () => {
+  const { root, io } = runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'], 'R-W-3': ['src/w.mjs'] }, {
+    worktrees: ['bob/r-w-3-x'], states: { 'bob/r-w-3-x': { broken: true } },
+  });
+  const r = await ready({ root, io });
+  assert.deepEqual(r.running.worktrees.map((w) => [w.branch, w.rows, w.unreadable]), [['bob/r-w-3-x', ['R-W-3'], true]]);
+  assert.equal(r.plan.running, 1);
+  assert.deepEqual(r.plan.start, []);
+  assert.deepEqual(r.inWorktree.map((x) => x.id), ['R-W-3']); // the row it is building, from its branch name, is never offered
+  assert.match(render(r).join('\n'), /how to run: can't show these share nothing: bob\/r-w-3-x \(R-W-3\): git could not read it lists no files; running: 1 of cap 3 \(worktree bob\/r-w-3-x\); start: nothing beside it/);
+});
+
+test('knownFilesOf: a pattern is not a path, so a row listing one counts as listing no files', () => {
+  assert.deepEqual(knownFilesOf({ files: ['src/*.mjs', 'docs'] }), []);
+  assert.deepEqual(knownFilesOf({ files: ['src/a.mjs', 'docs/'] }), ['src/a.mjs', 'docs/']);
+  const byId = new Map([R('R-1', { files: ['src/a.mjs'] }), R('R-RUN', { files: ['src/*.mjs'] })].map((x) => [x.id, x]));
+  const running = work([{ number: 4, rows: ['R-RUN'] }]);
+  assert.deepEqual(runPlan({ start: [{ id: 'R-1' }], byId, work: running }).unknown, ['#4 (R-RUN)']);
 });

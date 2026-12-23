@@ -10,8 +10,8 @@
 //   topCardTaken(records, prs, { repo, from, to })       each day's first top card against the next card started
 //   readTopRecords(text)                                 the record file's lines (ready.mjs topRecordLine writes them)
 //   openSpans(prs, { to })                               when each pull request but a roadmap tick was open
-//   idleSlots(records, prs, { repo, from, to })          free helper slots left idle: ready rows not started while
-//                    fewer than the cap of editing work was open (Rule 35's caps, next/common.mjs CAPS)
+//   idleSlots(records, prs, { repo, from, to, doneAt })  free helper slots left idle: rows ready.mjs said to start
+//                    now (its recorded `start` list) that nothing started by the day's end
 //   overCap(prs, { from, to })                           days when more editing work was open at once than the cap
 
 import { isStampStatus, checkState } from '../../ao/gate/github.mjs';
@@ -219,7 +219,7 @@ export function readTopRecords(text, now = new Date()) {
       const x = JSON.parse(line);
       const at = pastTime(x.at, now.getTime());
       if (at === null || !str(x.repo)) throw new Error('no time or repository');
-      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, ready: Array.isArray(x.ready) ? x.ready.map(str) : [], prsKnown: x.prsKnown === true });
+      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, ready: Array.isArray(x.ready) ? x.ready.map(str) : [], start: Array.isArray(x.start) ? x.start.map(str) : null, prsKnown: x.prsKnown === true });
     } catch { bad += 1; }
   }
   return { records, bad };
@@ -299,33 +299,31 @@ export function openSpans(prs, { to }) {
 const openAt = (spans, t) => spans.filter((s) => s.start <= t && (s.end === null || t < s.end));
 
 /**
- * Free slots left idle (O9, Rule 35's caps): for each local day with a ready.mjs record for `repo`, the day's last
- * record is the day's final look at READY TO START. The editing work open then (openSpans), plus every pull request
- * opened from then to the day's end (each takes a slot, for a listed row or not), against the cap of 3 per project,
- * leaves the free slots; each ready row the record listed that none of those names is a row left waiting, and as many
- * of them as slots stayed free count as idle row-days (a close later that day is not counted as freeing one). A day whose
- * last record was made without reading GitHub is not judged (a row already in a pull request could be on the list).
- * → { days: [{ day, ready, running, free, idle: [id], unjudged: false | 'no-github' }], recorded, judged, idleRowDays,
- *     daysWithIdle, unplaced }
+ * Free slots left idle (O9, Rule 35's caps): the front door judged against what ready.mjs itself told it to start. For
+ * each local day with a ready.mjs record for `repo`, the day's last record is the day's final look; its `start` list is
+ * what the "how to run" line said to start now, already sized by the cap and by Rule 35's file rules (a row it said to
+ * wait on is never on it). A row on that list counts as an idle row-day when no pull request opened from the look to
+ * the day's end names it and it was not already done by then (doneAt: Map id → ms of its ticking merge, as
+ * topCardTaken reads it). Not judged, never guessed: a day whose last record has no `start` (written before ready.mjs
+ * recorded it), one made without reading GitHub, and a day not over yet.
+ * → { days: [{ day, start: [id], idle: [id], unjudged: false | 'no-start' | 'no-github' | 'not-over' }], recorded,
+ *     judged, idleRowDays, daysWithIdle }
  */
-export function idleSlots(records, prs, { repo, from, to, cap = CAPS.editingPerProject }) {
-  const { spans, unplaced } = openSpans(prs, { to });
+export function idleSlots(records, prs, { repo, from, to, doneAt = new Map() }) {
+  const { spans } = openSpans(prs, { to });
   const lastOfDay = new Map();
   for (const r of records.filter((x) => x.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(x.at, { from, to })).sort((a, b) => a.at - b.at)) lastOfDay.set(localDay(new Date(r.at)), r);
   const days = [];
   for (const [day, r] of lastOfDay) {
-    if (!r.prsKnown) { days.push({ day, ready: r.ready.length, running: null, free: null, idle: [], unjudged: 'no-github' }); continue; }
-    const running = openAt(spans, r.at).length;
-    const dayEnd = Math.min(addDays(dayStart(day), 1).getTime(), to.getTime());
-    // Walking the rest of the day in time order, every pull request opened takes a slot, whatever row it is for.
-    const later = spans.filter((s) => s.start >= r.at && s.start < dayEnd);
-    const started = new Set(later.flatMap((s) => s.rows));
-    const free = Math.max(0, cap - running - later.length);
-    const idle = r.ready.filter((id) => !started.has(id)).slice(0, free);
-    days.push({ day, ready: r.ready.length, running, started: later.length, free, idle, unjudged: false });
+    const dayEnd = addDays(dayStart(day), 1).getTime();
+    const skip = !Array.isArray(r.start) ? 'no-start' : !r.prsKnown ? 'no-github' : dayEnd > to.getTime() ? 'not-over' : false;
+    if (skip) { days.push({ day, start: r.start ?? [], idle: [], unjudged: skip }); continue; }
+    const taken = new Set(spans.filter((s) => s.start >= r.at && s.start < dayEnd).flatMap((s) => s.rows));
+    const idle = r.start.filter((id) => !taken.has(id) && !(doneAt.has(id) && doneAt.get(id) < dayEnd));
+    days.push({ day, start: r.start, idle, unjudged: false });
   }
   const judged = days.filter((d) => !d.unjudged);
-  return { days, recorded: days.length, judged: judged.length, idleRowDays: judged.reduce((n, d) => n + d.idle.length, 0), daysWithIdle: judged.filter((d) => d.idle.length).length, unplaced };
+  return { days, recorded: days.length, judged: judged.length, idleRowDays: judged.reduce((n, d) => n + d.idle.length, 0), daysWithIdle: judged.filter((d) => d.idle.length).length };
 }
 
 /**

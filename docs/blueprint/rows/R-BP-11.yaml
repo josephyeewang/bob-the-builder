@@ -11,6 +11,6 @@ done_when: "Rule 35 asks the six cases in order with the caps; a long-lived tab 
 value: "4"
 size: "M"
 serves: ["O7", "O9"]
-files: [rules.md, templates/bob-tabs.md, orchestrate/native/next/, orchestrate/native/measures/, scripts/blueprint/rules.mjs, scripts/blueprint/schema-check.mjs, templates/blueprint-roadmap/rows/, docs/blueprint/decided.yaml, decision-log.md]
+files: [rules.md, templates/bob-tabs.md, orchestrate/native/next/, orchestrate/native/measures/, scripts/blueprint/rules.mjs, scripts/blueprint/schema-check.mjs, templates/blueprint-roadmap/rows/, docs/blueprint/decided.yaml, docs/blueprint/BLUEPRINT.md, docs/blueprint/BLUEPRINT-deck.html, docs/blueprint/rows/R-BP-11.yaml, orchestrate/ao/blueprint/rows.mjs, decision-log.md, CHANGELOG.md, VERSION]
 status: "building"
 receipts: []

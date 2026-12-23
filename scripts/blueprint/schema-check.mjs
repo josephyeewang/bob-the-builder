@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, NO_DATE, OBJECTIVE_KINDS, OPEN_STATUS, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, goalSourceOf, isDay, isEngineering, isFilledItem, isPlaceholder, isSideQuest, mustServe, ownerLinesHoldingGoal, sectionOf, servesOf, strictGoal } from './rules.mjs';
+import { ISO, NO_DATE, OBJECTIVE_KINDS, OPEN_STATUS, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, filesOf, goalSourceOf, isDay, isEngineering, isFilledItem, isPlaceholder, isSideQuest, mustServe, ownerLinesHoldingGoal, sectionOf, servesOf, strictGoal } from './rules.mjs';
 
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required);
@@ -245,6 +245,7 @@ function main() {
       else if (!rowIds.has(id)) out.push(`${where}: "after" names ${id}, which has no row file`);
     }
     if (row && !empty(row.files) && !Array.isArray(row.files)) out.push(`${where}: "files" must be a list of paths, like files: [src/page.mjs, docs/]`);
+    for (const f of filesOf(row)) if (/[*?[\]{}]/.test(f)) out.push(`${where}: "files" lists the pattern "${f}"; list plain paths or folders (a folder covers what is inside it)`);
     if (row && !empty(row.waiting_on_owner) && typeof row.waiting_on_owner !== 'string') out.push(`${where}: "waiting_on_owner" must be a short text`);
     if (row && !empty(row.serves) && !Array.isArray(row.serves)) out.push(`${where}: "serves" must be a list, like serves: [O1, safety]`);
     for (const id of servesOf(row)) {
