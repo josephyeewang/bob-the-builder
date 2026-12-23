@@ -270,7 +270,7 @@ export function topCardTaken(records, prs, { repo, from, to, doneAt = new Map() 
 }
 
 // An end time is read as given: a merge or close after the window still ends a span that began inside it.
-const endTime = (v) => { const t = Date.parse(str(v)); return Number.isFinite(t) ? t : null; };
+const endTime = (v) => pastTime(v, Infinity);
 
 /**
  * When each pull request but a roadmap tick (next/common.mjs isBuildingPr: what counts against Rule 35's caps) was
