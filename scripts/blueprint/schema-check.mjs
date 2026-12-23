@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, NO_DATE, OBJECTIVE_KINDS, OPEN_STATUS, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, goalSourceOf, holdsGoal, isEngineering, isFilledItem, isPlaceholder, isSideQuest, mustServe, sectionOf, servesOf, strictGoal } from './rules.mjs';
+import { ISO, NO_DATE, OBJECTIVE_KINDS, OPEN_STATUS, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, goalSourceOf, isEngineering, isFilledItem, isPlaceholder, isSideQuest, mustServe, ownerLinesHoldingGoal, sectionOf, servesOf, strictGoal } from './rules.mjs';
 
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required);
@@ -27,9 +27,9 @@ const optional = (shape) => ({ ...shape, [IS_OPTIONAL]: true });
 export const SCHEMA = {
   'decided.yaml': {
     goal: 'r', for_whom: 'r',
-    // Optional (D-058): where the owner said the goal, "path" or "path#anchor" in the project (a decision-log entry
-    // quoting the owner's words, or the product spec's mission line). The source must hold the goal as whole sentences. strict_goal: true makes a
-    // filled goal with no goal_source a failure, not a warning (the template ships it on).
+    // Optional (D-058): where the owner said the goal, "path" or "path#anchor" in the project: the decision entry, or the
+    // spec section, holding an owner's-words line whose quote holds the goal as whole sentences. strict_goal: true makes
+    // a filled goal with no goal_source a failure, not a warning (the template ships it on).
     goal_source: 'o', strict_goal: 'o',
     // kind: outcome (the default) or engineering; at least one objective must be an outcome (D-058).
     objectives: { id: 'r', name: 'r', promise: 'r', target: 'r', measured_by: 'r', kind: 'o' },
@@ -273,8 +273,8 @@ function main() {
   console.log(`schema-check: every fact file has its shape (3 files, ${rowFiles.length} row file(s))`);
 }
 
-// The goal stays the owner's (D-058). The goal cites where the owner said it (goal_source), and that place holds the
-// goal sentence; objectives carry a kind, and at least one is an outcome, so the goal is never only how it is built.
+// The goal stays the owner's (D-058). The goal cites where the owner said it (goal_source), and that place holds an
+// owner's-words line whose quote holds the goal sentence (rules.mjs ownerLinesHoldingGoal, the one rule); objectives carry a kind, and at least one is an outcome, so the goal is never only how it is built.
 function goalChecks(root, decided, out, warnings) {
   if (!decided || typeof decided !== 'object') return;
   const where = 'docs/blueprint/decided.yaml';
@@ -293,7 +293,7 @@ function goalChecks(root, decided, out, warnings) {
   if (typeof decided.goal !== 'string' || !decided.goal.trim() || isPlaceholder(decided.goal)) return; // nothing to cite yet
   const src = goalSourceOf(decided);
   if (!src) {
-    const msg = `${where}: the goal cites no source; add goal_source: "<path>#<anchor>" naming where the owner said it (a decision-log entry with their words, e.g. docs/decision-log.md#D-001, or the product spec's mission line where it states one), so the goal can't drift from them`;
+    const msg = `${where}: the goal cites no source; add goal_source: "<path>#<anchor>" naming where the owner said it (the decision-log entry whose "Owner's words" line holds the goal, e.g. docs/decision-log.md#D-001, or a spec line that is itself an owner's-words quote), so the goal can't drift from them`;
     if (strictGoal(decided)) out.push(`${msg} (decided.yaml sets strict_goal: true)`);
     else warnings.push(msg);
     return;
@@ -306,8 +306,8 @@ function goalChecks(root, decided, out, warnings) {
   }
   const section = sectionOf(fs.readFileSync(abs, 'utf8'), src.anchor);
   if (section === null) { out.push(`${where}: goal_source "${decided.goal_source}": ${src.path} has no heading "${src.anchor}"`); return; }
-  if (!holdsGoal(section, decided.goal)) {
-    out.push(`${where}: the goal is not in its source, ${decided.goal_source}; the goal must be whole sentences of the owner's words as written there (a change to it needs the owner's words in the decision log)`);
+  if (!ownerLinesHoldingGoal(section, decided.goal).length) {
+    out.push(`${where}: the goal is not in its source, ${decided.goal_source}: no owner's-words line there (Owner's words (date): "...") holds the goal sentence inside its quote marks`);
   }
 }
 

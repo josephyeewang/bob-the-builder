@@ -2,7 +2,8 @@
 //
 // The template ships a placeholder goal and strict_goal: true, and the schema check fails a placeholder goal once a
 // real row is planned or building. A test that adds or ticks a row is testing the roadmap tools, not that check, so it
-// starts from a template copy whose goal is filled in and cited to a small product spec, as a real project's would be.
+// starts from a template copy whose goal is filled in and cited to a decision entry with the owner's words, as a real
+// project's would be.
 // The check itself is proved in scripts/blueprint/selftest-blueprint.sh and in add-row-native.test.mjs (an unfilled
 // template refuses a new row).
 
@@ -19,12 +20,12 @@ export function copyBlueprintTemplate(root, { filled = true } = {}) {
   cpSync(join(BOB, 'templates', 'blueprint-roadmap'), bp, { recursive: true });
   if (!filled) return root;
   mkdirSync(join(root, 'docs'), { recursive: true });
-  writeFileSync(join(root, 'docs', 'product-spec.md'), `# Product\n\n## Mission\n\n${TEMPLATE_GOAL}\n`);
+  writeFileSync(join(root, 'docs', 'decision-log.md'), `# Decision log\n\n### D-001: The goal\n\nOwner's words (2031-01-05): "${TEMPLATE_GOAL}"\n`);
   const file = join(bp, 'decided.yaml');
   const text = readFileSync(file, 'utf8')
     .replace(/^goal: .*$/m, `goal: "${TEMPLATE_GOAL}"`)
-    .replace(/^goal_source: .*$/m, 'goal_source: "docs/product-spec.md#mission"');
-  if (!text.includes(`goal: "${TEMPLATE_GOAL}"`) || !text.includes('goal_source: "docs/product-spec.md#mission"')) {
+    .replace(/^goal_source: .*$/m, 'goal_source: "docs/decision-log.md#D-001"');
+  if (!text.includes(`goal: "${TEMPLATE_GOAL}"`) || !text.includes('goal_source: "docs/decision-log.md#D-001"')) {
     throw new Error('copyBlueprintTemplate: the template has no goal or goal_source line to fill in (Bob\'s template changed?)');
   }
   writeFileSync(file, text);

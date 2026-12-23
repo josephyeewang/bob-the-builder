@@ -164,5 +164,17 @@ export function addedEntries(diff) {
   return out;
 }
 
+// The text inside the quote marks of a line's owner's-words quote (what OWNER_QUOTE matched), or null when the line
+// quotes no owner. Only that text counts: prose before the label or after the closing quote mark is the author's.
+export function ownerQuoteOf(line) {
+  const m = OWNER_QUOTE.exec(String(line ?? ''));
+  if (!m) return null;
+  return /["“]([^"”\n]{3,})["”]$/.exec(m[0])?.[1] ?? null;
+}
+
+// The goal's one rule (D-058): the lines of a text whose owner's-words quote holds the goal as whole sentences.
+export const ownerLinesHoldingGoal = (text, goal) => String(text ?? '').split(/\r?\n/)
+  .filter((l) => { const q = ownerQuoteOf(l); return q !== null && holdsGoal(q, goal); });
+
 /** The decision-log entries a diff adds that quote the owner. → [entry id, e.g. "D-055"] */
 export const ownerQuotesIn = (diff) => [...new Set(addedEntries(diff).filter((e) => e.quoted).map((e) => e.id))];

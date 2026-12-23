@@ -36,14 +36,14 @@ looks for the line. A check can tell that the line is there and well formed; it 
 invented one, so the owner reading the change is what catches that.
 
 **The goal is the owner's sentence (D-058).** `goal:` is what the product achieves for the people it serves, in the
-owner's words; `goal_source: "<file>#<heading>"` names where they said it: by default a decision-log entry whose
-"Owner's words" line holds the goal (`docs/decision-log.md#D-1`), or a project spec's own mission heading where it
-states one (the Product chapter template has none: the goal lives in `decided.yaml`). The schema check fails when that
-place does not hold the goal as whole sentences, and
+owner's words; `goal_source: "<file>#<heading>"` names where they said it: by default the decision-log entry whose
+"Owner's words" line holds the goal (`docs/decision-log.md#D-1`), or a spec section whose line is itself an
+owner's-words quote (the Product chapter template has no mission of its own: the goal lives in `decided.yaml`). The
+schema check fails when no owner's-words line there holds the goal inside its quote marks, and
 fails the template's placeholder goal once a real row is planned or building; with `strict_goal: true` (the template's
-setting) it also fails a goal with no source, and without it only warns. `goal-change-check.mjs` passes a pull request
-that changes the goal, or writes it for the first time, only if it adds a decision-log entry whose "Owner's words" line
-holds the new goal sentence, or `goal_source` names a section that held that sentence before the change. Each objective may say `kind: engineering` for a
+setting) it also fails a goal with no source, and without it only warns. `goal-change-check.mjs` holds every pull request
+to one rule: a goal change or first fill passes only if the goal sentence sits inside the quote marks of an owner's-words line (Owner's words (date): "..."), added by this change or older, in the section goal_source names. Text outside the quote marks, or any other
+document's sentence however old, does not count. Each objective may say `kind: engineering` for a
 quality of how the product is built (fast, accurate, tested); those show under "How we get there", never as the goal,
 and at least one objective must be an outcome (no `kind` means outcome). A chapter that states its own "overall goal"
 is warned about: a module's goal for itself is fine, said as that module's.

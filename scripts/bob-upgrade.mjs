@@ -202,7 +202,7 @@ const PIECES = [
     what: "the Blueprint's status check: warns when AGENTS.md, README.md or docs/ keep their own status section instead of a pointer to the Blueprint" },
   { id: "blueprint-goal-change-check", kind: "file", path: "scripts/blueprint/goal-change-check.mjs", source: "scripts/blueprint/goal-change-check.mjs", decisions: ["D-058"], with: "blueprint",
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
-    what: "the Blueprint's goal check: a pull request that changes the goal must add a decision-log entry whose owner's words hold the new goal, or cite a section that already held it" },
+    what: "the Blueprint's goal check: a pull request that changes the goal must cite an owner's-words quote holding the new goal sentence" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the small file reader the four Blueprint checks use" },
   // The shared date, placeholder, value and size rules. Its own piece, needed by each check that reads it, so a project
@@ -774,8 +774,8 @@ function goalSourceNote() {
     lines.length ? "      What the project's chapters say the mission or goal is:\n" + lines.join("\n") : "      No chapter line states a mission or goal; the product spec, if there is one, is the place to look.",
     "      Ask the owner which sentence is the goal, in their words; never pick one for them. Record their answer as a",
     "      decision-log entry with an \"Owner's words\" line, set goal: to it, and set goal_source: \"<decision-log file>#D-<n>\"",
-    "      (or the spec's mission line, where the spec states one and the owner says it is the goal).",
-    "      node scripts/blueprint/schema-check.mjs . then checks the source holds the goal; strict_goal: true makes a missing",
+    "      (a spec line counts only if it is itself an owner's-words quote holding the goal).",
+    "      node scripts/blueprint/schema-check.mjs . then checks that quote holds the goal; strict_goal: true makes a missing",
     "      source fail. Until then it only warns.",
   ].join("\n");
 }

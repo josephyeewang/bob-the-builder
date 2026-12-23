@@ -13,8 +13,8 @@
 #     its own status section ("Where we are", "Next steps", "Open items" and the like) instead of a short pointer to
 #     docs/blueprint/BLUEPRINT.md. Add --strict once the project has turned its copies into pointers.
 #   - scripts/blueprint/goal-change-check.mjs: on a pull request, FAILS a change to the goal in decided.yaml (or its first
-#     fill, or a new goal_source) unless the change adds a decision-log entry whose "Owner's words (date): \"...\"" line
-#     holds the new goal sentence, or goal_source names a section that held it before the change (D-058).
+#     fill, or a new goal_source) unless the goal sentence sits inside the quote marks of an "Owner's words (date): \"...\""
+#     line in the section goal_source names (D-058).
 #   - scripts/blueprint/deck-check.mjs: WARNS (never fails) when the saved slide deck, docs/blueprint/BLUEPRINT-deck.html,
 #     no longer matches the fact files it was built from or was edited by hand; skipped while there is no deck yet.
 #     Add --strict to make it fail instead.

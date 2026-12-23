@@ -8,7 +8,7 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 v2.96 — 2026-12-23 — A Blueprint's goal can't drift from the owner's words (D-058, R-BP-8):
 - **The goal cites the owner:** `decided.yaml` may name `goal_source:`, where the owner said the goal; the schema check fails when that place does not hold the goal sentence, and fails a placeholder goal once a real row is open. A goal with no source warns, or fails with `strict_goal: true` (the template's setting).
-- **A goal change needs the owner's yes:** `scripts/blueprint/goal-change-check.mjs` passes a pull request that changes or first fills the goal only if it adds a decision-log entry whose owner's-words line holds the new goal sentence, or cites a section that held that sentence before the change; projects run it from their Blueprint workflow, Bob from its self-test in CI. The owner's-words recogniser now lives once, in `scripts/blueprint/rules.mjs`.
+- **A goal change needs the owner's yes:** `scripts/blueprint/goal-change-check.mjs` passes a pull request that changes or first fills the goal only if the goal sentence sits inside the quote marks of an owner's-words line in the section `goal_source` names; projects run it from their Blueprint workflow, Bob from its self-test in CI. The owner's-words recogniser now lives once, in `scripts/blueprint/rules.mjs`.
 - **Outcome vs how:** objectives may say `kind: engineering`; those show under "How we get there", at least one objective must be an outcome, and a second "overall goal" in a chapter or the root README warns.
 - **Rule 35:** re-dating or re-planning restates the goal and names the part the plan serves. `/bob UPGRADE` shows an unsourced goal beside the chapters' mission lines and asks the owner which is the goal.
 
