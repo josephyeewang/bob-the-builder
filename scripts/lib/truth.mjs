@@ -8,12 +8,19 @@
 //
 // THE FILE (JSON):
 //   {
-//     "blueprint": "<THE Blueprint: its facts folder (docs/blueprint) or its page; may be a path outside the repo>",
-//     "page":      "<the rendered page people read (docs/blueprint/BLUEPRINT.md, or the same file as blueprint)>",
+//     "blueprint": "<THE Blueprint: always a facts folder (decided.yaml, blueprint.yaml, rows/); docs/blueprint by
+//                   default, another folder, or private:<label>>",
+//     "page":      "<the rendered page people read (docs/blueprint/BLUEPRINT.md by default; a project's own page
+//                   builder is fine as long as it reads the facts)>",
 //     "spec":      "<THE product spec, or null when the Blueprint is the spec>",
+//     "original":  "<optional: an original the project had before (an overview page, a PRD, a private design) — or a
+//                   list of them. Its prose is a chapter the page links; its facts were filled into the folder>",
 //     "status":    "blueprint",          // status lives on the Blueprint, never in a build manifest or a handoff note
 //     "notes":     "<optional: anything a reader must know, in words>"
 //   }
+// WHY A FOLDER. The goal, objectives, milestones, rows and status live in the facts; progress, ticks and every check
+// read them. A page alone cannot hold a row to tick, so an original page is ADOPTED (recorded here, its facts filled
+// from it with the owner), never made THE Blueprint in place of the facts, and never copied into a second narrative.
 // A path is read from the project root. A file outside the repo (a private notes folder) is written as
 // "private:<label>": <label> is its path inside the shared notes folder, which each machine names in the BOB_NOTES_DIR
 // setting. No absolute or home-folder path is ever written, because truth.json is committed and may be public. The
@@ -27,7 +34,10 @@ import path from 'node:path';
 
 export const TRUTH_FILE = path.join('.bob', 'truth.json');
 export const TRUTH_POINTER_LINE = 'The one Blueprint, spec and status: see .bob/truth.json.';
-const FIELDS = ['blueprint', 'page', 'spec', 'status', 'notes'];
+const FIELDS = ['blueprint', 'page', 'spec', 'original', 'status', 'notes'];
+// The fact file that makes a folder a Blueprint facts folder.
+export const FACTS_MARK = 'decided.yaml';
+export const originalsOf = (t) => (t && t.original ? (Array.isArray(t.original) ? t.original : [t.original]) : []);
 
 export const PRIVATE = 'private:';
 // The shared notes folder, from the BOB_NOTES_DIR setting only (no default: Bob is public and names no one's folders).
@@ -70,6 +80,11 @@ export function validateTruth(t) {
   }
   if (t.status !== 'blueprint') errs.push('"status" must be "blueprint": status lives on the Blueprint, never in a build manifest or a handoff note');
   if (t.notes !== undefined && typeof t.notes !== 'string') errs.push('"notes" must be text');
+  if (t.original !== undefined) {
+    const list = Array.isArray(t.original) ? t.original : [t.original];
+    if (!list.length || list.some((x) => typeof x !== 'string' || !x.trim())) errs.push('"original" must name a path, or a list of paths');
+    else if (list.some((x) => /^(\/|~|[A-Za-z]:[\\/])/.test(x))) errs.push('"original" holds an absolute or home-folder path; write a file outside the repo as private:<its path in the shared notes folder>');
+  }
   return errs;
 }
 
@@ -91,11 +106,13 @@ export function defaultPage(root, blueprint) {
 }
 
 // Writes .bob/truth.json. Never overwrites an existing one (returns false then).
-export function writeTruth(root, { blueprint, page, spec = null, notes }) {
+export function writeTruth(root, { blueprint, page, spec = null, notes, original }) {
   const file = path.join(path.resolve(root), TRUTH_FILE);
   if (fs.existsSync(file)) return false;
   const bp = truthForm(root, blueprint);
   const t = { blueprint: bp, page: page ? truthForm(root, page) : defaultPage(root, bp), spec: spec ? truthForm(root, spec) : null, status: 'blueprint' };
+  const origs = (Array.isArray(original) ? original : original ? [original] : []).map((o) => truthForm(root, o));
+  if (origs.length) t.original = origs.length === 1 ? origs[0] : origs;
   if (notes) t.notes = notes;
   const errs = validateTruth(t);
   if (errs.length) throw new Error(`truth.json: ${errs.join('; ')}`);
@@ -112,5 +129,6 @@ export function truthPaths(root, t) {
     const r = resolveTruthPath(root, t[k]);
     out.push({ field: k, given: t[k], ...r });
   }
+  for (const o of originalsOf(t)) out.push({ field: 'original', given: o, ...resolveTruthPath(root, o) });
   return out;
 }

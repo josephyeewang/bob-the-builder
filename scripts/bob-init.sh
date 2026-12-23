@@ -36,19 +36,20 @@ set -euo pipefail
 
 PROJECT_NAME="${1:-}"
 if [[ -z "$PROJECT_NAME" ]]; then
-  echo "Usage: bash bob-init.sh <project-name> [--blueprint <path>] [--spec <path|none>] [--page <path>] [--new]" >&2
+  echo "Usage: bash bob-init.sh <project-name> [--original <path>] [--blueprint <facts folder>] [--spec <path|none>] [--page <path>] [--new]" >&2
   echo "Example: bash bob-init.sh my-new-app" >&2
   exit 1
 fi
 shift
 # Adopt before create (D-059): when the folder already holds a Blueprint, spec or plan under another name, setup
 # prints a read-back and makes no new Blueprint. The owner's answer comes back as these flags (see
-# scripts/lib/install-blueprint.mjs): --blueprint adopts a file or folder as THE Blueprint, --spec names THE spec
+# scripts/lib/install-blueprint.mjs): --original adopts a page, PRD or design as the original (THE Blueprint stays a
+# facts folder, filled from it), --blueprint names a folder that already holds the facts, --spec names THE spec
 # (none = the Blueprint is the spec), --page the page people read, and --new makes a new Blueprint anyway.
 BP_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --blueprint|--spec|--page)
+    --blueprint|--spec|--page|--original)
       [[ $# -ge 2 ]] || { echo "Error: $1 needs a path" >&2; exit 1; }
       BP_ARGS+=("$1" "$2"); shift 2 ;;
     --new) BP_ARGS+=("--new"); shift ;;
@@ -503,7 +504,7 @@ if command -v node >/dev/null 2>&1; then
   node "$BOB_ROOT/scripts/lib/install-blueprint.mjs" "$PROJECT_DIR" --product "$PROJECT_NAME" ${BP_ARGS[@]+"${BP_ARGS[@]}"} || BP_RC=$?
   if [[ "$BP_RC" == 3 ]]; then
     echo "   ⚠ No Blueprint was made: ask the owner the question above, then run setup again with their answer:"
-    echo "     bash $BOB_PATH_DISPLAY/scripts/bob-init.sh $PROJECT_NAME --blueprint <path> --spec <path|none>   (or --new)"
+    echo "     bash $BOB_PATH_DISPLAY/scripts/bob-init.sh $PROJECT_NAME --original <path> --spec <path|none>   (or --blueprint <facts folder>, or --new)"
   elif [[ "$BP_RC" == 4 ]]; then
     echo "   ⚠ docs/blueprint/ is here, but other originals sit beside it, so no .bob/truth.json was written. Ask the owner"
     echo "     the question above, then run setup again with their answer:"

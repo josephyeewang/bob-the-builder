@@ -47,7 +47,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findMatrix, projectFiles } from "./lib/capability-matrix.mjs";
-import { ensureTruth, installBlueprint, ORIGINAL_NAME, readBack } from "./lib/install-blueprint.mjs";
+import { ADOPT_NEXT, ensureTruth, installBlueprint, ORIGINAL_NAME, readBack } from "./lib/install-blueprint.mjs";
 import { readTruth } from "./lib/truth.mjs";
 import { AGENTS_POINTER, CODEX_GUARD, importsAgents } from "./lib/bob-project.mjs";
 
@@ -71,6 +71,7 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--blueprint") opt.blueprint = argv[++i];
   else if (a === "--spec") opt.spec = argv[++i];
   else if (a === "--page") opt.page = argv[++i];
+  else if (a === "--original") opt.original = argv[++i];
   else if (a === "--new") opt.isNew = true;
   else if (a === "--help" || a === "-h") { usage(); process.exit(0); }
   else { console.error(`bob-upgrade: unknown option "${a}"`); usage(); process.exit(2); }
@@ -83,7 +84,9 @@ function usage() {
   ${CMD} --interactive        ask yes/no for each item
   ${CMD} --enforce <a,b>      switch safety checks in trial mode (or the commit-time document check) on, so they stop work
   With --apply, the owner's answer when UPGRADE found an original Blueprint or spec (D-059):
-    --blueprint <path> --spec <path|none> [--page <path>]   adopt it as THE Blueprint (no new one is made)
+    --original <path> --spec <path|none>                    adopt that page, PRD or design as the original; THE Blueprint
+                                                            stays a facts folder (docs/blueprint/), filled from it
+    --blueprint <facts folder> --spec <path|none>           that folder already holds the facts (decided.yaml)
     --new [--spec <path|none>]                              make a new Blueprint from Bob's template anyway`);
 }
 const fail = (msg) => { console.error(`bob-upgrade: ${msg}`); process.exit(2); };
@@ -759,13 +762,20 @@ const FIRST_DATE_NOTE = (indent) =>
   `${indent}To fix each line: link to the milestone or row that now owns the date instead of re-typing it; wrap old history in\n` +
   `${indent}<!-- frozen --> ... <!-- /frozen -->; or quote it. node scripts/blueprint/fact-twice-check.mjs . lists every line.`;
 const ANSWER_CMD = `${CMD} --apply blueprint`;
-const bpOptions = () => ({ product: PROJECT_NAME, blueprint: opt.blueprint, spec: opt.spec, page: opt.page, isNew: opt.isNew });
+const bpOptions = () => ({ product: PROJECT_NAME, blueprint: opt.blueprint, spec: opt.spec, page: opt.page, original: opt.original, isNew: opt.isNew });
 function applyBlueprint() {
-  if (opt.blueprint) {
-    // The owner named THE Blueprint: adopt it; no template is copied (D-059).
+  if (opt.blueprint || opt.original) {
+    // The owner answered (D-059): a facts folder is adopted as THE Blueprint; a page, PRD or design is recorded as the
+    // original, with the facts folder made from the template if there is none, and filled from it later.
     let r;
     try { r = installBlueprint(PROJ, bpOptions()); } catch (e) { return `not changed — ${e.message}`; }
-    if (r.adopted) { changedFiles.push(".bob/truth.json"); afterPointerNote(); return `adopted ${r.truth.blueprint} as THE Blueprint (page ${r.truth.page}; spec ${r.truth.spec ?? "the Blueprint itself"}): wrote .bob/truth.json; no new Blueprint was made`; }
+    if (r.adopted) {
+      changedFiles.push(".bob/truth.json");
+      if (r.created && !changedFiles.includes("docs/blueprint/")) changedFiles.push("docs/blueprint/");
+      afterPointerNote();
+      if (r.originals.length) return `adopted ${r.originals.join(", ")} as the original: recorded in .bob/truth.json; THE Blueprint is the facts folder docs/blueprint/${r.created ? " (made from Bob's template)" : ""}; spec ${r.truth.spec ?? "the Blueprint itself"}. ${ADOPT_NEXT}`;
+      return `adopted ${r.truth.blueprint} as THE Blueprint (page ${r.truth.page}; spec ${r.truth.spec ?? "the Blueprint itself"}): wrote .bob/truth.json; no new Blueprint was made`;
+    }
     return "already present — .bob/truth.json already names THE Blueprint (left alone)";
   }
   if (existsSync(pj("docs/blueprint")) || readTruth(PROJ).exists) return "already present — left alone (Bob never overwrites a Blueprint)";
@@ -801,7 +811,7 @@ function afterPointerNote() {
 let pointerNote = null;
 function applyTruth() {
   if (readTruth(PROJ).exists) return "already present — left alone";
-  if (opt.blueprint) return applyBlueprint();
+  if (opt.blueprint || opt.original) return applyBlueprint();
   if (!existsSync(pj("docs/blueprint"))) return "not needed yet — it is written when the Blueprint is made or adopted";
   const r = ensureTruth(PROJ, { product: PROJECT_NAME, spec: opt.spec === "none" ? null : opt.spec, isNew: opt.isNew });
   if (r.status === "written") { changedFiles.push(".bob/truth.json"); afterPointerNote(); return "wrote .bob/truth.json: docs/blueprint/ is the only Blueprint found, so it is THE Blueprint"; }

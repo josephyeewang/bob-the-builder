@@ -47,7 +47,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
 import { escapeNote } from './rules.mjs';
-import { readTruth, resolveTruthPath } from '../lib/truth.mjs';
+import { readTruth, resolveTruthPath, truthPaths } from '../lib/truth.mjs';
 
 // "What's next" with a straight or curly apostrophe, or none.
 const STATUS_RE = /\b(where we are|current status|next steps|what['’]?s next|open items|current continuation)\b/i;
@@ -56,6 +56,7 @@ const POINTER_LINK = 'blueprint/BLUEPRINT.md';
 // Set from .bob/truth.json when it exists: the other texts a pointer may link to (D-059).
 const EXTRA_LINKS = [];
 const STRICT_FILE = 'docs/build-manifest.md';
+const NAMED = new Set(); // repo paths .bob/truth.json names (spec, originals, page)
 // In the build manifest, the labels its old status sections used count too ("Current phase", "Progress", "Phase
 // status"), so the manifest's own copy of the phase status is caught.
 const MANIFEST_RE = /\b(current phase|progress(?: tracker)?|phase status)\b/i;
@@ -191,6 +192,7 @@ function main() {
   const bpDir = path.join(root, 'docs', 'blueprint');
   const truth = readTruth(root);
   if (truth.truth) {
+    for (const p of truthPaths(root, truth.truth)) if (p.inRepo) NAMED.add(p.rel);
     EXTRA_LINKS.push('.bob/truth.json');
     const page = resolveTruthPath(root, truth.truth.page);
     if (page.inRepo) EXTRA_LINKS.push(page.rel);
@@ -238,7 +240,7 @@ function main() {
     const rel = path.relative(root, file);
     const text = fs.readFileSync(file, 'utf8');
     if (text.includes(POINTER_LINK)) linking.push(rel);
-    const isManifest = truth.exists && rel.split(path.sep).join('/') === STRICT_FILE;
+    const isManifest = truth.exists && rel.split(path.sep).join('/') === STRICT_FILE && !NAMED.has(STRICT_FILE);
     for (const s of findStatusSections(text, { manifest: isManifest })) findings.push({ rel, ...s });
   }
 
@@ -271,7 +273,8 @@ function main() {
   }
   if (o.strict) process.exit(1);
   // With .bob/truth.json, the build manifest keeps build notes only: its status sections fail even without --strict.
-  const manifest = findings.filter((f) => f.rel.split(path.sep).join('/') === STRICT_FILE);
+  // A manifest the pointer itself names (as the spec or an original) is not held strictly here: truth-check owns it.
+  const manifest = NAMED.has(STRICT_FILE) ? [] : findings.filter((f) => f.rel.split(path.sep).join('/') === STRICT_FILE);
   if (truth.exists && manifest.length) {
     console.log(`status-twice-check: FAILS — ${STRICT_FILE} keeps ${manifest.length} status section(s) in a project with .bob/truth.json. The build manifest keeps build notes only; phase status lives on the Blueprint (.bob/truth.json names it). Replace each with a pointer.`);
     process.exit(1);

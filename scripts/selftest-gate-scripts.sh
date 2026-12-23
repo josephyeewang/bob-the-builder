@@ -1371,7 +1371,7 @@ for bpid in blueprint-schema-check blueprint-fact-twice-check blueprint-as-of-ch
   expect "$bpid declares the shared rules file as a need" 0 '"blueprint-rules"' -- awk -v id="id: \"$bpid\"" 'index($0, id) { getline; print }' "$HERE/bob-upgrade.mjs"
 done
 # The installer itself: refuses to write into an existing folder, and refuses a bad date.
-expect "installer: an existing docs/blueprint/ -> left alone, says so" 0 "already exists — leaving it alone" -- node "$HERE/lib/install-blueprint.mjs" "$BP/has" --product x
+expect "installer: an existing docs/blueprint/ (named by its pointer) -> left alone, says so" 0 "leaving it alone" -- node "$HERE/lib/install-blueprint.mjs" "$BP/has" --product x
 expect "installer: no product name -> refused, nothing written" 2 "a product name is needed" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-none"
 expect "installer: ... and no folder left behind" 0 "" -- test ! -e "$TMP/bp-none/docs/blueprint"
 
@@ -1390,14 +1390,25 @@ expect "... asking which is THE Blueprint and which is THE spec" 0 "Which is THE
 expect "... and makes no Blueprint and no pointer" 0 "" -- bash -c "test ! -e '$BP/orig/docs/blueprint' && test ! -e '$BP/orig/.bob/truth.json'"
 expect "... while the rest of setup still finishes" 0 "Project scaffolded" -- printf '%s\n' "$ORIG_OUT"
 expect "... and its README points to .bob/truth.json, not a page that does not exist" 0 "see \.bob/truth\.json" -- cat "$BP/orig/README.md"
-(cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" orig --blueprint docs/architecture-overview.html --spec docs/product-spec.md >/dev/null 2>&1)
-expect "bob-init --blueprint (the owner's answer): adopts the original in .bob/truth.json" 0 '"blueprint": "docs/architecture-overview.html"' -- cat "$BP/orig/.bob/truth.json"
+(cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" orig --original docs/architecture-overview.html --spec docs/product-spec.md >/dev/null 2>&1)
+expect "bob-init --original (the owner's answer): records the original in .bob/truth.json" 0 '"original": "docs/architecture-overview.html"' -- cat "$BP/orig/.bob/truth.json"
+expect "... while THE Blueprint is the facts folder docs/blueprint/ (the facts are filled from the original)" 0 '"blueprint": "docs/blueprint"' -- cat "$BP/orig/.bob/truth.json"
+expect "... which is made from the template, with its decided.yaml" 0 "" -- test -f "$BP/orig/docs/blueprint/decided.yaml"
 expect "... with the spec the owner named" 0 '"spec": "docs/product-spec.md"' -- cat "$BP/orig/.bob/truth.json"
-expect "... and no blank Blueprint beside it" 0 "" -- test ! -e "$BP/orig/docs/blueprint"
-expect "... and the one-truth check passes on it" 0 "one truth — Blueprint docs/architecture-overview.html" -- bash -c "cd '$BP/orig' && node scripts/blueprint/truth-check.mjs ."
+expect "... and the original itself is left exactly as it was" 0 "" -- grep -qx '<html><body><h1>Goal</h1><p>Roadmap.</p></body></html>' "$BP/orig/docs/architecture-overview.html"
+expect "... and the one-truth check passes on it" 0 "one truth — Blueprint docs/blueprint" -- bash -c "cd '$BP/orig' && node scripts/blueprint/truth-check.mjs ."
+# Fix 1 (round 4): setup run again on an adopted project never copies the template again, whatever the pointer names.
+bptree "$BP/orig" | grep -v "/\.git/" > "$BP/orig-before"
+(cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" orig >/dev/null 2>&1)
+expect "bob-init re-run on the adopted project: nothing new appears" 0 "" -- bash -c "diff '$BP/orig-before' <(bptree '$BP/orig' | grep -v '/\.git/')"
+mkdir -p "$TMP/bp-adopt/facts"; printf 'goal: \"x\"\n' > "$TMP/bp-adopt/facts/decided.yaml"
+expect "installer --blueprint <facts folder>: adopts that folder" 0 "Adopted facts as THE Blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt" --product x --blueprint facts
+expect "installer run again with no flags: no docs/blueprint/ is made beside the adopted folder" 0 "" -- bash -c "node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-adopt' --product x >/dev/null && test ! -e '$TMP/bp-adopt/docs/blueprint'"
+mkdir -p "$TMP/bp-adopt2/notes"; printf 'x\n' > "$TMP/bp-adopt2/notes/readme.md"
+expect "installer --blueprint naming a folder with no decided.yaml: refused" 2 "not a Blueprint facts folder" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt2" --product x --blueprint notes
 expect "UPGRADE on the adopted project: the Blueprint counts as present, none is offered" 0 "" -- bash -c "out=\$(cd '$BP/orig' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02) && ! grep -q 'Missing — no Blueprint' <<<\"\$out\""
 expect "UPGRADE --apply blueprint on it: left alone" 0 "already present — left alone" -- bpup orig --apply blueprint
-expect "... still no docs/blueprint/" 0 "" -- test ! -e "$BP/orig/docs/blueprint"
+expect "... and the facts folder is still the one the pointer names (no second one)" 0 "" -- bash -c "test -d '$BP/orig/docs/blueprint' && [ \"\$(find '$BP/orig' -name decided.yaml -not -path '*/.git/*' | wc -l | tr -d ' ')\" = 1 ]"
 # The installer on its own: candidates -> read-back (exit 3), nothing written; --new -> the template.
 mkdir -p "$TMP/bp-cand/docs"; printf '# Project state\n' > "$TMP/bp-cand/PROJECT-STATE.md"
 expect "installer: an original found -> read-back, exit 3" 3 "Which is THE Blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-cand" --product cand
@@ -1410,10 +1421,10 @@ expect "installer: a Blueprint in the shared notes folder is found, named privat
 expect "installer: ... matched by whole name, not a longer one" 0 "" -- bash -c "! env BOB_NOTES_DIR='$TMP/notes' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-notes' --product notes-app | grep -q appetite"
 # An older Bob project: docs/blueprint/ and no pointer.
 expect "installer: ... and no notes folder is read without the BOB_NOTES_DIR setting" 0 "Wrote docs/blueprint/" -- env -u BOB_NOTES_DIR HOME="$TMP/notes" node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-notes2" --product notes-app
-expect "installer: adopting it writes private:<label> into .bob/truth.json, never an absolute path" 0 '"blueprint": "private:blueprints/notes-app-blueprint.html"' -- bash -c "env BOB_NOTES_DIR='$TMP/notes' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-notes' --product notes-app --blueprint private:blueprints/notes-app-blueprint.html >/dev/null && cat '$TMP/bp-notes/.bob/truth.json'"
+expect "installer: adopting it writes private:<label> into .bob/truth.json, never an absolute path" 0 '"original": "private:blueprints/notes-app-blueprint.html"' -- bash -c "env BOB_NOTES_DIR='$TMP/notes' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-notes' --product notes-app --blueprint private:blueprints/notes-app-blueprint.html >/dev/null && cat '$TMP/bp-notes/.bob/truth.json'"
 expect "... and nothing in it names the notes folder itself" 0 "" -- bash -c "! grep -q '$TMP' '$TMP/bp-notes/.bob/truth.json'"
 mkdir -p "$TMP/bp-notes3"
-expect "installer: an absolute path inside the notes folder is turned into private:<label>" 0 '"blueprint": "private:blueprints/notes-app-blueprint.html"' -- bash -c "env BOB_NOTES_DIR='$TMP/notes' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-notes3' --product x --blueprint '$TMP/notes/blueprints/notes-app-blueprint.html' >/dev/null && cat '$TMP/bp-notes3/.bob/truth.json'"
+expect "installer: an absolute path inside the notes folder is turned into private:<label>" 0 '"original": "private:blueprints/notes-app-blueprint.html"' -- bash -c "env BOB_NOTES_DIR='$TMP/notes' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-notes3' --product x --blueprint '$TMP/notes/blueprints/notes-app-blueprint.html' >/dev/null && cat '$TMP/bp-notes3/.bob/truth.json'"
 bpinit ptr1; rm "$BP/ptr1/.bob/truth.json"
 expect "UPGRADE: docs/blueprint/ with no pointer -> the pointer is missing" 0 "Missing — no \.bob/truth\.json" -- bpup ptr1
 expect "UPGRADE --apply truth: docs/blueprint/ is the only original, so the pointer names it" 0 "\[truth\]: wrote \.bob/truth\.json" -- bpup ptr1 --apply truth

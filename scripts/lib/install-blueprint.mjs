@@ -26,12 +26,18 @@
 // originals (findOriginals below): in the repo, and in the shared notes folder's blueprints/ and handoffs/ (files
 // whose name holds the product's name). When it finds any, it writes NOTHING and prints a read-back: "Found: <list>.
 // Which is THE Blueprint, and which is THE spec?" The owner's answer comes back as flags:
-//   --blueprint <path>  adopt that file or folder as THE Blueprint; no template is copied
+//   --original <path>   adopt that page, PRD or design as the ORIGINAL: recorded in .bob/truth.json; THE Blueprint is
+//                       the facts folder docs/blueprint/ (made from the template if missing), and the owner's session
+//                       fills the facts from the original. The original never becomes THE Blueprint and is never
+//                       copied into a second narrative. A file given to --blueprint is treated the same way.
+//   --blueprint <dir>   a folder that already holds the facts (decided.yaml): it is THE Blueprint; nothing is copied
 //   --spec <path|none>  THE product spec (none = the Blueprint is the spec)
-//   --page <path>       the rendered page, when it is not the Blueprint's BLUEPRINT.md or the Blueprint file itself
+//   --page <path>       the rendered page, when it is not docs/blueprint/BLUEPRINT.md (a project's own page builder
+//                       is fine as long as it reads the facts)
 //   --new               the owner says: make a new Blueprint from the template anyway
 // Either way .bob/truth.json is written, naming THE Blueprint, page and spec (scripts/lib/truth.mjs). A fresh empty
-// project has no originals, so it gets the template, as before. An existing .bob/truth.json is never rewritten.
+// project has no originals, so it gets the template, as before. Once .bob/truth.json exists, this never copies the
+// template again, whatever folder it names, and never rewrites the pointer.
 // The shared notes folder is read only from the BOB_NOTES_DIR setting (no default: Bob is public); unset or missing,
 // it is skipped. A file found there is named "private:<its path in that folder>", which is also how truth.json
 // records it, so no private folder name reaches a committed file.
@@ -39,18 +45,18 @@
 // docs/blueprint/ as THE Blueprint; the pointer is written and nothing else changes.
 //
 // Usage:  node scripts/lib/install-blueprint.mjs <project-root> --product <name> [--blueprint <path>] [--spec <path|none>]
-//           [--page <path>] [--new]
+//           [--page <path>] [--original <path>] [--new]
 // Exit:   0 = created, adopted, or already there (left alone; says so) · 2 = setup error
 //         · 3 = originals found: the read-back was printed and nothing was written
 //         · 4 = docs/blueprint/ is here beside other originals: the read-back was printed and no pointer was written
 
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { projectFiles } from './capability-matrix.mjs';
-import { notesDir, PRIVATE, readTruth, resolveTruthPath, writeTruth } from './truth.mjs';
+import { FACTS_MARK, notesDir, PRIVATE, readTruth, resolveTruthPath, writeTruth } from './truth.mjs';
 
 const BOB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const TEMPLATE = join(BOB_ROOT, 'templates', 'blueprint-roadmap');
@@ -121,11 +127,14 @@ export function readBack(found, cmd) {
   return [
     `Found: ${found.map((f) => f.path).join(', ')}.`,
     'Which is THE Blueprint, and which is THE spec?',
-    'Nothing was written. Run again with the owner\'s answer:',
-    `  ${cmd} --blueprint <path> --spec <path|none>     (adopt that one as THE Blueprint; no new Blueprint is made)`,
+    'THE Blueprint is always a facts folder (decided.yaml, blueprint.yaml, rows/), where the goal, milestones, rows and',
+    'status live. An overview page, a PRD or a design is an ORIGINAL: Bob records it, makes the facts folder, and the',
+    'facts are filled from it with the owner; it never becomes a second Blueprint. Nothing was written. Run again with the answer:',
+    `  ${cmd} --original <path> --spec <path|none>      (adopt that original; the facts folder is docs/blueprint/)`,
+    `  ${cmd} --blueprint <facts folder> --spec <path|none>   (that folder already holds the facts)`,
     hasDir
       ? `  ${cmd} --new [--spec <path|none>]               (keep docs/blueprint/ as THE Blueprint)`
-      : `  ${cmd} --new [--spec <path|none>]               (only if the owner says to start a new Blueprint)`,
+      : `  ${cmd} --new [--spec <path|none>]               (only if the owner says to start a new Blueprint with no original)`,
   ].join('\n');
 }
 
@@ -148,28 +157,11 @@ export function ensureTruth(root, { product, spec, notes, isNew = false } = {}) 
   return found.length ? { status: 'needs-answer', found } : { status: 'none' };
 }
 
-// → { created: true|false, dir, render, pointer } | { adopted: true, truth } | { needsAnswer: true, found } | { truth: 'present' }
-// created false means docs/blueprint/ was already there and nothing was written; render is renderOnce's answer for a
-// fresh copy. needsAnswer means originals were found and nothing was written.
-export function installBlueprint(root, { product, blueprint, spec, page, isNew = false, notes } = {}) {
-  if (!product || !String(product).trim()) throw new Error('installBlueprint: a product name is needed');
+// The template copied into docs/blueprint/, in one step (a failure leaves no half-filled folder).
+// → { created: true, render } | { created: false } when the folder appeared meanwhile (theirs stays).
+function copyTemplate(root, product) {
   const docs = join(resolve(root), 'docs');
   const dir = join(docs, 'blueprint');
-  const specValue = spec === undefined || spec === null || spec === 'none' ? null : spec;
-  const there = (p) => { const a = resolveTruthPath(root, p).abs; return !!a && existsSync(a); };
-  if (specValue && !there(specValue)) throw new Error(`installBlueprint: --spec ${specValue} does not exist`);
-  const truth = readTruth(root);
-  if (blueprint) {
-    if (truth.exists) return { created: false, dir, truth: 'present' };
-    if (!there(blueprint)) throw new Error(`installBlueprint: --blueprint ${blueprint} does not exist${blueprint.startsWith(PRIVATE) && !notesDir() ? ' (set BOB_NOTES_DIR to the shared notes folder to read a private: path)' : ''}`);
-    writeTruth(root, { blueprint, page, spec: specValue });
-    return { adopted: true, truth: readTruth(root).truth };
-  }
-  if (existsSync(dir)) return { created: false, dir, pointer: ensureTruth(root, { product, spec: spec === undefined ? undefined : specValue, notes, isNew }) };
-  if (!isNew && !truth.exists) {
-    const found = findOriginals(root, { product, notes });
-    if (found.length) return { needsAnswer: true, found };
-  }
   mkdirSync(docs, { recursive: true });
   const box = mkdtempSync(join(docs, '.blueprint-install-'));
   try {
@@ -182,33 +174,84 @@ export function installBlueprint(root, { product, blueprint, spec, page, isNew =
       throw new Error('installBlueprint: the template has no "product:" line to fill in (Bob\'s template changed?)');
     }
     writeFileSync(file, filled);
-    if (existsSync(dir)) return { created: false, dir }; // made by someone else meanwhile: theirs stays
+    if (existsSync(dir)) return { created: false };
     renameSync(staged, dir);
-    // A fresh Blueprint's spec is docs/product-spec.md from the start: NEW Step 1 writes it there (from the Product
-    // chapter template), and the template's blueprint.yaml names the same path. --spec none keeps the Blueprint as spec.
-    if (!truth.exists) writeTruth(root, { blueprint: 'docs/blueprint', page: 'docs/blueprint/BLUEPRINT.md', spec: spec === undefined ? FRESH_SPEC : specValue });
-    return { created: true, dir, render: renderOnce(root) };
+    return { created: true, render: renderOnce(root) };
   } finally {
     rmSync(box, { recursive: true, force: true });
   }
 }
+
+// → { created: true|false, dir, render, pointer } | { adopted: true, truth, originals, created, render }
+//   | { needsAnswer: true, found } | { created: false, truth: 'present' }
+// THE Blueprint is always a facts folder (decided.yaml, blueprint.yaml, rows/). --blueprint names one (docs/blueprint,
+// another folder, or private:<label>). An original page, PRD or design (--original, or a file given to --blueprint)
+// is ADOPTED: recorded in .bob/truth.json as "original", with the facts folder made from the template if there is
+// none; the owner's session then fills the facts from it. Adopting never makes a page THE Blueprint and never writes a
+// second narrative. Once .bob/truth.json exists, this never copies the template again, whatever folder it names.
+export function installBlueprint(root, { product, blueprint, spec, page, original, isNew = false, notes } = {}) {
+  if (!product || !String(product).trim()) throw new Error('installBlueprint: a product name is needed');
+  const dir = join(resolve(root), 'docs', 'blueprint');
+  const truth = readTruth(root);
+  if (truth.exists) return { created: false, dir, truth: 'present' };
+  const specValue = spec === undefined || spec === null || spec === 'none' ? null : spec;
+  const abs = (p) => resolveTruthPath(root, p).abs;
+  const there = (p) => { const a = abs(p); return !!a && existsSync(a); };
+  const missing = (flag, p) => new Error(`installBlueprint: ${flag} ${p} does not exist${p.startsWith(PRIVATE) && !notesDir() ? ' (set BOB_NOTES_DIR to the shared notes folder to read a private: path)' : ''}`);
+  if (specValue && !there(specValue)) throw missing('--spec', specValue);
+  const origs = [].concat(original || []);
+  if (blueprint) {
+    if (!there(blueprint)) throw missing('--blueprint', blueprint);
+    if (statSync(abs(blueprint)).isDirectory()) {
+      if (!existsSync(join(abs(blueprint), FACTS_MARK))) throw new Error(`installBlueprint: --blueprint ${blueprint} is a folder with no ${FACTS_MARK}, so it is not a Blueprint facts folder. Name a facts folder, or give the pages in it with --original`);
+      writeTruth(root, { blueprint, page, spec: specValue });
+      return { adopted: true, truth: readTruth(root).truth, originals: [] };
+    }
+    origs.push(blueprint); // a page, a PRD or a design: an original, adopted below
+  }
+  for (const o of origs) if (!there(o)) throw missing('--original', o);
+  if (origs.length) {
+    const made = existsSync(dir) ? { created: false } : copyTemplate(root, product);
+    writeTruth(root, { blueprint: 'docs/blueprint', page: page || 'docs/blueprint/BLUEPRINT.md', spec: specValue, original: origs });
+    return { adopted: true, truth: readTruth(root).truth, originals: origs, created: made.created, render: made.render };
+  }
+  if (existsSync(dir)) return { created: false, dir, pointer: ensureTruth(root, { product, spec: spec === undefined ? undefined : specValue, notes, isNew }) };
+  if (!isNew) {
+    const found = findOriginals(root, { product, notes });
+    if (found.length) return { needsAnswer: true, found };
+  }
+  const made = copyTemplate(root, product);
+  if (!made.created) return { created: false, dir };
+  // A fresh Blueprint's spec is docs/product-spec.md from the start: NEW Step 1 writes it there (from the Product
+  // chapter template), and the template's blueprint.yaml names the same path. --spec none keeps the Blueprint as spec.
+  writeTruth(root, { blueprint: 'docs/blueprint', page: 'docs/blueprint/BLUEPRINT.md', spec: spec === undefined ? FRESH_SPEC : specValue });
+  return { created: true, dir, render: made.render };
+}
+
+// What the owner's session does next with an adopted original (printed by setup and UPGRADE).
+export const ADOPT_NEXT = 'Next, in the owner\'s session: fill the facts folder from the original (the goal quoted as the owner\'s words, objectives, milestones and rows), read the result back to the owner, and link the original from the page as a chapter. The original is not copied into a second narrative, and the page never replaces the facts.';
 
 function main() {
   const argv = process.argv.slice(2);
   const root = argv[0];
   const get = (flag) => { const i = argv.indexOf(flag); return i > 0 ? argv[i + 1] : undefined; };
   if (!root || root.startsWith('--')) {
-    console.error('Usage: node install-blueprint.mjs <project-root> --product <name> [--blueprint <path>] [--spec <path|none>] [--page <path>] [--new]');
+    console.error('Usage: node install-blueprint.mjs <project-root> --product <name> [--blueprint <path>] [--spec <path|none>] [--page <path>] [--original <path>] [--new]');
     process.exit(2);
   }
   try {
-    const r = installBlueprint(root, { product: get('--product'), blueprint: get('--blueprint'), spec: get('--spec'), page: get('--page'), isNew: argv.includes('--new') });
+    const r = installBlueprint(root, { product: get('--product'), blueprint: get('--blueprint'), spec: get('--spec'), page: get('--page'), original: get('--original'), isNew: argv.includes('--new') });
     if (r.needsAnswer) {
       console.log(readBack(r.found, `node <bob>/scripts/lib/install-blueprint.mjs ${root} --product ${get('--product')}`));
       process.exit(3);
     }
     if (r.adopted) {
-      console.log(`🧭 Adopted ${r.truth.blueprint} as THE Blueprint (page ${r.truth.page}; spec ${r.truth.spec ?? 'the Blueprint itself'}): wrote .bob/truth.json. No new Blueprint was made.`);
+      if (r.originals.length) {
+        console.log(`🧭 Adopted ${r.originals.join(', ')} as the original: recorded in .bob/truth.json, with THE Blueprint the facts folder docs/blueprint/${r.created ? ' (made from Bob\'s template)' : ''}; spec ${r.truth.spec ?? 'the Blueprint itself'}.`);
+        console.log(`   ${ADOPT_NEXT}`);
+      } else {
+        console.log(`🧭 Adopted ${r.truth.blueprint} as THE Blueprint (page ${r.truth.page}; spec ${r.truth.spec ?? 'the Blueprint itself'}): wrote .bob/truth.json. No new Blueprint was made.`);
+      }
       return;
     }
     if (r.truth === 'present') { console.log('✓ .bob/truth.json already names THE Blueprint — leaving it alone.'); return; }
