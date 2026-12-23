@@ -21,7 +21,7 @@
 // docs/blueprint/ is never touched, and older roadmap documents are only named, never moved. Adopt before create
 // (D-059): when the project already keeps a Blueprint, spec or plan under another name, it makes no new Blueprint; it
 // prints "Found: <list>. Which is THE Blueprint, and which is THE spec?" and writes .bob/truth.json only from the
-// owner's answer (--blueprint <path> --spec <path|none>, or --new for a fresh one). Two more are hand steps it reports
+// owner's answer (--original <path> --spec <path|none>, or --new for a fresh one). Two more are hand steps it reports
 // and never applies, because the project fills the file in itself (D-036): the Works column of its Capability
 // Traceability Matrix, and its copy of the wiring check (templates/wired.test.mjs, with its own CONFIG).
 //
@@ -1123,7 +1123,7 @@ for (const [label, rows] of byLabel) {
     } else if (g === "blueprint-missing") {
       console.log(`      Why Bob has it: ${explain(p.decisions)}`);
       console.log(`      Applying it copies Bob's template into docs/blueprint/ (product name filled in; the as-of date is set when it is first filled) and writes .bob/truth.json naming it; an existing docs/blueprint/ is never touched. Until then its checks pass on the project's existing documents.`);
-      console.log(`      Adopt before create (D-059): if this project already keeps a Blueprint, spec or plan under another name, applying it makes no new Blueprint. It asks "Which is THE Blueprint, and which is THE spec?" and waits for the owner's answer: --apply blueprint --blueprint <path> --spec <path|none>, or --new to start a fresh one.`);
+      console.log(`      Adopt before create (D-059): if this project already keeps a Blueprint, spec or plan under another name, applying it makes no new Blueprint. It asks "Which is THE Blueprint, and which is THE spec?" and waits for the owner's answer: --apply blueprint --original <path> --spec <path|none>, or --new to start a fresh one.`);
       const note = roadmapDocsNote("      ");
       if (note) console.log(note);
       console.log(FIRST_DATE_NOTE("      "));
@@ -1134,7 +1134,7 @@ for (const [label, rows] of byLabel) {
       console.log(`      Why Bob has it: ${explain(p.decisions)}`);
       const found = existingRoadmapDocs();
       console.log(found.length
-        ? `      This project keeps docs/blueprint/ and also ${found.join(", ")}. Applying it asks the owner which is THE Blueprint and which is THE spec, and writes nothing until they answer (--blueprint <path> --spec <path|none>, or --new to keep docs/blueprint/). Until then the one-truth check is not copied, so nothing turns red. Once it is written, an AGENTS or README line naming the build manifest as status or another spec as the product context, and a status section in the build manifest, fail; applying it lists them.`
+        ? `      This project keeps docs/blueprint/ and also ${found.join(", ")}. Applying it asks the owner which is THE Blueprint and which is THE spec, and writes nothing until they answer (--original <path> --spec <path|none>, or --new to keep docs/blueprint/). Until then the one-truth check is not copied, so nothing turns red. Once it is written, an AGENTS or README line naming the build manifest as status or another spec as the product context, and a status section in the build manifest, fail; applying it lists them.`
         : "      docs/blueprint/ is the only Blueprint here, so applying it writes .bob/truth.json naming it.");
     } else if (g === "import-unlinked") {
       console.log(`      ${IMPORT_HAND}`);

@@ -84,7 +84,14 @@ export function countEvolutions(rows, hardeningIds) {
   const undated = hardDone.filter((r) => !isDay(r.date));
   if (undated.length) return { state: 'unknown', hardening: true, rows: undated.map((r) => str(r.id) || '?') };
   const hardened = hardDone.map((r) => str(r.date)).sort();
-  if (!hardened.length) return { state: 'na' };
+  if (!hardened.length) {
+    // A Hardening milestone is planned but not done: the build itself is still running, so no evolution count yet.
+    if (hardeningIds.size) return { state: 'na' };
+    // No hardening on record at all (a project set up before D-059, or adopted through AUDIT): count from the first row,
+    // so the trigger can still fire. Rows without a size can't be classed, so this is a floor, said as "at least".
+    const sized = done.filter((r) => ['M', 'L'].includes(str(r.size)));
+    return { state: 'floor', n: sized.length, unsized: done.filter((r) => !['S', 'M', 'L'].includes(str(r.size))).length };
+  }
   const since = hardened[hardened.length - 1];
   const after = done.filter((r) => !hardeningIds.has(str(r.milestone)) && (!isDay(r.date) || str(r.date) > since));
   const unclear = after.filter((r) => !isDay(r.date) || !['S', 'M', 'L'].includes(str(r.size)));
@@ -95,6 +102,7 @@ export function evolutionText(e) {
   if (!e || e.state === 'na') return null;
   if (e.state === 'unknown' && e.hardening) return `evolutions since last hardening: unknown — hardening row(s) ${e.rows.join(', ')} done with no date`;
   if (e.state === 'unknown') return `evolutions since last hardening: unknown — an evolution without a row size or done date (${e.rows.join(', ')})`;
+  if (e.state === 'floor') return `evolutions since last hardening: at least ${e.n} of ${EVOLUTION_THRESHOLD} (no hardening on record; counted from the first row${e.unsized ? `; ${e.unsized} done row(s) with no size not counted` : ''})${e.n >= EVOLUTION_THRESHOLD ? ' (targeted hardening due)' : ''}`;
   return `evolutions since last hardening: ${e.n} of ${EVOLUTION_THRESHOLD}${e.n >= EVOLUTION_THRESHOLD ? ' (targeted hardening due)' : ''}`;
 }
 

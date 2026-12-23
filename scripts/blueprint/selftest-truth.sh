@@ -152,14 +152,14 @@ printf 'product: "made-up"\nmilestones:\n  - id: B1\n    name: "Foundations"\n  
 row "$TMP/p1" R-1 "a" B1 "done"; row "$TMP/p1" R-2 "b" B1 "done"; row "$TMP/p1" R-3 "c" B2 "done"; row "$TMP/p1" R-4 "d" B2 building
 row "$TMP/p1" R-5 "e" B2 planned; row "$TMP/p1" R-6 "f" B2 dropped; row "$TMP/p1" R-7 "g" B2 parked; row "$TMP/p1" R-8 "<a short sentence>" B2 planned
 row "$TMP/p1" R-9 "h" "" "not done"
-expect "counts done rows per milestone, in order; dropped, parked and placeholder rows are out of scope" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · B2 Messaging ▓▓░░░░░ 1/3 · No milestone ░░░░░░░ 0/1 · hardening: not planned yet · overall 3/6 rows done \(not complete: hardening is not planned yet\)$" -- node "$PR" "$TMP/p1"
+expect "counts done rows per milestone, in order; dropped, parked and placeholder rows are out of scope" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · B2 Messaging ▓▓░░░░░ 1/3 · No milestone ░░░░░░░ 0/1 · hardening: not planned yet · evolutions since last hardening: at least 0 of 5 \(no hardening on record; counted from the first row; 3 done row\(s\) with no size not counted\) · overall 3/6 rows done \(not complete: hardening is not planned yet\)$" -- node "$PR" "$TMP/p1"
 row "$TMP/p1" R-4 "d" B2 "done"
 expect "... and moves only when a row does" 0 "B2 Messaging ▓▓▓▓░░░ 2/3 .* overall 4/6 rows done" -- node "$PR" "$TMP/p1"
 # Every build row done but no hardening planned: never reads as complete (Step 5a plans the Hardening milestone).
 clean "$TMP/p3"; mkdir -p "$TMP/p3/docs/blueprint/rows"
 printf 'product: "made-up"\nmilestones:\n  - id: B1\n    name: "Foundations"\n' > "$TMP/p3/docs/blueprint/blueprint.yaml"
 row "$TMP/p3" R-1 "a" B1 "done"; row "$TMP/p3" R-2 "b" B1 "done"
-expect "planted: all build rows done, no hardening milestone -> 'hardening: not planned yet', not complete" 0 "B1 Foundations ▓▓▓▓▓▓▓ 2/2 · hardening: not planned yet · overall 2/2 rows done \(not complete: hardening is not planned yet\)$" -- node "$PR" "$TMP/p3"
+expect "planted: all build rows done, no hardening milestone -> 'hardening: not planned yet', not complete" 0 "B1 Foundations ▓▓▓▓▓▓▓ 2/2 · hardening: not planned yet · evolutions since last hardening: at least 0 of 5 \(no hardening on record; counted from the first row; 2 done row\(s\) with no size not counted\) · overall 2/2 rows done \(not complete: hardening is not planned yet\)$" -- node "$PR" "$TMP/p3"
 printf '  - id: H\n    name: "Hardening"\n' >> "$TMP/p3/docs/blueprint/blueprint.yaml"
 for a in a b c d e j f; do row "$TMP/p3" "R-H-$a" "audit $a" H planned; done
 expect "with the Hardening milestone and its rows planned, they count, and nothing says not planned" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · H Hardening ░░░░░░░ 0/7 · overall 2/9 rows done$" -- node "$PR" "$TMP/p3"
@@ -191,6 +191,12 @@ expect "planted: a done row since the last hardening with no size -> unknown, ne
 clean "$TMP/e2"; mkdir -p "$TMP/e2/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/e2/docs/blueprint/blueprint.yaml"
 erow "$TMP/e2" R-H1 "security" H S planned ""
 expect "no hardening done yet: no evolution count shown" 0 "" -- bash -c "! node '$PR' '$TMP/e2' | grep -q 'evolutions since'"
+# A project with no Hardening milestone at all (set up before D-059, or adopted through AUDIT): the count still runs,
+# from the first row, as a floor, so the trigger can fire.
+clean "$TMP/e5"; mkdir -p "$TMP/e5/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones: []\n' > "$TMP/e5/docs/blueprint/blueprint.yaml"
+erow "$TMP/e5" R-E1 "a" "" M "done" 2031-01-01; erow "$TMP/e5" R-E2 "b" "" L "done" 2031-01-02
+printf 'id: "R-E3"\nwhat: "older row"\nstatus: done\ndate: 2030-12-01\n' > "$TMP/e5/docs/blueprint/rows/R-E3.yaml"
+expect "no hardening on record: counted from the first row, as a floor" 0 "evolutions since last hardening: at least 2 of 5 \(no hardening on record; counted from the first row; 1 done row\(s\) with no size not counted\)" -- node "$PR" "$TMP/e5"
 # A hardening row ticked by hand with no done date: the count is "unknown", never silent.
 clean "$TMP/e3"; mkdir -p "$TMP/e3/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/e3/docs/blueprint/blueprint.yaml"
 erow "$TMP/e3" R-H1 "security" H S "done" 2031-02-01; erow "$TMP/e3" R-E1 "export" "" M "done" 2031-02-10
