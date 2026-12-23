@@ -319,20 +319,33 @@ test('idle slots: the day\'s last look, its free slots under the cap, and the re
     rec(4, 9, ['R-5', 'R-6']),
     rec(5, 9, ['R-7'], false),
     { ...rec(6, 9, ['R-8']), repo: 'other/repo' },
+    rec(7, 9, ['R-A', 'R-B', 'R-C', 'R-D', 'R-E', 'R-F']),
+    rec(8, 9, ['R-G', 'R-H', 'R-I']),
   ];
   const prs = [
-    span(10, at(3, 9), { body: 'Row: R-OLD' }), // open at 15:00 on the 3rd: one of the 3 slots taken
-    span(11, at(3, 16), { body: 'Row: R-2', merged: at(3, 20) }), // starts R-2 later that day
+    span(10, at(3, 9), { body: 'Row: R-OLD', merged: at(4, 12) }), // open at 15:00 on the 3rd: one of the 3 slots taken
+    span(11, at(3, 16), { body: 'Row: R-2', merged: at(3, 20) }), // starts R-2 later that day: takes a second slot
     span(12, at(3, 10), { body: 'No row', headRefName: 'bob/tick-R-Z-1', merged: at(3, 23) }), // a tick: takes no slot
-    span(13, at(4, 8), { body: 'Row: R-X' }), span(14, at(4, 8), { body: 'Row: R-Y' }), // with #10, 3 open on the 4th
+    span(13, at(4, 8), { body: 'Row: R-X', merged: at(4, 20) }), span(14, at(4, 8), { body: 'Row: R-Y', merged: at(4, 20) }), // with #10, 3 open on the 4th
+    // The 7th: nothing running at the look, 6 ready, and 3 started that day fill the cap, so none is idle.
+    ...[['R-A', 20], ['R-B', 21], ['R-C', 22]].map(([id, n]) => span(n, at(7, 10), { body: `Row: ${id}`, merged: at(7, 18) })),
+    // The 8th: one started for a row the look did not list still takes a slot.
+    span(30, at(8, 10), { body: 'Row: R-ELSE', merged: at(8, 12) }),
   ];
   const r = idleSlots(records, prs, { repo: 'o/r', from: win.from, to: NOW });
-  assert.deepEqual(r.days.map((d) => [d.day, d.running, d.free, d.idle, d.unjudged]), [
-    ['2026-12-03', 1, 2, ['R-1', 'R-3'], false], // 2 free; R-2 started; R-1 and R-3 fill the 2 slots, R-4 is beyond them
-    ['2026-12-04', 3, 0, [], false], // at the cap: waiting is not idle
-    ['2026-12-05', null, null, [], 'no-github'],
+  assert.deepEqual(r.days.map((d) => [d.day, d.running, d.started, d.free, d.idle, d.unjudged]), [
+    ['2026-12-03', 1, 1, 1, ['R-1'], false], // 1 running + 1 started leave 1 slot: R-1 idle; R-2 started
+    ['2026-12-04', 3, 0, 0, [], false], // at the cap: waiting is not idle
+    ['2026-12-05', null, undefined, null, [], 'no-github'],
+    ['2026-12-07', 0, 3, 0, [], false],
+    ['2026-12-08', 0, 1, 2, ['R-G', 'R-H'], false],
   ]);
-  assert.deepEqual([r.recorded, r.judged, r.idleRowDays, r.daysWithIdle], [3, 2, 2, 1]);
+  assert.deepEqual([r.recorded, r.judged, r.idleRowDays, r.daysWithIdle], [5, 4, 3, 2]);
+});
+
+test('open spans: a pull request opened after the window is outside it, not an unreadable gap', () => {
+  const s = openSpans([span(1, new Date(2027, 0, 20).toISOString())], { to: NOW });
+  assert.deepEqual([s.spans, s.unplaced], [[], []]);
 });
 
 test('over the cap: a day with more than 3 open at once, peaked at an opening; a tick never counts', () => {

@@ -286,6 +286,7 @@ export function openSpans(prs, { to }) {
     if (seen.has(p.number) || !isBuildingPr(p)) continue;
     seen.add(p.number);
     const start = readTime(p.createdAt, to);
+    if (start === null && endTime(p.createdAt) !== null) continue; // opened after the window: outside it, not a gap
     const merged = endTime(p.mergedAt);
     const open = str(p.state).toUpperCase() === 'OPEN';
     const end = merged ?? (open ? null : endTime(p.closedAt));
@@ -299,9 +300,10 @@ const openAt = (spans, t) => spans.filter((s) => s.start <= t && (s.end === null
 
 /**
  * Free slots left idle (O9, Rule 35's caps): for each local day with a ready.mjs record for `repo`, the day's last
- * record is the day's final look at READY TO START. The editing work open then (openSpans) against the cap of 3 per
- * project gives the free slots; each ready row the record listed that no pull request opened from then to the day's
- * end names is a row left waiting, and as many of them as there were free slots count as idle row-days. A day whose
+ * record is the day's final look at READY TO START. The editing work open then (openSpans), plus every pull request
+ * opened from then to the day's end (each takes a slot, for a listed row or not), against the cap of 3 per project,
+ * leaves the free slots; each ready row the record listed that none of those names is a row left waiting, and as many
+ * of them as slots stayed free count as idle row-days (a close later that day is not counted as freeing one). A day whose
  * last record was made without reading GitHub is not judged (a row already in a pull request could be on the list).
  * → { days: [{ day, ready, running, free, idle: [id], unjudged: false | 'no-github' }], recorded, judged, idleRowDays,
  *     daysWithIdle, unplaced }
@@ -314,11 +316,13 @@ export function idleSlots(records, prs, { repo, from, to, cap = CAPS.editingPerP
   for (const [day, r] of lastOfDay) {
     if (!r.prsKnown) { days.push({ day, ready: r.ready.length, running: null, free: null, idle: [], unjudged: 'no-github' }); continue; }
     const running = openAt(spans, r.at).length;
-    const free = Math.max(0, cap - running);
     const dayEnd = Math.min(addDays(dayStart(day), 1).getTime(), to.getTime());
-    const startedAfter = new Set(spans.filter((s) => s.start >= r.at && s.start < dayEnd).flatMap((s) => s.rows));
-    const idle = r.ready.filter((id) => !startedAfter.has(id)).slice(0, free);
-    days.push({ day, ready: r.ready.length, running, free, idle, unjudged: false });
+    // Walking the rest of the day in time order, every pull request opened takes a slot, whatever row it is for.
+    const later = spans.filter((s) => s.start >= r.at && s.start < dayEnd);
+    const started = new Set(later.flatMap((s) => s.rows));
+    const free = Math.max(0, cap - running - later.length);
+    const idle = r.ready.filter((id) => !started.has(id)).slice(0, free);
+    days.push({ day, ready: r.ready.length, running, started: later.length, free, idle, unjudged: false });
   }
   const judged = days.filter((d) => !d.unjudged);
   return { days, recorded: days.length, judged: judged.length, idleRowDays: judged.reduce((n, d) => n + d.idle.length, 0), daysWithIdle: judged.filter((d) => d.idle.length).length, unplaced };

@@ -21,9 +21,13 @@
 // D-061): which ready rows can run side by side now (each row's `files:` list, rules.mjs filesOf; two rows run side by
 // side only when no file is in both, nor in a row already in a pull request), how many helpers are running against
 // the cap of 3 per project (next/common.mjs CAPS: every open pull request but a roadmap tick, plus each worktree under
-// .claude/worktrees with work not yet in a pull request), and which rows to start in the free slots. A row with no
-// `files:` can't be shown to share nothing, so it is said: "files not listed — run one at a time or list files".
-// Rule 34's other tests (no shared or single-owner file, each reviewable alone) stay the front door's call.
+// .claude/worktrees with work not yet in a pull request), and which rows to start in the free slots. What is not known
+// is never assumed safe: running work whose files are not known (a pull request whose row lists no files:, or names no
+// row; a helper worktree with no pull request) blocks every side-by-side start, and is named; a ready row with no
+// `files:` starts only when nothing is running ("files not listed — waits until running work finishes, or list its
+// files"); a row a helper worktree is already building (its unpushed commits' Row: line, or its branch name) is moved
+// to "in progress", never offered. Rule 34's other tests (no shared or single-owner file, each reviewable alone) stay
+// the front door's call.
 // And, when the review timer has written ~/.bob/review/stuck.json (review/stuck.mjs), a fourth:
 //   STUCK            pull requests in any watched repository waiting on checks or review too long, or reviewed and green
 //                    but not merged, as stuck.mjs words them (R-RT-1). No file, no section.
@@ -144,48 +148,94 @@ export function sortRows(rows, { named, today }) {
   return { start, waiting, stuck, inPr, needsGo };
 }
 
-/** Do two `files:` entries touch the same file? Equal paths, or one is a folder (ending in /) holding the other. */
-export const sharesFile = (a, b) => a === b || (a.endsWith('/') && b.startsWith(a)) || (b.endsWith('/') && a.startsWith(b));
+/**
+ * Do two `files:` entries touch the same file? Equal paths, or one holds the other as a folder. A trailing / is not
+ * needed: "docs" and "docs/page.md" share, since "docs" may be a folder; "docs" and "docs-old" do not.
+ */
+export const sharesFile = (a, b) => {
+  const x = a.replace(/\/+$/, '');
+  const y = b.replace(/\/+$/, '');
+  return x === y || y.startsWith(`${x}/`) || x.startsWith(`${y}/`);
+};
+
+const NOT_LISTED = 'files not listed — waits until running work finishes, or list its files';
 
 /**
- * How to run the ready rows (Rule 35, "Shape the work"). start: READY TO START in rank order; inPr: rows already in a
- * pull request; byId: Map id → row (for its files:); running: helpers editing now, or null when not known.
- * → { cap, running, free, sideBySide: [id], solo: id | null, unlisted: [id], clash: [{ id, file, with }], start: [id] }
- * sideBySide: the ready rows, best first, that share no file with each other or with a row in a pull request. solo:
- * the top row when it lists no files (it runs alone). start: what fits the free slots (all of sideBySide, or the solo
- * row, when running is not known).
+ * How to run the ready rows (Rule 35, "Shape the work"). When something is not known, it is cautious and says so; it
+ * never assumes the work is safe to run side by side.
+ *   start: READY TO START in rank order; byId: Map id → row (for its files:); work: runningWork's answer, or null when
+ *   the open pull requests could not be read.
+ * Running work whose files are not known (a pull request naming no row, or a row with no files:, or a helper worktree
+ * with no pull request yet) blocks every side-by-side start: nothing can be shown to share no file with it. A ready
+ * row with no files: starts only when nothing at all is running, and alone. A row a worktree is already building is
+ * never offered (ready() moves it out of READY TO START first; here it is skipped as a guard).
+ * → { cap, running, free, unknown: [text], sideBySide: [id], solo: id | null, unlisted: [id], afterSolo: [id],
+ *     clash: [{ id, file, with }], start: [id] }
  */
-export function runPlan({ start, inPr = [], byId, running, cap = CAPS.editingPerProject }) {
+export function runPlan({ start, byId, work, cap = CAPS.editingPerProject }) {
+  const running = work ? work.count : null;
+  const out = { cap, running, free: running === null ? null : Math.max(0, cap - running), unknown: [], sideBySide: [], solo: null, unlisted: [], afterSolo: [], clash: [], start: [] };
   const taken = [];
-  for (const x of inPr) for (const f of filesOf(byId.get(x.id))) taken.push({ f, id: x.id });
-  const out = { cap, running, free: running === null ? null : Math.max(0, cap - running), sideBySide: [], solo: null, unlisted: [], clash: [], start: [] };
-  start.forEach((x, i) => {
+  const busy = new Set();
+  const note = (what, rows) => {
+    for (const id of rows) busy.add(id);
+    const listed = rows.length > 0 && rows.every((id) => filesOf(byId.get(id)).length);
+    if (!listed) out.unknown.push(`${what}${rows.length ? ` (${rows.join(', ')})` : ''}`);
+    else for (const id of rows) for (const f of filesOf(byId.get(id))) taken.push({ f, id });
+  };
+  for (const p of work?.prs ?? []) note(`#${p.number}`, p.rows ?? []);
+  // A worktree with no pull request: what it touches is never known, whatever its row lists.
+  for (const w of work?.worktrees ?? []) {
+    const rows = w.rows ?? [];
+    for (const id of rows) busy.add(id);
+    out.unknown.push(`worktree ${w.branch ?? w.path}${rows.length ? ` (${rows.join(', ')})` : ''}`);
+  }
+  if (work?.why) out.unknown.push('helper worktrees (they could not be read)');
+  start.filter((x) => !busy.has(x.id)).forEach((x, i) => {
     const files = filesOf(byId.get(x.id));
     if (!files.length) { if (i === 0) out.solo = x.id; else out.unlisted.push(x.id); return; }
-    if (out.solo) { out.unlisted.push(x.id); return; } // the solo row's files are not known, so nothing runs beside it
+    if (out.solo) { out.afterSolo.push(x.id); return; } // the solo row's files are not known, so nothing runs beside it
     const hit = files.map((f) => ({ f, t: taken.find((t) => sharesFile(f, t.f)) })).find((h) => h.t);
     if (hit) { out.clash.push({ id: x.id, file: hit.f, with: hit.t.id }); return; }
     out.sideBySide.push(x.id);
     for (const f of files) taken.push({ f, id: x.id });
   });
-  const can = out.solo ? [out.solo] : out.sideBySide;
-  out.start = out.free === null ? can : can.slice(0, out.free);
+  if (running === null || out.unknown.length) out.start = [];
+  else if (out.solo) out.start = running === 0 ? [out.solo] : [];
+  else out.start = out.sideBySide.slice(0, out.free);
   return out;
 }
 
+/** A row id a branch name carries (bob/r-bp-7-pillar-nuances → R-BP-7), when that row exists; else null. */
+export function rowFromBranch(branch, ids) {
+  for (const m of str(branch).matchAll(/(?:^|[/_-])(r-[a-z0-9]+-[0-9][a-z0-9.]*)(?=$|[/_-])/gi)) {
+    const id = m[1].toUpperCase();
+    if (ids.has(id)) return id;
+  }
+  return null;
+}
+
 /**
- * Helpers editing now, against the cap: every open pull request but a roadmap tick (common.mjs isBuildingPr), plus each
- * worktree under <root>/.claude/worktrees with uncommitted or unpushed work whose branch no open pull request has
- * (restart.mjs riskyWorktrees). A helper that has changed nothing yet, or pushed without opening its pull request, is
- * not seen. → { count, prs: [number], worktrees: [branch or path], why: null | text }
+ * Helpers editing now, against the cap: every open pull request but a roadmap tick (common.mjs isBuildingPr), with the
+ * rows its description names, plus each worktree under <root>/.claude/worktrees with uncommitted or unpushed work whose
+ * branch no open pull request has (restart.mjs riskyWorktrees), named by its branch, with the row its unpushed
+ * commits' `Row:` lines name, or else its branch name carries (ids: the Blueprint's row ids). A helper that has changed
+ * nothing yet, or pushed without opening its pull request, is not seen.
+ * → { count, prs: [{ number, rows }], worktrees: [{ branch, path, rows }], why: null | text }
  */
-export async function runningWork(io, root, prs, fs = realFs) {
-  const out = { count: 0, prs: prs.filter(isBuildingPr).map((p) => p.number), worktrees: [], why: null };
+export async function runningWork(io, root, prs, fs = realFs, ids = new Set()) {
+  const out = { count: 0, prs: prs.filter(isBuildingPr).map((p) => ({ number: p.number, rows: rowsNamed(p.body) })), worktrees: [], why: null };
   const branches = new Set(prs.map((p) => str(p.branch)).filter(Boolean));
   try {
     const w = await riskyWorktrees(io, root, fs);
     if (w.why) out.why = `worktrees not read: ${w.why}`;
-    for (const x of w.atRisk) if (!x.why && !(x.branch && branches.has(x.branch))) out.worktrees.push(x.branch ?? x.path);
+    for (const x of w.atRisk) {
+      if (x.why || (x.branch && branches.has(x.branch))) continue;
+      const log = await io.git(['-C', x.path, 'log', '--format=%B', 'HEAD', '--not', '--remotes']);
+      const fromLog = log.code === 0 ? rowsNamed(str(log.stdout)).filter((id) => ids.has(id)) : [];
+      const fromBranch = rowFromBranch(x.branch, ids);
+      out.worktrees.push({ branch: x.branch, path: x.path, rows: fromLog.length ? fromLog : fromBranch ? [fromBranch] : [] });
+    }
   } catch (e) { out.why = `worktrees not read: ${reason(e)}`; }
   out.count = out.prs.length + out.worktrees.length;
   return out;
@@ -257,9 +307,16 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
   }
   Object.assign(report, sortRows(rows, { named, today }));
   report.prsKnown = named !== null;
-  const work = prs ? await runningWork(io, root, prs, fs) : null;
+  const byId = new Map(rows.map((r) => [str(r.id), r]));
+  const work = prs ? await runningWork(io, root, prs, fs, new Set(byId.keys())) : null;
   report.running = work;
-  report.plan = runPlan({ start: report.start, inPr: report.inPr, byId: new Map(rows.map((r) => [str(r.id), r])), running: work ? work.count : null });
+  // A row a helper worktree is already building is in progress, never ready to start (it has no pull request yet).
+  report.inWorktree = [];
+  for (const w of work?.worktrees ?? []) for (const id of w.rows) {
+    const at = report.start.findIndex((x) => x.id === id);
+    if (at >= 0) report.inWorktree.push({ ...report.start.splice(at, 1)[0], branch: w.branch ?? w.path });
+  }
+  report.plan = runPlan({ start: report.start, byId, work });
   report.stuckWork = null;
   if (stuckFile && fs.exists(stuckFile)) {
     try { report.stuckWork = { lines: describeStuck(readStuck(stuckFile, (f) => fs.read(f)), io.now()) }; } catch (e) { report.stuckWork = { lines: [`The stuck list could not be read (${reason(e)}).`] }; }
@@ -271,16 +328,22 @@ const rowText = (r) => `${r.id}  ${r.what}${r.value && r.size ? ` (value ${r.val
 
 /** The "how to run" lines (Rule 35, "Shape the work") for a runPlan, with the running work it was sized on. */
 export function planLines(p, running = null) {
-  const NOT_LISTED = 'files not listed — run one at a time or list files';
-  const run = p.running === null ? 'running: not known (open pull requests not read)' : `running: ${p.running} of cap ${p.cap}`;
-  const go = p.start.length ? `start: ${p.start.join(', ')}` : p.free === 0 ? `start: nothing new until one merges (at the cap of ${p.cap})` : 'start: nothing';
+  const names = [...(running?.prs ?? []).map((x) => `#${x.number}`), ...(running?.worktrees ?? []).map((w) => `worktree ${w.branch ?? w.path}`)];
+  const run = p.running === null ? 'running: not known (open pull requests not read)' : `running: ${p.running} of cap ${p.cap}${names.length ? ` (${names.join(', ')})` : ''}`;
+  const go = p.start.length ? `start: ${p.start.join(', ')}`
+    : p.running === null ? 'start: nothing until the open pull requests can be read'
+      : p.free === 0 ? `start: nothing new until one merges (at the cap of ${p.cap})`
+        : p.unknown.length ? 'start: nothing beside it until that work finishes, or it lists its files'
+          : p.solo ? `start: nothing until running work finishes (${p.solo} runs alone)` : 'start: nothing';
   const L = [];
-  if (p.solo) L.push(`  how to run: ${p.solo}: ${NOT_LISTED}; ${run}; ${go}`);
+  if (p.unknown.length) L.push(`  how to run: can't show these share nothing: ${p.unknown.join(', ')} lists no files; ${run}; ${go}`);
+  else if (p.solo) L.push(`  how to run: ${p.solo}: ${p.running === 0 ? 'files not listed — runs alone' : NOT_LISTED}; ${run}; ${go}`);
   else if (p.sideBySide.length) L.push(`  how to run: Can run side by side now: ${p.sideBySide.join(', ')} (no shared files); ${run}; ${go}`);
-  else L.push(`  how to run: nothing ready can start beside the work in progress without sharing a file; ${run}`);
+  else L.push(`  how to run: nothing ready can start beside the work in progress without sharing a file; ${run}; ${go}`);
   if (p.unlisted.length) L.push(`  ${p.unlisted.join(', ')}: ${NOT_LISTED}`);
+  if (p.afterSolo.length) L.push(`  ${p.afterSolo.join(', ')}: waits for ${p.solo}, which lists no files`);
   for (const c of p.clash) L.push(`  not side by side: ${c.id} shares ${c.file} with ${c.with}`);
-  if (running?.why) L.push(`  (${running.why}, so a helper not yet in a pull request may be missing from the count)`);
+  if (running?.why) L.push(`  (${running.why}, so nothing is offered beside them)`);
   return L;
 }
 
@@ -300,6 +363,7 @@ export function render(r) {
   if (r.plan && r.start.length) L.push(...planLines(r.plan, r.running));
   for (const x of r.waiting) L.push(`  waiting: ${x.id} waits on ${x.waitsOn.join(', ')}`);
   for (const x of r.inPr) L.push(`  in progress: ${x.id} (pull request ${x.prs.map((n) => `#${n}`).join(', ')})`);
+  for (const x of r.inWorktree ?? []) L.push(`  in progress: ${x.id} (worktree ${x.branch}, no pull request yet)`);
   L.push('');
 
   L.push('READY TO MERGE');

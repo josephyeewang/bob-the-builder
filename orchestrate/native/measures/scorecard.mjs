@@ -34,7 +34,7 @@
 //                      own dates): a repeated-problem class with two separate occasions 30 days apart or less, the later
 //                      one in the month.
 //   Merge wait from opened  from opened (draft time included) to merged, median and longest, over the month's merges.
-//   Keeps going (O9)   maximizer.mjs's four lines: merge wait from ready (checks green and a bob/review pass on the
+//   Keeps going (O9)   maximizer.mjs's six lines: merge wait from ready (checks green and a bob/review pass on the
 //                      final head) to merged, over 4 hours unless a named reason excuses it; duplicate builds (a row
 //                      named by two or more pull requests opened in the window in any state, merged in it, or open;
 //                      copies closed unmerged are named); go to live (the go date in a done row's trigger to the merge
@@ -406,7 +406,7 @@ export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
 
   const cap = CAPS.editingPerProject;
   out.push(`**Free slots left idle:** `);
-  if (!idle) out[out.length - 1] += `not counted: ${keep.topWhy ?? keep.prsWhy ?? 'the top-card record or the pull requests could not be read'}.`;
+  if (!idle) out[out.length - 1] += `not counted: ${keep.topWhy ?? keep.prsWhy ?? keep.idleWhy ?? 'the top-card record or the pull requests could not be read'}.`;
   else if (!idle.recorded) out[out.length - 1] += `not recorded yet: no day in the ${unit} has a line in ${keep.topFile}.`;
   else {
     out[out.length - 1] += `**${idle.idleRowDays}** row-day${idle.idleRowDays === 1 ? '' : 's'} a ready row waited while a helper slot was free, on ${plural(idle.daysWithIdle, 'day')} of ${idle.judged} judged (${idle.recorded} recorded of ${keep.days} in the ${unit}).`;
@@ -415,7 +415,7 @@ export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
     const unjudged = idle.days.filter((d) => d.unjudged);
     if (unjudged.length) out.push(`Not judged, the day's last look was made without reading GitHub: ${unjudged.map((d) => d.day).join(', ')}.`);
   }
-  out.push(`How it is counted: for each day, the last line ready.mjs added to ${keep.topFile ?? 'its record file'} is that day's final look at READY TO START. The pull requests open at that moment, every one but a roadmap tick (branch bob/tick-…), are the editing work running; the cap is ${cap} per project (Rule 35), so the free slots are ${cap} minus that. Each ready row on that line that no pull request opened from then to the day's end names was left waiting, and as many of them as there were free slots count as idle row-days. Not seen: days with no ready.mjs run; the hours between runs; a helper working in a worktree before it opens its pull request (so a slot can look free when it was not); rows that could not run side by side because they share files (they count as idle, so read the rows named); a pull request opened before the ${unit} began and closed unmerged inside it.`, '');
+  out.push(`How it is counted: for each day, the last line ready.mjs added to ${keep.topFile ?? 'its record file'} is that day's final look at READY TO START. The pull requests open at that moment, every one but a roadmap tick (branch bob/tick-…), are the editing work running, and every pull request opened from then to the day's end takes a slot too, whatever row it is for; the cap is ${cap} per project (Rule 35), so the free slots are ${cap} minus both. Each ready row on that line that none of those pull requests names was left waiting, and as many of them as slots stayed free count as idle row-days; a pull request closed later that day is not counted as freeing a slot. Not seen: days with no ready.mjs run; the hours between runs; a helper working in a worktree before it opens its pull request (so a slot can look free when it was not); rows that could not run side by side because they share files (they count as idle, so read the rows named); a pull request opened before the ${unit} began and closed unmerged inside it.`, '');
 
   out.push(`**Over the cap:** `);
   if (!over) out[out.length - 1] += `not counted: ${keep.prsWhy ?? 'the pull requests could not be read'}.`;
@@ -635,7 +635,10 @@ export async function keepsGoing({ io, repo, root, win, merged, home, readFile, 
     else {
       const rec = readTopRecords(text ?? '');
       keep.top = { ...topCardTaken(rec.records, [...(merged ?? []), ...opened], { repo, ...win, doneAt }), bad: rec.bad };
-      keep.idle = idleSlots(rec.records, [...(merged ?? []), ...opened], { repo, ...win });
+      // Without the merged pull requests, those opened before the window and merged in it are missing, so running
+      // would read too low and idle too high: not counted then.
+      if (merged) keep.idle = idleSlots(rec.records, [...merged, ...opened], { repo, ...win });
+      else keep.idleWhy = 'the merged pull requests could not be read, so the running work is not known';
       notes.push(text === null ? `${keep.topFile}: not there yet` : `${keep.topFile}: ${rec.records.length} lines${rec.bad ? `, ${rec.bad} unreadable` : ''}`);
     }
   }
