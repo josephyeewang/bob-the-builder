@@ -110,20 +110,22 @@ function readMemory({ home, since }, fs, add) {
   const g = expandGlob(join(root, '*', 'memory', '*.md'), fs);
   if (g.missing) return { status: 'missing', detail: `${root} does not exist` };
   const problems = [...g.errors];
-  let n = 0;
+  let read = 0;
   for (const f of g.files) {
     if (basename(f) === 'MEMORY.md') continue;
     try {
       const st = fs.stat(f);
+      read += 1;
       if (!inWindow(st, since)) continue;
       const { meta, body } = frontmatter(fs.readFile(f));
       if (!isFeedbackNote(f, meta)) continue;
       const head = [meta.name, meta.description].filter(Boolean).join(': ');
       add({ source: 'memory', date: day(st.mtimeMs), project: basename(dirname(dirname(f))), text: clip(`${head ? `${head}\n` : ''}${body}`), pointer: f, occasion: f });
-      n += 1;
     } catch (e) { problems.push(`${f}: ${why(e)}`); }
   }
-  return problems.length ? { status: n ? 'partial' : 'failed', detail: problems.join('; ') } : { status: 'read' };
+  // One note that cannot be read (a cloud-synced file not downloaded, say) leaves the source read in part, as long as
+  // any other note was reached; only a source where nothing could be reached has failed.
+  return problems.length ? { status: read ? 'partial' : 'failed', detail: problems.join('; ') } : { status: 'read' };
 }
 
 async function readGithub(repo, { since }, io, login, add) {

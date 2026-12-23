@@ -12,8 +12,10 @@
 // planned roadmap row for that check (propose.mjs: a fresh worktree of the target checkout, never its default branch,
 // never a merge); the results are added under "Proposed checks" at the end of the new list. --dry-run only says what
 // it would propose; --no-propose skips the step.
-// Exit: 0 = written, every source read · 1 = written, but a source, the grouping or a proposal failed (the list says
-//       which) · 2 = nothing written (a bad option or settings file, or the list could not be saved).
+// Exit: 0 = written, every source read at least in part (a source read in part, such as one memory note that could
+//       not be opened, is named in the list's Sources section and in the log, and is not a failure) · 1 = written, but
+//       a source could not be read at all, or the grouping or a proposal failed (the list says which) · 2 = nothing
+//       written (a bad option or settings file, or the list could not be saved).
 
 import { appendFileSync, chmodSync, lstatSync, mkdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -112,9 +114,12 @@ export async function run({ argv = [], home = homedir(), io = null, now = new Da
     const said = p.lines.filter((l) => !l.startsWith('no newly ticked'));
     if (said.length) try { appendFileSync(file, `\n## Proposed checks${s.dryRun ? ' (dry run: nothing opened)' : ''}\n\n${said.map((l) => `- ${l}`).join('\n')}\n`); } catch (e) { warn(`lessons: could not add the proposals to the list: ${e.message}`); }
   }
-  const failed = bundle.sources.filter((x) => x.status === 'failed' || x.status === 'partial');
-  for (const x of failed) warn(`lessons: ${x.name} ${STATUS_WORDS[x.status]}: ${x.detail ?? ''}`);
+  // A source read in part is named (here and in the list's Sources section) but does not fail the run: one unreadable
+  // note would otherwise turn the weekly job red every week. A source not read at all still does.
+  const notWhole = bundle.sources.filter((x) => x.status === 'failed' || x.status === 'partial');
+  for (const x of notWhole) warn(`lessons: ${x.name} ${STATUS_WORDS[x.status]}: ${x.detail ?? ''}`);
   if (groupError) warn(`lessons: the grouping failed: ${groupError}`);
+  const failed = notWhole.filter((x) => x.status === 'failed');
   return failed.length || groupError || proposeFailed ? 1 : 0;
 }
 

@@ -10,7 +10,7 @@ import { findingsComment } from '../../ao/review/review.mjs';
 import { runCmd } from '../../ao/review/io.mjs';
 import { fixCommits, logArgs } from './fix-commits.mjs';
 import { localDay, parseSince, settings } from './config.mjs';
-import { entries, entryDate, expandGlob, frontmatter, gather } from './gather.mjs';
+import { entries, entryDate, expandGlob, frontmatter, gather, nodeFs } from './gather.mjs';
 import { bobFolder, claudeArgs, knownChecks, promptFor, readReply, validate } from './group.mjs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -390,6 +390,34 @@ test('the footer tells a missing skill link, a link to nothing and a Bob folder 
     await once();
     assert.match(md(), /No checks were found in the Bob folder/);
     assert.ok(!/skill link .* is missing/.test(md()));
+  } finally { w.done(); }
+});
+
+test('one memory note that cannot be read leaves the source read in part and the run exits 0; nothing readable still fails', async () => {
+  const w = world();
+  try {
+    // A cloud-synced note not downloaded: the folder lists it, but opening it fails.
+    const syncErr = () => Object.assign(new Error('Unknown system error -11: Unknown system error -11, read'), { errno: -11 });
+    const oneBad = { ...nodeFs, readFile: (p) => (p.endsWith('notes.md') ? (() => { throw syncErr(); })() : nodeFs.readFile(p)) };
+    const argv = ['--skip', 'github', '--skip', 'commits', '--skip', 'extra'];
+    const noPropose = async () => ({ code: 0, lines: [] });
+    const warned = [];
+    const code = await run({ argv, home: w.home, io: w.io, fs: oneBad, now: NOW, propose: noPropose, print: () => {}, warn: (l) => warned.push(l) });
+    assert.equal(code, 0, 'a source read in part is not a failed run');
+    const md = readFileSync(join(w.home, '.bob', 'lessons', `${localDay(NOW)}.md`), 'utf8');
+    assert.match(md, /^- feedback memory notes: read in part, 1 item \(.*notes\.md: Unknown system error -11/m, 'the unreadable note stays named in the Sources section');
+    assert.ok(warned.some((l) => /feedback memory notes read in part: .*notes\.md/.test(l)), 'and in the log');
+
+    // The usual week: the one bad note, and no other feedback note in the window. The other notes were reached, so the
+    // source is still read in part, not failed, though it found nothing.
+    const old = new Date(NOW.getTime() - 30 * 86_400_000);
+    utimesSync(join(w.home, '.claude', 'projects', 'proj-a', 'memory', 'feedback_read_errors.md'), old, old);
+    assert.equal(await run({ argv, home: w.home, io: w.io, fs: oneBad, now: NOW, propose: noPropose, print: () => {}, warn: () => {} }), 0, 'one bad note and nothing else in the window: still only read in part');
+    assert.match(readFileSync(join(w.home, '.bob', 'lessons', `${localDay(NOW)}.md`), 'utf8'), /^- feedback memory notes: read in part, 0 items/m);
+    // No note reached at all: the source was not read, and the run fails.
+    const bad = { ...nodeFs, stat: (p) => (/\/memory\/[^/]+\.md$/.test(p) && !p.endsWith('MEMORY.md') ? (() => { throw syncErr(); })() : nodeFs.stat(p)) };
+    assert.equal(await run({ argv, home: w.home, io: w.io, fs: bad, now: NOW, propose: noPropose, print: () => {}, warn: () => {} }), 1, 'a source that cannot be read at all still fails the run');
+    assert.match(readFileSync(join(w.home, '.bob', 'lessons', `${localDay(NOW)}.md`), 'utf8'), /^- feedback memory notes: FAILED, 0 items/m);
   } finally { w.done(); }
 });
 
