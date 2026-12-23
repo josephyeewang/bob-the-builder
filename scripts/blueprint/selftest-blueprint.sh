@@ -882,6 +882,18 @@ product "$TMP/h19"; truth "$TMP/h19"; printf '# Weekplan\n\n## Next-day delivery
 expect "hyphenated compounds (Next-day, Plan-level, Goal-setting) are not plan or goal labels" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/h19"
 product "$TMP/h20"; truth "$TMP/h20"; printf '# Weekplan\n\n## Roadmap - 2027\n\nThe editor first.\nThen the store.\nThen sharing.\nThen launch.\n' > "$TMP/h20/README.md"
 expect "... while a spaced dash still ends a label (\"Roadmap - 2027\")" 1 'README.md:3: "Roadmap - 2027" states a roadmap or phase plan' -- node "$CHECK" "$TMP/h20"
+# Headings are read by their last words, so any lead words, emoji or a trailing year still name the fact (D-060).
+n=0
+for head in "Goals and objectives" "Development roadmap" "Implementation plan" "🚀 Roadmap" "Roadmap 2027" "Health plan"; do
+  n=$((n + 1)); product "$TMP/hw$n"; truth "$TMP/hw$n"
+  printf '# Weekplan\n\n## %s\n\nThe editor first.\nThen the store.\nThen sharing.\nThen launch.\n' "$head" > "$TMP/hw$n/README.md"
+  expect "a heading ending in a plan or fact term fails: \"$head\"" 1 "README.md:3: \"$head\" states" -- node "$CHECK" "$TMP/hw$n"
+done
+product "$TMP/hw7"; truth "$TMP/hw7"; printf '# Weekplan\n\n## Business plan pricing\n\nFree for two.\nPaid for more.\nBilled monthly.\nCancel any time.\n\n## Health plan\n<!-- fact-twice: ok the employee health plan, not the product plan -->\nDental included.\nVision included.\nNo deductible.\nFamily cover.\n\n- **Rollback plan:** turn the flag off.\n' > "$TMP/hw7/README.md"
+expect "guards: a label ending elsewhere (Business plan pricing), an opted-out Health plan and a build note (Rollback plan) pass" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/hw7"
+# A bold label's section runs to the next heading or label, so a label, a blank line, then a pointer or a block passes.
+product "$TMP/hw8"; truth "$TMP/hw8"; printf '# Weekplan\n\n**Roadmap:**\n\nSee [the Blueprint](docs/blueprint/BLUEPRINT.md#s-5c).\n\n**Goal:**\n\n<!-- blueprint:goal -->\n**The goal:** Help a small team plan its week in five minutes.\n<!-- /blueprint:goal -->\n' > "$TMP/hw8/README.md"
+expect "a bold label, a blank line, then a pointer or a generated block passes" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/hw8"
 product "$TMP/h11"; truth "$TMP/h11"; printf '# Weekplan\n\n**Objectives:** see [the Blueprint](docs/blueprint/BLUEPRINT.md#s-2).\n- Plans in five minutes.\n- Every week saved.\n- Calm teams.\n' > "$TMP/h11/README.md"
 expect "a bold label's section takes the list under it: a pointer line over a reworded list fails" 1 'README.md:3: "Objectives" .*has 4 lines' -- node "$CHECK" "$TMP/h11"
 product "$TMP/h12"; printf '\n```\n<!-- blueprint:goal -->\nan example\n<!-- /blueprint:goal -->\n```\n' >> "$TMP/h12/docs/market.md"

@@ -1436,6 +1436,10 @@ expect "installer: an absolute path inside the notes folder is turned into priva
 bpinit ptr1; rm "$BP/ptr1/.bob/truth.json"
 expect "UPGRADE: docs/blueprint/ with no pointer -> the pointer is missing" 0 "Missing — no \.bob/truth\.json" -- bpup ptr1
 expect "UPGRADE --apply truth: docs/blueprint/ is the only original, so the pointer names it" 0 "\[truth\]: wrote \.bob/truth\.json" -- bpup ptr1 --apply truth
+# D-060: once the pointer is written, the fact-twice check's restated-section test is strict; UPGRADE lists what it finds.
+bpinit ptr1b; rm "$BP/ptr1b/.bob/truth.json"; printf '\n## Roadmap\n\nThe editor first.\nThen the store.\nThen sharing.\nThen launch.\n' >> "$BP/ptr1b/README.md"
+expect "UPGRADE --apply truth: the note lists the fact-twice check's new strict failures" 0 "fact-twice-check\.mjs now fails here; turn each into a pointer to the Blueprint" -- bpup ptr1b --apply truth
+expect "... naming the restated section" 1 'README\.md:[0-9]+: "Roadmap" states a roadmap or phase plan' -- bash -c "cd '$BP/ptr1b' && node scripts/blueprint/fact-twice-check.mjs ."
 bpinit ptr2; rm "$BP/ptr2/.bob/truth.json"; printf '# Spec\n' > "$BP/ptr2/docs/product-spec.md"
 expect "UPGRADE --apply truth beside a spec: asks, writes nothing" 0 "Found: docs/blueprint, docs/product-spec.md\." -- bpup ptr2 --apply truth
 expect "... no pointer written" 0 "" -- test ! -e "$BP/ptr2/.bob/truth.json"
@@ -1552,6 +1556,9 @@ expect "UPGRADE --apply after-merge-check: its block judge is copied beside it" 
 mkdir -p "$AM/old/scripts/blueprint"; printf 'export const diffConfinedToBlocks = () => true;\nexport const BLOCK_KINDS = [];\n' > "$AM/old/scripts/blueprint/rules.mjs"
 expect "the installed copy judges with the judge beside it, not a planted scripts/blueprint/rules.mjs" 0 "^false$" -- node --input-type=module -e "const m = await import('$AM/old/.github/workflows/after-merge-check.mjs'); const B = (t) => '# P\\n\\n' + t + '\\n\\n<!-- blueprint:roadmap -->\\nx\\n<!-- /blueprint:roadmap -->\\n'; console.log(m.tickJudge(B('a'), B('b')));"
 rm -r "$AM/old/scripts"
+rm "$AM/old/.github/workflows/blocks-judge.mjs"
+expect "UPGRADE --apply after-merge-check on an up-to-date flag still brings its missing block judge" 0 "\\[after-merge-blocks-judge\\]: .*needed by after-merge-check" -- bash -c "cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01 --apply after-merge-check"
+expect "... byte for byte" 0 "" -- cmp -s "$AM/old/.github/workflows/blocks-judge.mjs" "$HERE/../orchestrate/native/review/blocks-judge.mjs"
 expect "... and it loads with no scripts/ folder in the project at all" 0 "^function$" -- node --input-type=module -e "const m = await import('$AM/old/.github/workflows/after-merge-check.mjs'); console.log(typeof m.tickJudge);"
 # D-048: the test-summary wrapper. Its own node:test suite, then /bob UPGRADE: a project without it is offered it, --apply
 # copies Bob's exactly, and a project with its own same-job tool keeps that one.

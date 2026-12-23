@@ -806,14 +806,21 @@ let blueprintNote = null;
 // writes nothing and asks the owner which is THE Blueprint and which is THE spec; their answer comes back as flags.
 // Once the pointer exists, the one-truth and status checks hold the project to it: an AGENTS or README line naming
 // the build manifest as status, or another spec as the product context, and a status section in the build manifest,
-// now fail. Run Bob's copies of both here and say what they find, so the owner hears it now, not from a red check.
+// now fail. So does the fact-twice check's restated-section test (D-060), which is strict once the pointer exists: a
+// goal, objectives, modules, roadmap or status section that is neither a pointer nor a generated block. Run Bob's copies
+// of all three here and say what they find, so the owner hears it now, not from a red check.
+const AFTER_POINTER = [
+  ["truth-check.mjs", "turn these into pointers to .bob/truth.json"],
+  ["status-twice-check.mjs", "turn these into pointers to .bob/truth.json"],
+  ["fact-twice-check.mjs", "turn each into a pointer to the Blueprint, a <!-- blueprint:<kind> --> block the page builder fills, or, for true history, <!-- fact-twice: ok <reason> -->"],
+];
 function afterPointerNote() {
   const out = [];
-  for (const [name, args] of [["truth-check.mjs", [PROJ]], ["status-twice-check.mjs", [PROJ]]]) {
-    const r = spawnSync(process.execPath, [join(BOB_ROOT, "scripts", "blueprint", name), ...args], { encoding: "utf8" });
+  for (const [name, fix] of AFTER_POINTER) {
+    const r = spawnSync(process.execPath, [join(BOB_ROOT, "scripts", "blueprint", name), PROJ], { encoding: "utf8" });
     if (r.status === 0) continue;
     const lines = (r.stdout + r.stderr).split("\n").filter((l) => /^\s+\S/.test(l)).slice(0, 12);
-    out.push(`${name} now fails here; turn these into pointers to .bob/truth.json before the next pull request:`, ...lines);
+    out.push(`${name} now fails here; ${fix} before the next pull request:`, ...lines);
   }
   if (out.length) pointerNote = out.join("\n");
 }
@@ -936,15 +943,8 @@ function applySweep() {
 const UP_TO_DATE = new Set(["current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "truth-present", "truth-na", "sweep-block", "hand-done", "hand-na"]);
 const OWN_NOTE = (own) => `this project has its own version (${own}) — left alone; if it's a deliberate difference, list it in .bob/differences.md`;
 const named = (p) => `${p.what} [${p.id}]`;
-function applyOne(piece, st, { explicit }) {
-  if (st.status === "purpose") return explicit ? `left alone — listed in .bob/differences.md ("${DIFFS[piece.id] || "no reason given"}"). Remove that line first if you want Bob's version.` : null;
-  if (st.status === "blueprint-present") return explicit ? "already present — left alone (Bob never overwrites a Blueprint)" : null;
-  if (UP_TO_DATE.has(st.status)) return explicit ? "already up to date" : null;
-  if (st.status === "own" && !explicit) return null;
-  if (st.status === "import-unlinked") return explicit ? `not changed — ${IMPORT_HAND}` : null;
-  if (st.status === "block-hand") return explicit ? `not changed — ${st.why}:\n${indentLines(st.lines, "        ")}` : null;
-  if (st.status === "needs-testcmd" && (!explicit || piece.kind === "setting")) return explicit ? `not switched on — ${NEEDS_TESTCMD}` : null;
-  if (!explicit && !SAFE_FOR_ALL.has(st.status)) return null;
+// The pieces a piece needs, brought in when missing or older; each says so on its own line.
+function bringNeeds(piece) {
   for (const dep of piece.needs || []) {
     const d = byId[dep];
     const ds = statusOf(d, { runChecks: false });
@@ -953,6 +953,18 @@ function applyOne(piece, st, { explicit }) {
       console.log(`  ${named(d)}: ${res} (needed by ${piece.id})`);
     }
   }
+}
+function applyOne(piece, st, { explicit }) {
+  if (st.status === "purpose") return explicit ? `left alone — listed in .bob/differences.md ("${DIFFS[piece.id] || "no reason given"}"). Remove that line first if you want Bob's version.` : null;
+  if (st.status === "blueprint-present") return explicit ? "already present — left alone (Bob never overwrites a Blueprint)" : null;
+  // Named on its own, a piece that is up to date still brings what it needs (the after-merge flag's block judge, D-060).
+  if (UP_TO_DATE.has(st.status)) { if (explicit) bringNeeds(piece); return explicit ? "already up to date" : null; }
+  if (st.status === "own" && !explicit) return null;
+  if (st.status === "import-unlinked") return explicit ? `not changed — ${IMPORT_HAND}` : null;
+  if (st.status === "block-hand") return explicit ? `not changed — ${st.why}:\n${indentLines(st.lines, "        ")}` : null;
+  if (st.status === "needs-testcmd" && (!explicit || piece.kind === "setting")) return explicit ? `not switched on — ${NEEDS_TESTCMD}` : null;
+  if (!explicit && !SAFE_FOR_ALL.has(st.status)) return null;
+  bringNeeds(piece);
   if (piece.kind === "file") return applyFile(piece);
   if (piece.kind === "block") return applyBlock(piece);
   if (piece.kind === "import") return applyImport();

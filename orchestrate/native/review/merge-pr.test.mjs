@@ -887,3 +887,47 @@ test('tick on merge: a spec with a roadmap block is refilled and landed with the
   assert.equal((await landRoadmap({ repo: REPO, base: 'main', files: adds, message: 'Roadmap: sneak', io: w.io, gitUrl: w.tick.gitUrl })).ok, false);
   assert.equal(await w.head(), head);
 });
+
+// D-060: a refilled file that can't be judged (a broken block elsewhere in it, or reached through a link) is left out
+// with a note; the rows and pages still land, so the tick is never blocked by it.
+test('land-roadmap: a file whose blocks can\'t be judged is left out with a note, and the rest lands', async () => {
+  const w = await tickWorld({ body: 'Row: R-M1-1\n', spec: true });
+  const refill = (dir, rel, extra = '') => {
+    const p = join(dir, rel);
+    writeFileSync(p, readFileSync(p, 'utf8').replace(/<!-- blueprint:roadmap -->\n[\s\S]*?<!-- \/blueprint:roadmap -->/, '<!-- blueprint:roadmap -->\n_No open roadmap row yet._\n<!-- /blueprint:roadmap -->') + extra);
+  };
+  const row = 'docs/blueprint/rows/R-M1-1.yaml';
+  const touchRow = (dir, status) => writeFileSync(join(dir, row), readFileSync(join(dir, row), 'utf8').replace(/^status: .*$/m, `status: "${status}"`));
+  // A broken block elsewhere in the spec: on main first (a hand edit that left a block unclosed).
+  const seed = tempDir('orch-native-land-broken-');
+  await sh(['clone', '-q', w.bare, seed]);
+  writeFileSync(join(seed, 'docs', 'product-spec.md'), `${readFileSync(join(seed, 'docs', 'product-spec.md'), 'utf8')}\n<!-- blueprint:goal -->\nunclosed\n`);
+  await sh(['-C', seed, '-c', 'user.name=t', '-c', 'user.email=t@x', 'commit', '-qam', 'hand edit']);
+  await sh(['-C', seed, 'push', '-q', 'origin', 'HEAD:main']);
+  const r = await landRoadmap({ repo: REPO, base: 'main', io: w.io, gitUrl: w.tick.gitUrl, message: 'Roadmap: tick', files: async (dir) => {
+    refill(dir, 'docs/product-spec.md'); touchRow(dir, 'building');
+    return { ok: true, paths: [row, 'docs/product-spec.md'] };
+  } });
+  assert.equal(r.ok, true, r.reason);
+  assert.deepEqual(r.paths, [row], 'the row lands, the spec does not');
+  assert.match(r.notes.join('\n'), /docs\/product-spec\.md was not landed: a Blueprint block in it is broken/);
+  // A spec reached through a link: left out the same way.
+  const seed2 = tempDir('orch-native-land-link-');
+  await sh(['clone', '-q', w.bare, seed2]);
+  await sh(['-C', seed2, 'rm', '-q', 'docs/product-spec.md']);
+  writeFileSync(join(seed2, 'docs', 'real-spec.md'), '# Product\n\n<!-- blueprint:roadmap -->\nx\n<!-- /blueprint:roadmap -->\n');
+  await sh(['-C', seed2, 'add', 'docs/real-spec.md']);
+  await sh(['-C', seed2, '-c', 'user.name=t', '-c', 'user.email=t@x', 'commit', '-qm', 'real spec']);
+  const { symlinkSync } = await import('node:fs');
+  symlinkSync('real-spec.md', join(seed2, 'docs', 'product-spec.md'));
+  await sh(['-C', seed2, 'add', 'docs/product-spec.md']);
+  await sh(['-C', seed2, '-c', 'user.name=t', '-c', 'user.email=t@x', 'commit', '-qm', 'link']);
+  await sh(['-C', seed2, 'push', '-q', 'origin', 'HEAD:main']);
+  const l = await landRoadmap({ repo: REPO, base: 'main', io: w.io, gitUrl: w.tick.gitUrl, message: 'Roadmap: tick', files: async (dir) => {
+    refill(dir, 'docs/product-spec.md'); touchRow(dir, 'planned');
+    return { ok: true, paths: [row, 'docs/product-spec.md'] };
+  } });
+  assert.equal(l.ok, true, l.reason);
+  assert.deepEqual(l.paths, [row]);
+  assert.match(l.notes.join('\n'), /docs\/product-spec\.md was not landed: it is reached through a link/);
+});

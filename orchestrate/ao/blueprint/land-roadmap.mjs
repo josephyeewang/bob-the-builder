@@ -25,11 +25,11 @@
 // environment), and git signs in through that same gh (`gh auth git-credential`), so the pusher GitHub records is the
 // login `gh api user` names. `ownerLogin`, when given, must be that login, or nothing is pushed.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { REPO_NAME } from '../front-door/config.mjs';
 import { HEX40 } from '../review/stamp.mjs';
-import { diffConfinedToBlocks } from '../../native/review/blocks-judge.mjs';
+import { diffConfinedToBlocks, parseBlocks } from '../../native/review/blocks-judge.mjs';
 
 export const LAND_RETRIES = 3;
 export const ROADMAP_PREFIX = 'docs/blueprint/';
@@ -74,15 +74,37 @@ async function textAtHead(git, copy, rel) {
   return r.code === 0 ? String(r.stdout) : null;
 }
 
+/**
+ * A file outside the roadmap folder, judged as a block refill (D-060): its text at the head against the text to push.
+ * → { rel } to land it; { skip } with a note when it can't be judged (it is reached through a link, or a block in it is
+ * broken), so the rows and pages still land and the owner hears which file needs a fix; or null when its change is not
+ * a refill (an edit outside its blocks, a new block, an added or deleted file), which refuses the whole landing.
+ */
+function judgeBlockFile(copy, p, before, after) {
+  const b = blockFilePath(p);
+  if (!b) return null;
+  const abs = join(copy, b);
+  if (existsSync(abs)) {
+    let real = null;
+    try { real = realpathSync(abs); } catch { real = null; }
+    if (real !== join(realpathSync(copy), b)) return { skip: `${b} was not landed: it is reached through a link, so its Blueprint blocks can't be judged here. Fix the link, then re-render` };
+  }
+  const broken = [before, after].some((t) => typeof t === 'string' && parseBlocks(t).problems.length);
+  if (broken) return { skip: `${b} was not landed: a Blueprint block in it is broken (unclosed, unknown or stray), so its refill can't be judged. Fix it (node <bob>/scripts/blueprint/fact-twice-check.mjs . names the line), then re-render` };
+  return diffConfinedToBlocks(before, after) ? { rel: b } : null;
+}
+
 function writeList(dir, list) {
   const paths = [];
+  const notes = [];
   for (const f of list) {
     let rel = roadmapPath(f?.path);
     if (!rel) {
-      // A file outside the roadmap folder lands only as a block refill (D-060): its text at the head against the new one.
       const b = blockFilePath(f?.path);
       const before = b && existsSync(join(dir, b)) ? readFileSync(join(dir, b), 'utf8') : null;
-      if (b && f.text != null && diffConfinedToBlocks(before, String(f.text))) rel = b;
+      const j = f?.text == null ? null : judgeBlockFile(dir, f?.path, before, String(f.text));
+      if (j?.skip) { notes.push(j.skip); continue; }
+      rel = j?.rel ?? null;
     }
     if (!rel) return { ok: false, reason: notRoadmap(f?.path) };
     const abs = join(dir, rel);
@@ -90,7 +112,7 @@ function writeList(dir, list) {
     else { mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, String(f.text)); }
     paths.push(rel);
   }
-  return { ok: true, paths };
+  return { ok: true, paths, notes };
 }
 
 export async function landRoadmap({ repo, base = 'main', files, message, io, gitUrl = 'https://github.com/{repo}.git', ghPath = 'gh', ownerLogin = null, retries = LAND_RETRIES }) {
@@ -125,18 +147,20 @@ export async function landRoadmap({ repo, base = 'main', files, message, io, git
       const applied = typeof files === 'function' ? await files(copy, { head }) : writeList(copy, files);
       if (!applied?.ok) return { ok: false, reason: applied?.reason ?? 'the roadmap change could not be worked out' };
       const paths = [];
+      const notes = [...(applied.notes ?? [])];
       for (const p of applied.paths ?? []) {
         let rel = roadmapPath(p);
         if (!rel) {
           // A file outside the roadmap folder lands only as a block refill: the same rule the tick checks use (D-060).
           const b = blockFilePath(p);
           const after = b && existsSync(join(copy, b)) ? readFileSync(join(copy, b), 'utf8') : null;
-          if (b && diffConfinedToBlocks(await textAtHead(git, copy, b), after)) rel = b;
+          const j = judgeBlockFile(copy, p, b ? await textAtHead(git, copy, b) : null, after);
+          if (j?.skip) { if (!notes.includes(j.skip)) notes.push(j.skip); continue; }
+          rel = j?.rel ?? null;
         }
         if (!rel) return { ok: false, reason: notRoadmap(p) };
         if (!paths.includes(rel)) paths.push(rel);
       }
-      const notes = applied.notes ?? [];
       if (!paths.length) return { ok: true, already: true, head, paths: [], notes };
       for (const p of paths) {
         if (existsSync(join(copy, p))) await step(['-C', copy, 'add', '-A', '--', p], `staging ${p}`);

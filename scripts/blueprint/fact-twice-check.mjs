@@ -50,7 +50,8 @@
 //   project has .bob/truth.json (the Blueprint is its one truth); WARNS without it, or with --warn-shape.
 // Needs rules.mjs and yaml-lite.mjs beside it (the date, placeholder, pointer and block rules live in rules.mjs, once),
 // and ../lib/truth.mjs (the pointer links .bob/truth.json allows).
-// LIMIT, said plainly: a paraphrase in plain prose under an unrelated heading is not caught; the review checks for it.
+// LIMIT, said plainly: what is still not caught is the fact worded in ordinary paragraphs with no heading or label that
+//   names it (a goal sentence in an intro paragraph, a plan in running prose under "Overview"). The review checks for it.
 //
 // Usage:  node scripts/blueprint/fact-twice-check.mjs [product-root] [--warn-shape]   (default: current folder)
 // Exit:   0 = no owned fact typed twice · 1 = findings (each printed as path:line) · 2 = setup error
@@ -236,28 +237,53 @@ for (const file of [...shapeTargets].sort()) {
   blockLines.set(file, inside);
 }
 
-// A heading or bold label that states one of the Blueprint's facts. Numbering ("2.", "3a)") and "the/our/product" in
-// front are ignored, so "## 1. Our mission" is read as "mission".
-const LEAD = String.raw`^(?:[\dA-Za-z]{1,3}[.)]\s+)?(?:(?:the|our|product(?:'s)?|project(?:'s)?|overall|main|primary|top[- ]level|core|key|success|build|current|release)\s+)*`;
-// The label must END with the term (a note in brackets, a colon or a dash may follow), so a label that only starts with
-// it ("Goal of this script", "Success metric instrumentation map") is a topic, not the fact. A phase's own section
-// ("Phase 2: Messaging", build notes the protocol keeps in the manifest) is not a plan; a heading naming the plan is.
-// A hyphen ends a label only with a space before it: "Roadmap - 2027" does, "Next-day delivery" and "Goal-setting" don't.
-const TAIL = String.raw`(?=\s*$|\s*[(:—–]|\s+-)`;
-const SHAPES = [
-  { what: 'the goal or mission', re: new RegExp(`${LEAD}(?:goals?|mission(?:\\s+statement)?|north[- ]star)${TAIL}`, 'i') },
-  { what: 'an objectives list', re: new RegExp(`${LEAD}(?:objectives|success\\s+metrics|metrics\\s+of\\s+success|okrs?|key\\s+results)${TAIL}`, 'i') },
-  { what: 'a modules list', re: new RegExp(`${LEAD}(?:modules|module\\s+(?:list|map))${TAIL}`, 'i') },
-  { what: 'a roadmap or phase plan', re: new RegExp(`${LEAD}(?:roadmap|phases|phase\\s+plan|milestones|(?:build|release)\\s+plan|plan|timeline|next\\s+steps|now\\s*/\\s*next(?:\\s*/\\s*later)?)${TAIL}`, 'i') },
-  { what: 'a "Status as of" header', re: /\bstatus\s+as\s+of\b/i },
-  // A plan's own slots, as a copied plan titles its subsections: Now, Next, Later, a quarter or half ("Q1 2027",
-  // "H2 2027") or a month and year ("March 2027").
-  { what: 'a roadmap or phase plan', re: new RegExp(`^(?:now|next|later|q[1-4]\\s+\\d{4}|h[12]\\s+\\d{4}|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?\\s+\\d{4})${TAIL}`, 'i') },
-];
+// A heading or bold label that states one of the Blueprint's facts, read by its LAST words, so lead words never matter
+// ("Development roadmap", "Implementation plan", "Goals and objectives", "🚀 Roadmap"). The label is cut at a subtitle (a
+// colon, a bracket, a dash, or a hyphen with a space before it), emoji, punctuation and numbering are dropped, and so are
+// a trailing year, quarter or half ("Roadmap 2027"); then its last word, or last two, must be a plan or fact term. A
+// hyphen inside a word keeps the word whole, so "Next-day delivery" and "Goal-setting" are not terms, and a label that
+// ends elsewhere ("Goal of this script", "Business plan pricing") is a topic, not the fact. A label that ends in a term
+// for another reason ("Health plan") counts; <!-- fact-twice: ok <reason> --> is its escape.
+const GOAL = 'the goal or mission';
+const OBJ = 'an objectives list';
+const MODS = 'a modules list';
+const PLAN = 'a roadmap or phase plan';
+const STATUS = 'a status section';
+const STATUS_AS_OF = { what: 'a "Status as of" header', re: /\bstatus\s+as\s+of\b/i };
+const LAST_TWO = { 'next steps': PLAN, 'success metrics': OBJ, 'key results': OBJ, 'north star': GOAL, 'mission statement': GOAL };
+const LAST_ONE = {
+  goal: GOAL, goals: GOAL, mission: GOAL, objective: OBJ, objectives: OBJ, okr: OBJ, okrs: OBJ, modules: MODS,
+  roadmap: PLAN, roadmaps: PLAN, plan: PLAN, plans: PLAN, milestone: PLAN, milestones: PLAN, timeline: PLAN,
+  now: PLAN, next: PLAN, later: PLAN, phases: PLAN, status: STATUS,
+};
+// A plan's own slot as a subsection title: a quarter or half ("Q1 2027", "H2 2027") or a month and year ("March 2027").
+const PERIOD = /^(?:q[1-4]|h[12]|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{4}$/i;
+const DROP_LAST = /^(?:\d{4}(?:-\d{2,4})?|q[1-4]|h[12])$/;
+// → the label's last words, as read for a term: [] when nothing is left.
+function lastWords(label) {
+  const head = String(label).replace(/[*_`~]/g, ' ').split(/\s*[:(—–]|\s+-(?:\s|$)/)[0].trim();
+  if (PERIOD.test(head)) return ['__period__'];
+  const words = head.toLowerCase().replace(/[^a-z0-9'’\s-]+/g, ' ').replace(/(^|\s)-+|-+(\s|$)/g, ' ').split(/\s+/).filter(Boolean);
+  while (words.length && DROP_LAST.test(words[words.length - 1])) words.pop();
+  return words;
+}
+// A plan the build itself keeps, named by the word before "plan", is a build note, not the product's plan: each phase's
+// "Rollback plan" (Step 5a), a test or migration plan, an incident response plan.
+const BUILD_PLAN = new Set(['rollback', 'test', 'testing', 'migration', 'deploy', 'deployment', 'backup', 'recovery', 'incident',
+  'response', 'remediation', 'contingency', 'mitigation', 'fallback', 'instrumentation', 'capacity', 'communication']);
+const shapeOf = (label) => {
+  if (STATUS_AS_OF.re.test(String(label).replace(/[*_`]/g, ''))) return STATUS_AS_OF;
+  const w = lastWords(label);
+  if (w[0] === '__period__') return { what: PLAN };
+  const last = w[w.length - 1];
+  if ((last === 'plan' || last === 'plans') && BUILD_PLAN.has(w[w.length - 2])) return null;
+  const what = LAST_TWO[w.slice(-2).join(' ')] ?? LAST_ONE[last];
+  return what ? { what } : null;
+};
 // The one neutral grouping heading: "Phases" over per-phase build-note sections ("### Phase 1: Foundations"). It is judged
 // by its own text only, so with none it states nothing, and each subsection is judged on its own heading. Every other
 // shape is judged over its whole section, subsections included: "## Roadmap" over "### Now" / "### Next" is the plan.
-const NEUTRAL_GROUP = new RegExp(`${LEAD}phases${TAIL}`, 'i');
+const isNeutralGroup = (label) => { const w = lastWords(label); return w[w.length - 1] === 'phases'; };
 // A phase table is status only when it is keyed by phase (its first column, after an optional #, is the phase,
 // milestone or stage) AND a column says where each stands. The capability matrix (keyed by capability) and the
 // deviation tracker (phase, deviations found, fixed, trend) are build notes and pass.
@@ -268,12 +294,10 @@ function phaseStatusTable(header) {
   const key = cells[0] === '#' ? cells[1] : cells[0];
   return !!key && KEY_COL.test(key) && cells.some((c) => STATUS_COL.test(c));
 }
-const shapeOf = (label) => {
-  const t = label.replace(/[*_`]/g, '').replace(/^[\s#>|-]+/, '').trim();
-  return SHAPES.find((sh) => sh.re.test(t)) || null;
-};
 // The pointers status-twice-check.mjs accepts: also a link to .bob/truth.json or the page it names (truth.mjs pointerLinks).
 const LINKS = pointerLinks(root);
+// The start of a bold label that ends in a colon, the next section a paragraph label runs up to.
+const LABEL_START = /^\s*(\*\*|__)[^*_\n]+?(?::\1|\1:)/;
 const OPT_OUT = /^<!--\s*fact-twice:\s*ok\b\s*(.*?)\s*-->$/i;
 const HEAD = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const LIST = /^\s*(?:[-*+]|\d+[.)])\s/;
@@ -322,9 +346,9 @@ function shapeFindings(text, inside) {
     const optLine = first < end && OPT_OUT.test(lines[first].trim()) ? lines[first].trim() : null;
     // An opt-out covers the whole section, subsections included (true history). A neutral grouping heading ("Phases") is
     // judged by its own text, up to its first subheading; with none it states nothing, and each subsection is judged
-    // alone. Every other shape is judged over its whole section (NEUTRAL_GROUP).
+    // alone. Every other shape is judged over its whole section (isNeutralGroup).
     const sub = heads.slice(k + 1).find((n) => n.i < end && n.level > h.level);
-    const neutral = NEUTRAL_GROUP.test(h.text.replace(/[*_`]/g, '').trim());
+    const neutral = isNeutralGroup(h.text);
     const own = optLine || !sub || !neutral ? end : sub.i;
     if (!optLine && sub && !lines.slice(h.i + 1, own).some((l) => l.trim())) return;
     covered.push([h.i, own]);
@@ -343,17 +367,24 @@ function shapeFindings(text, inside) {
     // A table whose header names a phase or milestone column: a phase table.
     const table = /^\s*\|/.test(raw) && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1])
       && !/^\s*\|/.test(above) && phaseStatusTable(raw);
-    const statusAsOf = SHAPES[4].re.test(raw.replace(/[*_`]/g, ''));
+    const statusAsOf = STATUS_AS_OF.re.test(raw.replace(/[*_`]/g, ''));
     if (!b && !table && !statusAsOf) return;
-    const sh = b ? shapeOf(b[2]) : null;
+    // "Phases" is the neutral grouping word: as a label ("**S-complexity phases:** ~1 session") it names no plan.
+    const sh = b && !isNeutralGroup(b[2]) ? shapeOf(b[2]) : null;
     if (b && !sh && !table && !statusAsOf) return;
     let end = i + 1;
-    // A bold label in a list item ends at the next item; a bold label opening a paragraph takes the list under it too.
+    // A bold label in a list item ends at the next item. A bold label opening a paragraph runs to the next heading or the
+    // next bold label, blank lines included, so a label, a blank line, then a pointer or a generated block is judged as
+    // one section. A table or a "Status as of" line is its own paragraph.
     const inList = LIST.test(raw);
-    while (end < lines.length && lines[end].trim() && !HEAD.test(lines[end]) && !(b && inList && LIST.test(lines[end]) && !table)) end++;
+    if (b && !inList && !table) {
+      while (end < lines.length && !HEAD.test(lines[end]) && !LABEL_START.test(lines[end])) end++;
+    } else {
+      while (end < lines.length && lines[end].trim() && !HEAD.test(lines[end]) && !(b && inList && LIST.test(lines[end]) && !table)) end++;
+    }
     const why = judge(i, end, optLine);
     covered.push([i - 1, end]);
-    const what = table ? 'a roadmap or phase table' : sh ? sh.what : SHAPES[4].what;
+    const what = table ? 'a roadmap or phase table' : sh ? sh.what : STATUS_AS_OF.what;
     const label = table ? raw.trim() : b ? b[2] : raw.trim();
     if (why) found.push({ line: i + 1, label: label.length > 80 ? `${label.slice(0, 77).trimEnd()}...` : label, what, why });
   });
