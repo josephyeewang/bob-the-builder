@@ -57,7 +57,7 @@ Before starting, assess project complexity:
 | 2 | **Behavioral Core** | HOW it thinks | If AI makes decisions |
 | 3 | **Architecture Contract** | HOW it's built | Always (code products) |
 | 4 | **Domain Specs** | DETAILS per subsystem | If 3+ subsystems |
-| 5 | **Build Manifest** | WHERE we are | Always |
+| 5 | **Build Manifest** | Build notes (hot paths, deviations, deferred items); WHERE we are is the Blueprint `.bob/truth.json` names | Always |
 
 **Priority when docs conflict:** Product Spec > Behavioral Core > Architecture Contract > Domain Specs > Build Manifest. Exception: if behavior is defined in both Product Spec and Behavioral Core, Behavioral Core wins.
 
@@ -71,7 +71,7 @@ Before starting, assess project complexity:
 |---|---|---|---|
 | 1 | Follow steps in order. Do not skip, merge, or reorder. | `PROSE` | 1 |
 | 2 | Stop at every human gate (`→ HG`). Wait for explicit approval. | `PROSE` | 1 |
-| 3 | Track current step. Resume from Build Manifest. | `PROSE` | 1 |
+| 3 | Track current step. Resume from the Blueprint `.bob/truth.json` names. | `PROSE` | 1 |
 | 4 | Reconciliation is non-optional after every build phase. | `SCRIPT` (in part) | 4 |
 | 5 | Specs are living documents — update during build when reality diverges. | `PROSE` | 1 |
 | 6 | **No silent refactoring.** List ALL changes. Explain WHY. Confirm no regression. | `PROSE` | 4 |
@@ -273,7 +273,7 @@ If anything in the last two columns was skipped during build → MUST run at har
 - **M-complexity phases:** 1-2 sessions. Fresh session if verify reveals significant issues.
 - **L-complexity phases:** 2-3 sessions. Consider splitting: build in session 1, verify + reconcile in session 2.
 - **Hardening audits:** 1 fresh session per audit (one per audit listed at Step N+1 above). MUST be fresh sessions (writer/reviewer pattern).
-- **If a phase takes 3+ sessions:** it's likely too large — split it in the Build Manifest.
+- **If a phase takes 3+ sessions:** it's likely too large — split its milestone and rows in the Blueprint.
 
 ---
 
@@ -284,7 +284,7 @@ If anything in the last two columns was skipped during build → MUST run at har
 1. Read CLAUDE.md silently, and `rules.md` group 1 ("Every session, every step"), as the RULES section above requires.
 2. Check `docs/build-manifest.md`:
    - **NO → first-time user / fresh project.** Follow the Streamlined Startup in the MODES section above (silent detection → one narration block → single mode question). Show the Journey Map only AFTER NEW mode is selected.
-   - **YES → returning user.** Take the current phase and status from the Blueprint (step 3), never from the manifest, which keeps build notes only. Read relevant project memory. State a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." Narrator Mode is silently ON — do not announce it.
+   - **YES → returning user.** Take the current phase and status from the Blueprint (step 3), never from the manifest, which keeps build notes only. Read relevant project memory. State a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." The bar is the line `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, counted from the Blueprint's rows. Narrator Mode is silently ON — do not announce it.
 3. **One truth (D-059):** read `.bob/truth.json` first and open THE Blueprint it names (its `page`). That file is "the blueprint" whenever anyone says the word, and its `spec` is THE spec; never generate or open another Blueprint. With no `.bob/truth.json` but a `docs/blueprint/`, read `docs/blueprint/BLUEPRINT.md` and say in one line that `/bob UPGRADE` writes the pointer. Status, milestones, roadmap rows and capabilities come from the Blueprint (D-043), never from the build manifest or a handoff note, as in Appendix C.
 4. If resuming a build phase: re-read the relevant domain spec.
 5. If you keep handoff notes across sessions/machines (e.g., a synced folder pattern), check for one and surface any open questions first. A handoff note carries open questions, never status: where it disagrees with the Blueprint, the Blueprint wins.

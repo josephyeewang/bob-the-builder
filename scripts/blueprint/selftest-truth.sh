@@ -65,8 +65,12 @@ expect "planted: truth.json puts status anywhere but the Blueprint -> FAILS" 1 '
 clean "$TMP/t4b"; printf '{ "blueprint": "docs/blueprint" ' > "$TMP/t4b/.bob/truth.json"
 expect "planted: truth.json that is not valid JSON -> FAILS" 1 "not valid JSON" -- node "$TC" "$TMP/t4b"
 
-clean "$TMP/t5"; sed -i.bak 's#"docs/product-spec.md"#"~/private-notes/no-such-spec.md"#' "$TMP/t5/.bob/truth.json"
-expect "a private path outside the repo is noted, not checked, and does not fail" 0 "outside the repo \(private, not checked here\)" -- node "$TC" "$TMP/t5"
+clean "$TMP/t5"; sed -i.bak 's#"docs/product-spec.md"#"private:specs/no-such-spec.md"#' "$TMP/t5/.bob/truth.json"
+expect "a private:<label> path outside the repo is noted, not checked, and does not fail" 0 "outside the repo \(private, not checked here\)" -- node "$TC" "$TMP/t5"
+clean "$TMP/t5b"; sed -i.bak 's#"docs/product-spec.md"#"~/private-notes/spec.md"#' "$TMP/t5b/.bob/truth.json"
+expect "planted: a home-folder path in truth.json -> FAILS (it would publish a private folder name)" 1 '"spec" is an absolute or home-folder path' -- node "$TC" "$TMP/t5b"
+clean "$TMP/t5c"; sed -i.bak 's#"docs/product-spec.md"#"/Users/someone/notes/spec.md"#' "$TMP/t5c/.bob/truth.json"
+expect "planted: an absolute path in truth.json -> FAILS" 1 '"spec" is an absolute or home-folder path' -- node "$TC" "$TMP/t5c"
 
 clean "$TMP/t6"; printf '\n- **Status:** `docs/build-manifest.md`\n' >> "$TMP/t6/AGENTS.md"; printf '# Manifest\n' > "$TMP/t6/docs/build-manifest.md"
 expect "planted: AGENTS.md names the build manifest as the status -> FAILS" 1 "AGENTS\.md:[0-9]+: names docs/build-manifest\.md as the status" -- node "$TC" "$TMP/t6"
@@ -106,6 +110,22 @@ clean "$TMP/m4"; printf '# Other notes\n\n## Current phase\nPhase 3 of 7: messag
 expect "the manifest's extra labels apply only to the manifest" 0 "no status section outside the Blueprint" -- node "$ST" "$TMP/m4"
 clean "$TMP/m5"; printf '# Made-up\n\n## Where we are\nThe one Blueprint, spec and status: see .bob/truth.json.\n' > "$TMP/m5/AGENTS.md"
 expect "a status heading pointing to .bob/truth.json is a pointer" 0 "no status section outside the Blueprint" -- node "$ST" "$TMP/m5" --strict
+
+echo "progress.mjs — the Pulse Report's progress line, counted from the Blueprint's rows (D-059)"
+PR="$HERE/progress.mjs"
+row() { printf 'id: "%s"\nwhat: "%s"\nmilestone: %s\nstatus: %s\n' "$2" "$3" "$4" "$5" > "$1/docs/blueprint/rows/$2.yaml"; }
+clean "$TMP/p1"; mkdir -p "$TMP/p1/docs/blueprint/rows"
+printf 'product: "made-up"\nmilestones:\n  - id: B1\n    name: "Foundations"\n  - id: B2\n    name: "Messaging"\n' > "$TMP/p1/docs/blueprint/blueprint.yaml"
+row "$TMP/p1" R-1 "a" B1 "done"; row "$TMP/p1" R-2 "b" B1 "done"; row "$TMP/p1" R-3 "c" B2 "done"; row "$TMP/p1" R-4 "d" B2 building
+row "$TMP/p1" R-5 "e" B2 planned; row "$TMP/p1" R-6 "f" B2 dropped; row "$TMP/p1" R-7 "g" B2 parked; row "$TMP/p1" R-8 "<a short sentence>" B2 planned
+row "$TMP/p1" R-9 "h" "" "not done"
+expect "counts done rows per milestone, in order; dropped, parked and placeholder rows are out of scope" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · B2 Messaging ▓▓░░░░░ 1/3 · No milestone ░░░░░░░ 0/1 · overall 3/6 rows done$" -- node "$PR" "$TMP/p1"
+row "$TMP/p1" R-4 "d" B2 "done"
+expect "... and moves only when a row does" 0 "B2 Messaging ▓▓▓▓▓░░ 2/3 .* overall 4/6 rows done$" -- node "$PR" "$TMP/p1"
+clean "$TMP/p2"; mkdir -p "$TMP/p2/docs"; printf '<h1>Goal</h1>\n' > "$TMP/p2/docs/overview.html"
+printf '{ "blueprint": "docs/overview.html", "page": "docs/overview.html", "spec": null, "status": "blueprint" }\n' > "$TMP/p2/.bob/truth.json"
+expect "a Blueprint that is a page has no rows to count, and says where the progress is" 0 "no rows to count — the Blueprint is docs/overview\.html" -- node "$PR" "$TMP/p2"
+expect "Bob's own progress line is counted from its rows" 0 "^Progress: .*overall [0-9]+/[0-9]+ rows done$" -- node "$PR" "$BOB"
 
 echo "Bob's own repo (Rule 33) — read only"
 expect "Bob has one truth: its .bob/truth.json names docs/blueprint/" 0 "one truth — Blueprint docs/blueprint" -- node "$TC" "$BOB"

@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+// progress.mjs — the Pulse Report's "Progress" line, counted from the Blueprint's rows (D-059).
+//
+// WHY. The progress bars used to live in the build manifest, a second status home that drifted from the Blueprint.
+// Status now lives only in the Blueprint's rows, so the progress line is counted from them: for each milestone (in
+// blueprint.yaml's order, then rows under no milestone), how many of its rows are done out of those still in scope.
+// Dropped and parked rows are out of scope; "not done" rows count against it; template placeholder rows are skipped.
+//
+// It finds the Blueprint through .bob/truth.json (scripts/lib/truth.mjs), or docs/blueprint/ without one. A Blueprint
+// that is a page rather than a facts folder has no rows to count, and it says so: the progress is what that page says.
+//
+// Usage:  node <bob>/scripts/blueprint/progress.mjs [product-root]
+// Exit:   0 = line printed (or "no rows to count") · 2 = setup error
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
+import { readTruth, resolveTruthPath } from '../lib/truth.mjs';
+
+const OUT_OF_SCOPE = new Set(['dropped', 'parked']);
+const WIDTH = 7;
+const bar = (done, total) => {
+  const n = total ? Math.round((done / total) * WIDTH) : 0;
+  return '▓'.repeat(n) + '░'.repeat(WIDTH - n);
+};
+const str = (v) => (v === null || v === undefined ? '' : String(v)).trim();
+
+// → { folder, page } — where the Blueprint's facts are, or folder null when it is a page.
+export function locate(root) {
+  const t = readTruth(root);
+  if (t.truth) {
+    const r = resolveTruthPath(root, t.truth.blueprint);
+    const isDir = r.abs && fs.existsSync(r.abs) && fs.statSync(r.abs).isDirectory();
+    return { folder: isDir ? r.abs : null, page: t.truth.page };
+  }
+  const d = path.join(root, 'docs', 'blueprint');
+  return { folder: fs.existsSync(d) ? d : null, page: 'docs/blueprint/BLUEPRINT.md' };
+}
+
+// → [{ id, name, done, total }] per milestone, then { id: null } for rows under no milestone, plus the overall counts.
+export function countProgress(folder) {
+  const read = (f) => parseYaml(fs.readFileSync(f, 'utf8'), path.relative(folder, f));
+  const bpFile = path.join(folder, 'blueprint.yaml');
+  const bp = fs.existsSync(bpFile) ? read(bpFile) : {};
+  const milestones = (Array.isArray(bp?.milestones) ? bp.milestones : []).filter((m) => m && str(m.id) && !str(m.id).startsWith('<'));
+  const rowsDir = path.join(folder, 'rows');
+  const rows = fs.existsSync(rowsDir)
+    ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')).sort().map((n) => read(path.join(rowsDir, n)))
+    : [];
+  const live = rows.filter((r) => r && !str(r.what).startsWith('<') && !OUT_OF_SCOPE.has(str(r.status)));
+  const known = new Set(milestones.map((m) => str(m.id)));
+  const groups = milestones.map((m) => ({ id: str(m.id), name: str(m.name).startsWith('<') ? '' : str(m.name), rows: live.filter((r) => str(r.milestone) === str(m.id)) }));
+  groups.push({ id: null, name: 'no milestone', rows: live.filter((r) => !known.has(str(r.milestone))) });
+  const out = groups.filter((g) => g.rows.length).map((g) => ({ id: g.id, name: g.name, done: g.rows.filter((r) => str(r.status) === 'done').length, total: g.rows.length }));
+  const done = out.reduce((n, g) => n + g.done, 0);
+  const total = out.reduce((n, g) => n + g.total, 0);
+  return { groups: out, done, total };
+}
+
+export function progressLine(root) {
+  const { folder, page } = locate(path.resolve(root));
+  if (!folder) return `Progress: no rows to count — the Blueprint is ${page}; read its progress there.`;
+  const { groups, done, total } = countProgress(folder);
+  if (!total) return 'Progress: no rows yet — the Blueprint has no roadmap rows in scope.';
+  const parts = groups.map((g) => `${g.id ? `${g.id}${g.name ? ` ${g.name}` : ''}` : 'No milestone'} ${bar(g.done, g.total)} ${g.done}/${g.total}`);
+  return `Progress: ${parts.join(' · ')} · overall ${done}/${total} rows done`;
+}
+
+function main() {
+  const root = path.resolve(process.argv[2] || '.');
+  if (!fs.existsSync(root)) { console.error(`progress: ${root} does not exist`); process.exit(2); }
+  try {
+    console.log(progressLine(root));
+  } catch (e) {
+    if (e instanceof YamlLiteError) { console.error(`progress: ${e.message}`); process.exit(2); }
+    throw e;
+  }
+}
+
+if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]))) main();

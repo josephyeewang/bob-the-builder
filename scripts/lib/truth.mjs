@@ -14,25 +14,46 @@
 //     "status":    "blueprint",          // status lives on the Blueprint, never in a build manifest or a handoff note
 //     "notes":     "<optional: anything a reader must know, in words>"
 //   }
-// A path is read from the project root; "~/" means the home folder. A path outside the repo (a private folder) is
-// allowed and is reported as "private, not checked here" by the checks that run on GitHub, where it cannot be seen.
+// A path is read from the project root. A file outside the repo (a private notes folder) is written as
+// "private:<label>": <label> is its path inside the shared notes folder, which each machine names in the BOB_NOTES_DIR
+// setting. No absolute or home-folder path is ever written, because truth.json is committed and may be public. The
+// checks that run on GitHub report a private path as "private, not checked here", since they cannot see it.
 //
 // Copied into projects as scripts/lib/truth.mjs, beside scripts/blueprint/truth-check.mjs, which reads it from there.
 // No dependencies.
 
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 
 export const TRUTH_FILE = path.join('.bob', 'truth.json');
 export const TRUTH_POINTER_LINE = 'The one Blueprint, spec and status: see .bob/truth.json.';
 const FIELDS = ['blueprint', 'page', 'spec', 'status', 'notes'];
 
-// → the absolute path a truth.json path names, and whether it sits inside the repo.
+export const PRIVATE = 'private:';
+// The shared notes folder, from the BOB_NOTES_DIR setting only (no default: Bob is public and names no one's folders).
+export const notesDir = () => process.env.BOB_NOTES_DIR || null;
+
+// → { abs, inRepo, rel, private } for a truth.json path. A private path's abs is null when BOB_NOTES_DIR is not set.
 export function resolveTruthPath(root, p) {
   const r = path.resolve(root);
-  const abs = p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : path.resolve(r, p);
-  return { abs, inRepo: abs === r || abs.startsWith(r + path.sep), rel: path.relative(r, abs).split(path.sep).join('/') };
+  if (p.startsWith(PRIVATE)) {
+    const dir = notesDir();
+    return { abs: dir ? path.join(dir, p.slice(PRIVATE.length)) : null, inRepo: false, rel: null, private: true };
+  }
+  const abs = path.resolve(r, p);
+  return { abs, inRepo: abs === r || abs.startsWith(r + path.sep), rel: path.relative(r, abs).split(path.sep).join('/'), private: false };
+}
+
+// The form a path is written in: repo-relative inside the repo, "private:<label>" inside the notes folder. Anything
+// else outside the repo has no safe form and is refused (it would put a private folder name into a committed file).
+export function truthForm(root, p) {
+  if (p.startsWith(PRIVATE)) return p;
+  const r = path.resolve(root);
+  const abs = path.resolve(r, p.startsWith('~/') ? path.join(process.env.HOME || '', p.slice(2)) : p);
+  if (abs === r || abs.startsWith(r + path.sep)) return path.relative(r, abs).split(path.sep).join('/') || '.';
+  const dir = notesDir();
+  if (dir && abs.startsWith(path.resolve(dir) + path.sep)) return PRIVATE + path.relative(path.resolve(dir), abs).split(path.sep).join('/');
+  throw new Error(`${p} is outside the repo and outside the shared notes folder (BOB_NOTES_DIR); a file outside the repo is written as private:<its path in that folder>, never as an absolute path`);
 }
 
 // → list of problems with a parsed truth.json value (empty = its shape is right).
@@ -44,6 +65,9 @@ export function validateTruth(t) {
     if (typeof t[k] !== 'string' || !t[k].trim()) errs.push(`"${k}" must name a path`);
   }
   if (!(t.spec === null || (typeof t.spec === 'string' && t.spec.trim()))) errs.push('"spec" must name a path, or be null when the Blueprint is the spec');
+  for (const k of ['blueprint', 'page', 'spec']) {
+    if (typeof t[k] === 'string' && /^(\/|~|[A-Za-z]:[\\/])/.test(t[k])) errs.push(`"${k}" is an absolute or home-folder path; write a file outside the repo as private:<its path in the shared notes folder>`);
+  }
   if (t.status !== 'blueprint') errs.push('"status" must be "blueprint": status lives on the Blueprint, never in a build manifest or a handoff note');
   if (t.notes !== undefined && typeof t.notes !== 'string') errs.push('"notes" must be text');
   return errs;
@@ -62,7 +86,7 @@ export function readTruth(root) {
 // The page for a Blueprint path: a folder's BLUEPRINT.md, or the file itself.
 export function defaultPage(root, blueprint) {
   const { abs } = resolveTruthPath(root, blueprint);
-  if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) return `${blueprint.replace(/\/+$/, '')}/BLUEPRINT.md`;
+  if (abs && fs.existsSync(abs) && fs.statSync(abs).isDirectory()) return `${blueprint.replace(/\/+$/, '')}/BLUEPRINT.md`;
   return blueprint;
 }
 
@@ -70,7 +94,8 @@ export function defaultPage(root, blueprint) {
 export function writeTruth(root, { blueprint, page, spec = null, notes }) {
   const file = path.join(path.resolve(root), TRUTH_FILE);
   if (fs.existsSync(file)) return false;
-  const t = { blueprint, page: page || defaultPage(root, blueprint), spec: spec || null, status: 'blueprint' };
+  const bp = truthForm(root, blueprint);
+  const t = { blueprint: bp, page: page ? truthForm(root, page) : defaultPage(root, bp), spec: spec ? truthForm(root, spec) : null, status: 'blueprint' };
   if (notes) t.notes = notes;
   const errs = validateTruth(t);
   if (errs.length) throw new Error(`truth.json: ${errs.join('; ')}`);

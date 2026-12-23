@@ -22,7 +22,7 @@
 
 <!-- Rule 3 -->
 
-3. **Track current step.** Always know which step you're on. When resuming a session, read the Build Manifest to identify current position.
+3. **Track current step.** Always know which step you're on. When resuming a session, read the Blueprint that `.bob/truth.json` names to identify current position; its rows hold the status, never the build manifest (D-059).
 
 - **Step numbering format:** Steps use `Na/Nb/Nc` (e.g., `8a`, `8b`, `8c`) so the human can remember and reference their position. Always prefix your work with the current step ID.
 

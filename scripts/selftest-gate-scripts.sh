@@ -1406,15 +1406,37 @@ expect "installer: --new -> the template, and the pointer" 0 "Wrote docs/bluepri
 expect "installer: --blueprint naming a missing file -> refused" 2 "does not exist" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-none2" --product x --blueprint docs/nope.html
 # The shared notes folder (a setting, BOB_NOTES_DIR): a page there whose name holds the product's name is an original.
 mkdir -p "$TMP/notes/blueprints" "$TMP/bp-notes"; printf '<h1>Goal</h1>\n' > "$TMP/notes/blueprints/notes-app-blueprint.html"; printf 'x\n' > "$TMP/notes/blueprints/notes-appetite.html"
-expect "installer: a Blueprint in the shared notes folder is found" 3 "notes/blueprints/notes-app-blueprint\.html" -- env BOB_NOTES_DIR="$TMP/notes" node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-notes" --product notes-app
+expect "installer: a Blueprint in the shared notes folder is found, named private:<label>" 3 "Found: private:blueprints/notes-app-blueprint\.html\." -- env BOB_NOTES_DIR="$TMP/notes" node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-notes" --product notes-app
 expect "installer: ... matched by whole name, not a longer one" 0 "" -- bash -c "! env BOB_NOTES_DIR='$TMP/notes' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-notes' --product notes-app | grep -q appetite"
 # An older Bob project: docs/blueprint/ and no pointer.
+expect "installer: ... and no notes folder is read without the BOB_NOTES_DIR setting" 0 "Wrote docs/blueprint/" -- env -u BOB_NOTES_DIR HOME="$TMP/notes" node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-notes2" --product notes-app
+expect "installer: adopting it writes private:<label> into .bob/truth.json, never an absolute path" 0 '"blueprint": "private:blueprints/notes-app-blueprint.html"' -- bash -c "env BOB_NOTES_DIR='$TMP/notes' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-notes' --product notes-app --blueprint private:blueprints/notes-app-blueprint.html >/dev/null && cat '$TMP/bp-notes/.bob/truth.json'"
+expect "... and nothing in it names the notes folder itself" 0 "" -- bash -c "! grep -q '$TMP' '$TMP/bp-notes/.bob/truth.json'"
+mkdir -p "$TMP/bp-notes3"
+expect "installer: an absolute path inside the notes folder is turned into private:<label>" 0 '"blueprint": "private:blueprints/notes-app-blueprint.html"' -- bash -c "env BOB_NOTES_DIR='$TMP/notes' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-notes3' --product x --blueprint '$TMP/notes/blueprints/notes-app-blueprint.html' >/dev/null && cat '$TMP/bp-notes3/.bob/truth.json'"
 bpinit ptr1; rm "$BP/ptr1/.bob/truth.json"
 expect "UPGRADE: docs/blueprint/ with no pointer -> the pointer is missing" 0 "Missing — no \.bob/truth\.json" -- bpup ptr1
 expect "UPGRADE --apply truth: docs/blueprint/ is the only original, so the pointer names it" 0 "\[truth\]: wrote \.bob/truth\.json" -- bpup ptr1 --apply truth
 bpinit ptr2; rm "$BP/ptr2/.bob/truth.json"; printf '# Spec\n' > "$BP/ptr2/docs/product-spec.md"
 expect "UPGRADE --apply truth beside a spec: asks, writes nothing" 0 "Found: docs/blueprint, docs/product-spec.md\." -- bpup ptr2 --apply truth
 expect "... no pointer written" 0 "" -- test ! -e "$BP/ptr2/.bob/truth.json"
+expect "... and its read-back offers --new as keep docs/blueprint/" 0 "--new .*keep docs/blueprint/ as THE Blueprint" -- bpup ptr2 --apply truth
+# While the pointer waits for the owner, UPGRADE does not copy the one-truth check, so the project's checks stay green.
+# A project from before the check: neither the file nor its install record.
+rm "$BP/ptr2/scripts/blueprint/truth-check.mjs"
+node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));delete m.pieces["blueprint-truth-check"];fs.writeFileSync(f,JSON.stringify(m,null,2))' "$BP/ptr2/.bob/installed.json"
+expect "UPGRADE report: the one-truth check waits for the pointer, and says why" 0 "Waiting for \.bob/truth\.json" -- bpup ptr2
+expect "UPGRADE --apply all: does not copy it while the pointer waits" 0 "" -- bash -c "(cd '$BP/ptr2' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply all >/dev/null); test ! -e '$BP/ptr2/scripts/blueprint/truth-check.mjs'"
+cp -R "$BP/ptr2" "$BP/ptr3"
+expect "UPGRADE --apply all --new beside a spec: keeps docs/blueprint/ as THE Blueprint" 0 '"blueprint": "docs/blueprint"' -- bash -c "(cd '$BP/ptr3' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply all --new >/dev/null) && cat '$BP/ptr3/.bob/truth.json'"
+expect "... and in the same run copies the one-truth check, which passes" 0 "one truth — Blueprint docs/blueprint" -- bash -c "cd '$BP/ptr3' && node scripts/blueprint/truth-check.mjs ."
+# bob-init re-run on a folder with docs/blueprint/ beside a spec: says the pointer waits, not that no Blueprint was made.
+cp -R "$BP/ptr2" "$BP/ptr4"
+PTR4_OUT="$(cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" ptr4 2>&1)"
+expect "bob-init beside docs/blueprint/ and a spec: says docs/blueprint/ is here and no pointer was written" 0 "docs/blueprint/ is here, but other originals sit beside it" -- printf '%s\n' "$PTR4_OUT"
+expect "... never that no Blueprint was made" 0 "" -- bash -c "! grep -q 'No Blueprint was made' <<<\"\$1\"" _ "$PTR4_OUT"
+(cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" ptr4 --new >/dev/null 2>&1)
+expect "bob-init --new there: the pointer keeps docs/blueprint/" 0 '"blueprint": "docs/blueprint"' -- cat "$BP/ptr4/.bob/truth.json"
 expect "UPGRADE --apply truth --blueprint docs/blueprint --spec docs/product-spec.md: writes the owner's answer" 0 '"spec": "docs/product-spec.md"' -- bash -c "(cd '$BP/ptr2' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply truth --blueprint docs/blueprint --spec docs/product-spec.md >/dev/null) && cat '$BP/ptr2/.bob/truth.json'"
 # Older-document names widened to specs and overview pages.
 mkdir -p "$BP/names/docs"; printf '<h1>x</h1>\n' > "$BP/names/docs/architecture-overview.html"; printf '# PRD\n' > "$BP/names/PRD.md"

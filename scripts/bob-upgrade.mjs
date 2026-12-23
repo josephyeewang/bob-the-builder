@@ -502,6 +502,7 @@ const LABEL = {
   "blueprint-missing": "Missing — no Blueprint & Roadmap yet (docs/blueprint/)",
   "truth-present": "Present",
   "truth-missing": "Missing — no .bob/truth.json saying which file is THE Blueprint and THE spec",
+  "truth-wait": "Waiting for .bob/truth.json — not copied yet, so the Blueprint checks stay green until the owner names THE Blueprint",
   "truth-na": "Not used yet (no Blueprint: it is written when the Blueprint is made or adopted)",
   "optional-absent": "Optional — not installed (only added if you name it)",
   "sweep-block": "On — a commit with serious document problems is stopped",
@@ -573,6 +574,11 @@ function blockNeedsHand(piece) {
 let settingsWarn = false;
 function statusOf(piece, { runChecks = true } = {}) {
   const rec = manifest?.pieces?.[piece.id];
+  // The one-truth check fails a project with docs/blueprint/ and no pointer. While the pointer waits for the owner's
+  // answer, the check is not copied, so UPGRADE never turns the project's checks red on its own; the report says so.
+  if (piece.id === "blueprint-truth-check" && !readTruth(PROJ).exists && existsSync(pj("docs/blueprint")) && projectContent(piece) === null && DIFFS[piece.id] === undefined) {
+    return { status: "truth-wait" };
+  }
   if (piece.kind === "import") {
     if (!existsSync(pj("AGENTS.md"))) return { status: "hidden" };
     if (DIFFS[piece.id] !== undefined) return { status: "purpose" };
@@ -657,7 +663,9 @@ function statusOf(piece, { runChecks = true } = {}) {
   return { status: "hidden" };
 }
 // Settings entries first, so the warn-only helper knows whether it is needed.
-const ORDER = [...PIECES.filter((p) => p.kind === "setting"), ...PIECES.filter((p) => p.kind !== "setting")];
+// Then the Blueprint and its pointer, so a pointer written in this run lets the one-truth check be copied in the same run.
+const FIRST = new Set(["blueprint", "truth"]);
+const ORDER = [...PIECES.filter((p) => p.kind === "setting"), ...PIECES.filter((p) => FIRST.has(p.kind)), ...PIECES.filter((p) => p.kind !== "setting" && !FIRST.has(p.kind))];
 
 // ── Applying ─────────────────────────────────────────────────────────────────────────────────────
 const SAFE_FOR_ALL = new Set(["newer", "missing", "owned-missing", "pointer-missing", "import-missing", "blueprint-missing", "truth-missing"]);
@@ -781,7 +789,7 @@ function applyTruth() {
   if (readTruth(PROJ).exists) return "already present — left alone";
   if (opt.blueprint) return applyBlueprint();
   if (!existsSync(pj("docs/blueprint"))) return "not needed yet — it is written when the Blueprint is made or adopted";
-  const r = ensureTruth(PROJ, { product: PROJECT_NAME, spec: opt.spec === "none" ? null : opt.spec });
+  const r = ensureTruth(PROJ, { product: PROJECT_NAME, spec: opt.spec === "none" ? null : opt.spec, isNew: opt.isNew });
   if (r.status === "written") { changedFiles.push(".bob/truth.json"); return "wrote .bob/truth.json: docs/blueprint/ is the only Blueprint found, so it is THE Blueprint"; }
   if (r.status === "needs-answer") return `not written — more than one candidate:\n${indentLines(readBack(r.found, `${CMD} --apply truth`), "    ")}`;
   return "already present — left alone";
@@ -1061,7 +1069,7 @@ const reasonless = Object.entries(DIFFS).filter(([, r]) => !r).map(([id]) => id)
 if (reasonless.length) console.log(`⚠ .bob/differences.md lists ${reasonless.join(", ")} with no reason — add one line saying why.`);
 console.log("(\"Safety checks\" below are small programs Claude Code runs automatically before or after Claude acts [hooks]. Names in [brackets] are what you type to apply one.)");
 
-const GROUPS = ["owned-damaged", "newer", "missing", "removed", "owned-missing", "pointer-missing", "import-missing", "blueprint-missing", "truth-missing", "needs-testcmd", "hand-needed", "hand-newer", "block-hand", "import-unlinked", "own", "changed", "differs", "hand-changed", "purpose", "sweep-failing", "sweep-ready", "sweep-block", "optional-absent", "current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "truth-present", "truth-na", "hand-done", "sweep-na", "hand-na"];
+const GROUPS = ["owned-damaged", "newer", "missing", "removed", "owned-missing", "pointer-missing", "import-missing", "blueprint-missing", "truth-missing", "truth-wait", "needs-testcmd", "hand-needed", "hand-newer", "block-hand", "import-unlinked", "own", "changed", "differs", "hand-changed", "purpose", "sweep-failing", "sweep-ready", "sweep-block", "optional-absent", "current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "truth-present", "truth-na", "hand-done", "sweep-na", "hand-na"];
 const QUIET = new Set(["current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "truth-present", "truth-na", "hand-done", "sweep-na", "hand-na"]);
 // Groups that share a heading (two kinds of "Present") print as one.
 const byLabel = new Map();
@@ -1092,11 +1100,14 @@ for (const [label, rows] of byLabel) {
       const note = roadmapDocsNote("      ");
       if (note) console.log(note);
       console.log(FIRST_DATE_NOTE("      "));
+    } else if (g === "truth-wait") {
+      console.log(`      Why Bob has it: ${explain(p.decisions)}`);
+      console.log("      It fails a project that has docs/blueprint/ but no .bob/truth.json, so copying it now would turn this project's Blueprint checks red on every pull request. It is copied once the pointer exists: answer the [truth] item first, then run UPGRADE again.");
     } else if (g === "truth-missing") {
       console.log(`      Why Bob has it: ${explain(p.decisions)}`);
       const found = existingRoadmapDocs();
       console.log(found.length
-        ? `      This project keeps docs/blueprint/ and also ${found.join(", ")}. Applying it asks the owner which is THE Blueprint and which is THE spec, and writes nothing until they answer (--blueprint <path> --spec <path|none>).`
+        ? `      This project keeps docs/blueprint/ and also ${found.join(", ")}. Applying it asks the owner which is THE Blueprint and which is THE spec, and writes nothing until they answer (--blueprint <path> --spec <path|none>, or --new to keep docs/blueprint/). Until then the one-truth check is not copied, so nothing turns red.`
         : "      docs/blueprint/ is the only Blueprint here, so applying it writes .bob/truth.json naming it.");
     } else if (g === "import-unlinked") {
       console.log(`      ${IMPORT_HAND}`);

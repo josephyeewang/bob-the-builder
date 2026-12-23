@@ -504,6 +504,10 @@ if command -v node >/dev/null 2>&1; then
   if [[ "$BP_RC" == 3 ]]; then
     echo "   ⚠ No Blueprint was made: ask the owner the question above, then run setup again with their answer:"
     echo "     bash $BOB_PATH_DISPLAY/scripts/bob-init.sh $PROJECT_NAME --blueprint <path> --spec <path|none>   (or --new)"
+  elif [[ "$BP_RC" == 4 ]]; then
+    echo "   ⚠ docs/blueprint/ is here, but other originals sit beside it, so no .bob/truth.json was written. Ask the owner"
+    echo "     the question above, then run setup again with their answer:"
+    echo "     bash $BOB_PATH_DISPLAY/scripts/bob-init.sh $PROJECT_NAME --blueprint <path> --spec <path|none>   (or --new to keep docs/blueprint/)"
   elif [[ "$BP_RC" != 0 ]]; then
     echo "   ⚠ Could not write docs/blueprint/ — /bob UPGRADE adds it later."
   fi

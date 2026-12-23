@@ -9,9 +9,10 @@
 #   - scripts/blueprint/as-of-check.mjs: WARNS (never fails, so it can't hold back an urgent fix) when blueprint.yaml's
 #     as_of is more than 7 days older than the newest change on the default branch; skipped while as_of is still the
 #     placeholder, when it also warns that the Blueprint is not filled in yet. Add --strict to make it fail instead.
-#   - scripts/blueprint/status-twice-check.mjs: WARNS (never fails) when AGENTS.md, CLAUDE.md, README.md or docs/*.md keeps
+#   - scripts/blueprint/status-twice-check.mjs: WARNS when AGENTS.md, CLAUDE.md, README.md or docs/*.md keeps
 #     its own status section ("Where we are", "Next steps", "Open items" and the like) instead of a short pointer to
-#     docs/blueprint/BLUEPRINT.md. Add --strict once the project has turned its copies into pointers.
+#     docs/blueprint/BLUEPRINT.md (or .bob/truth.json). Add --strict once the project has turned its copies into
+#     pointers. With .bob/truth.json it FAILS a status section in docs/build-manifest.md, which keeps build notes only.
 #   - scripts/blueprint/goal-change-check.mjs: on a pull request, FAILS a change to the goal in decided.yaml (or its first
 #     fill, or a new goal_source) unless the goal sentence sits inside the quote marks of an "Owner's words (date): \"...\""
 #     line in the section goal_source names (D-058).
@@ -61,27 +62,29 @@ jobs:
           if [ ! -d docs/blueprint ]; then echo "No docs/blueprint/ in this project — skipped (/bob UPGRADE adds it)."; exit 0; fi
           node scripts/blueprint/schema-check.mjs .
           node scripts/blueprint/fact-twice-check.mjs .
+      # Each later step runs even when an earlier one failed (!cancelled()), so one run shows every finding.
       - name: The as-of date is within 7 days of the newest merge (warns, never blocks)
+        if: ${{ !cancelled() }}
         run: |
           if [ ! -d docs/blueprint ] || [ ! -f scripts/blueprint/as-of-check.mjs ]; then echo "No docs/blueprint/ or no as-of check yet — skipped (/bob UPGRADE adds it)."; exit 0; fi
           node scripts/blueprint/as-of-check.mjs .
-      - name: Status is kept only on the Blueprint (warns, never blocks)
+      - name: Status is kept only on the Blueprint (warns; with .bob/truth.json, fails a status section in the build manifest)
+        if: ${{ !cancelled() }}
         run: |
-          if [ ! -d docs/blueprint ] || [ ! -f scripts/blueprint/status-twice-check.mjs ]; then echo "No docs/blueprint/ or no status check yet — skipped (/bob UPGRADE adds it)."; exit 0; fi
+          if { [ ! -d docs/blueprint ] && [ ! -f .bob/truth.json ]; } || [ ! -f scripts/blueprint/status-twice-check.mjs ]; then echo "No Blueprint (docs/blueprint/ or .bob/truth.json) or no status check yet — skipped (/bob UPGRADE adds it)."; exit 0; fi
           node scripts/blueprint/status-twice-check.mjs .
       - name: The saved deck matches the fact files (warns, never blocks)
+        if: ${{ !cancelled() }}
         run: |
           if [ ! -d docs/blueprint ] || [ ! -f scripts/blueprint/deck-check.mjs ]; then echo "No docs/blueprint/ or no deck check yet — skipped (/bob UPGRADE adds it)."; exit 0; fi
           node scripts/blueprint/deck-check.mjs .
-      # Last, so a goal failure never skips the warn-only steps above.
       - name: A change to the goal carries the owner's words (pull requests)
-        if: github.event_name == 'pull_request'
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           if [ ! -d docs/blueprint ] || [ ! -f scripts/blueprint/goal-change-check.mjs ]; then echo "No docs/blueprint/ or no goal check yet — skipped (/bob UPGRADE adds it)."; exit 0; fi
           node scripts/blueprint/goal-change-check.mjs . --base "$BASE"
-      # After the goal step, and run even when an earlier step failed, so every finding shows in one run.
       - name: One Blueprint, one spec, one status home (.bob/truth.json)
         if: ${{ !cancelled() }}
         run: |

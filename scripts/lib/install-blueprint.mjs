@@ -32,21 +32,25 @@
 //   --new               the owner says: make a new Blueprint from the template anyway
 // Either way .bob/truth.json is written, naming THE Blueprint, page and spec (scripts/lib/truth.mjs). A fresh empty
 // project has no originals, so it gets the template, as before. An existing .bob/truth.json is never rewritten.
-// The shared notes folder is a setting: BOB_NOTES_DIR, by default ~/Dropbox/99.0 Claude Sync; a missing folder is
-// skipped.
+// The shared notes folder is read only from the BOB_NOTES_DIR setting (no default: Bob is public); unset or missing,
+// it is skipped. A file found there is named "private:<its path in that folder>", which is also how truth.json
+// records it, so no private folder name reaches a committed file.
+// When docs/blueprint/ is already here beside other originals, --new (or --blueprint docs/blueprint) means: keep
+// docs/blueprint/ as THE Blueprint; the pointer is written and nothing else changes.
 //
 // Usage:  node scripts/lib/install-blueprint.mjs <project-root> --product <name> [--blueprint <path>] [--spec <path|none>]
 //           [--page <path>] [--new]
 // Exit:   0 = created, adopted, or already there (left alone; says so) · 2 = setup error
 //         · 3 = originals found: the read-back was printed and nothing was written
+//         · 4 = docs/blueprint/ is here beside other originals: the read-back was printed and no pointer was written
 
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { projectFiles } from './capability-matrix.mjs';
-import { readTruth, resolveTruthPath, writeTruth } from './truth.mjs';
+import { notesDir, PRIVATE, readTruth, resolveTruthPath, writeTruth } from './truth.mjs';
 
 const BOB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const TEMPLATE = join(BOB_ROOT, 'templates', 'blueprint-roadmap');
@@ -74,13 +78,13 @@ const quoted = (s) => `"${String(s).replace(/["\\\n\r]/g, '').trim()}"`;
 export const ORIGINAL_NAME = /blueprint|roadmap|overview.*\.html$|product-spec|^prd|spec.*\.md$|^project-state|^build-manifest/i;
 // An HTML page under docs/ that holds a goal or a roadmap is a Blueprint by another name, whatever it is called.
 const GOAL_PAGE = /\b(goal|roadmap|objectives?)\b/i;
-export const DEFAULT_NOTES_DIR = join(homedir(), 'Dropbox', '99.0 Claude Sync');
-export const notesDir = () => process.env.BOB_NOTES_DIR || DEFAULT_NOTES_DIR;
+export { notesDir };
 // "my-app" matches "my-app-handoff.md" and "2031-01-02 My App.html", never "my-appetite.md".
 const slug = (s) => `-${String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-`;
 
 // → sorted list of { path, where: 'repo' | 'notes' }: every file that could already be THE Blueprint or THE spec.
-// Paths in the repo are relative to it; shared-notes paths are absolute. docs/blueprint/ itself counts as one entry.
+// Paths in the repo are relative to it; shared-notes paths are "private:<path in the notes folder>". docs/blueprint/
+// itself counts as one entry.
 export function findOriginals(root, { product, notes = notesDir() } = {}) {
   const r = resolve(root);
   const found = [];
@@ -98,7 +102,7 @@ export function findOriginals(root, { product, notes = notesDir() } = {}) {
     const want = slug(product);
     for (const sub of ['blueprints', 'handoffs']) {
       for (const abs of projectFiles(join(notes, sub), ['.md', '.txt', '.html'], { maxDepth: 2 })) {
-        if (slug(basename(abs).replace(/\.[a-z]+$/i, '')).includes(want)) found.push({ path: abs, where: 'notes' });
+        if (slug(basename(abs).replace(/\.[a-z]+$/i, '')).includes(want)) found.push({ path: PRIVATE + relative(notes, abs).split('\\').join('/'), where: 'notes' });
       }
     }
   }
@@ -107,23 +111,28 @@ export function findOriginals(root, { product, notes = notesDir() } = {}) {
 }
 
 // The read-back the owner answers. Printed, never asked in a prompt: the session relays it and passes the answer back.
+// With docs/blueprint/ among the originals, the second answer keeps it as THE Blueprint instead of making a new one.
 export function readBack(found, cmd) {
+  const hasDir = found.some((f) => f.path === 'docs/blueprint');
   return [
     `Found: ${found.map((f) => f.path).join(', ')}.`,
     'Which is THE Blueprint, and which is THE spec?',
     'Nothing was written. Run again with the owner\'s answer:',
-    `  ${cmd} --blueprint <path> --spec <path|none>     (adopt the original; no new Blueprint is made)`,
-    `  ${cmd} --new [--spec <path|none>]               (only if the owner says to start a new Blueprint)`,
+    `  ${cmd} --blueprint <path> --spec <path|none>     (adopt that one as THE Blueprint; no new Blueprint is made)`,
+    hasDir
+      ? `  ${cmd} --new [--spec <path|none>]               (keep docs/blueprint/ as THE Blueprint)`
+      : `  ${cmd} --new [--spec <path|none>]               (only if the owner says to start a new Blueprint)`,
   ].join('\n');
 }
 
 // A project that already has docs/blueprint/ but no .bob/truth.json: when docs/blueprint/ is the only original found,
 // there is nothing to choose, so the pointer names it. When other originals sit beside it, the owner picks.
 // → { status: 'present' } | { status: 'written', truth } | { status: 'needs-answer', found } | { status: 'none' }
-export function ensureTruth(root, { product, spec = null, notes } = {}) {
+// --new (isNew) is the owner saying docs/blueprint/ is THE Blueprint, whatever else sits beside it.
+export function ensureTruth(root, { product, spec = null, notes, isNew = false } = {}) {
   if (readTruth(root).exists) return { status: 'present' };
   const found = findOriginals(root, { product, notes });
-  if (found.length === 1 && found[0].path === 'docs/blueprint') {
+  if ((isNew && existsSync(join(resolve(root), 'docs', 'blueprint'))) || (found.length === 1 && found[0].path === 'docs/blueprint')) {
     writeTruth(root, { blueprint: 'docs/blueprint', page: 'docs/blueprint/BLUEPRINT.md', spec });
     return { status: 'written', truth: readTruth(root).truth };
   }
@@ -138,15 +147,16 @@ export function installBlueprint(root, { product, blueprint, spec, page, isNew =
   const docs = join(resolve(root), 'docs');
   const dir = join(docs, 'blueprint');
   const specValue = spec === undefined || spec === null || spec === 'none' ? null : spec;
-  if (specValue && !existsSync(resolveTruthPath(root, specValue).abs)) throw new Error(`installBlueprint: --spec ${specValue} does not exist`);
+  const there = (p) => { const a = resolveTruthPath(root, p).abs; return !!a && existsSync(a); };
+  if (specValue && !there(specValue)) throw new Error(`installBlueprint: --spec ${specValue} does not exist`);
   const truth = readTruth(root);
   if (blueprint) {
     if (truth.exists) return { created: false, dir, truth: 'present' };
-    if (!existsSync(resolveTruthPath(root, blueprint).abs)) throw new Error(`installBlueprint: --blueprint ${blueprint} does not exist`);
+    if (!there(blueprint)) throw new Error(`installBlueprint: --blueprint ${blueprint} does not exist${blueprint.startsWith(PRIVATE) && !notesDir() ? ' (set BOB_NOTES_DIR to the shared notes folder to read a private: path)' : ''}`);
     writeTruth(root, { blueprint, page, spec: specValue });
     return { adopted: true, truth: readTruth(root).truth };
   }
-  if (existsSync(dir)) return { created: false, dir, pointer: ensureTruth(root, { product, spec: specValue, notes }) };
+  if (existsSync(dir)) return { created: false, dir, pointer: ensureTruth(root, { product, spec: specValue, notes, isNew }) };
   if (!isNew && !truth.exists) {
     const found = findOriginals(root, { product, notes });
     if (found.length) return { needsAnswer: true, found };
@@ -197,7 +207,7 @@ function main() {
     if (r.pointer?.status === 'written') console.log('🧭 Wrote .bob/truth.json: docs/blueprint/ is the only Blueprint found, so it is THE Blueprint.');
     if (r.pointer?.status === 'needs-answer') {
       console.log(readBack(r.pointer.found, `node <bob>/scripts/lib/install-blueprint.mjs ${root} --product ${get('--product')}`));
-      process.exit(3);
+      process.exit(4);
     }
     if (r.created) {
       console.log(r.render.rendered

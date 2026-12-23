@@ -118,21 +118,21 @@ Every product has up to 5 canonical documents. Together they are the complete so
 | 2 | **Behavioral Core** | HOW it thinks. Decision logic, confidence thresholds, autonomy boundaries, tone, conflict resolution. | Only if AI makes consequential decisions |
 | 3 | **Architecture Contract** | HOW it's built. Tech stack, patterns, constraints, red flags, provider abstractions, security baseline. | Always (for code products) |
 | 4 | **Domain Specs** | DETAILS of each subsystem. Data models, APIs, state machines, integration points, edge cases. | If product has 3+ subsystems |
-| 5 | **Build Manifest** | WHERE we are. Phase list, current status, decisions made, deferred items, deviations from plan. | Always |
+| 5 | **Build Manifest** | Build notes: hot paths, decisions made, deferred items, deviations from plan. WHERE we are (phase list, current status) is the Blueprint that `.bob/truth.json` names (D-059). | Always |
 
 **Hierarchy rules:**
 - Product Spec is supreme. If any doc contradicts it, Product Spec wins (or the Product Spec gets updated — never silently ignored).
 - Behavioral Core governs all AI behavior. Code must implement it exactly. Drift here is the hardest bug to find.
 - Architecture Contract governs all technical choices. No ad-hoc tool or pattern decisions outside it.
 - Domain Specs are detailed implementations OF the Product Spec, not alternatives to it.
-- Build Manifest is the only doc that tracks current state (what's done, what's in-progress). All other docs describe desired state.
+- The Blueprint (named in `.bob/truth.json`) is the only place that tracks current state: its rows say what's done and what's in progress. All other docs, the Build Manifest included, describe desired state or keep build notes.
 
 **Source-of-truth priority (when docs conflict):**
 1. Product Spec (vision, capabilities, scope)
 2. Behavioral Core (decision logic, tone, autonomy rules)
 3. Architecture Contract (tech stack, patterns, constraints)
 4. Domain Specs (subsystem details, schemas, APIs)
-5. Build Manifest (execution sequence, current state)
+5. Build Manifest (execution notes; current state is the Blueprint's)
 
 If behavior is defined in both the Product Spec and the Behavioral Core, the **Behavioral Core wins** — it is the single source of truth for all behavioral decisions. The Product Spec is vision; the Behavioral Core is implementation authority. System docs (domain specs) execute behavior defined in the Behavioral Core — they do not define new behavior.
 
@@ -299,7 +299,7 @@ Context window degradation is the #1 cause of quality drop-off in long build ses
 - **Use subagents for investigation.** When Claude needs to research the codebase (reading many files), dispatch a subagent. It runs in a separate context window and reports back a summary, keeping your main context clean.
 - **Two-correction rule.** If you've corrected Claude more than twice on the same issue, the context is polluted with failed approaches. `/clear` and start a fresh session with a better prompt that incorporates what you learned. A clean session with a better prompt almost always outperforms a long session with accumulated corrections.
 - **Scope file reads explicitly.** "Read only `src/services/billing.ts` for this task" saves enormous context vs "look at the billing system." For large files: "Focus on the `processRefund` function specifically."
-- **Session boundaries at phase boundaries.** Each build phase (Na/Nb/Nc) is a natural session boundary. If context is getting heavy, start a fresh session at the next phase — the Build Manifest carries state across sessions.
+- **Session boundaries at phase boundaries.** Each build phase (Na/Nb/Nc) is a natural session boundary. If context is getting heavy, start a fresh session at the next phase — the Blueprint (its rows) carries state across sessions.
 
 **Session budget heuristics:**
 
@@ -310,7 +310,7 @@ These are rough expectations, not commitments — actual session length depends 
 - **L-complexity phases:** 2-3 sessions. Consider splitting: session 1 for build, session 2 for verify + reconcile.
 - **Hardening audits:** 1 session per audit (the list is Step N+1 in `build-protocol-core.md`). Each MUST be a fresh session (writer/reviewer pattern).
 
-If a phase takes more than 3 sessions, it's likely too large — consider splitting it in the Build Manifest.
+If a phase takes more than 3 sessions, it's likely too large — consider splitting its milestone and rows in the Blueprint.
 
 **Context health indicators:**
 - At 50%+ capacity: be more explicit in instructions, scope file reads tightly
@@ -333,7 +333,7 @@ If a phase takes more than 3 sessions, it's likely too large — consider splitt
    - Neither is clearly right → flag for human decision
 3. **Check downstream impacts:**
    - Does this change affect other domain specs?
-   - Does this change affect the Build Manifest timeline or scope?
+   - Does this change affect the Blueprint's milestones and rows (timeline or scope)?
    - Does this change affect the Architecture Contract constraints?
    - Does this change affect the Behavioral Core logic?
 4. **Update all affected documents** — not just the one that diverged
@@ -419,7 +419,7 @@ Track these metrics per project to measure whether the protocol is improving out
 | **Deviation count per phase** | Spec-code fidelity | Declining over consecutive phases | Build Manifest |
 | **Fix commits / total commits** | Build quality | <30% | Git history |
 | **Audit finding count at hardening** | Cumulative quality | <10 critical items | Hardening report |
-| **Phase completion consistency** | Process predictability | Similar effort per similar-sized phase | Build Manifest |
+| **Phase completion consistency** | Process predictability | Similar effort per similar-sized phase | The Blueprint's rows (size and receipts) |
 | **Spec changes per phase** | Upfront spec quality | Declining after Phase 3 | Build Manifest |
 
 **Deviation trend rule:** If the deviation count is NOT declining over 3 consecutive phases, trigger a process review before starting the next phase. Diagnose: Are specs unclear? Is Claude loading the wrong spec? Is context too long (degradation)? Is the phase scope too large?
@@ -496,7 +496,7 @@ The rest of this protocol tells Claude *what to produce*. This section tells Cla
 
 5. **Use the Checkpoint Summary Template after every step completion.** After Step 1c (Product Spec done), Step 2d (Behavioral Core done), etc. — narrate per §11.3 before advancing.
 
-6. **Show progress at every step entry.** Use the Build Manifest progress tracker format (§5b): `Spec phase: ▓▓▓▓░░░ 4/7 complete. Next: Step 3 Architecture Contract.`
+6. **Show progress at every step entry.** Before the build has rows, name the step out of the spec steps (`Spec phase: ▓▓▓▓░░░ 4/7 complete. Next: Step 3 Architecture Contract.`); once it has rows, use the progress line counted from the Blueprint's rows (§5b, `scripts/blueprint/progress.mjs`).
 
 7. **Match action items to user expertise.** If user's project CLAUDE.md or the global CLAUDE.md flags them as a non-coder, every actionable step gets the paste-ready block format: (a) what app/window to open, (b) the exact block to paste, (c) one plain-language line on what it does. No bare commands in prose.
 
@@ -1149,13 +1149,11 @@ This matrix is the "nothing falls through the cracks" guarantee. Without it, you
 
 **5b: Initialize Manifest**
 - Create `docs/build-manifest.md` for build notes only (D-059). It is never a second status home: the phase list and progress live on the Blueprint (`.bob/truth.json` names it), and the manifest's progress and phase lines only point there. In a project with `.bob/truth.json`, `status-twice-check.mjs` fails a status section in the manifest. It holds:
-  - **Progress tracker (v2.3)** — shown on the Blueprint page; the manifest points to it. Format:
+  - **No progress tracker of its own (v2.3, moved by D-059).** Progress is counted from the Blueprint's rows: `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, per milestone (each build phase is one), how many of its rows are done out of those in scope, for example:
     ```
-    Spec phase:  ▓▓▓▓▓▓▓ 7/7 ✅ complete
-    Build phase: ▓▓░░░░░ 2/7 (currently in Phase 3: messaging)
-    Hardening:   ░░░░░░░ 0/5
+    Progress: B1 Foundations ▓▓▓▓▓▓▓ 4/4 · B2 Messaging ▓▓░░░░░ 2/7 · overall 6/11 rows done
     ```
-    Claude reads it from the Blueprint at session start and recites it as part of the Pulse Report (§11.1 rule 9). Claude updates the Blueprint's rows before declaring any step or phase complete.
+    Claude runs it at session start and recites it as part of the Pulse Report (§11.1 rule 9). Claude marks the phase's rows done in the Blueprint (with receipts) before declaring any phase complete, so the line moves only when the rows do.
   - Phase list: a pointer to the Blueprint's milestones and rows, which hold each phase's status
   - Capability traceability matrix (from 5a-ii)
   - Current phase: a pointer to the Blueprint, never a copy
@@ -1165,7 +1163,7 @@ This matrix is the "nothing falls through the cracks" guarantee. Without it, you
   - Decisions section (links to decision-log.md entries made during build)
   - Deferred items list (things explicitly skipped with rationale)
   - Deviations section (where build diverged from original specs, with explanation)
-- **Auto-advance (v2.5):** the Build Manifest is auto-generated from the prior approvals in Step 5a/5a-ii. Claude reports it as a status update ("Build Manifest written to `docs/build-manifest.md`. Includes [N] phases, [M] capabilities mapped, progress tracker initialized.") and proceeds to Step 6 without a separate Human Gate. The human can still object — but the default is to flow through.
+- **Auto-advance (v2.5):** the Build Manifest is auto-generated from the prior approvals in Step 5a/5a-ii. Claude reports it as a status update ("Build Manifest written to `docs/build-manifest.md`. Holds the hot paths, the instrumentation map and [M] capabilities mapped; the [N] phases are milestones and rows in the Blueprint.") and proceeds to Step 6 without a separate Human Gate. The human can still object — but the default is to flow through.
 
 ### Step 5.5: Design Gallery & Lock (v2.38 — products with a user-facing surface)
 
@@ -1181,9 +1179,9 @@ Skip for pure APIs/CLIs/pipelines. For everything a person will look at, run the
 
 **6a: AGENTS.md** (the project's one rules file; `CLAUDE.md` holds only the line `@AGENTS.md` so Claude Code loads the same file that Codex and other agents read — D-025)
 - Claude generates the project-level AGENTS.md containing:
-  - **Bob the Builder protocol reference (v2.6 — MANDATORY)** — first section of the file, stated as a single line: *"This project uses the Bob the Builder protocol at `~/.claude/skills/bob/../build-protocol.md` (full reference) and `~/.claude/skills/bob/../build-protocol-core.md` (compact session reference). Read the core reference at session start; consult the full reference for templates, appendices, and architecture patterns. Resume from `docs/build-manifest.md`."* This single line is what makes Bob **invoke-once-then-auto-resume**: once it's in the project CLAUDE.md, every future Claude Code session in this folder automatically loads Bob without the human re-typing the long invocation. If this line is missing, the protocol's session-resume guarantees break.
+  - **Bob the Builder protocol reference (v2.6 — MANDATORY)** — first section of the file, stated as a single line: *"This project uses the Bob the Builder protocol at `~/.claude/skills/bob/../build-protocol.md` (full reference) and `~/.claude/skills/bob/../build-protocol-core.md` (compact session reference). Read the core reference at session start; consult the full reference for templates, appendices, and architecture patterns. Resume from the Blueprint that `.bob/truth.json` names."* This single line is what makes Bob **invoke-once-then-auto-resume**: once it's in the project CLAUDE.md, every future Claude Code session in this folder automatically loads Bob without the human re-typing the long invocation. If this line is missing, the protocol's session-resume guarantees break.
   - What this project is (2-3 sentences)
-  - Current phase (pointer to Build Manifest)
+  - The one pointer line: "The one Blueprint, spec and status: see .bob/truth.json." (the current phase is on that Blueprint)
   - Architecture rules (compact extraction from Architecture Contract — the rules Claude needs in every session)
   - **Never-do rules (v2.7 — MANDATORY section, borrowed from Cursor/Windsurf rules patterns):** explicit list of "never X" rules pulled from Architecture Contract red flags + provider abstraction rules + security baseline. Stated as imperatives Claude must obey. Examples: *"Never commit `.env` files. Never call external APIs without rate limiting. Never write to user-data tables without RLS policies. Never bypass the provider abstraction in `lib/providers/`. Never deploy without running the type-check + integration tests. Never use `any` type — use `unknown` and narrow."* These are mechanically enforceable where possible (via hooks + linters from Step 6b) and load-bearing always. Negative rules are easier for Claude to follow than positive ones because the failure mode is unambiguous.
   - Red flags (stop conditions — when to halt entirely, distinct from never-do rules which are inline constraints)
@@ -1315,12 +1313,12 @@ By default Bob is human-gated at every step. That's correct for the foundations 
 
 ### Steps 7+: Build Phases
 
-*Repeat this cycle for each phase defined in the Build Manifest. Each phase follows the execution model: Context Load → Gap Check → Implement → Validate → Reconcile → Pulse Check. (When Supervised Autonomy is ON — see above — the per-step `→ HG` gates collapse to a per-phase milestone review; the HARD-boundary gates remain human.)*
+*Repeat this cycle for each phase (a milestone in the Blueprint, with its rows). Each phase follows the execution model: Context Load → Gap Check → Implement → Validate → Reconcile → Pulse Check. (When Supervised Autonomy is ON — see above — the per-step `→ HG` gates collapse to a per-phase milestone review; the HARD-boundary gates remain human.)*
 
 **[N]a: Build**
 
 *Context Load:*
-- Read Build Manifest → identify current phase, scope, and validation criteria
+- Read the Blueprint (`.bob/truth.json` names it) → identify the current phase and its rows; read the Build Manifest's notes for that phase's scope and validation criteria
 - Re-read all domain spec(s) relevant to this phase
 - For AI products: always re-read Behavioral Core if the phase involves user-facing behavior, tone, messaging, recommendations, summaries, decision-making, memory, or routing
 
@@ -1493,7 +1491,8 @@ If the second model flags issues Claude missed → bring findings back to Claude
 4. What should be propagated now so later phases don't drift?
 5. Were all impacted future phases flagged in the Build Manifest?
 
-*Update Build Manifest:* mark phase complete, log decisions, note deferred items, record propagation flags
+*Update the Blueprint:* mark the phase's rows done, with receipts; that is where the phase is complete (D-059).
+*Update the Build Manifest's notes:* log decisions, note deferred items, record propagation flags (never the phase's status)
 
 *Regenerate repo map (v2.7 — MANDATORY for code products):*
 
@@ -1707,7 +1706,7 @@ In addition to the markdown verdict table, Claude writes findings to `audit-arti
 - Fix all approved items from the six audits (a, b, c, d, e, j)
 - Final spec update: all docs now reflect what was actually built
 - Capability Traceability Matrix updated — all statuses final, and every `live` or `e2e` Works value names its evidence
-- Build Manifest updated to reflect hardening complete
+- The Blueprint's hardening rows marked done, with receipts (the Build Manifest keeps only its notes on what hardening found)
 - **PR-back prompt (v2.13)** — at the end of full-scope hardening, Claude offers the [N+2]c PR-back template proactively (don't wait for Step [N+2]). Suggested phrasing: *"Hardening passed. Before we move to Learning Extraction, run `bash ~/.claude/skills/bob/../scripts/bob-stats.sh` for the fix-commit ratio — that one number is the most useful signal Bob can get on whether the protocol helped. Paste the output into a GitHub issue or email it to joe@joe.wang. Skip if you'd rather; one report per shipped project is plenty."*
 - `→ HG:` Hardening gate passed
 
@@ -1853,7 +1852,7 @@ Before starting Step 1 (Product Spec):
 1. Read `.bob/truth.json` and open THE Blueprint it names: it is "the blueprint" whenever anyone says the word, and the "where are we" page for the current phase, milestones, roadmap rows and capabilities (D-043, D-059). Never generate or open another. Without the pointer, read `docs/blueprint/BLUEPRINT.md` if it exists and say that `/bob UPGRADE` writes `.bob/truth.json`. The build manifest keeps build notes only; its phase status is never the status
 2. Read relevant project memory
 3. Check for a handoff note from a prior session (if you use one — common pattern: a synced folder like `~/sync/handoffs/<project>.md` shared across your machines). Surface any open questions FIRST. A handoff note never holds status: where it disagrees with the Blueprint, the Blueprint wins.
-4. State as a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]."
+4. State as a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." The bar is the line `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, counted from the Blueprint's rows.
 5. If resuming a build phase: re-read the relevant domain spec before proposing work
 6. If the human has a different intent (e.g., they want to EVOLVE, not continue building): switch modes — and use the Preamble Template (§11.2) when entering the new mode.
 7. Use **condensed narration** per §11.6 — skip the Journey Map and jargon primers, keep progress bar + preamble + checkpoint summaries.
