@@ -787,7 +787,9 @@ function applyBlueprint() {
   if (!changedFiles.includes("docs/blueprint/")) changedFiles.push("docs/blueprint/");
   blueprintNote = [roadmapDocsNote("  "), FIRST_DATE_NOTE("  ")].filter(Boolean).join("\n");
   const page = r.render?.rendered ? "; built its page, docs/blueprint/BLUEPRINT.md" : `; its page is not built yet (${r.render?.why ?? "no answer"}): run render-blueprint.mjs`;
-  return `created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)${page}`;
+  const spec = readTruth(PROJ).truth?.spec;
+  const specNote = spec ? `; .bob/truth.json names ${spec} as the spec` : "; .bob/truth.json names no spec file (none exists yet; the Blueprint is the spec until one does, and truth-check asks for it to be named once docs/product-spec.md is written)";
+  return `created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)${page}${specNote}`;
 }
 let blueprintNote = null;
 

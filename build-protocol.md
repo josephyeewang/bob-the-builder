@@ -57,7 +57,7 @@ Claude will then ask which mode fits your situation:
 
 **When the user references this file without specifying a mode, Claude MUST (v2.9 streamlined startup):**
 
-1. **Silently detect state.** Check whether `docs/build-manifest.md` exists. Run `git status` if it's a git repo. Skim top-level files (package.json, framework configs, CLAUDE.md, recent commits) to infer project type and stage. **Never ask "is this the first time?" — it's a filesystem check.**
+1. **Silently detect state.** Returning or first-time: a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` set or a row in `docs/blueprint/rows/`), or a `docs/build-manifest.md` (D-059). Run `git status` if it's a git repo. Skim top-level files (package.json, framework configs, CLAUDE.md, recent commits) to infer project type and stage. **Never ask "is this the first time?" — it's a filesystem check.**
 2. **Tentatively classify complexity** (Light / Standard / Heavy — see Complexity Assessment) from those signals. Propose with one-line reasoning, don't ask. State only the track + one-line reasoning. **Do NOT enumerate the "What Changes" column at startup** (skip Behavioral Core, skip Domain Specs, etc.) — those terms are jargon to a first-time user before mode selection. Surface each change later, only when it actually applies.
 3. **Show ONE narration block** with: what you observed, the tentative complexity, and any housekeeping flags worth knowing before picking a mode (dirty git tree, missing manifest, conflicting docs, etc.). Then present the menu below and ask the single question: **which mode?**
 4. **Narrator Mode is silently ON.** Do NOT announce it as a status line. Do NOT ask the user to confirm or choose terse vs narrator. Just be in narrator mode. User can switch at any point by saying "terse mode."
@@ -482,7 +482,7 @@ Bob orchestrates the methodology; Claude Code skills provide domain-specific gui
 
 The rest of this protocol tells Claude *what to produce*. This section tells Claude *how to narrate the journey* so a non-engineer user knows where they are, what's happening, and what's coming next.
 
-**Default state:** Narrator Mode is **ON** for any session that enters NEW mode. The user can disable it with "skip narration" or "terse mode" at any point. Returning users with an existing Build Manifest get a condensed narration (skip the journey map and glossary primers — they've seen them).
+**Default state:** Narrator Mode is **ON** for any session that enters NEW mode. The user can disable it with "skip narration" or "terse mode" at any point. Returning users (a filled Blueprint or an existing Build Manifest) get a condensed narration (skip the journey map and glossary primers — they've seen them).
 
 #### 11.1 — The Ten Narration Rules
 
@@ -565,13 +565,13 @@ The rest of this protocol tells Claude *what to produce*. This section tells Cla
 
 The full session-start steps are Appendix C (short form: `build-protocol-core.md` §"SESSION START PROTOCOL"). The narration part, before doing anything else (v2.9 streamlined):
 
-1. **Silently** check whether `docs/build-manifest.md` exists. **Yes** → returning user, condensed narration per §11.6. **No** → first-time user; show Journey Map (§11.4) AFTER mode selection, not before.
+1. **Silently** check whether this is a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` set or a row in `docs/blueprint/rows/`), or a `docs/build-manifest.md`). **Yes** → returning user, condensed narration per §11.6. **No** → first-time user; show Journey Map (§11.4) AFTER mode selection, not before.
 2. **Do NOT announce narrator status.** Narrator Mode is silently ON. The user already knows — it's the default. Announcing it on every session is friction, not service. User can opt out with "terse mode" at any time.
 3. For returning users: state where we are in the Journey Map and what's next, in one Pulse Report line.
 
 #### 11.6 — Condensed narration for returning users
 
-Returning users (Build Manifest exists) skip the Journey Map and jargon primers. They still get:
+Returning users (a filled Blueprint or a Build Manifest, as in §11.5) skip the Journey Map and jargon primers. They still get:
 - Progress bar at every step entry
 - Preamble Template (shortened to 3 lines: what / why now / what "done" looks like)
 - Checkpoint Summary after each step
@@ -1843,11 +1843,11 @@ Before starting Step 1 (Product Spec):
 **Step 0 — First-time vs. resuming check (v2.3, revised v2.9):**
 
 1. Read CLAUDE.md silently, and `rules.md` group 1 ("Every session, every step").
-2. Check: does `docs/build-manifest.md` exist? **Silent filesystem check — never asked as a question.**
+2. Check: is this a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` set or a row in `docs/blueprint/rows/`), or a `docs/build-manifest.md`)? **Silent filesystem check — never asked as a question.**
    - **NO → this is a first-time user / fresh project.** Switch to first-time-user path below.
    - **YES → this is a returning user.** Switch to resuming path below.
 
-**First-time-user path (no Build Manifest yet) — v2.9 streamlined:**
+**First-time-user path (no filled Blueprint and no Build Manifest yet) — v2.9 streamlined:**
 
 1. **Do NOT announce narrator status.** It's silently ON. The user knows.
 2. **Sense the project silently** (git status, top-level files, recent commits) and **propose a tentative complexity** classification.
@@ -1855,7 +1855,7 @@ Before starting Step 1 (Product Spec):
 4. After mode is selected, IF the chosen mode is NEW, show the Journey Map (§11.4) once — as context-setting for the road ahead, not as a confirmation gate. For AUDIT or EVOLVE, skip the Journey Map entirely and proceed.
 5. Enter the appropriate Part (II / III / IV) at Step 0 / A1 / E1 — using the Preamble Template (§11.2) at every step entry.
 
-**Resuming-user path (Build Manifest exists):**
+**Resuming-user path (a filled Blueprint or a Build Manifest exists):**
 
 1. Read `.bob/truth.json` and open THE Blueprint it names: it is "the blueprint" whenever anyone says the word, and the "where are we" page for the current phase, milestones, roadmap rows and capabilities (D-043, D-059). Never generate or open another. Without the pointer, read `docs/blueprint/BLUEPRINT.md` if it exists and say that `/bob UPGRADE` writes `.bob/truth.json`. The build manifest keeps build notes only; its phase status is never the status
 2. Read relevant project memory

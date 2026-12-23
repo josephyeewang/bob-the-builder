@@ -206,7 +206,7 @@ Per D-003 (orchestrate, don't reinvent): this lens does NOT implement any toolin
 
 1. **No runnable target available.** Surface "Liveness unverifiable" as the headline. Static portions (L01a-e) can still run. Recommend providing a runnable target before next audit.
 2. **Required tooling missing and cannot be installed.** Document which tool, why it can't be installed, and which findings cannot be produced as a result.
-3. **No CTM / Build Manifest exists.** Scope map cannot be produced. Recommend completing Build Manifest first (Bob NEW mode Step 5).
+3. **No Blueprint rows and no CTM exist.** Scope map cannot be produced. Recommend completing Bob NEW mode Step 5 first (the phases as Blueprint milestones and rows, plus the Capability Traceability Matrix).
 
 ## Cross-lens handoff
 

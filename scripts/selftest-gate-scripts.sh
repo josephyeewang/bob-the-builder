@@ -1486,7 +1486,15 @@ expect "bob-init re-run waiting for the owner's answer: the one-truth check is n
 # An older project set up before Step 1 (docs/blueprint/ unfilled, its only original): the pointer names the spec
 # where Step 1 will write it, not "the Blueprint is the spec".
 bpinit ptr6; rm "$BP/ptr6/.bob/truth.json"
-expect "UPGRADE --apply truth on an unfilled docs/blueprint/: the spec is docs/product-spec.md" 0 '"spec": "docs/product-spec.md"' -- bash -c "(cd '$BP/ptr6' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply truth >/dev/null) && cat '$BP/ptr6/.bob/truth.json'"
+expect "UPGRADE --apply truth with no spec file anywhere: spec null, never a path nothing will write" 0 '"spec": null' -- bash -c "(cd '$BP/ptr6' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply truth >/dev/null) && cat '$BP/ptr6/.bob/truth.json'"
+# UPGRADE --new with no --spec on an existing project: the one spec file already there is named; none -> null with a note.
+mkdir -p "$BP/newspec/docs"; printf '# Spec\n' > "$BP/newspec/docs/product-spec.md"
+expect "UPGRADE --apply all --new beside one spec file: the pointer names it" 0 '"spec": "docs/product-spec.md"' -- bash -c "(cd '$BP/newspec' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply all --new >/dev/null) && cat '$BP/newspec/.bob/truth.json'"
+mkdir -p "$BP/nospec"
+expect "UPGRADE --apply all --new with no spec file: says no spec file is named" 0 "names no spec file" -- bpup nospec --apply all --new
+expect "... and the pointer's spec is null" 0 '"spec": null' -- cat "$BP/nospec/.bob/truth.json"
+printf '# Spec\n' > "$BP/nospec/docs/product-spec.md"
+expect "... and once docs/product-spec.md is written, truth-check asks for it to be named" 1 '"spec" is null .*but docs/product-spec\.md exists' -- bash -c "cd '$BP/nospec' && node scripts/blueprint/truth-check.mjs ."
 
 # ── 28. decision-entry-check.mjs: a change to Bob's rules carries a decision (D-045) ──
 echo "decision-entry-check.mjs (D-045)"

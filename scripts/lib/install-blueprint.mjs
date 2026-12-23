@@ -90,6 +90,16 @@ const GOAL_PAGE = /\b(goal|roadmap|objectives?)\b/i;
 export { notesDir };
 // Where NEW Step 1 writes the Product Spec; a fresh project's pointer names it before it exists.
 export const FRESH_SPEC = 'docs/product-spec.md';
+// The spec a pointer names when the owner gave none. Setup of a new project (setup: true) names FRESH_SPEC, because NEW
+// Step 1 writes it. Anywhere else (UPGRADE on an existing project) the pointer never names a path nothing will write:
+// the one spec file already in the repo when there is exactly one, otherwise null (the Blueprint is the spec), and
+// truth-check asks for the spec to be named as soon as docs/product-spec.md appears.
+const SPEC_NAME = /(?:^|[-_.\s])(?:product-)?specs?(?:[-_.\s][^/]*)?\.md$|^prd\b.*\.md$|^product-spec\.md$/i;
+export function defaultSpec(root, { product, notes, setup = false } = {}) {
+  if (setup) return FRESH_SPEC;
+  const specs = findOriginals(root, { product, notes }).filter((f) => f.where === 'repo' && SPEC_NAME.test(basename(f.path)));
+  return specs.length === 1 ? specs[0].path : null;
+}
 // "my-app" matches "my-app-handoff.md" and "2031-01-02 My App.html", never "my-appetite.md".
 const slug = (s) => `-${String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-`;
 
@@ -144,13 +154,13 @@ export function readBack(found, cmd) {
 // --new (isNew) is the owner saying docs/blueprint/ is THE Blueprint, whatever else sits beside it.
 // With no spec given and the Blueprint still unfilled (set up before NEW Step 1), the spec is where Step 1 writes it,
 // as for a fresh project; a filled Blueprint with no spec named keeps the Blueprint as the spec.
-export function ensureTruth(root, { product, spec, notes, isNew = false } = {}) {
+export function ensureTruth(root, { product, spec, notes, isNew = false, setup = false } = {}) {
   if (readTruth(root).exists) return { status: 'present' };
   const found = findOriginals(root, { product, notes });
   if ((isNew && existsSync(join(resolve(root), 'docs', 'blueprint'))) || (found.length === 1 && found[0].path === 'docs/blueprint')) {
     const bpYaml = join(resolve(root), 'docs', 'blueprint', 'blueprint.yaml');
     const unfilled = existsSync(bpYaml) && /^as_of:\s*"?</m.test(readFileSync(bpYaml, 'utf8'));
-    if (spec === undefined) spec = unfilled ? FRESH_SPEC : null;
+    if (spec === undefined) spec = setup && unfilled ? FRESH_SPEC : defaultSpec(root, { product, notes });
     writeTruth(root, { blueprint: 'docs/blueprint', page: 'docs/blueprint/BLUEPRINT.md', spec });
     return { status: 'written', truth: readTruth(root).truth };
   }
@@ -190,7 +200,7 @@ function copyTemplate(root, product) {
 // is ADOPTED: recorded in .bob/truth.json as "original", with the facts folder made from the template if there is
 // none; the owner's session then fills the facts from it. Adopting never makes a page THE Blueprint and never writes a
 // second narrative. Once .bob/truth.json exists, this never copies the template again, whatever folder it names.
-export function installBlueprint(root, { product, blueprint, spec, page, original, isNew = false, notes } = {}) {
+export function installBlueprint(root, { product, blueprint, spec, page, original, isNew = false, notes, setup = false } = {}) {
   if (!product || !String(product).trim()) throw new Error('installBlueprint: a product name is needed');
   const dir = join(resolve(root), 'docs', 'blueprint');
   const truth = readTruth(root);
@@ -218,7 +228,7 @@ export function installBlueprint(root, { product, blueprint, spec, page, origina
     writeTruth(root, { blueprint: 'docs/blueprint', page: page || 'docs/blueprint/BLUEPRINT.md', spec: specValue, original: origs });
     return { adopted: true, truth: readTruth(root).truth, originals: origs, created: made.created, render: made.render };
   }
-  if (existsSync(dir)) return { created: false, dir, pointer: ensureTruth(root, { product, spec: spec === undefined ? undefined : specValue, notes, isNew }) };
+  if (existsSync(dir)) return { created: false, dir, pointer: ensureTruth(root, { product, spec: spec === undefined ? undefined : specValue, notes, isNew, setup }) };
   if (!isNew) {
     const found = findOriginals(root, { product, notes });
     if (found.length) return { needsAnswer: true, found };
@@ -227,7 +237,7 @@ export function installBlueprint(root, { product, blueprint, spec, page, origina
   if (!made.created) return { created: false, dir };
   // A fresh Blueprint's spec is docs/product-spec.md from the start: NEW Step 1 writes it there (from the Product
   // chapter template), and the template's blueprint.yaml names the same path. --spec none keeps the Blueprint as spec.
-  writeTruth(root, { blueprint: 'docs/blueprint', page: 'docs/blueprint/BLUEPRINT.md', spec: spec === undefined ? FRESH_SPEC : specValue });
+  writeTruth(root, { blueprint: 'docs/blueprint', page: 'docs/blueprint/BLUEPRINT.md', spec: spec === undefined ? defaultSpec(root, { product, notes, setup }) : specValue });
   return { created: true, dir, render: made.render };
 }
 
@@ -243,7 +253,7 @@ function main() {
     process.exit(2);
   }
   try {
-    const r = installBlueprint(root, { product: get('--product'), blueprint: get('--blueprint'), spec: get('--spec'), page: get('--page'), original: get('--original'), isNew: argv.includes('--new') });
+    const r = installBlueprint(root, { product: get('--product'), blueprint: get('--blueprint'), spec: get('--spec'), page: get('--page'), original: get('--original'), isNew: argv.includes('--new'), setup: argv.includes('--setup') });
     if (r.needsAnswer) {
       console.log(readBack(r.found, `node <bob>/scripts/lib/install-blueprint.mjs ${root} --product ${get('--product')}`));
       process.exit(3);

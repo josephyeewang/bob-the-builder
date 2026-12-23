@@ -173,6 +173,28 @@ for i in 01 02 03 04 05 06 07 08 09 10 11 12 13; do row "$TMP/p4" "R-$i" "r$i" H
 expect "13 of 14 rows done: the bar is not full (rounded down)" 0 "H Hardening ▓▓▓▓▓▓░ 13/14" -- node "$PR" "$TMP/p4"
 expect "Bob's own progress line is counted from its rows" 0 "^Progress: .*overall [0-9]+/[0-9]+ rows done" -- node "$PR" "$BOB"
 
+# The evolution count (modes/evolve.md): rows sized M or L, done after the latest done Hardening row.
+erow() { printf 'id: "%s"\nwhat: "%s"\nmilestone: %s\nsize: %s\nstatus: %s\ndate: %s\n' "$2" "$3" "$4" "$5" "$6" "$7" > "$1/docs/blueprint/rows/$2.yaml"; }
+clean "$TMP/e1"; mkdir -p "$TMP/e1/docs/blueprint/rows"
+printf 'product: "made-up"\nmilestones:\n  - id: B1\n    name: "Foundations"\n  - id: H\n    name: "Hardening"\n' > "$TMP/e1/docs/blueprint/blueprint.yaml"
+erow "$TMP/e1" R-1 "build" B1 M "done" 2031-01-02; erow "$TMP/e1" R-H1 "security" H S "done" 2031-02-01
+expect "no evolution since the last hardening: 0 of 5" 0 "evolutions since last hardening: 0 of 5" -- node "$PR" "$TMP/e1"
+erow "$TMP/e1" R-E1 "export" "" M "done" 2031-02-10; erow "$TMP/e1" R-E2 "search" "" L "done" 2031-02-20; erow "$TMP/e1" R-E3 "typo fix" "" S "done" 2031-02-21
+erow "$TMP/e1" R-E4 "import" "" M building ""
+expect "Medium and Large rows done after the last hardening count; a Small one and an open one do not (2 of 5)" 0 "evolutions since last hardening: 2 of 5" -- node "$PR" "$TMP/e1"
+erow "$TMP/e1" R-E5 "a" "" M "done" 2031-03-01; erow "$TMP/e1" R-E6 "b" "" M "done" 2031-03-02; erow "$TMP/e1" R-E7 "c" "" L "done" 2031-03-03
+expect "at 5, it says targeted hardening is due" 0 "evolutions since last hardening: 5 of 5 \(targeted hardening due\)" -- node "$PR" "$TMP/e1"
+erow "$TMP/e1" R-H2 "spec-code" H S "done" 2031-03-10
+expect "a newer done hardening row resets the count" 0 "evolutions since last hardening: 0 of 5" -- node "$PR" "$TMP/e1"
+printf 'id: "R-E8"\nwhat: "unclassified"\nstatus: done\ndate: 2031-03-12\n' > "$TMP/e1/docs/blueprint/rows/R-E8.yaml"
+expect "planted: a done row since the last hardening with no size -> unknown, never a silent zero" 0 "evolutions since last hardening: unknown — an evolution without a row size or done date \(R-E8\)" -- node "$PR" "$TMP/e1"
+clean "$TMP/e2"; mkdir -p "$TMP/e2/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/e2/docs/blueprint/blueprint.yaml"
+erow "$TMP/e2" R-H1 "security" H S planned ""
+expect "no hardening done yet: no evolution count shown" 0 "" -- bash -c "! node '$PR' '$TMP/e2' | grep -q 'evolutions since'"
+# A pointer saying "the Blueprint is the spec" while docs/product-spec.md exists names the wrong spec.
+clean "$TMP/sp1"; sed -i.bak 's#"docs/product-spec.md"#null#' "$TMP/sp1/.bob/truth.json"
+expect "planted: spec null while docs/product-spec.md exists -> FAILS, asking to name it" 1 '"spec" is null .*but docs/product-spec\.md exists' -- node "$TC" "$TMP/sp1"
+
 echo "Bob's own repo (Rule 33) — read only"
 expect "Bob has one truth: its .bob/truth.json names docs/blueprint/" 0 "one truth — Blueprint docs/blueprint" -- node "$TC" "$BOB"
 

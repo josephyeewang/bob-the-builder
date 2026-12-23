@@ -8,7 +8,7 @@ This document defines Bob's selection logic.
 
 When AUDIT mode is invoked, Bob reads (silently — no questions):
 1. The Blueprint `.bob/truth.json` names — phase status (its rows); `docs/build-manifest.md` — complexity classification
-2. `docs/product-spec.md` — target audience, success metrics, monetization plan
+2. the spec `.bob/truth.json` names (`docs/product-spec.md` by default) — target audience, success metrics, monetization plan
 3. `docs/architecture-contract.md` — observability plan, threat model, AI use, deployment posture
 4. `audit-artifacts/audit-history.json` — what was audited before, when, what's still open
 5. Code state — is it deployed? does it have a UI? does it have AI?

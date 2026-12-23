@@ -63,16 +63,44 @@ export function countProgress(folder) {
   const done = out.reduce((n, g) => n + g.done, 0);
   const total = out.reduce((n, g) => n + g.total, 0);
   const hardeningPlanned = out.some((g) => g.id && HARDENING.test(g.name || g.id));
-  return { groups: out, done, total, hardeningPlanned };
+  const hardeningIds = new Set(milestones.filter((m) => HARDENING.test(str(m.name) || str(m.id))).map((m) => str(m.id)));
+  return { groups: out, done, total, hardeningPlanned, evolutions: countEvolutions(live, hardeningIds) };
+}
+
+// The EVOLVE hardening trigger (modes/evolve.md): Medium and Large evolutions done since the last hardening pass.
+// EVOLVE E1 creates (or names) the row each Medium+ evolution delivers, with `size:` set to E1's class (S, M or L), and
+// E5 ticks it done; the merge tick writes the done date into the row's `date`. So the count is: rows done with size M
+// or L, outside a hardening milestone, dated after the latest done hardening row. It is never a silent zero: a done
+// row after the last hardening with no size or no date makes it "unknown", because it may be an unclassified evolution.
+// → { state: 'na' } (no hardening done yet: the build itself is still running) | { state: 'known', n, since }
+//   | { state: 'unknown', rows }
+export const EVOLUTION_THRESHOLD = 5;
+export function countEvolutions(rows, hardeningIds) {
+  const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(str(v));
+  const done = rows.filter((r) => str(r.status) === 'done');
+  const hardened = done.filter((r) => hardeningIds.has(str(r.milestone)) && isDay(r.date)).map((r) => str(r.date)).sort();
+  if (!hardened.length) return { state: 'na' };
+  const since = hardened[hardened.length - 1];
+  const after = done.filter((r) => !hardeningIds.has(str(r.milestone)) && (!isDay(r.date) || str(r.date) > since));
+  const unclear = after.filter((r) => !isDay(r.date) || !['S', 'M', 'L'].includes(str(r.size)));
+  if (unclear.length) return { state: 'unknown', rows: unclear.map((r) => str(r.id) || '?') };
+  return { state: 'known', n: after.filter((r) => ['M', 'L'].includes(str(r.size))).length, since };
+}
+export function evolutionText(e) {
+  if (!e || e.state === 'na') return null;
+  if (e.state === 'unknown') return `evolutions since last hardening: unknown — an evolution without a row size or done date (${e.rows.join(', ')})`;
+  return `evolutions since last hardening: ${e.n} of ${EVOLUTION_THRESHOLD}${e.n >= EVOLUTION_THRESHOLD ? ' (targeted hardening due)' : ''}`;
 }
 
 export function progressLine(root) {
   const { folder, page } = locate(path.resolve(root));
   if (!folder) return `Progress: no rows to count — the Blueprint is ${page}; read its progress there.`;
-  const { groups, done, total, hardeningPlanned } = countProgress(folder);
+  const { groups, done, total, hardeningPlanned, evolutions } = countProgress(folder);
   if (!total) return 'Progress: no rows yet — the Blueprint has no roadmap rows in scope.';
   const parts = groups.map((g) => `${g.id ? `${g.id}${g.name ? ` ${g.name}` : ''}` : 'No milestone'} ${bar(g.done, g.total)} ${g.done}/${g.total}`);
   if (!hardeningPlanned) parts.push('hardening: not planned yet');
+  const evo = evolutionText(evolutions);
+  if (evo) parts.push(evo);
   return `Progress: ${parts.join(' · ')} · overall ${done}/${total} rows done${hardeningPlanned ? '' : ' (not complete: hardening is not planned yet)'}`;
 }
 

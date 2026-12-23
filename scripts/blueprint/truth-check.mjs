@@ -167,6 +167,12 @@ export function checkTruth(root, { also = [] } = {}) {
     }
   }
 
+  // A pointer that says "the Blueprint is the spec" while a Product Spec file exists names the wrong spec (UPGRADE leaves
+  // spec null when none existed yet; NEW Step 1 may write one later).
+  if (truth.spec === null && fs.existsSync(path.join(root, 'docs', 'product-spec.md'))) {
+    findings.push(`${TRUTH_FILE}: "spec" is null (the Blueprint is the spec), but docs/product-spec.md exists. Name it: "spec": "docs/product-spec.md".`);
+  }
+
   // 3. The instruction files name no other status, truth, read-first or product-context file.
   const ok = allowedRefs(root, truth);
   const specName = truth.spec ? truth.spec : 'none (the Blueprint is the spec)';

@@ -501,7 +501,8 @@ fi
 # ──────────────────────────────────────────────────────────────────────
 if command -v node >/dev/null 2>&1; then
   BP_RC=0
-  node "$BOB_ROOT/scripts/lib/install-blueprint.mjs" "$PROJECT_DIR" --product "$PROJECT_NAME" ${BP_ARGS[@]+"${BP_ARGS[@]}"} || BP_RC=$?
+  # --setup: a new project's pointer names docs/product-spec.md as its spec from the start, because NEW Step 1 writes it.
+  node "$BOB_ROOT/scripts/lib/install-blueprint.mjs" "$PROJECT_DIR" --product "$PROJECT_NAME" --setup ${BP_ARGS[@]+"${BP_ARGS[@]}"} || BP_RC=$?
   if [[ "$BP_RC" == 3 ]]; then
     echo "   ⚠ No Blueprint was made: ask the owner the question above, then run setup again with their answer:"
     echo "     bash $BOB_PATH_DISPLAY/scripts/bob-init.sh $PROJECT_NAME --original <path> --spec <path|none>   (or --new)"
