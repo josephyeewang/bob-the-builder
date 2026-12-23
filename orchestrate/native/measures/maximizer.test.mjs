@@ -1,4 +1,4 @@
-// O9 "Keeps going": the four measures maximizer.mjs counts, on fixtures, and their lines on the scorecard page.
+// O9 "Keeps going": the six measures maximizer.mjs counts, on fixtures, and their lines on the scorecard page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -329,7 +329,7 @@ test('idle slots: judged against the start list ready.mjs recorded; rows it said
   ];
   const prs = [
     span(11, at(3, 10), { body: 'Row: R-U1', merged: at(3, 18) }),
-    span(12, at(4, 18), { body: 'Row: R-ELSE', merged: at(4, 20) }), // a start for another row takes nothing off the list
+    span(12, at(4, 18), { body: 'Row: R-ELSE', merged: at(4, 20) }), // takes one of the 3 slots; 2 stay free for R-W
     span(13, at(5, 10), { body: 'Row: R-W', merged: at(5, 12) }), // R-W started the next day: idle on the 4th
   ];
   const doneAt = new Map([['R-DONE', Date.parse(at(4, 14))]]);
@@ -343,6 +343,20 @@ test('idle slots: judged against the start list ready.mjs recorded; rows it said
     ['2026-12-20', [], 'not-over'],
   ]);
   assert.deepEqual([r.recorded, r.judged, r.idleRowDays, r.daysWithIdle], [6, 3, 1, 1]);
+  // Work started after the look takes a slot whatever it is for: idle = min(unstarted, cap − running − started later).
+  const slots = idleSlots([
+    rec(9, 9, ['R-a', 'R-b'], ['R-a', 'R-b']), // 1 running, an off-list row started: 3 − 1 − 1 = 1 slot, 2 unstarted → 1
+    rec(10, 9, ['R-1', 'R-2', 'R-3'], ['R-1', 'R-2', 'R-3']), // 0 running, 3 others started: no slot left → 0
+  ], [
+    span(40, at(9, 8), { body: 'Row: R-RUN', merged: at(9, 20) }),
+    span(41, at(9, 11), { body: 'Row: R-z', merged: at(9, 19) }),
+    span(42, at(10, 10), { body: 'Row: R-x', merged: at(10, 18) }), span(43, at(10, 11), { body: 'Row: R-y', merged: at(10, 18) }),
+    span(44, at(10, 12), { body: 'No row: a fix', merged: at(10, 18) }),
+  ], { repo: 'o/r', from: win.from, to: NOW });
+  assert.deepEqual(slots.days.map((d) => [d.day, d.running, d.started, d.free, d.idle]), [
+    ['2026-12-09', 1, 1, 1, ['R-a']],
+    ['2026-12-10', 0, 3, 0, []],
+  ]);
   // ready.mjs's record line carries the start list it printed.
   const line = JSON.parse(topRecordLine({ repo: 'o/r', start: [{ id: 'R-1' }, { id: 'R-2' }], plan: { start: ['R-1'] }, prsKnown: true }, NOW));
   assert.deepEqual([line.ready, line.start], [['R-1', 'R-2'], ['R-1']]);

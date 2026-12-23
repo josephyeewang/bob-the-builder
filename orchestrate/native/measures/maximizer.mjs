@@ -302,14 +302,16 @@ const openAt = (spans, t) => spans.filter((s) => s.start <= t && (s.end === null
  * Free slots left idle (O9, Rule 35's caps): the front door judged against what ready.mjs itself told it to start. For
  * each local day with a ready.mjs record for `repo`, the day's last record is the day's final look; its `start` list is
  * what the "how to run" line said to start now, already sized by the cap and by Rule 35's file rules (a row it said to
- * wait on is never on it). A row on that list counts as an idle row-day when no pull request opened from the look to
- * the day's end names it and it was not already done by then (doneAt: Map id → ms of its ticking merge, as
- * topCardTaken reads it). Not judged, never guessed: a day whose last record has no `start` (written before ready.mjs
+ * wait on is never on it). A row on that list is unstarted when no pull request opened from the look to the day's end
+ * names it and it was not already done by then (doneAt: Map id → ms of its ticking merge, as topCardTaken reads it).
+ * Every pull request opened after the look takes a slot, for a listed row, another row or none, so idle row-days =
+ * min(unstarted rows, cap − pull requests open at the look − pull requests opened after it that day), never below 0
+ * (a close later that day is not counted as freeing a slot). Not judged, never guessed: a day whose last record has no `start` (written before ready.mjs
  * recorded it), one made without reading GitHub, and a day not over yet.
  * → { days: [{ day, start: [id], idle: [id], unjudged: false | 'no-start' | 'no-github' | 'not-over' }], recorded,
  *     judged, idleRowDays, daysWithIdle }
  */
-export function idleSlots(records, prs, { repo, from, to, doneAt = new Map() }) {
+export function idleSlots(records, prs, { repo, from, to, doneAt = new Map(), cap = CAPS.editingPerProject }) {
   const { spans } = openSpans(prs, { to });
   const lastOfDay = new Map();
   for (const r of records.filter((x) => x.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(x.at, { from, to })).sort((a, b) => a.at - b.at)) lastOfDay.set(localDay(new Date(r.at)), r);
@@ -318,9 +320,14 @@ export function idleSlots(records, prs, { repo, from, to, doneAt = new Map() }) 
     const dayEnd = addDays(dayStart(day), 1).getTime();
     const skip = !Array.isArray(r.start) ? 'no-start' : !r.prsKnown ? 'no-github' : dayEnd > to.getTime() ? 'not-over' : false;
     if (skip) { days.push({ day, start: r.start ?? [], idle: [], unjudged: skip }); continue; }
-    const taken = new Set(spans.filter((s) => s.start >= r.at && s.start < dayEnd).flatMap((s) => s.rows));
-    const idle = r.start.filter((id) => !taken.has(id) && !(doneAt.has(id) && doneAt.get(id) < dayEnd));
-    days.push({ day, start: r.start, idle, unjudged: false });
+    // Every pull request opened after the look takes a slot, for a listed row, another row or none; the open ones at
+    // the look already hold theirs. Idle is the unstarted listed rows, up to the slots still free.
+    const later = spans.filter((s) => s.start >= r.at && s.start < dayEnd);
+    const taken = new Set(later.flatMap((s) => s.rows));
+    const running = openAt(spans, r.at).length;
+    const free = Math.max(0, cap - running - later.length);
+    const unstarted = r.start.filter((id) => !taken.has(id) && !(doneAt.has(id) && doneAt.get(id) < dayEnd));
+    days.push({ day, start: r.start, running, started: later.length, free, idle: unstarted.slice(0, free), unjudged: false });
   }
   const judged = days.filter((d) => !d.unjudged);
   return { days, recorded: days.length, judged: judged.length, idleRowDays: judged.reduce((n, d) => n + d.idle.length, 0), daysWithIdle: judged.filter((d) => d.idle.length).length };
