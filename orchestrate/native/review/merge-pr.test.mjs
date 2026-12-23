@@ -9,7 +9,7 @@ import { tempDir } from '../../shared/test-tmp.mjs';
 import { sh } from '../../ao/blueprint/land-scenarios.test-helper.mjs';
 import { FakeGitHub, REPO, sha, green, fakeIo } from '../../ao/gate/fake-world.test-helper.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
-import { main, mayMerge, mergeOne, parseArgs, approvalComment, mergeBody, rowsNamed, tickAfterMerge, rowClaim, rowProblem, tickFilesProblem, tickMergeBody, NO_ROW_MIN } from './merge-pr.mjs';
+import { main, mayMerge, mergeOne, parseArgs, approvalComment, mergeBody, rowsNamed, tickAfterMerge, rowClaim, rowProblem, tickFilesProblem, tickMergeBody, blockOnlyEdits, NO_ROW_MIN } from './merge-pr.mjs';
 import { tickBranch, tickNoRow, isPushRefused, MERGE_MAY_CLEAR } from './tick-pr.mjs';
 import { READY_SCRIPT, readyNext, runReady } from './ready-next.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
@@ -721,7 +721,7 @@ test('R-RG-2: --tick skips the review only for a pull request that changes nothi
   assert.equal(tick.github.mergeCalls()[0].args.at(-1), tickMergeBody(HEAD));
   const code = world({ ...OWN, files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }, { status: 'modified', filename: 'src/app.js' }] }, { review: [], body: tickNoRow(5) });
   assert.equal(await mergeOne({ io: code.io, repo: REPO, n: 1, tickPr: true, print: code.print }), 1);
-  assert.match(code.out[0], /it was sent as a roadmap tick \(--tick\), but it changes src\/app\.js\. A tick may change only docs\/blueprint\/rows\/ docs\/blueprint\/BLUEPRINT\.md docs\/blueprint\/BLUEPRINT-deck\.html; anything else needs a normal review/);
+  assert.match(code.out[0], /it was sent as a roadmap tick \(--tick\), but it changes src\/app\.js\. A tick may change only docs\/blueprint\/rows\/ docs\/blueprint\/BLUEPRINT\.md docs\/blueprint\/BLUEPRINT-deck\.html, and inside another file's Blueprint blocks; anything else needs a normal review/);
   // Without --tick the same roadmap-only pull request still needs its review.
   const plain = world({ files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-1.yaml' }] }, { review: [], body: tickNoRow(5) });
   assert.equal(await mergeOne({ io: plain.io, repo: REPO, n: 1, print: plain.print }), 1);
@@ -810,4 +810,32 @@ test('Ready next after a merge writes no top-card line (the checkout has not pul
   execFileSync(process.execPath, [READY_SCRIPT, dir], { env, encoding: 'utf8' });
   const line = JSON.parse(readFileSync(record, 'utf8').trim());
   assert.deepEqual([line.repo, line.top, line.prsKnown], ['o/r', 'R-SM-1', false]);
+});
+
+// D-060: merge-pr --tick lets a file outside the tick paths through only when its change sits inside its Blueprint blocks.
+test('D-060: --tick accepts a spec whose change is only a block refill; an edit outside the block or a new block refuses', async () => {
+  const SPEC = 'docs/product-spec.md';
+  const spec = (rows, extra = '') => `# Product\n\nWhy.${extra}\n\n<!-- blueprint:roadmap -->\n${rows}\n<!-- /blueprint:roadmap -->\n`;
+  const BASE = 'a'.repeat(40), TIP = 'b'.repeat(40);
+  const before = spec('| R-1 | Drag | planned |');
+  const cases = [
+    ['refill only', spec('_none_'), null],
+    ['a line outside the block', spec('_none_', ' New claim.'), `it changes ${SPEC}`],
+    ['a new block', `${spec('_none_')}<!-- blueprint:goal -->\nx\n<!-- /blueprint:goal -->\n`, `it changes ${SPEC}`],
+  ];
+  for (const [name, after, want] of cases) {
+    const io = { gh: async (args) => {
+      const a = args.join(' ');
+      if (a.startsWith('api repos/acme/app/compare/main...')) return { code: 0, stdout: `${BASE}\n` };
+      const m = /contents\/(.+)\?ref=([0-9a-f]{40})$/.exec(a);
+      if (m) return { code: 0, stdout: m[2] === BASE ? before : after };
+      return { code: 1, stdout: '', stderr: `unknown ${a}` };
+    } };
+    const files = { paths: ['docs/blueprint/rows/R-1.yaml', SPEC], removed: [], files: [{ path: 'docs/blueprint/rows/R-1.yaml', status: 'modified' }, { path: SPEC, status: 'modified' }] };
+    files.confined = await blockOnlyEdits(io, 'acme/app', { base: 'main', head: TIP }, files);
+    assert.equal(tickFilesProblem(files), want, name);
+  }
+  // Not read, or an added file: refused.
+  assert.equal(tickFilesProblem({ paths: [SPEC], removed: [], confined: {} }), `it changes ${SPEC}`);
+  assert.equal(tickFilesProblem({ paths: [SPEC], removed: [] }), `it changes ${SPEC}`);
 });

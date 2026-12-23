@@ -7,6 +7,7 @@
 //     merge base that is in the branch the merge landed on (so a stacked pull request passed on feat-a..feat-b and then
 //     retargeted here, which merged all of feat-a, is flagged);
 //   - a commit no pull request made passes only when it is not a merge commit and changes nothing but the roadmap files
+//     (a file elsewhere counts only when its change sits wholly inside its Blueprint blocks: rules.mjs diffConfinedToBlocks)
 //     tick-row-native.mjs writes after a merge (TICK_PATHS);
 //   - so does a merged pull request with no review pass when it is a roadmap tick: its head branch is this
 //     repository's own `bob/tick-…` (TICK_BRANCH_PREFIX), its head's statuses were read in full (a list, fewer than
@@ -42,8 +43,22 @@
 //                  push no run checked (a CI skip marker) is examined by the next. Unset: from github.event.before only.
 
 import { execFileSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { existsSync, realpathSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// "Diff confined to Blueprint blocks" lives once, in the Blueprint's scripts/blueprint/rules.mjs (D-060). This file is
+// copied alone into a product's .github/workflows/, so it is found beside the checkout either way: two folders up from
+// there, or three from orchestrate/native/review/ in Bob. Not found (a product without the Blueprint checks), no file
+// outside the tick paths ever passes as a tick: the safe answer.
+let confinedTest = null;
+for (const rel of ['../../scripts/blueprint/rules.mjs', '../../../scripts/blueprint/rules.mjs']) {
+  const u = new URL(rel, import.meta.url);
+  if (!existsSync(fileURLToPath(u))) continue;
+  try { confinedTest = (await import(u.href)).diffConfinedToBlocks ?? null; } catch { confinedTest = null; }
+  if (confinedTest) break;
+}
+/** Whether a file's change (whole text before and after) is only a Blueprint block refill. → bool, false when unsure. */
+export const diffConfined = (before, after) => (typeof confinedTest === 'function' ? confinedTest(before, after) === true : false);
 
 export const DEFAULT_BRANCH = 'main';
 export const CONTEXT = 'bob/review'; // ao/review/stamp.mjs STATUS_CONTEXT; this file is copied alone, so it is named here
@@ -74,6 +89,23 @@ export function onlyTickFiles(files, tickPaths) {
   const paths = words(tickPaths);
   return Array.isArray(files) && files.length > 0 && files.every((f) => paths.some((p) => (p.endsWith('/') ? String(f).startsWith(p) : f === p)));
 }
+
+/**
+ * True when every changed path is a tick path, or a file whose change `confined(path)` says sits only inside its
+ * Blueprint blocks (the page builder's refill, D-060). TICK_PATHS is never widened for this.
+ */
+export function tickChange(files, tickPaths, confined = () => false) {
+  return Array.isArray(files) && files.length > 0 && files.every((f) => onlyTickFiles([f], tickPaths) || confined(f) === true);
+}
+
+/** A file's whole text at a commit, read raw from GitHub, or null when it isn't there or can't be read. */
+export function fileAt(run, repo, file, ref) {
+  if (!SHA.test(String(ref ?? ''))) return null;
+  const at = String(file).split('/').map(encodeURIComponent).join('/');
+  try { return run('gh', ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${at}?ref=${ref}`]); } catch { return null; }
+}
+/** → (path) => whether that file's change from `parent` to `sha` is confined to its Blueprint blocks. */
+export const confinedAt = (run, repo, sha, parent) => (file) => diffConfined(fileAt(run, repo, file, parent), fileAt(run, repo, file, sha));
 
 /**
  * The push itself. → { ignore: reason } | { flag: reason } | null (go on and compare)
@@ -127,12 +159,12 @@ export const passedFrom = (statuses) => PASSED.exec(String(statuses.find((s) => 
  * One commit of the push. prs: GitHub's pull requests for it; inPush: the push's commit shas; files: its changed
  * paths (null when not read). → { pr } | { tick: true } | { why }
  */
-export function commitVerdict({ commit, prs, inPush, files, tickPaths = DEFAULT_TICK_PATHS }) {
+export function commitVerdict({ commit, prs, inPush, files, tickPaths = DEFAULT_TICK_PATHS, confined = () => false }) {
   const pr = (Array.isArray(prs) ? prs : []).find((p) => p?.merged_at && inPush.has(p.merge_commit_sha));
   if (pr) return { pr };
   if ((commit.parents ?? []).length !== 1) return { why: 'is a merge commit no merged pull request made' };
   if (Array.isArray(files) && files.length >= FILES_MAX) return { why: `changes ${FILES_MAX} or more files, more than one reading shows` };
-  if (onlyTickFiles(files, tickPaths)) return { tick: true };
+  if (tickChange(files, tickPaths, confined)) return { tick: true };
   return { why: 'reached the branch without a merged pull request' };
 }
 
@@ -174,6 +206,7 @@ const readJson = (run, args) => JSON.parse(run('gh', args) || 'null');
  * merge) and changes nothing but the tick paths, read whole. → bool
  */
 export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths }) {
+  const parent = byMerge.get(pr.merge_commit_sha)?.parents?.[0]?.sha;
   if (!String(pr.head?.ref ?? '').startsWith(TICK_BRANCH_PREFIX)) return false;
   if (String(pr.head?.repo?.full_name ?? '').toLowerCase() !== String(repo).toLowerCase()) return false;
   const mine = commits.filter((c) => found.get(c.sha)?.pr?.number === pr.number);
@@ -183,7 +216,8 @@ export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })
   // As merge-pr --tick (tickFilesProblem): no file removed, and none renamed in from outside the tick paths, whose old
   // place changes too.
   if (files.some((f) => f?.status === 'removed' || (f?.previous_filename && !onlyTickFiles([f.previous_filename], tickPaths)))) return false;
-  return files.length < FILES_MAX && onlyTickFiles(files.map((f) => f?.filename), tickPaths);
+  // A file outside the tick paths passes only when its change is the page builder's block refill (D-060).
+  return files.length < FILES_MAX && tickChange(files.map((f) => f?.filename), tickPaths, confinedAt(run, repo, pr.merge_commit_sha, parent));
 }
 
 /**
@@ -224,7 +258,7 @@ export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
             const v = commitVerdict({ commit, prs: readJson(run, ['api', `repos/${repo}/commits/${commit.sha}/pulls`]), inPush, files: null, tickPaths });
             if (v.pr) { found.set(commit.sha, v); continue; }
             if (!files.has(commit.sha)) files.set(commit.sha, (readJson(run, ['api', `repos/${repo}/commits/${commit.sha}`])?.files ?? []).map((f) => f?.filename));
-            const w = commitVerdict({ commit, prs: [], inPush, files: files.get(commit.sha), tickPaths });
+            const w = commitVerdict({ commit, prs: [], inPush, files: files.get(commit.sha), tickPaths, confined: confinedAt(run, repo, commit.sha, commit.parents?.[0]?.sha) });
             found.set(commit.sha, w);
             if (!w.tick) still.push(commit); // a roadmap tick needs no pull request, so no wait for one
           }

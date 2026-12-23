@@ -77,7 +77,7 @@ test('pushProblem and commitVerdict: the push, then each commit', () => {
 /** commits: the push's, oldest first; pulls[sha] and files[sha] per commit; statuses: the pull request head's. */
 /** ancestry: "from...to" comparisons that answer 'ahead' (the pass's merge base is in the branch the merge landed on). */
 /** runs: the head shas of the workflow's successful runs, newest first (null: the lookup fails); behind: "from...to" pairs answering 'ahead'. */
-function fakeRun({ commits = [C(MERGE)], status = 'ahead', total = null, pulls = { [MERGE]: [PR] }, files = {}, statuses = [], open = [], fail = null, lateBy = 0, ancestry = [`${MB.slice(0, 12)}...${BEFORE}`], runs = null, behind = [] } = {}) {
+function fakeRun({ commits = [C(MERGE)], status = 'ahead', total = null, pulls = { [MERGE]: [PR] }, files = {}, statuses = [], open = [], fail = null, lateBy = 0, ancestry = [`${MB.slice(0, 12)}...${BEFORE}`], runs = null, behind = [], contents = {} } = {}) {
   const calls = [];
   const lookups = {};
   const run = (cmd, args) => {
@@ -97,6 +97,8 @@ function fakeRun({ commits = [C(MERGE)], status = 'ahead', total = null, pulls =
     if (m) return JSON.stringify(statuses);
     m = /^api repos\/acme\/app\/commits\/([0-9a-f]{40})$/.exec(a);
     if (m) return JSON.stringify({ files: (files[m[1]] ?? ['src/app.js']).map((f) => (typeof f === 'string' ? { filename: f } : f)) });
+    m = /^api -H Accept: application\/vnd\.github\.raw repos\/acme\/app\/contents\/(.+)\?ref=([0-9a-f]{40})$/.exec(a);
+    if (m) { const t = contents[`${decodeURIComponent(m[1])}@${m[2]}`]; if (t === undefined) throw Object.assign(new Error('not found'), { stderr: 'HTTP 404' }); return t; }
     if (args[0] === 'issue' && args[1] === 'list') return JSON.stringify(open);
     if (args[0] === 'issue' && args[1] === 'create') return '';
     throw new Error(`unknown call ${a}`);
@@ -330,4 +332,33 @@ test('R-RG-2: a merged roadmap tick pull request (only the tick paths, one squas
   const merged = fakeRun({ commits: [C(TICK, 2)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: TICK_FILES }, statuses: [] });
   check({ ...ENV, CHECK_SHA: TICK }, { run: merged.run });
   assert.equal(merged.created().length, 1);
+});
+
+// D-060: the page builder refills <!-- blueprint:<kind> --> blocks in hand-written files, so a tick may carry such a
+// file, but only when every change in it sits inside its blocks (rules.mjs diffConfinedToBlocks). TICK_PATHS is not widened.
+const SPEC = 'docs/product-spec.md';
+const specText = (rows, extra = '') => `# Product\n\nWhy it exists.${extra}\n\n<!-- blueprint:roadmap -->\n${rows}\n<!-- /blueprint:roadmap -->\n`;
+test('D-060: a tick that refills a spec\'s roadmap block passes; one that edits outside the block, or adds a block, is flagged', () => {
+  const before = specText('| R-1 | Drag | planned |');
+  const cases = [
+    ['refill only', specText('_No open roadmap row yet._'), 0],
+    ['a line outside the block', specText('_No open roadmap row yet._', ' And a new claim.'), 1],
+    ['a new block', `${specText('_No open roadmap row yet._')}\n<!-- blueprint:goal -->\nx\n<!-- /blueprint:goal -->\n`, 1],
+  ];
+  for (const [name, after, flagged] of cases) {
+    // A direct push (no pull request)...
+    const push = fakeRun({ commits: [C(TICK)], pulls: {}, files: { [TICK]: [...TICK_FILES, SPEC] }, contents: { [`${SPEC}@${BEFORE}`]: before, [`${SPEC}@${TICK}`]: after } });
+    assert.equal(check({ ...ENV, CHECK_SHA: TICK }, { run: push.run }), 0);
+    assert.equal(push.created().length, flagged, `direct push, ${name}`);
+    // ...and a merged tick pull request.
+    const TICK_PR = { number: 9, merged_at: '2026-12-16T10:00:00Z', merge_commit_sha: TICK, head: { sha: sha('9'), ref: 'bob/tick-R-1-7', repo: { full_name: 'Acme/App' } } };
+    const pr = fakeRun({ commits: [C(TICK)], pulls: { [TICK]: [TICK_PR] }, files: { [TICK]: [...TICK_FILES, SPEC] }, statuses: [], contents: { [`${SPEC}@${BEFORE}`]: before, [`${SPEC}@${TICK}`]: after } });
+    check({ ...ENV, CHECK_SHA: TICK }, { run: pr.run });
+    assert.equal(pr.created().length, flagged, `tick pull request, ${name}`);
+  }
+  // A spec that could not be read is never a tick.
+  const unread = fakeRun({ commits: [C(TICK)], pulls: {}, files: { [TICK]: [...TICK_FILES, SPEC] } });
+  check({ ...ENV, CHECK_SHA: TICK }, { run: unread.run });
+  assert.equal(unread.created().length, 1);
+  assert.equal(tickPathsFrom(''), DEFAULT_TICK_PATHS, 'TICK_PATHS is not widened');
 });
