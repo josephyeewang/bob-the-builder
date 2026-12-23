@@ -1,54 +1,54 @@
 {
   "modules": [
     {
-      "bytes": 52389,
-      "download": "https://github.com/josephyeewang/bob-the-builder/releases/download/skills-c509c45704af537eba192c2fc6a24e0b83d2a107/verdict.zip",
+      "bytes": 52385,
+      "download": "https://github.com/josephyeewang/bob-the-builder/releases/download/skills-cb26826732e74c8e1d5e0aec623c94d0653c3436/verdict.zip",
       "id": "verdict",
       "optionalModules": [],
       "origin": "Workflow",
-      "sha256": "1c023950ccddad12dba2543c19c331edf02386dc6c11331f2977b5c13a1db281",
-      "source": "https://github.com/josephyeewang/bob-the-builder/tree/c509c45704af537eba192c2fc6a24e0b83d2a107/skills/verdict",
-      "sourceCommit": "c509c45704af537eba192c2fc6a24e0b83d2a107",
+      "sha256": "3d36466dc662b19466fc278894fcf45244939f2738f457c13686c273b7099ece",
+      "source": "https://github.com/josephyeewang/bob-the-builder/tree/cb26826732e74c8e1d5e0aec623c94d0653c3436/skills/verdict",
+      "sourceCommit": "cb26826732e74c8e1d5e0aec623c94d0653c3436",
       "summary": "Evaluate tools against your projects and workflow.",
       "title": "Verdict"
     },
     {
-      "bytes": 105835,
-      "download": "https://github.com/josephyeewang/bob-the-builder/releases/download/skills-c509c45704af537eba192c2fc6a24e0b83d2a107/design-gallery.zip",
+      "bytes": 105836,
+      "download": "https://github.com/josephyeewang/bob-the-builder/releases/download/skills-cb26826732e74c8e1d5e0aec623c94d0653c3436/design-gallery.zip",
       "id": "design-gallery",
       "optionalModules": [
         "design-mockups"
       ],
       "origin": "Bob",
-      "sha256": "c14d5f2e88fd6978f8b480186d8c8922efefb1927cd3505ab901011b0aa81e20",
-      "source": "https://github.com/josephyeewang/bob-the-builder/tree/c509c45704af537eba192c2fc6a24e0b83d2a107/skills/design-gallery",
-      "sourceCommit": "c509c45704af537eba192c2fc6a24e0b83d2a107",
+      "sha256": "85dc6a8c3fd1a68e0acada6c62d8b53af092f7580fc8d88cdd68095e8516bf48",
+      "source": "https://github.com/josephyeewang/bob-the-builder/tree/cb26826732e74c8e1d5e0aec623c94d0653c3436/skills/design-gallery",
+      "sourceCommit": "cb26826732e74c8e1d5e0aec623c94d0653c3436",
       "summary": "Explore visual directions before committing to a design.",
       "title": "Design Gallery"
     },
     {
-      "bytes": 30855,
-      "download": "https://github.com/josephyeewang/bob-the-builder/releases/download/skills-c509c45704af537eba192c2fc6a24e0b83d2a107/design-mockups.zip",
+      "bytes": 30854,
+      "download": "https://github.com/josephyeewang/bob-the-builder/releases/download/skills-cb26826732e74c8e1d5e0aec623c94d0653c3436/design-mockups.zip",
       "id": "design-mockups",
       "optionalModules": [
         "design-gallery"
       ],
       "origin": "Bob",
-      "sha256": "e431533e53b971c62b22b45129721690e0ac8c015c9cf4c518c765bb4703489c",
-      "source": "https://github.com/josephyeewang/bob-the-builder/tree/c509c45704af537eba192c2fc6a24e0b83d2a107/skills/design-mockups",
-      "sourceCommit": "c509c45704af537eba192c2fc6a24e0b83d2a107",
+      "sha256": "3d4a4cd83d7072f5d508461dbd5a2b4c24a222a4039983aef79b7cb078b74782",
+      "source": "https://github.com/josephyeewang/bob-the-builder/tree/cb26826732e74c8e1d5e0aec623c94d0653c3436/skills/design-mockups",
+      "sourceCommit": "cb26826732e74c8e1d5e0aec623c94d0653c3436",
       "summary": "Generate image concepts for websites and landing pages.",
       "title": "Design Mockups"
     },
     {
-      "bytes": 4399,
-      "download": "https://github.com/josephyeewang/bob-the-builder/releases/download/skills-c509c45704af537eba192c2fc6a24e0b83d2a107/pushall.zip",
+      "bytes": 4397,
+      "download": "https://github.com/josephyeewang/bob-the-builder/releases/download/skills-cb26826732e74c8e1d5e0aec623c94d0653c3436/pushall.zip",
       "id": "pushall",
       "optionalModules": [],
       "origin": "Workflow",
-      "sha256": "bcb539fc84da5b7c90d0dcc81fbf6c2ff7003875be0cab32879b799765bb722b",
-      "source": "https://github.com/josephyeewang/bob-the-builder/tree/c509c45704af537eba192c2fc6a24e0b83d2a107/skills/pushall",
-      "sourceCommit": "c509c45704af537eba192c2fc6a24e0b83d2a107",
+      "sha256": "03f6af3c3535a0b95e6442582c75ba22c6b329a859404f37c5f88ef7ecdf2996",
+      "source": "https://github.com/josephyeewang/bob-the-builder/tree/cb26826732e74c8e1d5e0aec623c94d0653c3436/skills/pushall",
+      "sourceCommit": "cb26826732e74c8e1d5e0aec623c94d0653c3436",
       "summary": "Save verified work with a clear handoff.",
       "title": "PushAll"
     }
@@ -56,5 +56,5 @@
   "preview": false,
   "repository": "josephyeewang/bob-the-builder",
   "schemaVersion": 1,
-  "sourceCommit": "c509c45704af537eba192c2fc6a24e0b83d2a107"
+  "sourceCommit": "cb26826732e74c8e1d5e0aec623c94d0653c3436"
 }
