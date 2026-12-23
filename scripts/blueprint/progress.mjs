@@ -27,7 +27,8 @@ const OUT_OF_SCOPE = new Set(['dropped', 'parked']);
 const HARDENING = /harden/i;
 const WIDTH = 7;
 const bar = (done, total) => {
-  const n = total ? Math.round((done / total) * WIDTH) : 0;
+  // Rounded down, so the bar is full only when every row is done (19/20 never looks finished).
+  const n = total ? Math.floor((done / total) * WIDTH) : 0;
   return '▓'.repeat(n) + '░'.repeat(WIDTH - n);
 };
 const str = (v) => (v === null || v === undefined ? '' : String(v)).trim();

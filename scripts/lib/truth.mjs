@@ -8,8 +8,9 @@
 //
 // THE FILE (JSON):
 //   {
-//     "blueprint": "<THE Blueprint: always a facts folder (decided.yaml, blueprint.yaml, rows/); docs/blueprint by
-//                   default, another folder, or private:<label>>",
+//     "blueprint": "<THE Blueprint: always a facts folder (decided.yaml, blueprint.yaml, rows/). Inside the repo it
+//                   is always docs/blueprint (every Bob tool reads it there); private:<label> names a facts folder
+//                   kept outside the repo, whose own tools run where it lives>",
 //     "page":      "<the rendered page people read (docs/blueprint/BLUEPRINT.md by default; a project's own page
 //                   builder is fine as long as it reads the facts)>",
 //     "spec":      "<THE product spec, or null when the Blueprint is the spec>",
@@ -37,6 +38,9 @@ export const TRUTH_POINTER_LINE = 'The one Blueprint, spec and status: see .bob/
 const FIELDS = ['blueprint', 'page', 'spec', 'original', 'status', 'notes'];
 // The fact file that makes a folder a Blueprint facts folder.
 export const FACTS_MARK = 'decided.yaml';
+// The only values "blueprint" may take: the repo's docs/blueprint, or a private facts folder (D-059).
+export const REPO_FACTS = 'docs/blueprint';
+export const isBlueprintValue = (v) => v.replace(/^\.\//, '').replace(/\/+$/, '') === REPO_FACTS || v.startsWith(PRIVATE);
 export const originalsOf = (t) => (t && t.original ? (Array.isArray(t.original) ? t.original : [t.original]) : []);
 
 export const PRIVATE = 'private:';
@@ -75,6 +79,9 @@ export function validateTruth(t) {
     if (typeof t[k] !== 'string' || !t[k].trim()) errs.push(`"${k}" must name a path`);
   }
   if (!(t.spec === null || (typeof t.spec === 'string' && t.spec.trim()))) errs.push('"spec" must name a path, or be null when the Blueprint is the spec');
+  if (typeof t.blueprint === 'string' && t.blueprint.trim() && !isBlueprintValue(t.blueprint)) {
+    errs.push(`"blueprint" is ${t.blueprint}; inside the repo THE Blueprint is always docs/blueprint (every Bob tool reads it there), or private:<label> for a facts folder kept outside the repo. Record a page, PRD or design as "original" instead`);
+  }
   for (const k of ['blueprint', 'page', 'spec']) {
     if (typeof t[k] === 'string' && /^(\/|~|[A-Za-z]:[\\/])/.test(t[k])) errs.push(`"${k}" is an absolute or home-folder path; write a file outside the repo as private:<its path in the shared notes folder>`);
   }

@@ -30,7 +30,8 @@
 //                       the facts folder docs/blueprint/ (made from the template if missing), and the owner's session
 //                       fills the facts from the original. The original never becomes THE Blueprint and is never
 //                       copied into a second narrative. A file given to --blueprint is treated the same way.
-//   --blueprint <dir>   a folder that already holds the facts (decided.yaml): it is THE Blueprint; nothing is copied
+//   --blueprint <dir>   docs/blueprint (already holding the facts) or private:<label> (a facts folder kept outside
+//                       the repo); any other folder is refused, because every Bob tool reads docs/blueprint
 //   --spec <path|none>  THE product spec (none = the Blueprint is the spec)
 //   --page <path>       the rendered page, when it is not docs/blueprint/BLUEPRINT.md (a project's own page builder
 //                       is fine as long as it reads the facts)
@@ -56,7 +57,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { projectFiles } from './capability-matrix.mjs';
-import { FACTS_MARK, notesDir, PRIVATE, readTruth, resolveTruthPath, writeTruth } from './truth.mjs';
+import { FACTS_MARK, isBlueprintValue, notesDir, PRIVATE, readTruth, resolveTruthPath, writeTruth } from './truth.mjs';
 
 const BOB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const TEMPLATE = join(BOB_ROOT, 'templates', 'blueprint-roadmap');
@@ -131,7 +132,6 @@ export function readBack(found, cmd) {
     'status live. An overview page, a PRD or a design is an ORIGINAL: Bob records it, makes the facts folder, and the',
     'facts are filled from it with the owner; it never becomes a second Blueprint. Nothing was written. Run again with the answer:',
     `  ${cmd} --original <path> --spec <path|none>      (adopt that original; the facts folder is docs/blueprint/)`,
-    `  ${cmd} --blueprint <facts folder> --spec <path|none>   (that folder already holds the facts)`,
     hasDir
       ? `  ${cmd} --new [--spec <path|none>]               (keep docs/blueprint/ as THE Blueprint)`
       : `  ${cmd} --new [--spec <path|none>]               (only if the owner says to start a new Blueprint with no original)`,
@@ -184,8 +184,8 @@ function copyTemplate(root, product) {
 
 // → { created: true|false, dir, render, pointer } | { adopted: true, truth, originals, created, render }
 //   | { needsAnswer: true, found } | { created: false, truth: 'present' }
-// THE Blueprint is always a facts folder (decided.yaml, blueprint.yaml, rows/). --blueprint names one (docs/blueprint,
-// another folder, or private:<label>). An original page, PRD or design (--original, or a file given to --blueprint)
+// THE Blueprint is always a facts folder (decided.yaml, blueprint.yaml, rows/): inside a repo always docs/blueprint
+// (every Bob tool reads it there), or private:<label> for one kept outside the repo. --blueprint takes only those. An original page, PRD or design (--original, or a file given to --blueprint)
 // is ADOPTED: recorded in .bob/truth.json as "original", with the facts folder made from the template if there is
 // none; the owner's session then fills the facts from it. Adopting never makes a page THE Blueprint and never writes a
 // second narrative. Once .bob/truth.json exists, this never copies the template again, whatever folder it names.
@@ -203,6 +203,7 @@ export function installBlueprint(root, { product, blueprint, spec, page, origina
   if (blueprint) {
     if (!there(blueprint)) throw missing('--blueprint', blueprint);
     if (statSync(abs(blueprint)).isDirectory()) {
+      if (!isBlueprintValue(blueprint)) throw new Error(`installBlueprint: --blueprint ${blueprint} is refused: inside a repo THE Blueprint facts folder is always docs/blueprint (every Bob tool reads it there), or private:<label> for one kept outside the repo. Give a page, PRD or design with --original instead`);
       if (!existsSync(join(abs(blueprint), FACTS_MARK))) throw new Error(`installBlueprint: --blueprint ${blueprint} is a folder with no ${FACTS_MARK}, so it is not a Blueprint facts folder. Name a facts folder, or give the pages in it with --original`);
       writeTruth(root, { blueprint, page, spec: specValue });
       return { adopted: true, truth: readTruth(root).truth, originals: [] };

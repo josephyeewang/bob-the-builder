@@ -1402,10 +1402,15 @@ bptree "$BP/orig" | grep -v "/\.git/" > "$BP/orig-before"
 (cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" orig >/dev/null 2>&1)
 expect "bob-init re-run on the adopted project: nothing new appears" 0 "" -- bash -c "diff '$BP/orig-before' <(bptree '$BP/orig' | grep -v '/\.git/')"
 mkdir -p "$TMP/bp-adopt/facts"; printf 'goal: \"x\"\n' > "$TMP/bp-adopt/facts/decided.yaml"
-expect "installer --blueprint <facts folder>: adopts that folder" 0 "Adopted facts as THE Blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt" --product x --blueprint facts
-expect "installer run again with no flags: no docs/blueprint/ is made beside the adopted folder" 0 "" -- bash -c "node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-adopt' --product x >/dev/null && test ! -e '$TMP/bp-adopt/docs/blueprint'"
+expect "installer --blueprint naming a facts folder other than docs/blueprint: refused (every Bob tool reads docs/blueprint)" 2 "inside a repo THE Blueprint facts folder is always docs/blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt" --product x --blueprint facts
+expect "... and nothing written" 0 "" -- test ! -e "$TMP/bp-adopt/.bob/truth.json"
+mkdir -p "$TMP/bp-adopt3/docs/blueprint"; printf 'goal: \"x\"\n' > "$TMP/bp-adopt3/docs/blueprint/decided.yaml"
+expect "installer --blueprint docs/blueprint: adopts it" 0 "Adopted docs/blueprint as THE Blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt3" --product x --blueprint docs/blueprint
+expect "installer run again with no flags: nothing is copied over the adopted folder" 0 "already names THE Blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt3" --product x
+mkdir -p "$TMP/notes2/facts"; printf 'goal: \"x\"\n' > "$TMP/notes2/facts/decided.yaml"; mkdir -p "$TMP/bp-adopt4"
+expect "installer --blueprint private:<label> (a facts folder kept outside the repo): adopted, nothing copied" 0 '"blueprint": "private:facts"' -- bash -c "env BOB_NOTES_DIR='$TMP/notes2' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-adopt4' --product x --blueprint private:facts >/dev/null && test ! -e '$TMP/bp-adopt4/docs/blueprint' && cat '$TMP/bp-adopt4/.bob/truth.json'"
 mkdir -p "$TMP/bp-adopt2/notes"; printf 'x\n' > "$TMP/bp-adopt2/notes/readme.md"
-expect "installer --blueprint naming a folder with no decided.yaml: refused" 2 "not a Blueprint facts folder" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt2" --product x --blueprint notes
+expect "installer --blueprint naming another folder with no decided.yaml: refused" 2 "inside a repo THE Blueprint facts folder is always docs/blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt2" --product x --blueprint notes
 expect "UPGRADE on the adopted project: the Blueprint counts as present, none is offered" 0 "" -- bash -c "out=\$(cd '$BP/orig' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02) && ! grep -q 'Missing — no Blueprint' <<<\"\$out\""
 expect "UPGRADE --apply blueprint on it: left alone" 0 "already present — left alone" -- bpup orig --apply blueprint
 expect "... and the facts folder is still the one the pointer names (no second one)" 0 "" -- bash -c "test -d '$BP/orig/docs/blueprint' && [ \"\$(find '$BP/orig' -name decided.yaml -not -path '*/.git/*' | wc -l | tr -d ' ')\" = 1 ]"

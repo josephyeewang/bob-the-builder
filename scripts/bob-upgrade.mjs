@@ -86,7 +86,7 @@ function usage() {
   With --apply, the owner's answer when UPGRADE found an original Blueprint or spec (D-059):
     --original <path> --spec <path|none>                    adopt that page, PRD or design as the original; THE Blueprint
                                                             stays a facts folder (docs/blueprint/), filled from it
-    --blueprint <facts folder> --spec <path|none>           that folder already holds the facts (decided.yaml)
+    --blueprint docs/blueprint|private:<label>              docs/blueprint already holds the facts, or a private facts folder
     --new [--spec <path|none>]                              make a new Blueprint from Bob's template anyway`);
 }
 const fail = (msg) => { console.error(`bob-upgrade: ${msg}`); process.exit(2); };

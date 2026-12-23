@@ -663,7 +663,7 @@ Never just power through. Disengagement compounds — a user who said "sounds go
 
 *Building a new product from scratch. Follow every step in order.*
 
-**The Blueprint holds the short facts (D-043).** Every project has one Blueprint facts folder (`decided.yaml`, `blueprint.yaml`, `rows/`): the Blueprint facts folder named in `.bob/truth.json` (`docs/blueprint/` by default). `bob-init` makes it from Bob's template, or adopts the project's own (D-059); `templates/blueprint-roadmap/README.md` says which file holds what. **Below, `docs/blueprint/` always means that folder.** An original page, PRD or design the project had before is recorded in `.bob/truth.json` as `original`: the facts are filled from it (the goal quoted as the owner's words, with a read-back to the owner) and its prose stays a chapter the page links. It never replaces the facts and is never copied into a second narrative. The steps below write each short fact in the facts folder, once, instead of in a document of their own:
+**The Blueprint holds the short facts (D-043).** Every project has one Blueprint facts folder (`decided.yaml`, `blueprint.yaml`, `rows/`): `docs/blueprint/` (or a private facts folder, see `.bob/truth.json`); inside a repo it is always `docs/blueprint/`, because every Bob tool reads it there. `bob-init` makes it from Bob's template, or adopts the project's own (D-059); `templates/blueprint-roadmap/README.md` says which file holds what. An original page, PRD or design the project had before is recorded in `.bob/truth.json` as `original`: the facts are filled from it (the goal quoted as the owner's words, with a read-back to the owner) and its prose stays a chapter the page links. It never replaces the facts and is never copied into a second narrative. The steps below write each short fact in the facts folder, once, instead of in a document of their own:
 
 | Fact | Written at | Its one home |
 |---|---|---|
@@ -1094,7 +1094,7 @@ flowchart LR
 
 **5a: Define Phases**
 - Break the build into sequential phases (typically 5-12)
-- Each phase is a milestone in `blueprint.yaml` `milestones`, in the Blueprint facts folder named in `.bob/truth.json` (`docs/blueprint/` by default) (ID, name, estimate: a date, or the template's `<YYYY-MM-DD>` placeholder with the trigger in `condition` while there is none), and the work in it is one roadmap row per file in `docs/blueprint/rows/` (what, module, capability, owner, date or trigger, done-when, status). The Build Manifest keeps the phase details below that the Blueprint does not hold and names the milestone by its ID
+- Each phase is a milestone in `docs/blueprint/blueprint.yaml` `milestones` (ID, name, estimate: a date, or the template's `<YYYY-MM-DD>` placeholder with the trigger in `condition` while there is none), and the work in it is one roadmap row per file in `docs/blueprint/rows/` (what, module, capability, owner, date or trigger, done-when, status). The Build Manifest keeps the phase details below that the Blueprint does not hold and names the milestone by its ID
 - **Plan hardening now, as its own milestone (D-059).** After the last build phase, add a milestone named "Hardening" (its trigger: "after the last build phase") with one row per Step [N+1] audit: security (a), adversarial and abuse (b), integration seam (c), data integrity (d), spec-code consistency (e), liveness (j), and fix and final reconcile (f), each `status: planned` with its audit's question as `done_when`. A build is complete only when these rows are done; `scripts/blueprint/progress.mjs` says "hardening: not planned yet" and never reads a Blueprint without them as complete.
 - **Where every other completion is recorded** (status lives only in the Blueprint's rows; the manifest holds none):
   - *Reconcile ([N]c) and deploy verification:* part of the phase. A phase's rows are marked done only after its reconcile, and, for a phase marked "Deploy verification required: Yes", only with the deploy check in the row's receipts.
@@ -1809,7 +1809,7 @@ Before starting Step 1 (Product Spec):
 - [ ] Create project directory (wherever you keep your projects)
 - [ ] `git init` + initial commit
 - [ ] Create `docs/` directory
-- [ ] The Blueprint facts folder exists and `.bob/truth.json` names it (`bob-init` does this; without it, `node "$(realpath ~/.claude/skills/bob/..)/scripts/lib/install-blueprint.mjs" . --product <name>`, which first asks which existing page or spec is the original, and never copies the template once the pointer exists)
+- [ ] `docs/blueprint/` (or a private facts folder, see `.bob/truth.json`) exists and `.bob/truth.json` names it (`bob-init` does this; without it, `node "$(realpath ~/.claude/skills/bob/..)/scripts/lib/install-blueprint.mjs" . --product <name>`, which first asks which existing page or spec is the original, and never copies the template once the pointer exists)
 - [ ] Create placeholder CLAUDE.md (will be populated at Step 6)
 - [ ] Push to GitHub
 - [ ] Register in any multi-machine sync scripts you use (optional)

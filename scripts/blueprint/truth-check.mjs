@@ -7,7 +7,7 @@
 //
 // FAILS (exit 1) when:
 //   1. the project has docs/blueprint/ but no .bob/truth.json, or the file has the wrong shape, or its "blueprint"
-//      is not a facts folder (a folder holding decided.yaml; a private:<label> one is noted, not checked). An
+//      is not docs/blueprint holding decided.yaml (a private:<label> facts folder is noted, not checked). An
 //      original page, PRD or design is recorded as "original", and its path is checked like the others;
 //   2. a path truth.json names does not exist, or sits outside the repo without the private: form. A private:<label>
 //      path (a file in the shared notes folder) is named as "private, not checked here", because GitHub cannot see
@@ -162,7 +162,7 @@ export function checkTruth(root, { also = [] } = {}) {
       if (p.field === 'spec' && p.rel === 'docs/product-spec.md' && unfilled) notes.push(`"spec": ${p.given} is not written yet (NEW Step 1 writes it).`);
       else findings.push(`${TRUTH_FILE}: "${p.field}" names ${p.given}, which does not exist.`);
     } else if (p.field === 'blueprint' && !(fs.statSync(p.abs).isDirectory() && fs.existsSync(path.join(p.abs, FACTS_MARK)))) {
-      findings.push(`${TRUTH_FILE}: "blueprint" names ${p.given}, which is not a Blueprint facts folder (no ${FACTS_MARK}). THE Blueprint is always a facts folder (docs/blueprint/ by default) where the goal, milestones and rows live; record a page, PRD or design as "original" and fill the facts from it.`);
+      findings.push(`${TRUTH_FILE}: "blueprint" names ${p.given}, which is not a Blueprint facts folder (no ${FACTS_MARK}). THE Blueprint is always a facts folder (in a repo, docs/blueprint/) where the goal, milestones and rows live; record a page, PRD or design as "original" and fill the facts from it.`);
     }
   }
 

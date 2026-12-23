@@ -56,9 +56,11 @@ expect "a project with no Blueprint and no pointer has nothing to check" 0 "noth
 # THE Blueprint is always a facts folder; an original page is recorded as "original", never as the Blueprint.
 clean "$TMP/tf1"; printf '<h1>Goal</h1>\n' > "$TMP/tf1/docs/overview.html"
 printf '{ "blueprint": "docs/overview.html", "page": "docs/overview.html", "spec": null, "status": "blueprint" }\n' > "$TMP/tf1/.bob/truth.json"
-expect "planted: blueprint names a page, not a facts folder -> FAILS" 1 '"blueprint" names docs/overview\.html, which is not a Blueprint facts folder' -- node "$TC" "$TMP/tf1"
+expect "planted: blueprint names a page, not a facts folder -> FAILS, saying to record it as the original" 1 '"blueprint" is docs/overview\.html; inside the repo THE Blueprint is always docs/blueprint.*Record a page, PRD or design as "original"' -- node "$TC" "$TMP/tf1"
 clean "$TMP/tf2"; mkdir -p "$TMP/tf2/plan"; printf 'notes\n' > "$TMP/tf2/plan/readme.md"; sed -i.bak 's#"blueprint": "docs/blueprint"#"blueprint": "plan"#' "$TMP/tf2/.bob/truth.json"
-expect "planted: blueprint names a folder with no decided.yaml -> FAILS" 1 '"blueprint" names plan, which is not a Blueprint facts folder \(no decided\.yaml\)' -- node "$TC" "$TMP/tf2"
+expect "planted: blueprint names a folder other than docs/blueprint -> FAILS (every Bob tool reads docs/blueprint)" 1 '"blueprint" is plan; inside the repo THE Blueprint is always docs/blueprint' -- node "$TC" "$TMP/tf2"
+clean "$TMP/tf2b"; rm "$TMP/tf2b/docs/blueprint/decided.yaml"
+expect "planted: docs/blueprint with no decided.yaml -> FAILS (not a facts folder)" 1 '"blueprint" names docs/blueprint, which is not a Blueprint facts folder \(no decided\.yaml\)' -- node "$TC" "$TMP/tf2b"
 clean "$TMP/tf3"; sed -i.bak 's#"blueprint": "docs/blueprint"#"blueprint": "private:product/facts"#' "$TMP/tf3/.bob/truth.json"
 expect "a private:<label> facts folder is noted, not checked" 0 '"blueprint": private:product/facts is outside the repo \(private, not checked here\)' -- node "$TC" "$TMP/tf3"
 clean "$TMP/tf4"; printf '<h1>Goal</h1>\n' > "$TMP/tf4/docs/overview.html"
@@ -103,11 +105,10 @@ expect "the word status inside another term (HTTP status codes, a status field) 
 clean "$TMP/t7c"; printf -- '- See `docs/notes.md` for status.\n- Status page: `docs/old-status.md`\n' >> "$TMP/t7c/AGENTS.md"
 expect "planted: 'for status' naming another file -> FAILS" 1 "AGENTS\.md:[0-9]+: names docs/notes\.md as the status" -- node "$TC" "$TMP/t7c"
 expect "planted: 'Status page:' naming another file -> FAILS" 1 "AGENTS\.md:[0-9]+: names docs/old-status\.md as the status" -- node "$TC" "$TMP/t7c"
-# The "not written yet" note follows the pointer's own Blueprint, not docs/blueprint/.
+# The "not written yet" note follows the pointer's own Blueprint: a private facts folder is never "unfilled" here.
 clean "$TMP/t5f"; rm "$TMP/t5f/docs/product-spec.md"; printf 'product: "made-up"\nas_of: "<YYYY-MM-DD>"\n' > "$TMP/t5f/docs/blueprint/blueprint.yaml"
-mkdir -p "$TMP/t5f/plan"; printf 'product: "made-up"\nas_of: "2031-01-05"\n' > "$TMP/t5f/plan/blueprint.yaml"; printf 'goal: "x"\n' > "$TMP/t5f/plan/decided.yaml"
-sed -i.bak -e 's#"blueprint": "docs/blueprint"#"blueprint": "plan"#' -e 's#"page": "docs/blueprint/BLUEPRINT.md"#"page": "plan/blueprint.yaml"#' "$TMP/t5f/.bob/truth.json"
-expect "an adopted, filled Blueprint elsewhere: its missing spec FAILS even though docs/blueprint/ is unfilled" 1 '"spec" names docs/product-spec\.md, which does not exist' -- node "$TC" "$TMP/t5f"
+sed -i.bak 's#"blueprint": "docs/blueprint"#"blueprint": "private:facts"#' "$TMP/t5f/.bob/truth.json"
+expect "a private facts folder: its missing spec FAILS even though docs/blueprint/ is unfilled" 1 '"spec" names docs/product-spec\.md, which does not exist' -- node "$TC" "$TMP/t5f"
 clean "$TMP/t8"; sed -i.bak 's#"docs/product-spec.md"#null#' "$TMP/t8/.bob/truth.json"; printf -- '- Read `docs/product-spec.md` for full product context.\n' >> "$TMP/t8/AGENTS.md"
 expect "planted: AGENTS.md sends readers to another spec for product context -> FAILS" 1 "names docs/product-spec\.md as the product context, but \.bob/truth\.json names the spec as none" -- node "$TC" "$TMP/t8"
 clean "$TMP/t9"; printf -- '- Read `docs/product-spec.md` for full product context.\n' >> "$TMP/t9/AGENTS.md"
@@ -152,7 +153,7 @@ row "$TMP/p1" R-5 "e" B2 planned; row "$TMP/p1" R-6 "f" B2 dropped; row "$TMP/p1
 row "$TMP/p1" R-9 "h" "" "not done"
 expect "counts done rows per milestone, in order; dropped, parked and placeholder rows are out of scope" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · B2 Messaging ▓▓░░░░░ 1/3 · No milestone ░░░░░░░ 0/1 · hardening: not planned yet · overall 3/6 rows done \(not complete: hardening is not planned yet\)$" -- node "$PR" "$TMP/p1"
 row "$TMP/p1" R-4 "d" B2 "done"
-expect "... and moves only when a row does" 0 "B2 Messaging ▓▓▓▓▓░░ 2/3 .* overall 4/6 rows done" -- node "$PR" "$TMP/p1"
+expect "... and moves only when a row does" 0 "B2 Messaging ▓▓▓▓░░░ 2/3 .* overall 4/6 rows done" -- node "$PR" "$TMP/p1"
 # Every build row done but no hardening planned: never reads as complete (Step 5a plans the Hardening milestone).
 clean "$TMP/p3"; mkdir -p "$TMP/p3/docs/blueprint/rows"
 printf 'product: "made-up"\nmilestones:\n  - id: B1\n    name: "Foundations"\n' > "$TMP/p3/docs/blueprint/blueprint.yaml"
@@ -163,9 +164,12 @@ for a in a b c d e j f; do row "$TMP/p3" "R-H-$a" "audit $a" H planned; done
 expect "with the Hardening milestone and its rows planned, they count, and nothing says not planned" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · H Hardening ░░░░░░░ 0/7 · overall 2/9 rows done$" -- node "$PR" "$TMP/p3"
 for a in a b c d e j f; do row "$TMP/p3" "R-H-$a" "audit $a" H "done"; done
 expect "... and the build reads complete only once the hardening rows are done" 0 "H Hardening ▓▓▓▓▓▓▓ 7/7 · overall 9/9 rows done$" -- node "$PR" "$TMP/p3"
-clean "$TMP/p2"; mkdir -p "$TMP/p2/docs"; printf '<h1>Goal</h1>\n' > "$TMP/p2/docs/overview.html"
-printf '{ "blueprint": "docs/overview.html", "page": "docs/overview.html", "spec": null, "status": "blueprint" }\n' > "$TMP/p2/.bob/truth.json"
-expect "a Blueprint that is a page has no rows to count, and says where the progress is" 0 "no rows to count — the Blueprint is docs/overview\.html" -- node "$PR" "$TMP/p2"
+clean "$TMP/p2"
+printf '{ "blueprint": "private:facts", "page": "private:facts/BLUEPRINT.md", "spec": null, "status": "blueprint" }\n' > "$TMP/p2/.bob/truth.json"
+expect "a private facts folder (not readable here) has no rows to count, and says where the progress is" 0 "no rows to count — the Blueprint is private:facts/BLUEPRINT\.md" -- env -u BOB_NOTES_DIR node "$PR" "$TMP/p2"
+clean "$TMP/p4"; mkdir -p "$TMP/p4/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/p4/docs/blueprint/blueprint.yaml"
+for i in 01 02 03 04 05 06 07 08 09 10 11 12 13; do row "$TMP/p4" "R-$i" "r$i" H "done"; done; row "$TMP/p4" R-14 "r14" H building
+expect "13 of 14 rows done: the bar is not full (rounded down)" 0 "H Hardening ▓▓▓▓▓▓░ 13/14" -- node "$PR" "$TMP/p4"
 expect "Bob's own progress line is counted from its rows" 0 "^Progress: .*overall [0-9]+/[0-9]+ rows done" -- node "$PR" "$BOB"
 
 echo "Bob's own repo (Rule 33) — read only"
