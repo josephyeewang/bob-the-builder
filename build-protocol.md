@@ -57,7 +57,7 @@ Claude will then ask which mode fits your situation:
 
 **When the user references this file without specifying a mode, Claude MUST (v2.9 streamlined startup):**
 
-1. **Silently detect state.** Returning or first-time: a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` set or a row in `docs/blueprint/rows/`), or a `docs/build-manifest.md` (D-059). Run `git status` if it's a git repo. Skim top-level files (package.json, framework configs, CLAUDE.md, recent commits) to infer project type and stage. **Never ask "is this the first time?" — it's a filesystem check.**
+1. **Silently detect state.** Returning or first-time: a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md` (D-059). Run `git status` if it's a git repo. Skim top-level files (package.json, framework configs, CLAUDE.md, recent commits) to infer project type and stage. **Never ask "is this the first time?" — it's a filesystem check.**
 2. **Tentatively classify complexity** (Light / Standard / Heavy — see Complexity Assessment) from those signals. Propose with one-line reasoning, don't ask. State only the track + one-line reasoning. **Do NOT enumerate the "What Changes" column at startup** (skip Behavioral Core, skip Domain Specs, etc.) — those terms are jargon to a first-time user before mode selection. Surface each change later, only when it actually applies.
 3. **Show ONE narration block** with: what you observed, the tentative complexity, and any housekeeping flags worth knowing before picking a mode (dirty git tree, missing manifest, conflicting docs, etc.). Then present the menu below and ask the single question: **which mode?**
 4. **Narrator Mode is silently ON.** Do NOT announce it as a status line. Do NOT ask the user to confirm or choose terse vs narrator. Just be in narrator mode. User can switch at any point by saying "terse mode."
@@ -565,7 +565,7 @@ The rest of this protocol tells Claude *what to produce*. This section tells Cla
 
 The full session-start steps are Appendix C (short form: `build-protocol-core.md` §"SESSION START PROTOCOL"). The narration part, before doing anything else (v2.9 streamlined):
 
-1. **Silently** check whether this is a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` set or a row in `docs/blueprint/rows/`), or a `docs/build-manifest.md`). **Yes** → returning user, condensed narration per §11.6. **No** → first-time user; show Journey Map (§11.4) AFTER mode selection, not before.
+1. **Silently** check whether this is a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md`). **Yes** → returning user, condensed narration per §11.6. **No** → first-time user; show Journey Map (§11.4) AFTER mode selection, not before.
 2. **Do NOT announce narrator status.** Narrator Mode is silently ON. The user already knows — it's the default. Announcing it on every session is friction, not service. User can opt out with "terse mode" at any time.
 3. For returning users: state where we are in the Journey Map and what's next, in one Pulse Report line.
 
@@ -1845,7 +1845,7 @@ Before starting Step 1 (Product Spec):
 **Step 0 — First-time vs. resuming check (v2.3, revised v2.9):**
 
 1. Read CLAUDE.md silently, and `rules.md` group 1 ("Every session, every step").
-2. Check: is this a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` set or a row in `docs/blueprint/rows/`), or a `docs/build-manifest.md`)? **Silent filesystem check — never asked as a question.**
+2. Check: is this a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md`)? **Silent filesystem check — never asked as a question.**
    - **NO → this is a first-time user / fresh project.** Switch to first-time-user path below.
    - **YES → this is a returning user.** Switch to resuming path below.
 
