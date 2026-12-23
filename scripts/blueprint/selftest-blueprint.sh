@@ -308,6 +308,42 @@ product "$TMP/s15"; ladder "$TMP/s15" safety "$HOW"
 expect "planted ladder rung listed twice fails" 1 'ladder\[1\]: "safety" is on the ladder twice' -- node "$SC" "$TMP/s15"
 product "$TMP/s16"; ladder "$TMP/s16" O1 ''
 expect "planted conflict missing its how fails" 1 'conflicts\[0\]: missing "how"' -- node "$SC" "$TMP/s16"
+# The goal stays the owner's (D-058). goal_source: where the owner said the goal; strict_goal; objective kinds.
+echo "  the goal cites the owner's words (D-058)"
+goalsrc() { mkdir -p "$1/docs"; printf '# Spec\n\n## Mission\n\nOur mission, in the founder'"'"'s words:\n> Help a small team plan its\n> week in five minutes.\n\n## Other\n\nThe editor must be fast.\n' > "$1/docs/spec.md"; printf 'goal_source: "%s"\n' "$2" >> "$1/docs/blueprint/decided.yaml"; }
+expect "a filled goal with no goal_source only warns by default" 0 'warning: docs/blueprint/decided.yaml: the goal cites no source' -- node "$SC" "$TMP/clean"
+product "$TMP/g1"; printf 'strict_goal: true\n' >> "$TMP/g1/docs/blueprint/decided.yaml"
+expect "planted: with strict_goal, a goal with no goal_source fails" 1 'the goal cites no source.*strict_goal: true' -- node "$SC" "$TMP/g1"
+product "$TMP/g2"; goalsrc "$TMP/g2" "docs/spec.md#mission"; printf 'strict_goal: true\n' >> "$TMP/g2/docs/blueprint/decided.yaml"
+expect "a goal_source whose section holds the goal (quoted, wrapped, other case) passes, strict" 0 'every fact file has its shape' -- node "$SC" "$TMP/g2"
+expect "... with no warning about the goal" 0 '' -- bash -c '! node "$1" "$2" | grep -q "cites no source"' _ "$SC" "$TMP/g2"
+product "$TMP/g3"; goalsrc "$TMP/g3" "docs/spec.md#other"; printf 'strict_goal: true\n' >> "$TMP/g3/docs/blueprint/decided.yaml"
+expect "planted: under strict_goal, a goal_source section not holding the goal fails" 1 'the goal is not in its source, docs/spec.md#other' -- node "$SC" "$TMP/g3"
+product "$TMP/g4"; goalsrc "$TMP/g4" "docs/spec.md#other"
+expect "... and fails without strict_goal too (a wrong citation is worse than none)" 1 'the goal is not in its source' -- node "$SC" "$TMP/g4"
+product "$TMP/g5"; goalsrc "$TMP/g5" "docs/missing.md"
+expect "planted goal_source naming no file fails" 1 'goal_source "docs/missing.md" names no file' -- node "$SC" "$TMP/g5"
+product "$TMP/g6"; goalsrc "$TMP/g6" "docs/spec.md#nowhere"
+expect "planted goal_source anchor with no heading fails" 1 'has no heading "nowhere"' -- node "$SC" "$TMP/g6"
+product "$TMP/g7"; goalsrc "$TMP/g7" "docs/spec.md"
+expect "a goal_source with no anchor is searched whole" 0 'every fact file has its shape' -- node "$SC" "$TMP/g7"
+product "$TMP/g8"; printf 'strict_goal: maybe\n' >> "$TMP/g8/docs/blueprint/decided.yaml"
+expect "planted strict_goal that is not true or false fails" 1 '"strict_goal" must be true or false' -- node "$SC" "$TMP/g8"
+echo "  no placeholder goal once work is open (D-058)"
+product "$TMP/g9"; sed -i.bak 's/^goal: .*/goal: "<one sentence: what the product is for>"/' "$TMP/g9/docs/blueprint/decided.yaml"
+expect "planted placeholder goal with a planned row fails" 1 "the goal is still the template's placeholder while 1 row\\(s\\) are planned or building \\(R-M1-1\\)" -- node "$SC" "$TMP/g9"
+product "$TMP/g10"; sed -i.bak 's/^goal: .*/goal: "<one sentence>"/' "$TMP/g10/docs/blueprint/decided.yaml"; sed -i.bak 's/^status: planned/status: done/' "$TMP/g10/docs/blueprint/rows/R-M1-1.yaml"
+expect "a placeholder goal with no open row passes" 0 'every fact file has its shape' -- node "$SC" "$TMP/g10"
+echo "  outcome vs how (D-058)"
+# awk, not sed: a "\n" in a sed replacement is a literal "n" on macOS's sed.
+kind() { awk -v k="$2" '{print} /^    measured_by: /{print "    kind: " k}' "$1/docs/blueprint/decided.yaml" > "$1/decided.tmp" && mv "$1/decided.tmp" "$1/docs/blueprint/decided.yaml"; }
+product "$TMP/g11"; kind "$TMP/g11" engineering
+expect "planted: only engineering objectives fails" 1 'every objective is kind: engineering; at least one must be an outcome' -- node "$SC" "$TMP/g11"
+product "$TMP/g12"; kind "$TMP/g12" tech
+expect "planted unknown objective kind fails" 1 'kind "tech" is not one of outcome, engineering' -- node "$SC" "$TMP/g12"
+# g13: an outcome objective and an engineering one.
+product "$TMP/g13"; awk '{print} /^    measured_by: /{print "    kind: outcome\n  - id: O2\n    name: Faithful\n    promise: \"Every saved plan reopens exactly as it was typed.\"\n    target: \"0 lost edits\"\n    measured_by: \"reopen test\"\n    kind: engineering"}' "$TMP/g13/docs/blueprint/decided.yaml" > "$TMP/g13.yaml" && mv "$TMP/g13.yaml" "$TMP/g13/docs/blueprint/decided.yaml"
+expect "an outcome objective beside an engineering one passes" 0 'every fact file has its shape' -- node "$SC" "$TMP/g13"
 
 echo "template links — every link in Bob's chapter and card templates resolves in a product laid out as the README says"
 LT="$TMP/links"; product "$LT"
@@ -412,6 +448,19 @@ expect "... and the conflicts table" 0 '^\| Speed vs review \| quality \| review
 expect "... on the rich page too" 0 'Safety &gt; O1 Fast &gt; Quality' -- cat "$TMP/s13/pages/index.html"
 expect "... and on its own deck sheet" 0 '<h2>When objectives conflict</h2>' -- cat "$TMP/s13/docs/blueprint/BLUEPRINT-deck.html"
 expect "a product with no ladder shows none" 0 '' -- bash -c '! grep -q "pull against each other\|When objectives conflict" "$1" "$2" "$3"' _ "$PV" "$TMP/r1/pages/index.html" "$TMP/r1/docs/blueprint/BLUEPRINT-deck.html"
+# Outcome vs how (D-058): engineering objectives show under "How we get there", below the goal, never in its table.
+render "$TMP/g13" >/dev/null
+GP="$TMP/g13/docs/blueprint/BLUEPRINT.md"
+expect "an engineering objective shows under \"How we get there\", below the outcome table" 0 '' -- bash -c 'awk "/^## 2 · Objectives/{o=1} o&&/^\\| \`O1\`/{a=NR} o&&/^### How we get there/{h=NR} o&&/^\\| \`O2\`/{b=NR} END{exit !(a&&h&&b&&a<h&&h<b)}" "$1"' _ "$GP"
+expect "... on the rich page too" 0 '<h3>How we get there</h3>' -- cat "$TMP/g13/pages/index.html"
+expect "... and on the deck" 0 'How we get there' -- cat "$TMP/g13/docs/blueprint/BLUEPRINT-deck.html"
+expect "a product with only outcome objectives shows no \"How we get there\"" 0 '' -- bash -c '! grep -q "How we get there" "$1" "$2" "$3"' _ "$PV" "$TMP/r1/pages/index.html" "$TMP/r1/docs/blueprint/BLUEPRINT-deck.html"
+# A second overall goal in hand-written text warns (fact-twice-check, D-058), never blocks.
+product "$TMP/g14"; printf '\nThe overall goal: a high-fidelity planning engine.\n' >> "$TMP/g14/docs/market.md"; printf '# Weekplan\n\n**Product goal:** a fast editor.\n' > "$TMP/g14/README.md"
+expect "planted second overall goal in a chapter warns, never blocks" 0 'warning \(does not block\) — docs/market.md:[0-9]+: states an overall goal' -- node "$CHECK" "$TMP/g14"
+expect "... in the root README too" 0 'warning \(does not block\) — README.md:3: states an overall goal' -- node "$CHECK" "$TMP/g14"
+product "$TMP/g15"; printf '\nThe overall goal: help a small team plan its week in five minutes.\n' >> "$TMP/g15/docs/market.md"
+expect "a line restating the goal itself does not warn" 0 '' -- bash -c '! node "$1" "$2" | grep -q "states an overall goal"' _ "$CHECK" "$TMP/g15"
 expect "product name comes from blueprint.yaml, not the folder" 0 '^# Weekplan: Blueprint & Roadmap$' -- cat "$PV"
 expect "map light = the worst part (green + amber → amber)" 0 '<br/>Where the week is typed<br/>◐ Amber"\]$' -- cat "$PV"
 expect "module with no parts is not scored" 0 '<br/>Keeps every saved plan<br/>◌ Not scored"\]$' -- cat "$PV"
@@ -626,6 +675,35 @@ product "$TMP/q5"; render "$TMP/q5" >/dev/null
 expect "a product with no building row says nothing is ready, and folds nothing" 0 '^Nothing is ready to build\.$' -- cat "$TMP/q5/docs/blueprint/BLUEPRINT.md"
 expect "... and its footer says 0 collapsed" 0 '^_Page weight: [0-9]+ lines, 1 rows shown, 0 collapsed\._$' -- cat "$TMP/q5/docs/blueprint/BLUEPRINT.md"
 
+echo "goal-change-check.mjs — a change to the goal carries the owner's words (D-058)"
+GC="$HERE/goal-change-check.mjs"
+GR="$TMP/goalrepo"; product "$GR"; printf '# Decision log\n' > "$GR/decision-log.md"
+gq() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}" >/dev/null 2>&1; }
+setgoal() { awk -v g="$2" '/^goal: /{print "goal: \"" g "\""; next} {print}' "$1/docs/blueprint/decided.yaml" > "$1/decided.tmp" && mv "$1/decided.tmp" "$1/docs/blueprint/decided.yaml"; }
+gq "$GR" init -q -b main; gq "$GR" add -A; gq "$GR" commit -qm base
+expect "no change to the goal passes" 0 'the goal is unchanged' -- node "$GC" "$GR" --base HEAD
+gq "$GR" checkout -qb drift; setgoal "$GR" "A high-fidelity planning engine."; gq "$GR" commit -qam drift
+expect "planted goal change with no decision entry -> REFUSED" 1 "REFUSED: this change rewrites the Blueprint's goal" -- node "$GC" "$GR" --base main
+printf '\n### D-001: New goal\n\nWe chose a better goal ourselves.\n' >> "$GR/decision-log.md"; gq "$GR" commit -qam "entry, no quote"
+expect "planted goal change with an entry but no owner's words -> REFUSED" 1 'REFUSED' -- node "$GC" "$GR" --base main
+printf "\nOwner's words (2031-03-02): \"make it the engine.\"\n" >> "$GR/decision-log.md"; gq "$GR" commit -qam "owner's words"
+expect "the goal change with an Owner's words line passes" 0 'D-001 records the owner' -- node "$GC" "$GR" --base main
+expect "without --base it finds main and compares with it" 0 'D-001 records the owner' -- env -u GITHUB_BASE_REF node "$GC" "$GR"
+gq "$GR" checkout -q main
+expect "on main with nothing to compare -> cannot run (2), not a pass" 2 'no base to compare with' -- env -u GITHUB_BASE_REF node "$GC" "$GR"
+GF="$TMP/goalfirst"; product "$GF"; setgoal "$GF" "<one sentence>"
+gq "$GF" init -q -b main; gq "$GF" add -A; gq "$GF" commit -qm base
+setgoal "$GF" "Help a small team plan its week in five minutes."; gq "$GF" commit -qam fill
+expect "writing the goal for the first time (from the placeholder) is not a change" 0 'written for the first time' -- node "$GC" "$GF" --base HEAD~1
+
+echo "/bob UPGRADE: an existing goal with no goal_source is shown beside the spec's mission line; the owner picks (D-058)"
+UG="$TMP/upgoal"; product "$UG"; printf '\nOur mission: help teams stop planning in meetings.\n' >> "$UG/docs/product-spec.md"; git -C "$UG" init -q
+UG_OUT="$(cd "$UG" && node "$HERE/../bob-upgrade.mjs" --today 2031-01-01 2>&1)"
+expect "UPGRADE names the goal with no source and shows the current goal" 0 'Current goal \(docs/blueprint/decided.yaml\): Help a small team plan its week in five minutes\.' -- printf '%s\n' "$UG_OUT"
+expect "... beside the chapter's mission line" 0 'docs/product-spec.md:[0-9]+: Our mission: help teams stop planning in meetings\.' -- printf '%s\n' "$UG_OUT"
+expect "... asks the owner and never picks" 0 'never pick one for them' -- printf '%s\n' "$UG_OUT"
+expect "... and leaves decided.yaml untouched" 0 '' -- bash -c '! grep -q goal_source "$1"' _ "$UG/docs/blueprint/decided.yaml"
+
 echo "run through a linked folder (macOS temp folders are links)"
 ln -s "$HERE" "$TMP/linked-scripts"
 product "$TMP/l1"; sed -i.bak '/done_when:/d' "$TMP/l1/docs/blueprint/rows/R-M1-1.yaml"
@@ -666,6 +744,13 @@ echo "Bob's own Blueprint (Rule 33) — this repo's docs/blueprint/, read only"
 BOB="$(cd "$HERE/../.." && pwd)"
 expect "Bob's fact files have their shape" 0 "every fact file has its shape" -- node "$SC" "$BOB"
 expect "Bob's chapters type no owned fact twice" 0 "no owned fact typed twice" -- node "$CHECK" "$BOB"
+# Bob itself, in CI on a pull request: a change to Bob's own goal carries the owner's words (D-058). Run locally, there
+# is no pull request to judge, so it is skipped.
+if [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+  expect "Bob's own pull request: a goal change carries the owner's words" 0 "" -- node "$HERE/goal-change-check.mjs" "$BOB"
+else
+  echo "  SKIP  Bob's own pull request goal check (no GITHUB_BASE_REF: not a pull request run)"
+fi
 # The never-stale check on Bob itself: it warns (exit 0) and never blocks. Its own line is printed under the result
 # whatever it says, so a stale as-of date shows in CI's log (and, on GitHub, as a warning note on the run).
 BOB_ASOF_LOG="$(ANNOTATE=1 expect_shown "Bob's as-of date is checked against the newest merge (warns, never blocks; its line follows)" 0 "^as-of-check: " -- node "$HERE/as-of-check.mjs" "$BOB"; echo "PASS=$PASS FAIL=$FAIL")"

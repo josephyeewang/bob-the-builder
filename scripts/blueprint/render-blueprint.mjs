@@ -57,7 +57,7 @@ import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
 // The two import each other: the deck draws this file's model, and this file writes the deck. Neither uses the other's
 // names until main() runs, after both have loaded.
 import { buildDeck, deckPath } from './render-deck.mjs';
-import { CLOSED, NO_DATE, OLDER_THAN_DAYS, afterOf, isSideQuest, servesOf, isPlaceholder, isDay, byDateThenId, byDateUndatedLast, sizeOf, valueOf, scoreOf, byValueForSize } from './rules.mjs';
+import { CLOSED, NO_DATE, OLDER_THAN_DAYS, afterOf, isEngineering, isSideQuest, servesOf, isPlaceholder, isDay, byDateThenId, byDateUndatedLast, sizeOf, valueOf, scoreOf, byValueForSize } from './rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STALE_MS = 2 * 60 * 60 * 1000;
@@ -298,7 +298,9 @@ function buildModel(data, opts) {
     stale,
     goal: str(decided.goal),
     forWhom: str(decided.for_whom),
-    objectives: list(decided.objectives),
+    // Outcome objectives sit under the goal; engineering ones (kind: engineering, D-058) under "How we get there".
+    objectives: list(decided.objectives).filter((o) => !isEngineering(o)),
+    how: list(decided.objectives).filter(isEngineering),
     ladder: ladderOf(decided),
     conflicts: list(decided.conflicts),
     notDoing: list(decided.not_doing),
@@ -393,6 +395,8 @@ const gl = (v) => str(v).replace(/[\r\n:;#<>"`]/g, ' ').replace(/\s+/g, ' ').tri
 const LADDER_LEAD = 'When two objectives pull against each other, the higher one wins:';
 const LADDER_NOTE = 'The ladder is for real conflicts only; in normal running every objective is met at once.';
 const CONFLICTS_LEAD = 'Conflicts already met, and how each is settled:';
+const HOW_HEAD = 'How we get there';
+const HOW_NOTE = 'Engineering objectives: qualities of how the product is built, in service of the goal above. They are never the goal.';
 const code = (v) => `\`${str(v).replace(/[`\r\n]/g, ' ')}\``;
 const table = (head, rowsOut) => [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rowsOut.map((r) => `| ${r.join(' | ')} |`)];
 const chipMd = (l) => `${l.sym} ${l.word}`;
@@ -429,6 +433,11 @@ function renderPhone(m) {
   L.push('<a id="s-2"></a>', '## 2 · Objectives', '', `> **Overall goal:** ${md(m.goal)}`, '');
   L.push(...table(['ID', 'Short name', 'One-line promise', 'Target, as a number', "How it's measured"],
     m.objectives.map((o) => [code(o.id), md(o.name), md(o.promise), md(o.target), md(o.measured_by)])), '');
+  if (m.how.length) {
+    L.push(`### ${HOW_HEAD}`, '', HOW_NOTE, '');
+    L.push(...table(['ID', 'Short name', 'One-line promise', 'Target, as a number', "How it's measured"],
+      m.how.map((o) => [code(o.id), md(o.name), md(o.promise), md(o.target), md(o.measured_by)])), '');
+  }
   if (m.ladder.length) {
     L.push(`**${LADDER_LEAD}** ${m.ladder.map((r) => md(r.label)).join(' > ')}. ${LADDER_NOTE}`, '');
     L.push(...table(['#', 'Objective', 'Why it sits here'], m.ladder.map((r, i) => [String(i + 1), md(r.label), md(r.why)])), '');
@@ -700,6 +709,11 @@ function renderIndex(m, tokens) {
   B.push(`<h2 id="s-2">2 · Objectives</h2><blockquote><b>Overall goal:</b> ${esc(m.goal)}</blockquote>`);
   B.push(htable(['ID', 'Short name', 'One-line promise', 'Target, as a number', "How it's measured"],
     m.objectives.map((o) => [rid(o.id), esc(o.name), esc(o.promise), esc(o.target), esc(o.measured_by)])));
+  if (m.how.length) {
+    B.push(`<h3>${esc(HOW_HEAD)}</h3><p class="prose">${esc(HOW_NOTE)}</p>`);
+    B.push(htable(['ID', 'Short name', 'One-line promise', 'Target, as a number', "How it's measured"],
+      m.how.map((o) => [rid(o.id), esc(o.name), esc(o.promise), esc(o.target), esc(o.measured_by)])));
+  }
   if (m.ladder.length) {
     B.push(`<p class="prose"><b>${esc(LADDER_LEAD)}</b> ${m.ladder.map((r) => esc(r.label)).join(' &gt; ')}. ${esc(LADDER_NOTE)}</p>`);
     B.push(htable(['#', 'Objective', 'Why it sits here'], m.ladder.map((r, i) => [String(i + 1), esc(r.label), esc(r.why)])));

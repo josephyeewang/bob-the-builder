@@ -25,6 +25,7 @@ import { pastTime } from '../../shared/still-waiting.mjs';
 import { FINDING_KINDS } from '../../modules/M5-review-audit/verdict-file.mjs';
 import { findingsCover } from './findings.mjs';
 import { isTestPath, RULE_PATTERNS, RULES } from '../review/risk.mjs';
+import { OWNER_QUOTE, ownerQuotesIn } from '../../../scripts/blueprint/rules.mjs';
 
 /** A repeated finding kind is caught when a lessons list names it within this many days of its second occurrence. */
 export const CAUGHT_DAYS = 7;
@@ -195,30 +196,9 @@ export const isInstructionFile = (p) => !isTestPath(String(p)) && RULES(String(p
 
 /** A description an AI wrote carries its attribution: the "Generated with" footer, a session link or an AI co-author. */
 export const AI_MARK = /Generated with \[?(?:Claude Code|Codex)|claude\.ai\/code\/session|Co-Authored-By:[^\n]*(?:Claude|Codex|anthropic\.com|openai\.com)/i;
-/**
- * An added decision-log line that quotes the owner: his words recorded as such ("Owner's words (date): "…"", "the
- * owner said: "…"", "the owner's go "…""), a closed quote of three or more characters. A quote that merely sits near
- * "the owner" ("the owner's explicit yes.") is not his words.
- */
-export const OWNER_QUOTE = /(?:\b(?:owner's|his) words\b[^\n"“]{0,60}:|\bthe owner (?:said|says|wrote|asked|chose)\b[^\n"“]{0,40}?:?|\bthe owner:|\bthe owner's (?:go|yes)\b)[^\n"“]{0,40}["“][^"”\n]{3,}["”]/i;
-
-/** The decision-log entries a diff adds that quote the owner. → [entry id, e.g. "D-055"] */
-export function ownerQuotesIn(diff) {
-  const out = [];
-  let inLog = false;
-  let entry = null;
-  let quoted = false;
-  const close = () => { if (entry && quoted && !out.includes(entry)) out.push(entry); };
-  for (const l of String(diff).split('\n')) {
-    if (l.startsWith('diff --git ')) { close(); entry = null; quoted = false; inLog = /\/decision-log\.md$/.test(l); continue; }
-    if (!inLog || !l.startsWith('+') || l.startsWith('+++')) continue;
-    const h = /^\+#{2,4}\s+(D-\d+)\b/.exec(l);
-    if (h) { close(); entry = h[1]; quoted = false; continue; }
-    if (entry && OWNER_QUOTE.test(l)) quoted = true;
-  }
-  close();
-  return out;
-}
+// The recogniser of the owner's words in a decision-log entry (OWNER_QUOTE, ownerQuotesIn) lives once in Bob's
+// Blueprint rules, so a project's copied Blueprint checks read the same one (goal-change-check.mjs, D-058).
+export { OWNER_QUOTE, ownerQuotesIn };
 
 /**
  * merged: the merged pull requests ({ number, title, body, mergedAt, files, comments, author }). For each one merged in

@@ -30,9 +30,20 @@ Owner's words (YYYY-MM-DD, <where it was said>): "<the exact words>"
 
 The date is the day the owner said it, as `YYYY-MM-DD`; the place names where it was said (for example, the session or
 thread); the quote is the owner's own words, never empty. Every check that looks for the owner's approval reads this
-line and nothing else. No such check is copied into a project, so until a project runs one, whoever reviews the change
+line and nothing else. One such check is copied into a project: `goal-change-check.mjs` fails a pull request that
+changes the goal without a new entry carrying it (below). For every other decided fact, whoever reviews the change
 looks for the line. A check can tell that the line is there and well formed; it can't tell a real quote from an
 invented one, so the owner reading the change is what catches that.
+
+**The goal is the owner's sentence (D-058).** `goal:` is what the product achieves for the people it serves, in the
+owner's words; `goal_source: "<file>#<heading>"` names where they said it (the product spec's mission line, or a
+decision-log entry with their words). The schema check fails when that place does not hold the goal sentence, and
+fails the template's placeholder goal once a real row is planned or building; with `strict_goal: true` (the template's
+setting) it also fails a goal with no source, and without it only warns. `goal-change-check.mjs` fails a pull request
+that changes the goal without a decision-log entry quoting the owner. Each objective may say `kind: engineering` for a
+quality of how the product is built (fast, accurate, tested); those show under "How we get there", never as the goal,
+and at least one objective must be an outcome (no `kind` means outcome). A chapter that states its own "overall goal"
+is warned about: a module's goal for itself is fine, said as that module's.
 
 **What a row's status means.** `planned` means not approved yet: the row needs the owner's go. `building` means
 approved: ready to start, or in progress. The owner's go moves a row from `planned` to `building`. `done`, `not done`,

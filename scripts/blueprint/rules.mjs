@@ -74,3 +74,71 @@ export const mustServe = (decided) => !!decided && String(decided.rows_must_serv
 // Done and dropped rows whose newest date (the row's date, or a YYYY-MM-DD inside a receipt) is more than this many
 // days before the as-of day fold into one "older rows" line per module, so the page stays short as a project ages.
 export const OLDER_THAN_DAYS = 30;
+
+// ── The goal stays the owner's (D-058) ──────────────────────────────────────────────────────────────────────────────
+// An objective's optional kind: an outcome is something the product achieves for the people it serves; engineering is
+// a quality of how it is built (fast, high fidelity, well tested). Absent means outcome, so every Blueprint written
+// before kinds existed reads as before. The page shows engineering objectives under "How we get there", never as the
+// goal, and schema-check.mjs needs at least one outcome objective.
+export const OBJECTIVE_KINDS = Object.freeze(['outcome', 'engineering']);
+export const isEngineering = (o) => !!o && str(o.kind).trim() === 'engineering';
+
+// decided.yaml's switch: with strict_goal: true, a filled goal with no goal_source fails the schema check; without it,
+// the check only warns. Bob's template ships it on, so a Blueprint made by a Bob version with this check is strict.
+export const strictGoal = (decided) => !!decided && String(decided.strict_goal ?? '').trim() === 'true';
+
+// Text compared for "the source holds the goal": markdown marks, blockquote markers and curly quotes dropped, every run
+// of whitespace one space, case ignored, a final full stop dropped. The goal may be one sentence of a longer source.
+export const goalText = (s) => String(s ?? '').replace(/^[ \t]*>+[ \t]?/gm, '').replace(/[*_`~]/g, '')
+  .replace(/[“”„]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase().replace(/[.;:!?]+$/, '');
+
+// goal_source is "path" or "path#anchor", relative to the product root. → { path, anchor } (anchor may be ''), or null
+// when it is absent or still the template's placeholder.
+export const goalSourceOf = (decided) => {
+  const s = str(decided?.goal_source).trim();
+  if (!s || isPlaceholder(s)) return null;
+  const i = s.indexOf('#');
+  return i < 0 ? { path: s, anchor: '' } : { path: s.slice(0, i), anchor: s.slice(i + 1) };
+};
+
+// The part of a markdown file an anchor names: from the heading whose GitHub-style slug is the anchor, or which holds
+// the anchor's text (a decision ID such as D-012), to the next heading of the same or a higher level. No anchor: the
+// whole file. → the text, or null when no heading matches.
+const slug = (h) => h.toLowerCase().replace(/[^\w\- ]+/g, '').trim().replace(/ /g, '-');
+export function sectionOf(text, anchor) {
+  if (!anchor) return String(text);
+  const lines = String(text).split(/\r?\n/);
+  const want = anchor.toLowerCase();
+  const head = (l) => /^(#{1,6})\s+(.*)$/.exec(l);
+  const at = lines.findIndex((l) => { const h = head(l); return h && (slug(h[2]) === want || h[2].toLowerCase().includes(want)); });
+  if (at < 0) return null;
+  const level = head(lines[at])[1].length;
+  const end = lines.findIndex((l, i) => i > at && head(l) && head(l)[1].length <= level);
+  return lines.slice(at, end < 0 ? lines.length : end).join('\n');
+}
+
+/**
+ * An added decision-log line that quotes the owner: his words recorded as such ("Owner's words (date): "…"", "the
+ * owner said: "…"", "the owner's go "…""), a closed quote of three or more characters. A quote that merely sits near
+ * "the owner" ("the owner's explicit yes.") is not his words. One copy: orchestrate's Learning measure
+ * (orchestrate/native/measures/learning.mjs) and goal-change-check.mjs both read it from here.
+ */
+export const OWNER_QUOTE = /(?:\b(?:owner's|his) words\b[^\n"“]{0,60}:|\bthe owner (?:said|says|wrote|asked|chose)\b[^\n"“]{0,40}?:?|\bthe owner:|\bthe owner's (?:go|yes)\b)[^\n"“]{0,40}["“][^"”\n]{3,}["”]/i;
+
+/** The decision-log entries a diff adds that quote the owner. → [entry id, e.g. "D-055"] */
+export function ownerQuotesIn(diff) {
+  const out = [];
+  let inLog = false;
+  let entry = null;
+  let quoted = false;
+  const close = () => { if (entry && quoted && !out.includes(entry)) out.push(entry); };
+  for (const l of String(diff).split('\n')) {
+    if (l.startsWith('diff --git ')) { close(); entry = null; quoted = false; inLog = /\/decision-log\.md$/.test(l); continue; }
+    if (!inLog || !l.startsWith('+') || l.startsWith('+++')) continue;
+    const h = /^\+#{2,4}\s+(D-\d+)\b/.exec(l);
+    if (h) { close(); entry = h[1]; quoted = false; continue; }
+    if (entry && OWNER_QUOTE.test(l)) quoted = true;
+  }
+  close();
+  return out;
+}
