@@ -1543,6 +1543,13 @@ git -C "$HERE/.." show 043043b0:orchestrate/native/review/after-merge-check.mjs 
 expect "UPGRADE: a pre-D-045 after-merge-check copy -> Bob has a newer version" 0 "\\[after-merge-check\\]" -- bash -c "cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01"
 expect "UPGRADE --apply after-merge-check: refreshed to Bob's" 0 "" -- bash -c "(cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01 --apply after-merge-check >/dev/null) && cmp -s '$AM/old/.github/workflows/after-merge-check.mjs' '$HERE/../orchestrate/native/review/after-merge-check.mjs'"
 expect "UPGRADE: no copy -> not offered" 0 "" -- bash -c "! (cd '$AM/none' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01) | grep -q after-merge-check"
+# D-060: the flag's block judge comes with it into .github/workflows/, and the copy loads it from there, never from the
+# pushed checkout's scripts/: a planted scripts/blueprint/rules.mjs that would call every change "confined" is not read.
+expect "UPGRADE --apply after-merge-check: its block judge is copied beside it" 0 "" -- cmp -s "$AM/old/.github/workflows/blocks-judge.mjs" "$HERE/../orchestrate/native/review/blocks-judge.mjs"
+mkdir -p "$AM/old/scripts/blueprint"; printf 'export const diffConfinedToBlocks = () => true;\nexport const BLOCK_KINDS = [];\n' > "$AM/old/scripts/blueprint/rules.mjs"
+expect "the installed copy judges with the judge beside it, not a planted scripts/blueprint/rules.mjs" 0 "^false$" -- node --input-type=module -e "const m = await import('$AM/old/.github/workflows/after-merge-check.mjs'); const B = (t) => '# P\\n\\n' + t + '\\n\\n<!-- blueprint:roadmap -->\\nx\\n<!-- /blueprint:roadmap -->\\n'; console.log(m.tickJudge(B('a'), B('b')));"
+rm -r "$AM/old/scripts"
+expect "... and it loads with no scripts/ folder in the project at all" 0 "^function$" -- node --input-type=module -e "const m = await import('$AM/old/.github/workflows/after-merge-check.mjs'); console.log(typeof m.tickJudge);"
 # D-048: the test-summary wrapper. Its own node:test suite, then /bob UPGRADE: a project without it is offered it, --apply
 # copies Bob's exactly, and a project with its own same-job tool keeps that one.
 echo "test-summary.mjs"

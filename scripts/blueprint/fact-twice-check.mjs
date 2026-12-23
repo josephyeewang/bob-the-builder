@@ -245,9 +245,16 @@ const SHAPES = [
   { what: 'the goal or mission', re: new RegExp(`${LEAD}(?:goals?|mission(?:\\s+statement)?|north[- ]star)${TAIL}`, 'i') },
   { what: 'an objectives list', re: new RegExp(`${LEAD}(?:objectives|success\\s+metrics|metrics\\s+of\\s+success|okrs?|key\\s+results)${TAIL}`, 'i') },
   { what: 'a modules list', re: new RegExp(`${LEAD}(?:modules|module\\s+(?:list|map))${TAIL}`, 'i') },
-  { what: 'a roadmap or phase plan', re: new RegExp(`${LEAD}(?:roadmap|phases|phase\\s+plan|milestones|(?:build|release)\\s+plan|timeline)${TAIL}`, 'i') },
+  { what: 'a roadmap or phase plan', re: new RegExp(`${LEAD}(?:roadmap|phases|phase\\s+plan|milestones|(?:build|release)\\s+plan|plan|timeline|next\\s+steps|now\\s*/\\s*next(?:\\s*/\\s*later)?)${TAIL}`, 'i') },
   { what: 'a "Status as of" header', re: /\bstatus\s+as\s+of\b/i },
+  // A plan's own slots, as a copied plan titles its subsections: Now, Next, Later, a quarter or half ("Q1 2027",
+  // "H2 2027") or a month and year ("March 2027").
+  { what: 'a roadmap or phase plan', re: new RegExp(`^(?:now|next|later|q[1-4]\\s+\\d{4}|h[12]\\s+\\d{4}|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?\\s+\\d{4})${TAIL}`, 'i') },
 ];
+// The one neutral grouping heading: "Phases" over per-phase build-note sections ("### Phase 1: Foundations"). It is judged
+// by its own text only, so with none it states nothing, and each subsection is judged on its own heading. Every other
+// shape is judged over its whole section, subsections included: "## Roadmap" over "### Now" / "### Next" is the plan.
+const NEUTRAL_GROUP = new RegExp(`${LEAD}phases${TAIL}`, 'i');
 // A phase table is status only when it is keyed by phase (its first column, after an optional #, is the phase,
 // milestone or stage) AND a column says where each stands. The capability matrix (keyed by capability) and the
 // deviation tracker (phase, deviations found, fixed, trend) are build notes and pass.
@@ -308,11 +315,12 @@ function shapeFindings(text, inside) {
     let first = h.i + 1;
     while (first < end && !lines[first].trim()) first++;
     const optLine = first < end && OPT_OUT.test(lines[first].trim()) ? lines[first].trim() : null;
-    // An opt-out covers the whole section, subsections included (true history). Otherwise a heading is judged by its own
-    // text, up to its first subheading: "## Phases" grouping per-phase build-note sections, with no text of its own,
-    // states nothing, and each subsection is judged on its own heading.
+    // An opt-out covers the whole section, subsections included (true history). A neutral grouping heading ("Phases") is
+    // judged by its own text, up to its first subheading; with none it states nothing, and each subsection is judged
+    // alone. Every other shape is judged over its whole section (NEUTRAL_GROUP).
     const sub = heads.slice(k + 1).find((n) => n.i < end && n.level > h.level);
-    const own = optLine || !sub ? end : sub.i;
+    const neutral = NEUTRAL_GROUP.test(h.text.replace(/[*_`]/g, '').trim());
+    const own = optLine || !sub || !neutral ? end : sub.i;
     if (!optLine && sub && !lines.slice(h.i + 1, own).some((l) => l.trim())) return;
     covered.push([h.i, own]);
     const why = judge(h.i + 1, own, optLine);

@@ -483,3 +483,14 @@ test('card → AO request: a card after merged cards first brings its branch up 
   const first = spawnRequest({ idea: p.idea, card: p.cards[0], config, rulesText: RULES });
   assert.ok(!first.prompt.includes('builds on cards that have merged'));
 });
+
+// D-060: the page builder's refilled Blueprint blocks (a spec's roadmap block) land with Go's rows, or go stale on main.
+test('go: the files the page builder refilled land with the rows', async () => {
+  const fs = memFs(productFs());
+  const text = JSON.stringify(plan());
+  const run = (n) => ({ status: 0, stdout: n === 'render-blueprint.mjs' ? 'render-blueprint: refilled Blueprint blocks in: docs/product-spec.md\n' : '', stderr: '' });
+  const land = landHere();
+  const r = await goIdea({ planText: text, code: planCode(text), config: cfgOf(fs), fs, ao: fakeAo(), now: NOW, run, land });
+  assert.equal(r.ok, true, r.text);
+  assert.ok(r.changed.includes('docs/product-spec.md'), r.changed.join(', '));
+});

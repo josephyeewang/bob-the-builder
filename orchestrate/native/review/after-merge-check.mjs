@@ -7,7 +7,7 @@
 //     merge base that is in the branch the merge landed on (so a stacked pull request passed on feat-a..feat-b and then
 //     retargeted here, which merged all of feat-a, is flagged);
 //   - a commit no pull request made passes only when it is not a merge commit and changes nothing but the roadmap files
-//     (a file elsewhere counts only when its change sits wholly inside its Blueprint blocks: rules.mjs diffConfinedToBlocks)
+//     (a file elsewhere counts only when its change sits wholly inside its Blueprint blocks: blocks-judge.mjs beside it)
 //     tick-row-native.mjs writes after a merge (TICK_PATHS);
 //   - so does a merged pull request with no review pass when it is a roadmap tick: its head branch is this
 //     repository's own `bob/tick-…` (TICK_BRANCH_PREFIX), its head's statuses were read in full (a list, fewer than
@@ -43,25 +43,13 @@
 //                  push no run checked (a CI skip marker) is examined by the next. Unset: from github.event.before only.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { diffConfinedToBlocks } from './blocks-judge.mjs';
 
-// "Diff confined to Blueprint blocks" lives once, in the Blueprint's scripts/blueprint/rules.mjs (D-060). This file is
-// copied alone into a product's .github/workflows/, so the judge is found beside the checkout when the program starts
-// (loadBlockJudge: three folders up from orchestrate/native/review/ in Bob, two from .github/workflows/ in a product)
-// and handed to check(); importing this module loads nothing more. Not found (a product without the Blueprint checks),
-// no file outside the tick paths ever passes as a tick: the safe answer.
-const NO_JUDGE = () => false;
-/** → the "diff confined to Blueprint blocks" test from the checkout's rules.mjs, or a judge that always says no. */
-export async function loadBlockJudge() {
-  const beside = (rel) => existsSync(fileURLToPath(new URL(rel, import.meta.url)));
-  try {
-    // Each import names its file as a plain string, so node and the install-closure test can follow it.
-    if (beside('../../../scripts/blueprint/rules.mjs')) return (await import('../../../scripts/blueprint/rules.mjs')).diffConfinedToBlocks ?? NO_JUDGE;
-    if (beside('../../scripts/blueprint/rules.mjs')) return (await import('../../scripts/blueprint/rules.mjs')).diffConfinedToBlocks ?? NO_JUDGE;
-  } catch { /* unreadable: no judge */ }
-  return NO_JUDGE;
-}
+// "Diff confined to Blueprint blocks" (D-060) comes from blocks-judge.mjs beside this file, never from the pushed
+// checkout: a product copies both into .github/workflows/, where a push needs the workflows permission to change them.
+export const tickJudge = diffConfinedToBlocks;
 
 export const DEFAULT_BRANCH = 'main';
 export const CONTEXT = 'bob/review'; // ao/review/stamp.mjs STATUS_CONTEXT; this file is copied alone, so it is named here
@@ -108,7 +96,7 @@ function fileAt(run, repo, file, ref) {
   try { return run('gh', ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${at}?ref=${ref}`]); } catch { return null; }
 }
 /** → (path) => whether that file's change from `parent` to `sha` is confined to its Blueprint blocks. */
-const confinedAt = (run, repo, sha, parent, judge = NO_JUDGE) => (file) => judge(fileAt(run, repo, file, parent), fileAt(run, repo, file, sha)) === true;
+const confinedAt = (run, repo, sha, parent) => (file) => diffConfinedToBlocks(fileAt(run, repo, file, parent), fileAt(run, repo, file, sha)) === true;
 
 /**
  * The push itself. → { ignore: reason } | { flag: reason } | null (go on and compare)
@@ -208,7 +196,7 @@ const readJson = (run, args) => JSON.parse(run('gh', args) || 'null');
  * another branch), its merge commit is the only commit of the push that came from it, has one parent (a squash, not a
  * merge) and changes nothing but the tick paths, read whole. → bool
  */
-export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths, judge = NO_JUDGE }) {
+export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths }) {
   const parent = byMerge.get(pr.merge_commit_sha)?.parents?.[0]?.sha;
   if (!String(pr.head?.ref ?? '').startsWith(TICK_BRANCH_PREFIX)) return false;
   if (String(pr.head?.repo?.full_name ?? '').toLowerCase() !== String(repo).toLowerCase()) return false;
@@ -220,7 +208,7 @@ export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths, j
   // place changes too.
   if (files.some((f) => f?.status === 'removed' || (f?.previous_filename && !onlyTickFiles([f.previous_filename], tickPaths)))) return false;
   // A file outside the tick paths passes only when its change is the page builder's block refill (D-060).
-  return files.length < FILES_MAX && tickChange(files.map((f) => f?.filename), tickPaths, confinedAt(run, repo, pr.merge_commit_sha, parent, judge));
+  return files.length < FILES_MAX && tickChange(files.map((f) => f?.filename), tickPaths, confinedAt(run, repo, pr.merge_commit_sha, parent));
 }
 
 /**
@@ -229,7 +217,7 @@ export function tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths, j
  * up again, all together, after one wait: LOOKUPS rounds at most, so a long push waits no longer than a short one.
  * → exit code.
  */
-export function check(env, { run, log = () => {}, wait = () => {}, judge = NO_JUDGE } = {}) {
+export function check(env, { run, log = () => {}, wait = () => {} } = {}) {
   const repo = env.GITHUB_REPOSITORY;
   const branch = env.CHECK_BRANCH || DEFAULT_BRANCH;
   const sha = env.CHECK_SHA;
@@ -261,7 +249,7 @@ export function check(env, { run, log = () => {}, wait = () => {}, judge = NO_JU
             const v = commitVerdict({ commit, prs: readJson(run, ['api', `repos/${repo}/commits/${commit.sha}/pulls`]), inPush, files: null, tickPaths });
             if (v.pr) { found.set(commit.sha, v); continue; }
             if (!files.has(commit.sha)) files.set(commit.sha, (readJson(run, ['api', `repos/${repo}/commits/${commit.sha}`])?.files ?? []).map((f) => f?.filename));
-            const w = commitVerdict({ commit, prs: [], inPush, files: files.get(commit.sha), tickPaths, confined: confinedAt(run, repo, commit.sha, commit.parents?.[0]?.sha, judge) });
+            const w = commitVerdict({ commit, prs: [], inPush, files: files.get(commit.sha), tickPaths, confined: confinedAt(run, repo, commit.sha, commit.parents?.[0]?.sha) });
             found.set(commit.sha, w);
             if (!w.tick) still.push(commit); // a roadmap tick needs no pull request, so no wait for one
           }
@@ -293,7 +281,7 @@ export function check(env, { run, log = () => {}, wait = () => {}, judge = NO_JU
             }
           }
           // A Material verdict is never waved through as a tick, nor a head whose statuses could not all be read.
-          if (why && noMaterialVerdict(statuses) && tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths, judge })) {
+          if (why && noMaterialVerdict(statuses) && tickMerge({ run, repo, pr, commits, found, byMerge, tickPaths })) {
             log(`after-merge check: #${pr.number} is a roadmap tick (it changes only ${tickPaths}), so it needs no review`);
             why = null;
           }
@@ -316,5 +304,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   const run = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
   const { GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, CHECK_WORKFLOW, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS } = process.env;
-  process.exitCode = check({ GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, CHECK_WORKFLOW, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS }, { run, wait, log: (m) => console.log(m), judge: await loadBlockJudge() });
+  process.exitCode = check({ GITHUB_REPOSITORY, CHECK_REF, CHECK_SHA, CHECK_BEFORE, CHECK_FORCED, CHECK_BRANCH, CHECK_RUN_URL, CHECK_WORKFLOW, REVIEW_LOGINS, TICK_PATHS, TIER1_LABELS }, { run, wait, log: (m) => console.log(m) });
 }

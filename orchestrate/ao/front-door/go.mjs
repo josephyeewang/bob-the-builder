@@ -210,7 +210,8 @@ export async function goIdea({ planText, code, config, configFile = null, fs, ao
       if (!wrote.length) return { ok: true, paths: [] };
       const r = refreshBlueprint({ root: dir, commit: head.slice(0, 12), now, run });
       if (!r.ok) return { ok: false, reason: r.problems.join(' ') };
-      return { ok: true, paths: [...wrote, ...pagePaths(dir)].map((p) => relative(dir, p)), notes: r.notes };
+      // The page builder's refilled Blueprint blocks land with the rows (D-060), or they go stale on main.
+      return { ok: true, paths: [...wrote, ...pagePaths(dir), ...(r.refilled ?? [])].map((p) => relative(dir, p)), notes: r.notes };
     };
     landed = await land({ repo: config.repo, base: config.base ?? 'main', files: apply, message: `Roadmap: add rows for ${plan.idea}` });
     if (landed.ok) { changed = landed.paths; notes.push(...(landed.notes ?? [])); }

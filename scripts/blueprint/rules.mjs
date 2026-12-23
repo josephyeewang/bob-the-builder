@@ -305,27 +305,9 @@ export function findBlocks(text) {
   return { blocks, problems };
 }
 
-// The text with every block body taken out, markers kept: what a change may not touch when it only refills blocks.
-const outsideBlocks = (text) => {
-  const lines = String(text).split(/\r?\n/);
-  for (const b of [...findBlocks(text).blocks].reverse()) lines.splice(b.open + 1, b.close - b.open - 1);
-  return lines.join('\n');
-};
-/**
- * "Diff confined to Blueprint blocks" (D-060): true only when a file's change from `before` to `after` (both its whole
- * text) sits entirely inside <!-- blueprint:<kind> --> blocks: both texts hold the same blocks, of the same kinds in the
- * same order, all well formed, and everything outside the block bodies is byte for byte the same. A new or removed
- * block, a line edited outside one, an added or deleted file (a text that is not a string) → false. The roadmap tick's
- * path checks (after-merge-check.mjs and merge-pr --tick) let a file outside the tick paths through only on this test,
- * so the page builder's refill rides a tick and nothing else does.
- */
-export function diffConfinedToBlocks(before, after) {
-  if (typeof before !== 'string' || typeof after !== 'string') return false;
-  const a = findBlocks(before), b = findBlocks(after);
-  if (a.problems.length || b.problems.length || !b.blocks.length) return false;
-  if (a.blocks.map((x) => x.kind).join(',') !== b.blocks.map((x) => x.kind).join(',')) return false;
-  return outsideBlocks(before) === outsideBlocks(after);
-}
+// "Diff confined to Blueprint blocks", the tick checks' test, lives in orchestrate/native/review/blocks-judge.mjs, a file
+// with no imports that a product copies beside after-merge-check.mjs, so the code that judges a push never comes from it.
+// Its parser is a small copy of findBlocks above; blocks-judge.test.mjs keeps the two in step.
 
 // The text with every block refilled from the fact files (blocks with problems are left as they are).
 export function fillBlocks(text, facts) {

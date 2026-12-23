@@ -19,7 +19,7 @@
 // change is always worked out against the head it is pushed onto. Only paths under docs/blueprint/ are taken: this
 // push skips review, so it can carry roadmap facts and nothing else. The one exception (D-060): a .md file elsewhere
 // whose change sits wholly inside its <!-- blueprint:<kind> --> blocks (the page builder's refill), judged by the same
-// rule the tick checks use (rules.mjs diffConfinedToBlocks, its text at the head against the text to push).
+// rule the tick checks use (native/review/blocks-judge.mjs, its text at the head against the text to push).
 //
 // `io` is review/io.mjs's shape (git, gh, tmpdir). gh runs as the owner's own sign-in (ghEnv drops any token in the
 // environment), and git signs in through that same gh (`gh auth git-credential`), so the pusher GitHub records is the
@@ -29,7 +29,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { REPO_NAME } from '../front-door/config.mjs';
 import { HEX40 } from '../review/stamp.mjs';
-import { diffConfinedToBlocks } from '../../../scripts/blueprint/rules.mjs';
+import { diffConfinedToBlocks } from '../../native/review/blocks-judge.mjs';
 
 export const LAND_RETRIES = 3;
 export const ROADMAP_PREFIX = 'docs/blueprint/';

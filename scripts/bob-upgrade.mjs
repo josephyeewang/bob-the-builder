@@ -183,7 +183,13 @@ const PIECES = [
   // A product copies the after-merge flag by hand (orchestrate/native/README.md); Bob refreshes a copy it finds, since an
   // old copy misreads a newer review pass (D-045 added "ask=" to it) and flags every merge. Never added where absent.
   { id: "after-merge-check", kind: "file", path: ".github/workflows/after-merge-check.mjs", source: "orchestrate/native/review/after-merge-check.mjs", bobPath: "orchestrate/native/review/after-merge-check.mjs", decisions: ["D-045"], onlyIfPresent: true,
+    needs: ["after-merge-blocks-judge"],
     what: "the after-merge flag's script (opens an issue when a merge skipped review); an old copy misreads the current review pass" },
+  // The judge the after-merge flag imports from beside itself (D-060): a roadmap tick may carry a spec's refilled Blueprint
+  // blocks and nothing else. It sits in .github/workflows/, never read from the pushed code, so a push can't rewrite it
+  // without the workflows permission. Shown only where the flag itself is.
+  { id: "after-merge-blocks-judge", kind: "file", path: ".github/workflows/blocks-judge.mjs", source: "orchestrate/native/review/blocks-judge.mjs", bobPath: "orchestrate/native/review/blocks-judge.mjs", decisions: ["D-060"], onlyBeside: "after-merge-check",
+    what: "the after-merge flag's block judge: a roadmap tick may change another file only inside its Blueprint blocks" },
 
   { id: "guard-settings-block-no-verify", kind: "setting", event: "PreToolUse", matcher: "Bash", marker: "block-no-verify.js", hookFile: "block-no-verify.js",
     needs: ["guard-block-no-verify", "guard-shell-scan"], warnable: true, decisions: ["D-017"], equiv: "no-verify",
@@ -603,6 +609,7 @@ function statusOf(piece, { runChecks = true } = {}) {
     }
     if (piece.onlyIfWarn && cur === null && !settingsWarn) return { status: "hidden" };
     if (piece.onlyIfPresent && cur === null) return { status: "hidden" };
+    if (piece.onlyBeside && cur === null && projectContent(byId[piece.onlyBeside]) === null) return { status: "hidden" };
     const bob = bobContent(piece);
     if (cur === null) {
       if (DIFFS[piece.id] !== undefined) return { status: "purpose" };

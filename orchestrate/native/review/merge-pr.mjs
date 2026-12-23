@@ -79,7 +79,7 @@ import { nodeFs } from '../../ao/front-door/config.mjs';
 import { markProblem, markRowDone, receiptFor, runScript } from '../../ao/blueprint/rows.mjs';
 import { NO_BLUEPRINT } from './add-row-native.mjs';
 import { DEFAULT_TICK_PATHS, TICK_BRANCH_PREFIX, onlyTickFiles } from './after-merge-check.mjs';
-import { diffConfinedToBlocks } from '../../../scripts/blueprint/rules.mjs';
+import { diffConfinedToBlocks } from './blocks-judge.mjs';
 import { foldKey } from '../../shared/plan-fingerprint.mjs';
 import { tickByPr, isPushRefused } from './tick-pr.mjs';
 import { readyNext } from './ready-next.mjs';
