@@ -7,8 +7,10 @@
 //
 // FAILS (exit 1) when:
 //   1. the project has docs/blueprint/ but no .bob/truth.json, or the file has the wrong shape;
-//   2. a path truth.json names does not exist. A path outside the repo (a private folder) is not checked here: it is
-//      named as "private, not checked here", because GitHub cannot see it;
+//   2. a path truth.json names does not exist, or sits outside the repo without the private: form. A private:<label>
+//      path (a file in the shared notes folder) is named as "private, not checked here", because GitHub cannot see
+//      it. A fresh project's spec, docs/product-spec.md, is only noted as "not written yet" while the Blueprint is
+//      still unfilled, because NEW Step 1 writes it;
 //   3. AGENTS.md, CLAUDE.md or README.md (and any --also file) names a DIFFERENT file as the status, the source of
 //      truth, the file to read first, the current state or phase, or the product context. "Status: docs/build-manifest.md"
 //      fails; so does "Read docs/product-spec.md for full product context" when truth.json names another spec, or
@@ -143,9 +145,17 @@ export function checkTruth(root, { also = [] } = {}) {
   const truth = r.truth;
 
   // 2. Each path it names exists (inside the repo).
+  // The Product Spec of a fresh project is named before NEW Step 1 writes it: while the Blueprint is still unfilled
+  // (its as_of is the template's placeholder), a missing spec at that path is noted, not failed.
+  const bpYaml = path.join(root, 'docs', 'blueprint', 'blueprint.yaml');
+  const unfilled = fs.existsSync(bpYaml) && /^as_of:\s*"?</m.test(fs.readFileSync(bpYaml, 'utf8'));
   for (const p of truthPaths(root, truth)) {
-    if (!p.inRepo) notes.push(`"${p.field}": ${p.given} is outside the repo (private, not checked here).`);
-    else if (!fs.existsSync(p.abs)) findings.push(`${TRUTH_FILE}: "${p.field}" names ${p.given}, which does not exist.`);
+    if (p.private) notes.push(`"${p.field}": ${p.given} is outside the repo (private, not checked here).`);
+    else if (!p.inRepo) findings.push(`${TRUTH_FILE}: "${p.field}" names ${p.given}, which is outside the repo. Write a file in the shared notes folder as private:<its path there>; anything else belongs in the repo.`);
+    else if (!fs.existsSync(p.abs)) {
+      if (p.field === 'spec' && p.rel === 'docs/product-spec.md' && unfilled) notes.push(`"spec": ${p.given} is not written yet (NEW Step 1 writes it).`);
+      else findings.push(`${TRUTH_FILE}: "${p.field}" names ${p.given}, which does not exist.`);
+    }
   }
 
   // 3. The instruction files name no other status, truth, read-first or product-context file.

@@ -1438,6 +1438,24 @@ expect "... never that no Blueprint was made" 0 "" -- bash -c "! grep -q 'No Blu
 (cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" ptr4 --new >/dev/null 2>&1)
 expect "bob-init --new there: the pointer keeps docs/blueprint/" 0 '"blueprint": "docs/blueprint"' -- cat "$BP/ptr4/.bob/truth.json"
 expect "UPGRADE --apply truth --blueprint docs/blueprint --spec docs/product-spec.md: writes the owner's answer" 0 '"spec": "docs/product-spec.md"' -- bash -c "(cd '$BP/ptr2' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply truth --blueprint docs/blueprint --spec docs/product-spec.md >/dev/null) && cat '$BP/ptr2/.bob/truth.json'"
+# Follow Bob's own steps, stay green (D-059): a fresh project, then NEW Step 1 (the Product Spec, started from the
+# Blueprint's Product chapter), Step 5b (a build manifest of build notes) and Step 6a (AGENTS.md as the protocol now
+# says). The project's own one-truth, status and fact checks must all pass on the result.
+expect "fresh project: the pointer names docs/product-spec.md as THE spec from the start" 0 '"spec": "docs/product-spec.md"' -- cat "$BP/bp-new/.bob/truth.json"
+bpinit steps
+expect "fresh project, before Step 1: the spec not written yet is a note, not a failure" 0 "not written yet \(NEW Step 1 writes it\)" -- bash -c "cd '$BP/steps' && node scripts/blueprint/truth-check.mjs ."
+cp "$BP/steps/docs/blueprint/chapters/product-spec.md" "$BP/steps/docs/product-spec.md"
+printf '# Build manifest\n\nBuild notes only.\n\n## Current phase\nSee .bob/truth.json.\n\n## Hot paths\n- Sign up, then create the first task.\n\n## Deferred items\n- Export, until the second phase.\n' > "$BP/steps/docs/build-manifest.md"
+{
+  printf '# steps\n\n'
+  printf 'This project uses the Bob the Builder protocol at `~/.claude/skills/bob/../build-protocol.md` (full reference) and `~/.claude/skills/bob/../build-protocol-core.md` (compact session reference). Read the core reference at session start; consult the full reference for templates, appendices, and architecture patterns. Resume from the Blueprint that `.bob/truth.json` names.\n\n'
+  printf '## What this project is\n\nA small planner for teams.\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n\n'
+  printf '## Pointers\n\n- Read docs/domains/messaging.md before working on SMS features.\n- Read `docs/architecture.md` for tech stack and constraints.\n'
+} > "$BP/steps/AGENTS.md"
+expect "Bob's own steps: the one-truth check passes" 0 "one truth — Blueprint docs/blueprint, page docs/blueprint/BLUEPRINT.md, spec docs/product-spec.md" -- bash -c "cd '$BP/steps' && node scripts/blueprint/truth-check.mjs ."
+expect "Bob's own steps: the status check passes, strict" 0 "no status section outside the Blueprint" -- bash -c "cd '$BP/steps' && node scripts/blueprint/status-twice-check.mjs . --strict"
+expect "Bob's own steps: the fact-twice check passes" 0 "no owned fact typed twice" -- bash -c "cd '$BP/steps' && node scripts/blueprint/fact-twice-check.mjs ."
+expect "Bob's own steps: the schema check passes" 0 "every fact file has its shape" -- bash -c "cd '$BP/steps' && node scripts/blueprint/schema-check.mjs ."
 # Older-document names widened to specs and overview pages.
 mkdir -p "$BP/names/docs"; printf '<h1>x</h1>\n' > "$BP/names/docs/architecture-overview.html"; printf '# PRD\n' > "$BP/names/PRD.md"
 expect "UPGRADE report: names spec and overview pages as older documents too" 0 "plan documents: PRD.md, docs/architecture-overview.html\." -- bpup names

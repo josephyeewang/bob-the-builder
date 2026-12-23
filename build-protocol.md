@@ -110,7 +110,7 @@ The tracks (Light / Standard / Heavy), what each one changes, and what to do whe
 
 ### 1. Document Hierarchy
 
-Every product has up to 5 canonical documents. Together they are the complete source of truth.
+Every product has up to 5 canonical documents. Together with the Blueprint (`.bob/truth.json` names it; it holds status, the roadmap and the goal) they are the complete set; each fact has one home among them.
 
 | # | Document | Answers | Required? |
 |---|----------|---------|-----------|
@@ -1187,7 +1187,7 @@ Skip for pure APIs/CLIs/pipelines. For everything a person will look at, run the
   - Red flags (stop conditions — when to halt entirely, distinct from never-do rules which are inline constraints)
   - Build/deploy/test commands
   - Compaction instructions ("When compacting, always preserve: current build phase, modified files list, pending decisions, and test commands")
-  - Pointer to `docs/` for full specs — use **progressive disclosure**, not inline content. Example: "Read docs/product-spec.md for full product context. Read docs/domains/messaging.md before working on SMS features."
+  - Pointer to `docs/` for full specs — use **progressive disclosure**, not inline content. Example: "Read docs/domains/messaging.md before working on SMS features." The product context is the spec `.bob/truth.json` names, reached through the one pointer line above, never a second "read this for product context" line naming a file (`truth-check.mjs` fails one that names a file the pointer does not).
 - **AGENTS.md should be <150 lines.** It's a session reference, not a spec. The elimination test for every line: "Would Claude make a mistake without this?" If not, cut it. Don't add anything Claude can figure out by reading code, anything a linter enforces, or anything that's standard practice for the language/framework.
 - `→ HG:` Human reviews
 

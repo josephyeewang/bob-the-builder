@@ -79,6 +79,8 @@ export const ORIGINAL_NAME = /blueprint|roadmap|overview.*\.html$|product-spec|^
 // An HTML page under docs/ that holds a goal or a roadmap is a Blueprint by another name, whatever it is called.
 const GOAL_PAGE = /\b(goal|roadmap|objectives?)\b/i;
 export { notesDir };
+// Where NEW Step 1 writes the Product Spec; a fresh project's pointer names it before it exists.
+export const FRESH_SPEC = 'docs/product-spec.md';
 // "my-app" matches "my-app-handoff.md" and "2031-01-02 My App.html", never "my-appetite.md".
 const slug = (s) => `-${String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-`;
 
@@ -175,7 +177,9 @@ export function installBlueprint(root, { product, blueprint, spec, page, isNew =
     writeFileSync(file, filled);
     if (existsSync(dir)) return { created: false, dir }; // made by someone else meanwhile: theirs stays
     renameSync(staged, dir);
-    if (!truth.exists) writeTruth(root, { blueprint: 'docs/blueprint', page: 'docs/blueprint/BLUEPRINT.md', spec: specValue });
+    // A fresh Blueprint's spec is docs/product-spec.md from the start: NEW Step 1 writes it there (from the Product
+    // chapter template), and the template's blueprint.yaml names the same path. --spec none keeps the Blueprint as spec.
+    if (!truth.exists) writeTruth(root, { blueprint: 'docs/blueprint', page: 'docs/blueprint/BLUEPRINT.md', spec: spec === undefined ? FRESH_SPEC : specValue });
     return { created: true, dir, render: renderOnce(root) };
   } finally {
     rmSync(box, { recursive: true, force: true });

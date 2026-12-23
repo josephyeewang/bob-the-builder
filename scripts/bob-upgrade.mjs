@@ -765,7 +765,7 @@ function applyBlueprint() {
     // The owner named THE Blueprint: adopt it; no template is copied (D-059).
     let r;
     try { r = installBlueprint(PROJ, bpOptions()); } catch (e) { return `not changed — ${e.message}`; }
-    if (r.adopted) { changedFiles.push(".bob/truth.json"); return `adopted ${r.truth.blueprint} as THE Blueprint (page ${r.truth.page}; spec ${r.truth.spec ?? "the Blueprint itself"}): wrote .bob/truth.json; no new Blueprint was made`; }
+    if (r.adopted) { changedFiles.push(".bob/truth.json"); afterPointerNote(); return `adopted ${r.truth.blueprint} as THE Blueprint (page ${r.truth.page}; spec ${r.truth.spec ?? "the Blueprint itself"}): wrote .bob/truth.json; no new Blueprint was made`; }
     return "already present — .bob/truth.json already names THE Blueprint (left alone)";
   }
   if (existsSync(pj("docs/blueprint")) || readTruth(PROJ).exists) return "already present — left alone (Bob never overwrites a Blueprint)";
@@ -785,12 +785,26 @@ let blueprintNote = null;
 // A project that already has docs/blueprint/: when it is the only original found, the pointer names it (there is
 // nothing to choose). When other originals sit beside it (a spec, an overview page, a PROJECT-STATE note), UPGRADE
 // writes nothing and asks the owner which is THE Blueprint and which is THE spec; their answer comes back as flags.
+// Once the pointer exists, the one-truth and status checks hold the project to it: an AGENTS or README line naming
+// the build manifest as status, or another spec as the product context, and a status section in the build manifest,
+// now fail. Run Bob's copies of both here and say what they find, so the owner hears it now, not from a red check.
+function afterPointerNote() {
+  const out = [];
+  for (const [name, args] of [["truth-check.mjs", [PROJ]], ["status-twice-check.mjs", [PROJ]]]) {
+    const r = spawnSync(process.execPath, [join(BOB_ROOT, "scripts", "blueprint", name), ...args], { encoding: "utf8" });
+    if (r.status === 0) continue;
+    const lines = (r.stdout + r.stderr).split("\n").filter((l) => /^\s+\S/.test(l)).slice(0, 12);
+    out.push(`${name} now fails here; turn these into pointers to .bob/truth.json before the next pull request:`, ...lines);
+  }
+  if (out.length) pointerNote = out.join("\n");
+}
+let pointerNote = null;
 function applyTruth() {
   if (readTruth(PROJ).exists) return "already present — left alone";
   if (opt.blueprint) return applyBlueprint();
   if (!existsSync(pj("docs/blueprint"))) return "not needed yet — it is written when the Blueprint is made or adopted";
   const r = ensureTruth(PROJ, { product: PROJECT_NAME, spec: opt.spec === "none" ? null : opt.spec, isNew: opt.isNew });
-  if (r.status === "written") { changedFiles.push(".bob/truth.json"); return "wrote .bob/truth.json: docs/blueprint/ is the only Blueprint found, so it is THE Blueprint"; }
+  if (r.status === "written") { changedFiles.push(".bob/truth.json"); afterPointerNote(); return "wrote .bob/truth.json: docs/blueprint/ is the only Blueprint found, so it is THE Blueprint"; }
   if (r.status === "needs-answer") return `not written — more than one candidate:\n${indentLines(readBack(r.found, `${CMD} --apply truth`), "    ")}`;
   return "already present — left alone";
 }
@@ -1045,6 +1059,7 @@ if (opt.apply || opt.interactive) {
     for (const l of notApplied) console.log(`  ${l}`);
   }
   if (blueprintNote) console.log(`\nThe new Blueprint holds only the template so far:\n${blueprintNote}`);
+  if (pointerNote) console.log(`\nThe one pointer is written (D-059), so the checks now hold this project to it:\n${indentLines(pointerNote, "  ")}`);
   if (changedFiles.length) {
     console.log(`\nFiles changed: ${changedFiles.join(", ")}`);
     if (existsSync(backupDir)) console.log(`Backups of the previous copies: ${join(".bob", "backups", TODAY)}/`);
@@ -1107,7 +1122,7 @@ for (const [label, rows] of byLabel) {
       console.log(`      Why Bob has it: ${explain(p.decisions)}`);
       const found = existingRoadmapDocs();
       console.log(found.length
-        ? `      This project keeps docs/blueprint/ and also ${found.join(", ")}. Applying it asks the owner which is THE Blueprint and which is THE spec, and writes nothing until they answer (--blueprint <path> --spec <path|none>, or --new to keep docs/blueprint/). Until then the one-truth check is not copied, so nothing turns red.`
+        ? `      This project keeps docs/blueprint/ and also ${found.join(", ")}. Applying it asks the owner which is THE Blueprint and which is THE spec, and writes nothing until they answer (--blueprint <path> --spec <path|none>, or --new to keep docs/blueprint/). Until then the one-truth check is not copied, so nothing turns red. Once it is written, an AGENTS or README line naming the build manifest as status or another spec as the product context, and a status section in the build manifest, fail; applying it lists them.`
         : "      docs/blueprint/ is the only Blueprint here, so applying it writes .bob/truth.json naming it.");
     } else if (g === "import-unlinked") {
       console.log(`      ${IMPORT_HAND}`);
