@@ -162,7 +162,7 @@ E1: Classify (Small/Medium/Large) → E2: Spec check → E3-pre: Scoped Referenc
 
 **Multiple concurrent changes:** If 3+ changes requested: independent → run sequentially (E1-E5 each); interdependent → batch into one evolution (classify batch one tier up). If batch is Large + touches 5+ subsystems → treat as mini build with phases, not an evolution.
 
-**Evolution hardening threshold:** Trigger targeted hardening (Security + Integration Seam + Spec-Code scoped to changed areas) when: 5th Medium+ evolution since last hardening, any evolution touching 3+ subsystems, any Behavioral Core modification, or 6 months since last hardening. Claude tracks count in Build Manifest and proactively warns at evolution 4 of 5.
+**Evolution hardening threshold:** Trigger targeted hardening (Security + Integration Seam + Spec-Code scoped to changed areas) when: 5th Medium+ evolution since last hardening, any evolution touching 3+ subsystems, any Behavioral Core modification, or 6 months since last hardening. Claude counts them from the Blueprint's rows (Medium+ rows done since the last hardening row; `modes/evolve.md`) and proactively warns at evolution 4 of 5.
 
 ## MODE: UPGRADE — Step Sequence (D-019)
 

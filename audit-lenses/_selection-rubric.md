@@ -7,7 +7,7 @@ This document defines Bob's selection logic.
 ## Inputs Bob assesses silently
 
 When AUDIT mode is invoked, Bob reads (silently — no questions):
-1. `docs/build-manifest.md` — phase status, complexity classification
+1. The Blueprint `.bob/truth.json` names — phase status (its rows); `docs/build-manifest.md` — complexity classification
 2. `docs/product-spec.md` — target audience, success metrics, monetization plan
 3. `docs/architecture-contract.md` — observability plan, threat model, AI use, deployment posture
 4. `audit-artifacts/audit-history.json` — what was audited before, when, what's still open
@@ -17,7 +17,7 @@ From these, Bob assesses **project profile dimensions**:
 
 | Dimension | Values | How Bob detects |
 |---|---|---|
-| **Maturity** | greenfield / mid-build / launched / mature | Build Manifest phase status + git history |
+| **Maturity** | greenfield / mid-build / launched / mature | the Blueprint's rows (phase status) + git history |
 | **Surface** | internal / private-beta / public | Product Spec target audience + deployment status |
 | **Data sensitivity** | none / personal / regulated (health/finance/EU/children) | Product Spec data classification + L05 prior findings |
 | **Product type** | CRUD / AI / infrastructure / methodology / library | Architecture Contract + repo composition |
