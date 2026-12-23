@@ -5,11 +5,12 @@ module: "BP"
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
-date:
+date: "2026-12-23"
 trigger: "the owner, 23 Dec 2026: go for it (one-truth plan)"
 done_when: "a spec shows the goal, objectives, not-doing, modules and roadmap through blocks the page builder fills, and a stale block fails; a reworded goal, objectives, modules, roadmap or phase section outside the Blueprint fails where the project has .bob/truth.json and warns elsewhere; \"Product 2 may\" is not read as a date; EVOLVE updates the fact files and rows in the same change"
 value: "5"
 size: "M"
 serves: ["O8"]
-status: "building"
-receipts: []
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#784 at cb26826732e7"
