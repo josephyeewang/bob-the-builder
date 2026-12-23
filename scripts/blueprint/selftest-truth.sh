@@ -200,6 +200,16 @@ clean "$TMP/e4"; mkdir -p "$TMP/e4/docs/blueprint/rows"; printf 'product: "made-
 printf 'id: "R-H1"\nwhat: "security"\nmilestone: H\nsize: S\nstatus: done\n' > "$TMP/e4/docs/blueprint/rows/R-H1.yaml"
 expect "... also when it is the only hardening row done (never 'nothing')" 0 "unknown — hardening row\(s\) R-H1 done with no date" -- node "$PR" "$TMP/e4"
 
+# One spec: a second spec-like file with its own goal, mission or vision beside the named spec fails.
+clean "$TMP/ts1"; printf '# PRD\n\n## Goal\n\nHelp teams plan in five minutes.\n' > "$TMP/ts1/docs/PRD.md"
+expect "planted: a PRD with its own Goal section beside the named spec -> FAILS, 'two specs'" 1 "two specs: docs/product-spec\.md and docs/PRD\.md" -- node "$TC" "$TMP/ts1"
+sed -i.bak 's#"status": "blueprint"#"original": "docs/PRD.md", "status": "blueprint"#' "$TMP/ts1/.bob/truth.json"
+expect "... recorded as the original (history the facts were filled from), it passes" 0 "one truth" -- node "$TC" "$TMP/ts1"
+clean "$TMP/ts2"; printf '# API spec\n\n## Endpoints\n\nGET /tasks\n' > "$TMP/ts2/docs/api-spec.md"; printf '# Inspection\n\n## Goal\n\nCheck the boilers.\n' > "$TMP/ts2/docs/inspection.md"
+expect "a spec-like file with no goal section, and a non-spec file with one, pass" 0 "one truth" -- node "$TC" "$TMP/ts2"
+clean "$TMP/ts3"; printf '<html><body><h2>Mission</h2><p>Plan the week.</p></body></html>\n' > "$TMP/ts3/docs/product-spec-v2.html"
+expect "planted: an HTML spec page with a Mission heading -> FAILS, 'two specs'" 1 "two specs: docs/product-spec\.md and docs/product-spec-v2\.html" -- node "$TC" "$TMP/ts3"
+
 # A pointer saying "the Blueprint is the spec" while docs/product-spec.md exists names the wrong spec.
 clean "$TMP/sp1"; sed -i.bak 's#"docs/product-spec.md"#null#' "$TMP/sp1/.bob/truth.json"
 expect "planted: spec null while docs/product-spec.md exists -> FAILS, asking to name it" 1 '"spec" is null .*but docs/product-spec\.md exists' -- node "$TC" "$TMP/sp1"

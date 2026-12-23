@@ -19,6 +19,8 @@
 //      fails; so does "Read docs/product-spec.md for full product context" when truth.json names another spec, or
 //      none (then the Blueprint is the spec). Files truth.json names, files inside the Blueprint's folder, and
 //      .bob/truth.json itself may be named;
+//   5. a second spec-like file (named like a spec or PRD) with a goal, mission or vision heading sits beside the spec
+//      truth.json names ("two specs: <a> and <b>"); the named original and the Blueprint folder are allowed;
 //   4. two documents in the repo each call themselves the source of truth or the one current view ("this document is
 //      the source of truth", or a line that opens with "Source of truth"). The Blueprint's folder, its page and the
 //      spec truth.json names count as one. A scoped claim ("the source of truth for prices") is not counted.
@@ -50,6 +52,10 @@ const ESCAPE_RE = /<!--\s*truth-check:\s*ok\b\s*(.*?)\s*-->/i;
 // A file named in prose: a repo path ending in a document extension. Paths starting with ~, $, / or <...> (another
 // tool's folder, Bob's own files) and web links are not the project's.
 const REF_RE = /(?:^|[\s`'"(\[])((?:\.\/)?[A-Za-z0-9_][\w.-]*(?:\/[\w.-]+)*\.(?:md|html|yaml|yml|json|txt))(?=$|[\s`'")\],.;:!?#])/g;
+// A spec-like file name: a spec, product spec or PRD (not "inspection" or "retrospective").
+const SPEC_FILE = /(?:^|[-_.\s])(?:product-)?specs?(?:[-_.\s][^/]*)?\.(?:md|html)$|^prd\b.*\.(?:md|html)$/i;
+// A goal, mission or vision section: a heading that names one.
+const GOAL_HEAD = /^\s{0,3}#{1,4}\s+[^\n]*\b(?:goals?|mission|vision|north star)\b/im;
 const FACT_NAMES = new Set(['blueprint.yaml', 'decided.yaml', 'exit-tests.yaml', 'BLUEPRINT.md', 'BLUEPRINT-deck.html']);
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'coverage', 'vendor', 'fixtures', 'templates', 'third_party']);
 
@@ -200,6 +206,23 @@ export function checkTruth(root, { also = [] } = {}) {
         findings.push(`${rel}:${i + 1}: names ${ref} as ${what}. Point to ${TRUTH_FILE} instead ("The one Blueprint, spec and status: see .bob/truth.json."), or add <!-- truth-check: ok <reason> --> if it is not a status or truth claim.`);
       }
     });
+  }
+
+  // 5. One spec. A second spec-like file (named like a spec or PRD) that states a goal, mission or vision beside the
+  // spec the pointer names is a second spec that drifts. The named original is allowed (history the facts were filled
+  // from), and so is everything inside the Blueprint folder.
+  {
+    const named = new Set(truthPaths(root, truth).filter((p) => p.inRepo && (p.field === 'spec' || p.field === 'original')).map((p) => p.abs));
+    const bpDir = path.join(root, 'docs', 'blueprint');
+    const specLike = walk(root, ['.md', '.html']).filter((abs) => SPEC_FILE.test(path.basename(abs)) && !named.has(abs) && !abs.startsWith(bpDir + path.sep));
+    for (const abs of specLike) {
+      let text;
+      try { text = fs.readFileSync(abs, 'utf8'); } catch { continue; }
+      if (abs.endsWith('.html')) text = text.replace(/<(script|style)[\s\S]*?<\/\1>/gi, '').replace(/<h[1-4][^>]*>/gi, '\n## ').replace(/<[^>]+>/g, '\n');
+      if (!GOAL_HEAD.test(text)) continue;
+      const rel = path.relative(root, abs).split(path.sep).join('/');
+      findings.push(`two specs: ${truth.spec ?? 'the Blueprint (spec: null)'} and ${rel}, which states a goal, mission or vision of its own. Fold it into the spec ${TRUTH_FILE} names, or record it there as "original" if it is history the facts were filled from.`);
+    }
   }
 
   // 4. Only one document calls itself the source of truth.

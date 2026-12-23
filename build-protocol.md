@@ -179,7 +179,7 @@ The human and Claude review different things. This prevents the human from drown
 ```
 project-name/
 ├── docs/                           # Specs and process — never runtime code
-│   ├── product-spec.md             # Layer 1: WHAT
+│   ├── product-spec.md             # Layer 1: WHAT (the spec .bob/truth.json names; this path unless another is named)
 │   ├── behavioral-core.md          # Layer 2: HOW it thinks (if AI product)
 │   ├── architecture.md             # Layer 3: HOW it's built (incl. threat model, observability, rollback posture, cost budget)
 │   ├── build-manifest.md           # Build notes only; WHERE we are is the Blueprint that .bob/truth.json names
@@ -698,6 +698,7 @@ The Product Spec, domain specs and Build Manifest hold depth and link to these f
 **0c: Accelerated Start**
 - For each hierarchy document that has substantial existing coverage: Step [N]a becomes "Review and complete" rather than "Draft from scratch" — Claude incorporates existing content, fills gaps, and flags where existing material is unclear or incomplete
 - For documents with no existing coverage: proceed with normal drafting
+- **The Product Spec is the one `.bob/truth.json` names (D-059).** Existing spec material is folded into THAT file: an adopted PRD stays the spec and is completed in place, and an original recorded as `original` is history the facts were filled from. No `docs/product-spec.md` is drafted beside a named spec. Only when the pointer's `spec` is null does Step 1a create `docs/product-spec.md`, setting `spec` in `.bob/truth.json` to it in the same step
 - Existing materials that don't fit the hierarchy (e.g., competitor analysis, user research) are preserved in `docs/reference/` and cited where relevant
 
 ### Step 0.5: Project Profile (v2.4)
@@ -786,7 +787,7 @@ This walkthrough surfaces unstated assumptions ("oh wait, they're driving when t
 
 **1a: Draft**
 - Human describes the product conversationally
-- Claude drafts the Product Spec (`docs/product-spec.md`, started from `docs/blueprint/chapters/product-spec.md`) covering the items below. The ones marked **→ Blueprint** are written once in the fact files and only linked from the spec:
+- Claude drafts the Product Spec into the spec `.bob/truth.json` names (D-059). Only when its `spec` is null does Claude create `docs/product-spec.md` (started from `docs/blueprint/chapters/product-spec.md`) and set `spec` in `.bob/truth.json` to it in the same step; a second spec file is never started beside a named one. The spec covers the items below. The ones marked **→ Blueprint** are written once in the fact files and only linked from the spec:
   - What is this product? (1-paragraph elevator pitch; its one-sentence goal **→ Blueprint**, `decided.yaml` `goal`)
   - Who is it for? (Target users, their pain, their current alternatives; the one-line answer **→ Blueprint**, `decided.yaml` `for_whom`)
   - What problem does it solve? (The core value proposition)
@@ -839,7 +840,7 @@ Output the coverage map (a 9-row Clear/Partial/Missing table) only if any catego
   - Constraint realism (is this buildable within stated constraints?)
   - Missing economics (what's the cost per user? Per AI call? Per message?)
 - Present all findings (coverage-scan + open-ended) as a single numbered list.
-- Resolutions fold into `product-spec.md` (replacing any line they contradict — see 1b-ii); non-trivial decisions log to `docs/decision-log.md`.
+- Resolutions fold into the spec `.bob/truth.json` names (replacing any line they contradict — see 1b-ii); non-trivial decisions log to `docs/decision-log.md`.
 - `→ HG:` Human reviews, resolves each finding
 
 > **Distinctness (anti-sprawl).** The Coverage Scan is a *spec-phase* instrument — "does the spec **say** enough?" It is orthogonal to **L31 Input & Data-Flow Trace** (traces one input through *built code*, post-build) and **L02 Spec Fidelity** (checks *code matches spec*, post-build). It does not duplicate the `capability-traceability-matrix` (requirement→phase→test mapping) — that's Step 5a. See `evolutions/003-clarify-coverage-taxonomy/`.
