@@ -2,7 +2,7 @@
 // puts the row back when a Blueprint check breaks; and works end to end on a real copy of the Blueprint template.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
@@ -14,6 +14,7 @@ import { planCode } from '../front-door/idea-plan.mjs';
 import { HOME, ROOT, fakeAo, landHere, memFs, plan, productFs } from '../front-door/fakes.test-helper.mjs';
 import { parseArgs, receiptFor, tickRow } from './tick-row.mjs';
 import { ROW_FIELDS, ROW_STATUS, blueprintScripts, readRow, rowProblems, rowYaml } from './rows.mjs';
+import { copyBlueprintTemplate } from '../../shared/blueprint-template.test-helper.mjs';
 
 const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const NOW = '2026-11-30T10:00:00.000Z';
@@ -106,8 +107,7 @@ test('command-line arguments: every required flag is named', () => {
 });
 
 test('end to end on a copy of the Blueprint template: real row file, real render, real checks', async () => {
-  const root = tempDir('orch-ao-tick-');
-  cpSync(join(BOB, 'templates', 'blueprint-roadmap'), join(root, 'docs', 'blueprint'), { recursive: true });
+  const root = copyBlueprintTemplate(tempDir('orch-ao-tick-'));
   const bp = join(root, 'docs', 'blueprint', 'blueprint.yaml');
   const modules = parseYaml(readFileSync(bp, 'utf8'), 'blueprint.yaml').modules.map((m) => m.id);
   mkdirSync(join(root, '.bob'), { recursive: true });

@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../../shared/test-tmp.mjs';
@@ -12,16 +12,14 @@ import { landRoadmap } from '../../ao/blueprint/land-roadmap.mjs';
 import { FakeGitHub, fakeIo } from '../../ao/gate/fake-world.test-helper.mjs';
 import { sh } from '../../ao/blueprint/land-scenarios.test-helper.mjs';
 import { addRowLanded, addRowNative, nextRowId, parseArgs } from './add-row-native.mjs';
+import { copyBlueprintTemplate } from '../../shared/blueprint-template.test-helper.mjs';
 
 const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const NOW = '2026-12-07T10:00:00.000Z';
 const ROW = { title: 'Export the weekly list', plan: 'add a download button that writes the list as a file', pass: 'the file opens with every item of the week', module: 'M1', owner: 'the owner' };
 
-function product() {
-  const root = tempDir('orch-native-addrow-');
-  cpSync(join(BOB, 'templates', 'blueprint-roadmap'), join(root, 'docs', 'blueprint'), { recursive: true });
-  return root;
-}
+// A template copy whose goal the owner has stated (D-058); filled: false keeps the template's placeholder goal.
+const product = (opts) => copyBlueprintTemplate(tempDir('orch-native-addrow-'), opts);
 const schemaCheck = (root) => spawnSync(process.execPath, [join(BOB, 'scripts', 'blueprint', 'schema-check.mjs'), root], { encoding: 'utf8' });
 
 test('a row is added in the template\'s shape with the next id, the page rebuilt, and the schema check passes', () => {
@@ -41,6 +39,14 @@ test('a row is added in the template\'s shape with the next id, the page rebuilt
   assert.ok(readFileSync(join(root, 'docs', 'blueprint', 'BLUEPRINT.md'), 'utf8').includes('R-M1-2'), 'the page names the new row');
   assert.equal(addRowNative({ ...ROW, root, now: NOW }).id, 'R-M1-3', 'the next one counts on');
   assert.equal(schemaCheck(root).status, 0);
+});
+
+test('a template whose goal is still the placeholder refuses a new row, naming the goal (D-058)', () => {
+  const root = product({ filled: false });
+  const r = addRowNative({ ...ROW, root, now: NOW });
+  assert.equal(r.ok, false, 'work may not open under a goal nobody has written');
+  assert.match(r.text, /the goal is still the template's placeholder/);
+  assert.equal(existsSync(join(root, 'docs', 'blueprint', 'rows', 'R-M1-2.yaml')), false, 'the row is taken out again');
 });
 
 test('--serves writes what the row is for; where decided.yaml sets rows_must_serve, a row that serves nothing is refused and taken out (D-052)', () => {
@@ -94,7 +100,7 @@ test('--land: the row is added on a fresh copy of main and pushed there in one c
   await sh(['init', '-q', '--bare', '-b', 'main', bare]);
   const seed = join(t, 'seed');
   await sh(['init', '-q', '-b', 'main', seed]);
-  cpSync(join(BOB, 'templates', 'blueprint-roadmap'), join(seed, 'docs', 'blueprint'), { recursive: true });
+  copyBlueprintTemplate(seed);
   await sh(['-C', seed, 'add', '.']);
   await sh(['-C', seed, 'commit', '-q', '-m', 'base']);
   await sh(['-C', seed, 'push', '-q', bare, 'main:main']);
