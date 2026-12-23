@@ -79,7 +79,7 @@ export const SCHEMA = {
   // as "not yet sized". why: the reason a parked row is parked (required when status is parked). after: the row ids
   // this row waits on (a list; it is ready only when all are done). waiting_on_owner: what the owner must give.
   // serves: what the row is for, a list of objective ids from decided.yaml and/or safety, quality (rules.mjs servesOf).
-  row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', value: 'o', size: 'o', serves: 'o', after: 'o', waiting_on_owner: 'o', status: 'r', why: 'o', receipts: 'k' },
+  row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', value: 'o', size: 'o', evolution: 'o', serves: 'o', after: 'o', waiting_on_owner: 'o', status: 'r', why: 'o', receipts: 'k' },
 };
 const STATUS = new Set(['planned', 'building', 'done', 'not done', 'dropped', 'parked']);
 // The date, placeholder, "no date", value and size rules live in rules.mjs (shared with the page builder and the
@@ -231,6 +231,8 @@ function main() {
     if (row && typeof row.status === 'string' && !STATUS.has(row.status)) out.push(`${where}: status "${row.status}" is not one of ${[...STATUS].join(', ')}`);
     if (row && empty(row.date) && empty(row.trigger)) out.push(`${where}: needs a date or a named trigger`);
     if (row && !empty(row.value) && !isPlaceholder(row.value) && !VALUE.test(String(row.value).trim())) out.push(`${where}: value "${row.value}" is not a whole number from 1 to 5`);
+    // evolution: true marks the row an EVOLVE change delivers (E1), so the hardening count reads only those rows.
+    if (row && !empty(row.evolution) && !['true', 'false'].includes(String(row.evolution).trim())) out.push(`${where}: "evolution" must be true or false (EVOLVE E1 writes evolution: true on the row an evolution delivers)`);
     if (row && !empty(row.size) && !isPlaceholder(row.size) && !SIZES.has(String(row.size).trim())) out.push(`${where}: size "${row.size}" is not one of S, M, L`);
     // A done row carries the day it was done in "date" (D-059: the merge tick writes it; a hand tick must too). Without
     // it, the evolution count since the last hardening cannot be told, so it is warned about here.

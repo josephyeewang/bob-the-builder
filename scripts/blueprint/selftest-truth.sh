@@ -152,14 +152,14 @@ printf 'product: "made-up"\nmilestones:\n  - id: B1\n    name: "Foundations"\n  
 row "$TMP/p1" R-1 "a" B1 "done"; row "$TMP/p1" R-2 "b" B1 "done"; row "$TMP/p1" R-3 "c" B2 "done"; row "$TMP/p1" R-4 "d" B2 building
 row "$TMP/p1" R-5 "e" B2 planned; row "$TMP/p1" R-6 "f" B2 dropped; row "$TMP/p1" R-7 "g" B2 parked; row "$TMP/p1" R-8 "<a short sentence>" B2 planned
 row "$TMP/p1" R-9 "h" "" "not done"
-expect "counts done rows per milestone, in order; dropped, parked and placeholder rows are out of scope" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · B2 Messaging ▓▓░░░░░ 1/3 · No milestone ░░░░░░░ 0/1 · hardening: not planned yet · evolutions since last hardening: at least 0 of 5 \(no hardening on record; counted from the first row; 3 done row\(s\) with no size not counted\) · overall 3/6 rows done \(not complete: hardening is not planned yet\)$" -- node "$PR" "$TMP/p1"
+expect "counts done rows per milestone, in order; dropped, parked and placeholder rows are out of scope" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · B2 Messaging ▓▓░░░░░ 1/3 · No milestone ░░░░░░░ 0/1 · hardening: not planned yet · evolutions since last hardening: not tracked yet — no rows marked evolution: true \(EVOLVE E1 marks them\) · overall 3/6 rows done \(not complete: hardening is not planned yet\)$" -- node "$PR" "$TMP/p1"
 row "$TMP/p1" R-4 "d" B2 "done"
 expect "... and moves only when a row does" 0 "B2 Messaging ▓▓▓▓░░░ 2/3 .* overall 4/6 rows done" -- node "$PR" "$TMP/p1"
 # Every build row done but no hardening planned: never reads as complete (Step 5a plans the Hardening milestone).
 clean "$TMP/p3"; mkdir -p "$TMP/p3/docs/blueprint/rows"
 printf 'product: "made-up"\nmilestones:\n  - id: B1\n    name: "Foundations"\n' > "$TMP/p3/docs/blueprint/blueprint.yaml"
 row "$TMP/p3" R-1 "a" B1 "done"; row "$TMP/p3" R-2 "b" B1 "done"
-expect "planted: all build rows done, no hardening milestone -> 'hardening: not planned yet', not complete" 0 "B1 Foundations ▓▓▓▓▓▓▓ 2/2 · hardening: not planned yet · evolutions since last hardening: at least 0 of 5 \(no hardening on record; counted from the first row; 2 done row\(s\) with no size not counted\) · overall 2/2 rows done \(not complete: hardening is not planned yet\)$" -- node "$PR" "$TMP/p3"
+expect "planted: all build rows done, no hardening milestone -> 'hardening: not planned yet', not complete" 0 "B1 Foundations ▓▓▓▓▓▓▓ 2/2 · hardening: not planned yet · evolutions since last hardening: not tracked yet — no rows marked evolution: true \(EVOLVE E1 marks them\) · overall 2/2 rows done \(not complete: hardening is not planned yet\)$" -- node "$PR" "$TMP/p3"
 printf '  - id: H\n    name: "Hardening"\n' >> "$TMP/p3/docs/blueprint/blueprint.yaml"
 for a in a b c d e j f; do row "$TMP/p3" "R-H-$a" "audit $a" H planned; done
 expect "with the Hardening milestone and its rows planned, they count, and nothing says not planned" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · H Hardening ░░░░░░░ 0/7 · overall 2/9 rows done$" -- node "$PR" "$TMP/p3"
@@ -173,33 +173,39 @@ for i in 01 02 03 04 05 06 07 08 09 10 11 12 13; do row "$TMP/p4" "R-$i" "r$i" H
 expect "13 of 14 rows done: the bar is not full (rounded down)" 0 "H Hardening ▓▓▓▓▓▓░ 13/14" -- node "$PR" "$TMP/p4"
 expect "Bob's own progress line is counted from its rows" 0 "^Progress: .*overall [0-9]+/[0-9]+ rows done" -- node "$PR" "$BOB"
 
-# The evolution count (modes/evolve.md): rows sized M or L, done after the latest done Hardening row.
+# The evolution count (modes/evolve.md): only rows E1 marked evolution: true, sized M or L, done after the latest
+# done Hardening row. erow writes an ordinary row (build or hardening, sized: size means amount of work); vrow an
+# evolution row.
 erow() { printf 'id: "%s"\nwhat: "%s"\nmilestone: %s\nsize: %s\nstatus: %s\ndate: %s\n' "$2" "$3" "$4" "$5" "$6" "$7" > "$1/docs/blueprint/rows/$2.yaml"; }
+vrow() { erow "$@"; printf 'evolution: true\n' >> "$1/docs/blueprint/rows/$2.yaml"; }
 clean "$TMP/e1"; mkdir -p "$TMP/e1/docs/blueprint/rows"
 printf 'product: "made-up"\nmilestones:\n  - id: B1\n    name: "Foundations"\n  - id: H\n    name: "Hardening"\n' > "$TMP/e1/docs/blueprint/blueprint.yaml"
-erow "$TMP/e1" R-1 "build" B1 M "done" 2031-01-02; erow "$TMP/e1" R-H1 "security" H S "done" 2031-02-01
+erow "$TMP/e1" R-1 "build" B1 M "done" 2031-01-02; erow "$TMP/e1" R-H1 "security" H S "done" 2031-02-01; vrow "$TMP/e1" R-E0 "older evolution" "" M "done" 2031-01-20
 expect "no evolution since the last hardening: 0 of 5" 0 "evolutions since last hardening: 0 of 5" -- node "$PR" "$TMP/e1"
-erow "$TMP/e1" R-E1 "export" "" M "done" 2031-02-10; erow "$TMP/e1" R-E2 "search" "" L "done" 2031-02-20; erow "$TMP/e1" R-E3 "typo fix" "" S "done" 2031-02-21
-erow "$TMP/e1" R-E4 "import" "" M building ""
-expect "Medium and Large rows done after the last hardening count; a Small one and an open one do not (2 of 5)" 0 "evolutions since last hardening: 2 of 5" -- node "$PR" "$TMP/e1"
-erow "$TMP/e1" R-E5 "a" "" M "done" 2031-03-01; erow "$TMP/e1" R-E6 "b" "" M "done" 2031-03-02; erow "$TMP/e1" R-E7 "c" "" L "done" 2031-03-03
+vrow "$TMP/e1" R-E1 "export" "" M "done" 2031-02-10; vrow "$TMP/e1" R-E2 "search" "" L "done" 2031-02-20; vrow "$TMP/e1" R-E3 "typo fix" "" S "done" 2031-02-21
+vrow "$TMP/e1" R-E4 "import" "" M building ""
+expect "marked Medium and Large rows done after the last hardening count; a Small one and an open one do not (2 of 5)" 0 "evolutions since last hardening: 2 of 5" -- node "$PR" "$TMP/e1"
+erow "$TMP/e1" R-B2 "a sized build row" B1 L "done" 2031-02-25; erow "$TMP/e1" R-B3 "another" "" M "done" 2031-02-26
+expect "ordinary sized build rows done since then do NOT count (size means amount of work): still 2 of 5" 0 "evolutions since last hardening: 2 of 5$|evolutions since last hardening: 2 of 5 ·" -- node "$PR" "$TMP/e1"
+vrow "$TMP/e1" R-E5 "a" "" M "done" 2031-03-01; vrow "$TMP/e1" R-E6 "b" "" M "done" 2031-03-02; vrow "$TMP/e1" R-E7 "c" "" L "done" 2031-03-03
 expect "at 5, it says targeted hardening is due" 0 "evolutions since last hardening: 5 of 5 \(targeted hardening due\)" -- node "$PR" "$TMP/e1"
 erow "$TMP/e1" R-H2 "spec-code" H S "done" 2031-03-10
 expect "a newer done hardening row resets the count" 0 "evolutions since last hardening: 0 of 5" -- node "$PR" "$TMP/e1"
-printf 'id: "R-E8"\nwhat: "unclassified"\nstatus: done\ndate: 2031-03-12\n' > "$TMP/e1/docs/blueprint/rows/R-E8.yaml"
-expect "planted: a done row since the last hardening with no size -> unknown, never a silent zero" 0 "evolutions since last hardening: unknown — an evolution without a row size or done date \(R-E8\)" -- node "$PR" "$TMP/e1"
+printf 'id: "R-E8"\nwhat: "unclassified"\nstatus: done\ndate: 2031-03-12\nevolution: true\n' > "$TMP/e1/docs/blueprint/rows/R-E8.yaml"
+expect "planted: a marked evolution row with no size -> unknown, never a silent zero" 0 "evolutions since last hardening: unknown — evolution row\(s\) with no size or no done date \(R-E8\)" -- node "$PR" "$TMP/e1"
 clean "$TMP/e2"; mkdir -p "$TMP/e2/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/e2/docs/blueprint/blueprint.yaml"
-erow "$TMP/e2" R-H1 "security" H S planned ""
-expect "no hardening done yet: no evolution count shown" 0 "" -- bash -c "! node '$PR' '$TMP/e2' | grep -q 'evolutions since'"
-# A project with no Hardening milestone at all (set up before D-059, or adopted through AUDIT): the count still runs,
-# from the first row, as a floor, so the trigger can fire.
+erow "$TMP/e2" R-H1 "security" H S planned ""; vrow "$TMP/e2" R-E1 "a" "" M "done" 2031-01-01
+expect "a Hardening milestone planned but not done: no evolution count shown" 0 "" -- bash -c "! node '$PR' '$TMP/e2' | grep -q 'evolutions since'"
+# No Hardening milestone at all (set up before D-059, or adopted through AUDIT): marked rows count from the first row.
 clean "$TMP/e5"; mkdir -p "$TMP/e5/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones: []\n' > "$TMP/e5/docs/blueprint/blueprint.yaml"
-erow "$TMP/e5" R-E1 "a" "" M "done" 2031-01-01; erow "$TMP/e5" R-E2 "b" "" L "done" 2031-01-02
-printf 'id: "R-E3"\nwhat: "older row"\nstatus: done\ndate: 2030-12-01\n' > "$TMP/e5/docs/blueprint/rows/R-E3.yaml"
-expect "no hardening on record: counted from the first row, as a floor" 0 "evolutions since last hardening: at least 2 of 5 \(no hardening on record; counted from the first row; 1 done row\(s\) with no size not counted\)" -- node "$PR" "$TMP/e5"
+vrow "$TMP/e5" R-E1 "a" "" M "done" 2031-01-01; vrow "$TMP/e5" R-E2 "b" "" L "done" 2031-01-02; erow "$TMP/e5" R-B1 "a build row" "" L "done" 2030-12-01
+expect "no hardening on record, marked rows: counted from the first row (2 of 5; the sized build row does not count)" 0 "evolutions since last hardening: 2 of 5 \(no hardening on record; counted from the first row\)" -- node "$PR" "$TMP/e5"
+clean "$TMP/e6"; mkdir -p "$TMP/e6/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones: []\n' > "$TMP/e6/docs/blueprint/blueprint.yaml"
+erow "$TMP/e6" R-B1 "a" "" M "done" 2031-01-01; erow "$TMP/e6" R-B2 "b" "" L "done" 2031-01-02
+expect "no row marked evolution: 'not tracked yet', never a number" 0 "evolutions since last hardening: not tracked yet — no rows marked evolution: true \(EVOLVE E1 marks them\)" -- node "$PR" "$TMP/e6"
 # A hardening row ticked by hand with no done date: the count is "unknown", never silent.
 clean "$TMP/e3"; mkdir -p "$TMP/e3/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/e3/docs/blueprint/blueprint.yaml"
-erow "$TMP/e3" R-H1 "security" H S "done" 2031-02-01; erow "$TMP/e3" R-E1 "export" "" M "done" 2031-02-10
+erow "$TMP/e3" R-H1 "security" H S "done" 2031-02-01; vrow "$TMP/e3" R-E1 "export" "" M "done" 2031-02-10
 printf 'id: "R-H2"\nwhat: "spec-code"\nmilestone: H\nsize: S\nstatus: done\n' > "$TMP/e3/docs/blueprint/rows/R-H2.yaml"
 expect "planted: a done hardening row with no date -> 'unknown — hardening row(s) ... done with no date'" 0 "evolutions since last hardening: unknown — hardening row\(s\) R-H2 done with no date" -- node "$PR" "$TMP/e3"
 clean "$TMP/e4"; mkdir -p "$TMP/e4/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/e4/docs/blueprint/blueprint.yaml"

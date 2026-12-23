@@ -78,32 +78,31 @@ export function countProgress(folder) {
 export const EVOLUTION_THRESHOLD = 5;
 export function countEvolutions(rows, hardeningIds) {
   const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(str(v));
-  const done = rows.filter((r) => str(r.status) === 'done');
-  const hardDone = done.filter((r) => hardeningIds.has(str(r.milestone)));
+  const isDone = (r) => str(r.status) === 'done';
+  const hardDone = rows.filter((r) => isDone(r) && hardeningIds.has(str(r.milestone)));
   // A hardening row ticked by hand with no done date: when hardening ended can't be told, so neither can the count.
   const undated = hardDone.filter((r) => !isDay(r.date));
   if (undated.length) return { state: 'unknown', hardening: true, rows: undated.map((r) => str(r.id) || '?') };
   const hardened = hardDone.map((r) => str(r.date)).sort();
-  if (!hardened.length) {
-    // A Hardening milestone is planned but not done: the build itself is still running, so no evolution count yet.
-    if (hardeningIds.size) return { state: 'na' };
-    // No hardening on record at all (a project set up before D-059, or adopted through AUDIT): count from the first row,
-    // so the trigger can still fire. Rows without a size can't be classed, so this is a floor, said as "at least".
-    const sized = done.filter((r) => ['M', 'L'].includes(str(r.size)));
-    return { state: 'floor', n: sized.length, unsized: done.filter((r) => !['S', 'M', 'L'].includes(str(r.size))).length };
-  }
-  const since = hardened[hardened.length - 1];
-  const after = done.filter((r) => !hardeningIds.has(str(r.milestone)) && (!isDay(r.date) || str(r.date) > since));
+  // A Hardening milestone planned but not done: the build itself is still running, so no evolution count yet.
+  if (!hardened.length && hardeningIds.size) return { state: 'na' };
+  // Only rows EVOLVE E1 marked count: size alone means amount of work, which build rows carry too.
+  const evo = rows.filter((r) => r.evolution === true || str(r.evolution) === 'true');
+  if (!evo.length) return { state: 'untracked' };
+  const since = hardened.length ? hardened[hardened.length - 1] : null;
+  const after = evo.filter((r) => isDone(r) && (!since || !isDay(r.date) || str(r.date) > since));
   const unclear = after.filter((r) => !isDay(r.date) || !['S', 'M', 'L'].includes(str(r.size)));
   if (unclear.length) return { state: 'unknown', rows: unclear.map((r) => str(r.id) || '?') };
-  return { state: 'known', n: after.filter((r) => ['M', 'L'].includes(str(r.size))).length, since };
+  return { state: since ? 'known' : 'from-start', n: after.filter((r) => ['M', 'L'].includes(str(r.size))).length, since };
 }
 export function evolutionText(e) {
   if (!e || e.state === 'na') return null;
+  const due = (n) => (n >= EVOLUTION_THRESHOLD ? ' (targeted hardening due)' : '');
+  if (e.state === 'untracked') return 'evolutions since last hardening: not tracked yet — no rows marked evolution: true (EVOLVE E1 marks them)';
   if (e.state === 'unknown' && e.hardening) return `evolutions since last hardening: unknown — hardening row(s) ${e.rows.join(', ')} done with no date`;
-  if (e.state === 'unknown') return `evolutions since last hardening: unknown — an evolution without a row size or done date (${e.rows.join(', ')})`;
-  if (e.state === 'floor') return `evolutions since last hardening: at least ${e.n} of ${EVOLUTION_THRESHOLD} (no hardening on record; counted from the first row${e.unsized ? `; ${e.unsized} done row(s) with no size not counted` : ''})${e.n >= EVOLUTION_THRESHOLD ? ' (targeted hardening due)' : ''}`;
-  return `evolutions since last hardening: ${e.n} of ${EVOLUTION_THRESHOLD}${e.n >= EVOLUTION_THRESHOLD ? ' (targeted hardening due)' : ''}`;
+  if (e.state === 'unknown') return `evolutions since last hardening: unknown — evolution row(s) with no size or no done date (${e.rows.join(', ')})`;
+  if (e.state === 'from-start') return `evolutions since last hardening: ${e.n} of ${EVOLUTION_THRESHOLD} (no hardening on record; counted from the first row)${due(e.n)}`;
+  return `evolutions since last hardening: ${e.n} of ${EVOLUTION_THRESHOLD}${due(e.n)}`;
 }
 
 export function progressLine(root) {

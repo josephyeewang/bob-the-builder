@@ -704,6 +704,10 @@ product "$TMP/dd1"; sed -i.bak -e 's/^status: .*/status: done/' -e 's/^date: .*/
 expect "planted: a done row with no date -> a warning (does not fail)" 0 'warning: docs/blueprint/rows/R-M1-1\.yaml: a done row with no done date' -- node "$SC" "$TMP/dd1"
 sed -i.bak -e 's/^date:.*/date: "2031-03-02"/' "$TMP/dd1/docs/blueprint/rows/R-M1-1.yaml"
 expect "... and with its done date, no warning" 0 "" -- bash -c "! node '$SC' '$TMP/dd1' | grep -q 'no done date'"
+printf 'evolution: true\n' >> "$TMP/dd1/docs/blueprint/rows/R-M1-1.yaml"
+expect "the EVOLVE marker evolution: true is a known row field" 0 "every fact file has its shape" -- node "$SC" "$TMP/dd1"
+sed -i.bak 's/^evolution: true/evolution: maybe/' "$TMP/dd1/docs/blueprint/rows/R-M1-1.yaml"
+expect "planted: evolution: maybe -> FAILS (true or false only)" 1 '"evolution" must be true or false' -- node "$SC" "$TMP/dd1"
 
 echo "goal-change-check.mjs — a change to the goal carries the owner's words (D-058)"
 GC="$HERE/goal-change-check.mjs"
