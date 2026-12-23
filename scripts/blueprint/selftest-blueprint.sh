@@ -699,6 +699,12 @@ product "$TMP/q5"; render "$TMP/q5" >/dev/null
 expect "a product with no building row says nothing is ready, and folds nothing" 0 '^Nothing is ready to build\.$' -- cat "$TMP/q5/docs/blueprint/BLUEPRINT.md"
 expect "... and its footer says 0 collapsed" 0 '^_Page weight: [0-9]+ lines, 1 rows shown, 0 collapsed\._$' -- cat "$TMP/q5/docs/blueprint/BLUEPRINT.md"
 
+echo "schema-check.mjs — a done row carries its done date (D-059)"
+product "$TMP/dd1"; sed -i.bak -e 's/^status: .*/status: done/' -e 's/^date: .*/date:/' -e 's/^trigger:.*/trigger: "when B1 starts"/' "$TMP/dd1/docs/blueprint/rows/R-M1-1.yaml"
+expect "planted: a done row with no date -> a warning (does not fail)" 0 'warning: docs/blueprint/rows/R-M1-1\.yaml: a done row with no done date' -- node "$SC" "$TMP/dd1"
+sed -i.bak -e 's/^date:.*/date: "2031-03-02"/' "$TMP/dd1/docs/blueprint/rows/R-M1-1.yaml"
+expect "... and with its done date, no warning" 0 "" -- bash -c "! node '$SC' '$TMP/dd1' | grep -q 'no done date'"
+
 echo "goal-change-check.mjs — a change to the goal carries the owner's words (D-058)"
 GC="$HERE/goal-change-check.mjs"
 GR="$TMP/goalrepo"; product "$GR"; printf '# Decision log\n' > "$GR/decision-log.md"

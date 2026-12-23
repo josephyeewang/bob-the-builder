@@ -81,7 +81,7 @@ When it fires: run the same scan as NEW Step 3a-pre but scoped tightly to the *s
 ### Step E5: Reconcile (Medium + Large)
 
 - Update affected domain spec(s) to reflect the change
-- Record the evolution in the Blueprint: the row it delivers is ticked done with its receipts (the row is the dated record: what, which module, when). The Build Manifest may keep build notes only (affected subsystems, technical deviations), never a status or date entry (D-059)
+- Record the evolution in the Blueprint: the row it delivers is ticked done with its receipts and `date:` set to the day it was done (the merge tick sets it; set it yourself on a hand tick) (the row is the dated record: what, which module, when). The Build Manifest may keep build notes only (affected subsystems, technical deviations), never a status or date entry (D-059)
 - Run the learning close check from `reference/field-learning.md` for recorded incidents; preserve unknown adoption and unresolved Material. Review built-but-inactive work in the existing capability matrix before expanding the next phase.
 - Log decision in decision-log.md if a non-obvious choice was made
 - If this change affects the Behavioral Core: update it and flag for extra review

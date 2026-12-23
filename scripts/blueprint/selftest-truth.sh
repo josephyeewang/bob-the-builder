@@ -164,7 +164,7 @@ printf '  - id: H\n    name: "Hardening"\n' >> "$TMP/p3/docs/blueprint/blueprint
 for a in a b c d e j f; do row "$TMP/p3" "R-H-$a" "audit $a" H planned; done
 expect "with the Hardening milestone and its rows planned, they count, and nothing says not planned" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · H Hardening ░░░░░░░ 0/7 · overall 2/9 rows done$" -- node "$PR" "$TMP/p3"
 for a in a b c d e j f; do row "$TMP/p3" "R-H-$a" "audit $a" H "done"; done
-expect "... and the build reads complete only once the hardening rows are done" 0 "H Hardening ▓▓▓▓▓▓▓ 7/7 · overall 9/9 rows done$" -- node "$PR" "$TMP/p3"
+expect "... and the build reads complete only once the hardening rows are done" 0 "H Hardening ▓▓▓▓▓▓▓ 7/7 · .*overall 9/9 rows done$" -- node "$PR" "$TMP/p3"
 clean "$TMP/p2"
 printf '{ "blueprint": "docs/blueprint", "page": "private:pages/app.html", "spec": null, "status": "blueprint" }\n' > "$TMP/p2/.bob/truth.json"
 expect "a private page built from the facts: progress still counts docs/blueprint's rows" 0 "no rows yet — the Blueprint has no roadmap rows in scope" -- env -u BOB_NOTES_DIR node "$PR" "$TMP/p2"
@@ -191,6 +191,15 @@ expect "planted: a done row since the last hardening with no size -> unknown, ne
 clean "$TMP/e2"; mkdir -p "$TMP/e2/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/e2/docs/blueprint/blueprint.yaml"
 erow "$TMP/e2" R-H1 "security" H S planned ""
 expect "no hardening done yet: no evolution count shown" 0 "" -- bash -c "! node '$PR' '$TMP/e2' | grep -q 'evolutions since'"
+# A hardening row ticked by hand with no done date: the count is "unknown", never silent.
+clean "$TMP/e3"; mkdir -p "$TMP/e3/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/e3/docs/blueprint/blueprint.yaml"
+erow "$TMP/e3" R-H1 "security" H S "done" 2031-02-01; erow "$TMP/e3" R-E1 "export" "" M "done" 2031-02-10
+printf 'id: "R-H2"\nwhat: "spec-code"\nmilestone: H\nsize: S\nstatus: done\n' > "$TMP/e3/docs/blueprint/rows/R-H2.yaml"
+expect "planted: a done hardening row with no date -> 'unknown — hardening row(s) ... done with no date'" 0 "evolutions since last hardening: unknown — hardening row\(s\) R-H2 done with no date" -- node "$PR" "$TMP/e3"
+clean "$TMP/e4"; mkdir -p "$TMP/e4/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/e4/docs/blueprint/blueprint.yaml"
+printf 'id: "R-H1"\nwhat: "security"\nmilestone: H\nsize: S\nstatus: done\n' > "$TMP/e4/docs/blueprint/rows/R-H1.yaml"
+expect "... also when it is the only hardening row done (never 'nothing')" 0 "unknown — hardening row\(s\) R-H1 done with no date" -- node "$PR" "$TMP/e4"
+
 # A pointer saying "the Blueprint is the spec" while docs/product-spec.md exists names the wrong spec.
 clean "$TMP/sp1"; sed -i.bak 's#"docs/product-spec.md"#null#' "$TMP/sp1/.bob/truth.json"
 expect "planted: spec null while docs/product-spec.md exists -> FAILS, asking to name it" 1 '"spec" is null .*but docs/product-spec\.md exists' -- node "$TC" "$TMP/sp1"

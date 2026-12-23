@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, NO_DATE, OBJECTIVE_KINDS, OPEN_STATUS, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, goalSourceOf, isEngineering, isFilledItem, isPlaceholder, isSideQuest, mustServe, ownerLinesHoldingGoal, sectionOf, servesOf, strictGoal } from './rules.mjs';
+import { ISO, NO_DATE, OBJECTIVE_KINDS, OPEN_STATUS, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, goalSourceOf, isDay, isEngineering, isFilledItem, isPlaceholder, isSideQuest, mustServe, ownerLinesHoldingGoal, sectionOf, servesOf, strictGoal } from './rules.mjs';
 
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required);
@@ -232,6 +232,9 @@ function main() {
     if (row && empty(row.date) && empty(row.trigger)) out.push(`${where}: needs a date or a named trigger`);
     if (row && !empty(row.value) && !isPlaceholder(row.value) && !VALUE.test(String(row.value).trim())) out.push(`${where}: value "${row.value}" is not a whole number from 1 to 5`);
     if (row && !empty(row.size) && !isPlaceholder(row.size) && !SIZES.has(String(row.size).trim())) out.push(`${where}: size "${row.size}" is not one of S, M, L`);
+    // A done row carries the day it was done in "date" (D-059: the merge tick writes it; a hand tick must too). Without
+    // it, the evolution count since the last hardening cannot be told, so it is warned about here.
+    if (row && row.status === 'done' && !isDay(String(row.date ?? '').trim())) warnings.push(`${where}: a done row with no done date; set date: to the day it was done (YYYY-MM-DD), as the merge tick does`);
     if (row && row.status === 'parked' && (empty(row.why) || isPlaceholder(row.why))) out.push(`${where}: a parked row needs a "why" (the page shows "Parked: <why>")`);
     if (row && !empty(row.after) && !Array.isArray(row.after)) out.push(`${where}: "after" must be a list of row ids, like after: [R-M1-1]`);
     for (const id of afterOf(row)) {

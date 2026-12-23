@@ -72,13 +72,18 @@ export function countProgress(folder) {
 // E5 ticks it done; the merge tick writes the done date into the row's `date`. So the count is: rows done with size M
 // or L, outside a hardening milestone, dated after the latest done hardening row. It is never a silent zero: a done
 // row after the last hardening with no size or no date makes it "unknown", because it may be an unclassified evolution.
+// A done hardening row with no date makes it "unknown" too (Bob's rule: marking any row done sets date: to that day).
 // → { state: 'na' } (no hardening done yet: the build itself is still running) | { state: 'known', n, since }
-//   | { state: 'unknown', rows }
+//   | { state: 'unknown', rows, hardening? }
 export const EVOLUTION_THRESHOLD = 5;
 export function countEvolutions(rows, hardeningIds) {
   const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(str(v));
   const done = rows.filter((r) => str(r.status) === 'done');
-  const hardened = done.filter((r) => hardeningIds.has(str(r.milestone)) && isDay(r.date)).map((r) => str(r.date)).sort();
+  const hardDone = done.filter((r) => hardeningIds.has(str(r.milestone)));
+  // A hardening row ticked by hand with no done date: when hardening ended can't be told, so neither can the count.
+  const undated = hardDone.filter((r) => !isDay(r.date));
+  if (undated.length) return { state: 'unknown', hardening: true, rows: undated.map((r) => str(r.id) || '?') };
+  const hardened = hardDone.map((r) => str(r.date)).sort();
   if (!hardened.length) return { state: 'na' };
   const since = hardened[hardened.length - 1];
   const after = done.filter((r) => !hardeningIds.has(str(r.milestone)) && (!isDay(r.date) || str(r.date) > since));
@@ -88,6 +93,7 @@ export function countEvolutions(rows, hardeningIds) {
 }
 export function evolutionText(e) {
   if (!e || e.state === 'na') return null;
+  if (e.state === 'unknown' && e.hardening) return `evolutions since last hardening: unknown — hardening row(s) ${e.rows.join(', ')} done with no date`;
   if (e.state === 'unknown') return `evolutions since last hardening: unknown — an evolution without a row size or done date (${e.rows.join(', ')})`;
   return `evolutions since last hardening: ${e.n} of ${EVOLUTION_THRESHOLD}${e.n >= EVOLUTION_THRESHOLD ? ' (targeted hardening due)' : ''}`;
 }
