@@ -195,7 +195,10 @@ printf 'id: "R-E8"\nwhat: "unclassified"\nstatus: done\ndate: 2031-03-12\nevolut
 expect "planted: a marked evolution row with no size -> unknown, never a silent zero" 0 "evolutions since last hardening: unknown — evolution row\(s\) with no size or no done date \(R-E8\)" -- node "$PR" "$TMP/e1"
 clean "$TMP/e2"; mkdir -p "$TMP/e2/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/e2/docs/blueprint/blueprint.yaml"
 erow "$TMP/e2" R-H1 "security" H S planned ""; vrow "$TMP/e2" R-E1 "a" "" M "done" 2031-01-01
-expect "a Hardening milestone planned but not done: no evolution count shown" 0 "" -- bash -c "! node '$PR' '$TMP/e2' | grep -q 'evolutions since'"
+expect "a Hardening milestone planned but not done, with an evolution marked: counted from the first row" 0 "evolutions since last hardening: 1 of 5 \\(no hardening on record; counted from the first row\\)" -- node "$PR" "$TMP/e2"
+clean "$TMP/e7"; mkdir -p "$TMP/e7/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones:\n  - id: H\n    name: "Hardening"\n' > "$TMP/e7/docs/blueprint/blueprint.yaml"
+erow "$TMP/e7" R-H1 "security" H S planned ""; erow "$TMP/e7" R-B1 "a build row" "" M "done" 2031-01-01
+expect "a Hardening milestone planned but not done, no evolution marked (the build is still running): no count shown" 0 "" -- bash -c "! node '$PR' '$TMP/e7' | grep -q 'evolutions since'"
 # No Hardening milestone at all (set up before D-059, or adopted through AUDIT): marked rows count from the first row.
 clean "$TMP/e5"; mkdir -p "$TMP/e5/docs/blueprint/rows"; printf 'product: "made-up"\nmilestones: []\n' > "$TMP/e5/docs/blueprint/blueprint.yaml"
 vrow "$TMP/e5" R-E1 "a" "" M "done" 2031-01-01; vrow "$TMP/e5" R-E2 "b" "" L "done" 2031-01-02; erow "$TMP/e5" R-B1 "a build row" "" L "done" 2030-12-01

@@ -84,10 +84,11 @@ export function countEvolutions(rows, hardeningIds) {
   const undated = hardDone.filter((r) => !isDay(r.date));
   if (undated.length) return { state: 'unknown', hardening: true, rows: undated.map((r) => str(r.id) || '?') };
   const hardened = hardDone.map((r) => str(r.date)).sort();
-  // A Hardening milestone planned but not done: the build itself is still running, so no evolution count yet.
-  if (!hardened.length && hardeningIds.size) return { state: 'na' };
   // Only rows EVOLVE E1 marked count: size alone means amount of work, which build rows carry too.
   const evo = rows.filter((r) => r.evolution === true || str(r.evolution) === 'true');
+  // A Hardening milestone planned but not done, with no evolution marked yet: the build itself is still running, so no
+  // count. Once any evolution is marked, it is counted from the first row even before hardening, so the trigger can fire.
+  if (!hardened.length && hardeningIds.size && !evo.length) return { state: 'na' };
   if (!evo.length) return { state: 'untracked' };
   const since = hardened.length ? hardened[hardened.length - 1] : null;
   const after = evo.filter((r) => isDone(r) && (!since || !isDay(r.date) || str(r.date) > since));
