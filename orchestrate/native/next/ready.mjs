@@ -189,7 +189,7 @@ export function runPlan({ start, byId, work, cap = CAPS.editingPerProject }) {
     const rows = w.rows ?? [];
     for (const id of rows) busy.add(id);
     const rowNote = rows.length ? ` (${rows.join(', ')})` : '';
-    out.unknown.push(w.unreadable ? `${w.branch ?? w.path}${rowNote}: git could not read it` : `worktree ${w.branch ?? w.path}${rowNote}`);
+    out.unknown.push(w.reason ? `${w.branch ?? w.path}${rowNote}: ${w.reason}` : `worktree ${w.branch ?? w.path}${rowNote}`);
   }
   if (work?.why) out.unknown.push('helper worktrees (they could not be read)');
   start.filter((x) => !busy.has(x.id)).forEach((x, i) => {
@@ -230,36 +230,18 @@ export function rowFromBranch(branch, ids) {
  * rows its description names, plus each worktree under <root>/.claude/worktrees with uncommitted or unpushed work whose
  * branch no open pull request has (restart.mjs riskyWorktrees), named by its branch, with the row its unpushed
  * commits' `Row:` lines name, or else its branch name carries (ids: the Blueprint's row ids). A helper that has changed
- * nothing yet, or pushed without opening its pull request, is not seen. A worktree whose branch's pull request already
- * merged or closed is a leftover copy, not running: it is listed in `leftover` and neither counts nor blocks. When the
- * pull requests of all states can't be read (repo: 'owner/name'), every such worktree still counts, and `leftoverWhy`
- * says why.
- * → { count, prs: [{ number, rows }], worktrees: [{ branch, path, rows }], leftover: [{ branch, number, state }],
- *     leftoverWhy: null | text, why: null | text }
+ * nothing yet, or pushed without opening its pull request, is not seen.
+ * A worktree is a leftover copy (not running, not counted, listed in `leftover`) only when it is provably landed: its
+ * branch's newest pull request MERGED, the worktree's HEAD is that pull request's head commit or an ancestor of it, and
+ * it has no uncommitted changes. Anything else that can't be proven counts as running, with the reason: a pull request
+ * closed without merging, commits after the pull request's head, uncommitted changes, or a comparison that can't be
+ * made (no head commit given, a git error, GitHub not read; repo: 'owner/name').
+ * → { count, prs: [{ number, rows }], worktrees: [{ branch, path, rows, reason }], leftover: [{ branch, number }],
+ *     why: null | text }
  */
 export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), repo = null) {
-  const out = { count: 0, prs: prs.filter(isBuildingPr).map((p) => ({ number: p.number, rows: rowsNamed(p.body) })), worktrees: [], leftover: [], leftoverWhy: null, why: null };
+  const out = { count: 0, prs: prs.filter(isBuildingPr).map((p) => ({ number: p.number, rows: rowsNamed(p.body) })), worktrees: [], leftover: [], why: null };
   const branches = new Set(prs.map((p) => str(p.branch)).filter(Boolean));
-  // The newest merged or closed pull request of a worktree's branch, asked per branch (--head), so an old one is found
-  // however many pull requests came after it; null when it has none, or when GitHub can't say (then it still counts).
-  const landedOf = async (branch) => {
-    if (!branch) return null;
-    try {
-      if (!repo) throw new Error('the repository is not known');
-      const all = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--head', branch, '--limit', '50', '--json', 'number,state,headRefName']), `list the pull requests of ${repo} from ${branch}`);
-      let best = null;
-      for (const p of Array.isArray(all) ? all : []) {
-        const st = str(p.state).toUpperCase();
-        if (p.headRefName !== branch) continue;
-        if (st === 'OPEN') return null; // an open one: the worktree is running (it is normally matched before this)
-        if ((st === 'MERGED' || st === 'CLOSED') && (!best || best.number < p.number)) best = { number: p.number, state: st.toLowerCase() };
-      }
-      return best;
-    } catch (e) {
-      out.leftoverWhy = `pull requests in every state not read (${reason(e)}), so a leftover copy of landed work may be counted as running`;
-      return null;
-    }
-  };
   try {
     const w = await riskyWorktrees(io, root, fs);
     if (w.why) out.why = `worktrees not read: ${w.why}`;
@@ -267,21 +249,55 @@ export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), r
       if (x.branch && branches.has(x.branch)) continue;
       // A worktree whose folder is gone is not running; one git can't read may be, so it counts, is named, and blocks.
       if (x.why && /folder is gone/.test(x.why)) continue;
-      const done = await landedOf(x.branch);
-      if (done) { out.leftover.push({ branch: x.branch, ...done }); continue; }
-      if (x.why) {
+      const rowsOf = async () => {
+        const log = x.why ? { code: 1 } : await io.git(['-C', x.path, 'log', '--format=%B', 'HEAD', '--not', '--remotes']);
+        const fromLog = log.code === 0 ? rowsNamed(str(log.stdout)).filter((id) => ids.has(id)) : [];
         const fromBranch = rowFromBranch(x.branch, ids);
-        out.worktrees.push({ branch: x.branch, path: x.path, rows: fromBranch ? [fromBranch] : [], unreadable: true });
-        continue;
-      }
-      const log = await io.git(['-C', x.path, 'log', '--format=%B', 'HEAD', '--not', '--remotes']);
-      const fromLog = log.code === 0 ? rowsNamed(str(log.stdout)).filter((id) => ids.has(id)) : [];
-      const fromBranch = rowFromBranch(x.branch, ids);
-      out.worktrees.push({ branch: x.branch, path: x.path, rows: fromLog.length ? fromLog : fromBranch ? [fromBranch] : [] });
+        return fromLog.length ? fromLog : fromBranch ? [fromBranch] : [];
+      };
+      if (x.why) { out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: 'git could not read it' }); continue; }
+      const landed = await landedCheck(io, repo, x);
+      if (landed.leftover) { out.leftover.push({ branch: x.branch, number: landed.number }); continue; }
+      out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: landed.reason });
     }
   } catch (e) { out.why = `worktrees not read: ${reason(e)}`; }
   out.count = out.prs.length + out.worktrees.length;
   return out;
+}
+
+/**
+ * Is this worktree's work provably landed? Asks GitHub for its branch's pull requests (per branch, --head, so an old
+ * one is found however many came after it) and git whether its HEAD is the newest one's head commit or an ancestor of
+ * it. x: riskyWorktrees' { path, branch, uncommitted }. → { leftover: true, number } | { leftover: false, reason }
+ * (reason null: no pull request in any state, an ordinary helper at work).
+ */
+export async function landedCheck(io, repo, x) {
+  if (!x.branch) return { leftover: false, reason: null };
+  let newest = null;
+  try {
+    if (!repo) throw new Error('the repository is not known');
+    const all = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--head', x.branch, '--limit', '50', '--json', 'number,state,headRefName,headRefOid']), `list the pull requests of ${repo} from ${x.branch}`);
+    for (const p of Array.isArray(all) ? all : []) if (p.headRefName === x.branch && (!newest || newest.number < p.number)) newest = p;
+  } catch (e) { return { leftover: false, reason: `can't tell whether its pull request landed (${reason(e)})` }; }
+  if (!newest) return { leftover: false, reason: null };
+  const n = `#${newest.number}`;
+  const st = str(newest.state).toUpperCase();
+  if (st === 'OPEN') return { leftover: false, reason: `${n} is open` };
+  const after = st === 'MERGED' ? `${n} merged` : `${n} closed without merging`;
+  const sha = str(newest.headRefOid);
+  if (!/^[0-9a-f]{40}$/i.test(sha)) return { leftover: false, reason: `can't compare with ${n}: GitHub gave no head commit` };
+  const head = await io.git(['-C', x.path, 'rev-parse', 'HEAD']);
+  if (head.code !== 0) return { leftover: false, reason: `can't compare with ${n}: git could not read its HEAD` };
+  let within = str(head.stdout).trim() === sha;
+  if (!within) {
+    const anc = await io.git(['-C', x.path, 'merge-base', '--is-ancestor', 'HEAD', sha]);
+    if (anc.code === 0) within = true;
+    else if (anc.code !== 1) return { leftover: false, reason: `can't compare with ${n}: git does not have its head commit` };
+  }
+  if (!within) return { leftover: false, reason: `commits after ${after}` };
+  if (x.uncommitted) return { leftover: false, reason: `uncommitted changes after ${after}` };
+  if (st !== 'MERGED') return { leftover: false, reason: after };
+  return { leftover: true, number: newest.number };
 }
 
 /**
@@ -387,7 +403,6 @@ export function planLines(p, running = null) {
   if (p.afterSolo.length) L.push(`  ${p.afterSolo.join(', ')}: waits for ${p.solo}, which lists no files`);
   for (const c of p.clash) L.push(`  not side by side: ${c.id} shares ${c.file} with ${c.with}`);
   if (running?.why) L.push(`  (${running.why}, so nothing is offered beside them)`);
-  if (running?.leftoverWhy) L.push(`  (${running.leftoverWhy})`);
   return L;
 }
 
@@ -408,7 +423,7 @@ export function render(r) {
   for (const x of r.waiting) L.push(`  waiting: ${x.id} waits on ${x.waitsOn.join(', ')}`);
   for (const x of r.inPr) L.push(`  in progress: ${x.id} (pull request ${x.prs.map((n) => `#${n}`).join(', ')})`);
   for (const x of r.inWorktree ?? []) L.push(`  in progress: ${x.id} (worktree ${x.branch}, no pull request yet)`);
-  if (r.running?.leftover?.length) L.push(`  leftover copies (landed, safe to remove): ${r.running.leftover.map((x) => `${x.branch} (#${x.number} ${x.state})`).join(', ')}`);
+  if (r.running?.leftover?.length) L.push(`  leftover copies (landed, nothing unsaved): ${r.running.leftover.map((x) => `${x.branch} (#${x.number} merged)`).join(', ')}`);
   L.push('');
 
   L.push('READY TO MERGE');

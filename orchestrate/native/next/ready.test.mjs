@@ -353,7 +353,7 @@ test('rowFromBranch: a row id in a branch name, only when that row exists', () =
   assert.equal(rowFromBranch(null, ids), null);
 });
 
-function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {}, prs = [], landed = [], landedDown = false } = {}) {
+function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {}, prs = [], landed = [], landedDown = false, heads = {}, ancestors = {} } = {}) {
   const files = {};
   for (const [id, f] of Object.entries(rowFiles)) files[`docs/blueprint/rows/${id}.yaml`] = row(id, { value: '5', size: 'S' }).replace('receipts: []', `${f ? `files: [${f.join(', ')}]\n` : ''}receipts: []`);
   const root = tempCheckout(files);
@@ -365,6 +365,8 @@ function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {},
   io.git = async (args) => {
     const n = names.find((x) => args[1] === wt(x));
     if (n && args[2] === 'log') return logs[n] === undefined ? { code: 1, stdout: '', stderr: 'no log' } : { code: 0, stdout: logs[n], stderr: '' };
+    if (n && args[2] === 'rev-parse') return heads[n] ? { code: 0, stdout: `${heads[n]}\n`, stderr: '' } : { code: 128, stdout: '', stderr: 'fatal' };
+    if (n && args[2] === 'merge-base') return (ancestors[n] ?? []).includes(args[5]) ? { code: 0, stdout: '', stderr: '' } : { code: 1, stdout: '', stderr: '' };
     return plainGit(args);
   };
   const plainGh = io.gh;
@@ -415,7 +417,7 @@ test('ready: a helper worktree git cannot read counts as running, is named, and 
     worktrees: ['bob/r-w-3-x'], states: { 'bob/r-w-3-x': { broken: true } },
   });
   const r = await ready({ root, io });
-  assert.deepEqual(r.running.worktrees.map((w) => [w.branch, w.rows, w.unreadable]), [['bob/r-w-3-x', ['R-W-3'], true]]);
+  assert.deepEqual(r.running.worktrees.map((w) => [w.branch, w.rows, w.reason]), [['bob/r-w-3-x', ['R-W-3'], 'git could not read it']]);
   assert.equal(r.plan.running, 1);
   assert.deepEqual(r.plan.start, []);
   assert.deepEqual(r.inWorktree.map((x) => x.id), ['R-W-3']); // the row it is building, from its branch name, is never offered
@@ -430,32 +432,56 @@ test('knownFilesOf: a pattern is not a path, so a row listing one counts as list
   assert.deepEqual(runPlan({ start: [{ id: 'R-1' }], byId, work: running }).unknown, ['#4 (R-RUN)']);
 });
 
-test('ready: a leftover worktree whose pull request merged or closed is not running, and is listed as safe to remove', async () => {
+test('ready: a leftover worktree counts as landed only when provable: merged, HEAD within its head commit, nothing uncommitted', async () => {
+  const S = (c) => c.repeat(40);
+  const rows = { 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'], 'R-W-4': ['src/w.mjs'], 'R-W-5': ['src/v.mjs'] };
+  const names = ['wt-landed', 'wt-dirty', 'bob/r-w-4-more', 'wt-closed', 'bob/r-w-5-rework', 'wt-nosha'];
   const opts = {
-    worktrees: ['wt-merged', 'wt-closed', 'wt-new'],
-    states: { 'wt-merged': { status: '?? stray.txt\n' }, 'wt-closed': { ahead: 1 }, 'wt-new': { status: ' M x.mjs\n' } },
+    worktrees: names,
+    states: {
+      'wt-landed': { ahead: 1 }, // squash-merged: its commits are on no remote branch, but HEAD is the PR's head
+      'wt-dirty': { status: '?? stray.txt\n' },
+      'bob/r-w-4-more': { ahead: 2 },
+      'wt-closed': { ahead: 1 },
+      'bob/r-w-5-rework': { ahead: 3 },
+      'wt-nosha': { ahead: 1 },
+    },
+    heads: { 'wt-landed': S('a'), 'wt-dirty': S('b'), 'bob/r-w-4-more': S('d'), 'wt-closed': S('e'), 'bob/r-w-5-rework': S('f') },
+    ancestors: {},
     landed: [
-      { number: 50, state: 'MERGED', headRefName: 'wt-merged' }, { number: 51, state: 'CLOSED', headRefName: 'wt-closed' },
-      { number: 52, state: 'OPEN', headRefName: 'feat-other' },
+      { number: 50, state: 'MERGED', headRefName: 'wt-landed', headRefOid: S('a') },
+      { number: 51, state: 'MERGED', headRefName: 'wt-dirty', headRefOid: S('b') },
+      { number: 52, state: 'MERGED', headRefName: 'bob/r-w-4-more', headRefOid: S('c') }, // HEAD d is a later commit
+      { number: 53, state: 'CLOSED', headRefName: 'wt-closed', headRefOid: S('e') },
+      { number: 54, state: 'CLOSED', headRefName: 'bob/r-w-5-rework', headRefOid: S('9') }, // reworked after it closed
+      { number: 55, state: 'MERGED', headRefName: 'wt-nosha' }, // no head commit given: can't compare
     ],
   };
-  const rows = { 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'] };
-  // wt-new has no pull request in any state: still running, still blocking.
   const r = await ready(runningWorld(rows, opts));
-  assert.deepEqual(r.running.leftover, [{ branch: 'wt-merged', number: 50, state: 'merged' }, { branch: 'wt-closed', number: 51, state: 'closed' }]);
-  assert.deepEqual(r.running.worktrees.map((w) => w.branch), ['wt-new']);
-  assert.equal(r.plan.running, 1);
+  assert.deepEqual(r.running.leftover, [{ branch: 'wt-landed', number: 50 }]);
+  assert.deepEqual(r.running.worktrees.map((w) => [w.branch, w.reason]), [
+    ['wt-dirty', 'uncommitted changes after #51 merged'],
+    ['bob/r-w-4-more', 'commits after #52 merged'],
+    ['wt-closed', '#53 closed without merging'],
+    ['bob/r-w-5-rework', 'commits after #54 closed without merging'],
+    ['wt-nosha', "can't compare with #55: GitHub gave no head commit"],
+  ]);
+  assert.equal(r.plan.running, 5);
   assert.deepEqual(r.plan.start, []);
+  // The rows those worktrees are building are in progress, never offered.
+  assert.deepEqual(r.inWorktree.map((x) => x.id), ['R-W-4', 'R-W-5']);
   const text = render(r).join('\n');
-  assert.match(text, /leftover copies \(landed, safe to remove\): wt-merged \(#50 merged\), wt-closed \(#51 closed\)/);
-  assert.match(text, /can't show these share nothing: worktree wt-new lists no files/);
-  // Only the leftovers: nothing is running, so the ready rows start side by side.
-  const only = await ready(runningWorld(rows, { ...opts, worktrees: ['wt-merged', 'wt-closed'] }));
+  assert.match(text, /leftover copies \(landed, nothing unsaved\): wt-landed \(#50 merged\)/);
+  assert.doesNotMatch(text, /safe to remove/);
+  assert.match(text, /can't show these share nothing: wt-dirty: uncommitted changes after #51 merged, bob\/r-w-4-more \(R-W-4\): commits after #52 merged, wt-closed: #53 closed without merging, bob\/r-w-5-rework \(R-W-5\): commits after #54 closed without merging, wt-nosha: can't compare with #55: GitHub gave no head commit lists no files/);
+  // An ancestor of the merged head is landed too; only the landed copy left: nothing runs, the ready rows start.
+  const only = await ready(runningWorld(rows, { ...opts, worktrees: ['wt-landed', 'bob/r-w-4-more'], heads: { 'wt-landed': S('a'), 'bob/r-w-4-more': S('d') }, ancestors: { 'bob/r-w-4-more': [S('c')] } }));
+  assert.deepEqual(only.running.leftover.map((x) => x.branch), ['wt-landed', 'bob/r-w-4-more']);
   assert.equal(only.plan.running, 0);
-  assert.deepEqual(only.plan.start, ['R-A', 'R-B']);
-  // The lookup fails: the safe behaviour stays (counted, named, blocking), and why is said.
-  const down = await ready(runningWorld(rows, { ...opts, worktrees: ['wt-merged'], landedDown: true }));
-  assert.deepEqual(down.running.worktrees.map((w) => w.branch), ['wt-merged']);
+  assert.deepEqual(only.plan.start, ['R-A', 'R-B', 'R-W-4']);
+  // The lookup fails: it still counts, named with why.
+  const down = await ready(runningWorld(rows, { ...opts, worktrees: ['wt-landed'], landedDown: true }));
+  assert.deepEqual(down.running.worktrees.map((w) => w.branch), ['wt-landed']);
+  assert.match(down.running.worktrees[0].reason, /can't tell whether its pull request landed \(.*network down/);
   assert.deepEqual(down.plan.start, []);
-  assert.match(render(down).join('\n'), /pull requests in every state not read \(.*network down.*\), so a leftover copy of landed work may be counted as running/);
 });
