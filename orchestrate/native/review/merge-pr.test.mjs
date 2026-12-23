@@ -14,6 +14,9 @@ import { tickBranch, tickNoRow, isPushRefused, MERGE_MAY_CLEAR } from './tick-pr
 import { READY_SCRIPT, readyNext, runReady } from './ready-next.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 import { passedDescription } from './pr.mjs';
+import { spawnSync } from 'node:child_process';
+import { landRoadmap } from '../../ao/blueprint/land-roadmap.mjs';
+import { copyBlueprintTemplate } from '../../shared/blueprint-template.test-helper.mjs';
 
 const STAMP = (state) => ({ __typename: 'StatusContext', context: 'bob/review', state });
 const RUNNING = { __typename: 'CheckRun', name: 'test', status: 'IN_PROGRESS' };
@@ -477,7 +480,7 @@ const MERGED = sha('9');
 const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 /** A merge world whose repository is a real bare git remote: with the Blueprint template, or (blueprint: false) without. */
-async function tickWorld({ body, blueprint = true, extraRows = [], refuseMain = false } = {}) {
+async function tickWorld({ body, blueprint = true, extraRows = [], refuseMain = false, spec = false } = {}) {
   const w = world({}, { body });
   w.github.mergeCommitFor = () => MERGED;
   const t = tempDir('orch-native-mergetick-');
@@ -486,7 +489,15 @@ async function tickWorld({ body, blueprint = true, extraRows = [], refuseMain = 
   await sh(['init', '-q', '--bare', '-b', 'main', bare]);
   const seed = join(t, 'seed');
   await sh(['init', '-q', '-b', 'main', seed]);
-  if (blueprint) cpSync(join(BOB, 'templates', 'blueprint-roadmap'), join(seed, 'docs', 'blueprint'), { recursive: true });
+  if (spec) {
+    // D-060: a project whose spec shows the open rows through a blueprint:roadmap block, filled by the page builder.
+    copyBlueprintTemplate(seed);
+    const row = join(seed, 'docs', 'blueprint', 'rows', 'R-M1-1.yaml');
+    writeFileSync(row, readFileSync(row, 'utf8').replace(/^what: .*$/m, 'what: "Drag a task to another day"'));
+    writeFileSync(join(seed, 'docs', 'product-spec.md'), '# Product\n\nWhy it exists.\n\n<!-- blueprint:roadmap -->\n<!-- /blueprint:roadmap -->\n');
+    const r = spawnSync(process.execPath, [join(BOB, 'scripts', 'blueprint', 'render-blueprint.mjs'), seed, '--now', '2026-12-07T09:00:00.000Z', '--out', join(t, 'pages')], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(r.stdout + r.stderr);
+  } else if (blueprint) cpSync(join(BOB, 'templates', 'blueprint-roadmap'), join(seed, 'docs', 'blueprint'), { recursive: true });
   for (const id of extraRows) {
     const rows = join(seed, 'docs', 'blueprint', 'rows');
     writeFileSync(join(rows, `${id}.yaml`), readFileSync(join(rows, 'R-M1-1.yaml'), 'utf8').replace('id: R-M1-1', `id: ${id}`));
@@ -838,4 +849,41 @@ test('D-060: --tick accepts a spec whose change is only a block refill; an edit 
   // Not read, or an added file: refused.
   assert.equal(tickFilesProblem({ paths: [SPEC], removed: [], confined: {} }), `it changes ${SPEC}`);
   assert.equal(tickFilesProblem({ paths: [SPEC], removed: [] }), `it changes ${SPEC}`);
+});
+
+// D-060: the tick lands the refilled spec with the row, through land-roadmap, and a change outside the block is refused.
+test('tick on merge: a spec with a roadmap block is refilled and landed with the row; an edit outside the block is refused', async () => {
+  const w = await tickWorld({ body: 'Builds the drag.\n\nRow: R-M1-1\n', spec: true });
+  assert.match(await sh(['-C', w.bare, 'show', 'main:docs/product-spec.md']), /^\| R-M1-1 \| Drag a task to another day \| planned \|/m, 'the block shows the open row before the tick');
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick: w.tick }), 0, w.out.join('\n'));
+  assert.match(w.out[1], /^Row R-M1-1 ticked done on main/, w.out.join('\n'));
+  const changed = (await sh(['-C', w.bare, 'diff', '--name-only', w.before, 'main'])).split('\n').sort();
+  assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT-deck.html', 'docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-1.yaml', 'docs/product-spec.md']);
+  const spec = await sh(['-C', w.bare, 'show', 'main:docs/product-spec.md']);
+  assert.doesNotMatch(spec, /R-M1-1/, 'the done row left the open-rows block');
+  assert.match(spec, /^Why it exists\.$/m, 'nothing outside the block moved');
+  // The landed main passes the stale-block check.
+  const check = tempDir('orch-native-mergetick-check-');
+  await sh(['clone', '-q', w.bare, check]);
+  const ft = spawnSync(process.execPath, [join(BOB, 'scripts', 'blueprint', 'fact-twice-check.mjs'), check], { encoding: 'utf8' });
+  assert.equal(ft.status, 0, ft.stdout + ft.stderr);
+  // A landing that also edits the spec outside its block is refused, and nothing is pushed.
+  const head = await w.head();
+  const files = async (dir) => {
+    const p = join(dir, 'docs', 'product-spec.md');
+    writeFileSync(p, readFileSync(p, 'utf8').replace('Why it exists.', 'Why it exists, now reworded.'));
+    return { ok: true, paths: ['docs/product-spec.md'] };
+  };
+  const r = await landRoadmap({ repo: REPO, base: 'main', files, message: 'Roadmap: sneak', io: w.io, gitUrl: w.tick.gitUrl });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /is not a roadmap file .*only a change wholly inside a file's Blueprint blocks/);
+  assert.equal(await w.head(), head, 'nothing pushed');
+  // So is a landing that adds a new block.
+  const adds = async (dir) => {
+    const p = join(dir, 'docs', 'product-spec.md');
+    writeFileSync(p, `${readFileSync(p, 'utf8')}\n<!-- blueprint:goal -->\nx\n<!-- /blueprint:goal -->\n`);
+    return { ok: true, paths: ['docs/product-spec.md'] };
+  };
+  assert.equal((await landRoadmap({ repo: REPO, base: 'main', files: adds, message: 'Roadmap: sneak', io: w.io, gitUrl: w.tick.gitUrl })).ok, false);
+  assert.equal(await w.head(), head);
 });

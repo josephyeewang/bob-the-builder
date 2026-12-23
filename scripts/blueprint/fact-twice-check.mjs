@@ -305,11 +305,17 @@ function shapeFindings(text, inside) {
     if (!sh) return;
     const next = heads.slice(k + 1).find((n) => n.level <= h.level);
     const end = next ? next.i : lines.length;
-    covered.push([h.i, end]);
     let first = h.i + 1;
     while (first < end && !lines[first].trim()) first++;
     const optLine = first < end && OPT_OUT.test(lines[first].trim()) ? lines[first].trim() : null;
-    const why = judge(h.i + 1, end, optLine);
+    // An opt-out covers the whole section, subsections included (true history). Otherwise a heading is judged by its own
+    // text, up to its first subheading: "## Phases" grouping per-phase build-note sections, with no text of its own,
+    // states nothing, and each subsection is judged on its own heading.
+    const sub = heads.slice(k + 1).find((n) => n.i < end && n.level > h.level);
+    const own = optLine || !sub ? end : sub.i;
+    if (!optLine && sub && !lines.slice(h.i + 1, own).some((l) => l.trim())) return;
+    covered.push([h.i, own]);
+    const why = judge(h.i + 1, own, optLine);
     if (why) found.push({ line: h.i + 1, label: h.text, what: sh.what, why });
   });
   lines.forEach((raw, i) => {

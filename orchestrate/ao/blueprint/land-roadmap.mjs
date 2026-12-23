@@ -17,16 +17,19 @@
 // `files`: a list of { path, text } (text null removes the file), or a function (copyDir, { head }) →
 // { ok, paths: [relative paths it changed], notes? } | { ok: false, reason }, called afresh on every attempt so a
 // change is always worked out against the head it is pushed onto. Only paths under docs/blueprint/ are taken: this
-// push skips review, so it can carry roadmap facts and nothing else.
+// push skips review, so it can carry roadmap facts and nothing else. The one exception (D-060): a .md file elsewhere
+// whose change sits wholly inside its <!-- blueprint:<kind> --> blocks (the page builder's refill), judged by the same
+// rule the tick checks use (rules.mjs diffConfinedToBlocks, its text at the head against the text to push).
 //
 // `io` is review/io.mjs's shape (git, gh, tmpdir). gh runs as the owner's own sign-in (ghEnv drops any token in the
 // environment), and git signs in through that same gh (`gh auth git-credential`), so the pusher GitHub records is the
 // login `gh api user` names. `ownerLogin`, when given, must be that login, or nothing is pushed.
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 import { REPO_NAME } from '../front-door/config.mjs';
 import { HEX40 } from '../review/stamp.mjs';
+import { diffConfinedToBlocks } from '../../../scripts/blueprint/rules.mjs';
 
 export const LAND_RETRIES = 3;
 export const ROADMAP_PREFIX = 'docs/blueprint/';
@@ -57,11 +60,31 @@ export function roadmapPath(p) {
   return n;
 }
 
+/** A path outside docs/blueprint/ that may hold Blueprint blocks → its clean relative path, or null. */
+export function blockFilePath(p) {
+  if (typeof p !== 'string' || !p || isAbsolute(p) || p.includes('\\')) return null;
+  const n = normalize(p);
+  if (n.split('/').includes('..') || n.startsWith('.git/') || !n.endsWith('.md')) return null;
+  return n;
+}
+const notRoadmap = (p) => `"${String(p).slice(0, 120)}" is not a roadmap file (only files under ${ROADMAP_PREFIX} are landed, and elsewhere only a change wholly inside a file's Blueprint blocks)`;
+// The file's text at the head that was checked out, or null when it is not there.
+async function textAtHead(git, copy, rel) {
+  const r = await git(['-C', copy, 'show', `HEAD:${rel}`]);
+  return r.code === 0 ? String(r.stdout) : null;
+}
+
 function writeList(dir, list) {
   const paths = [];
   for (const f of list) {
-    const rel = roadmapPath(f?.path);
-    if (!rel) return { ok: false, reason: `"${String(f?.path).slice(0, 120)}" is not a roadmap file (only files under ${ROADMAP_PREFIX} are landed)` };
+    let rel = roadmapPath(f?.path);
+    if (!rel) {
+      // A file outside the roadmap folder lands only as a block refill (D-060): its text at the head against the new one.
+      const b = blockFilePath(f?.path);
+      const before = b && existsSync(join(dir, b)) ? readFileSync(join(dir, b), 'utf8') : null;
+      if (b && f.text != null && diffConfinedToBlocks(before, String(f.text))) rel = b;
+    }
+    if (!rel) return { ok: false, reason: notRoadmap(f?.path) };
     const abs = join(dir, rel);
     if (f.text == null) rmSync(abs, { force: true });
     else { mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, String(f.text)); }
@@ -103,8 +126,14 @@ export async function landRoadmap({ repo, base = 'main', files, message, io, git
       if (!applied?.ok) return { ok: false, reason: applied?.reason ?? 'the roadmap change could not be worked out' };
       const paths = [];
       for (const p of applied.paths ?? []) {
-        const rel = roadmapPath(p);
-        if (!rel) return { ok: false, reason: `"${String(p).slice(0, 120)}" is not a roadmap file (only files under ${ROADMAP_PREFIX} are landed)` };
+        let rel = roadmapPath(p);
+        if (!rel) {
+          // A file outside the roadmap folder lands only as a block refill: the same rule the tick checks use (D-060).
+          const b = blockFilePath(p);
+          const after = b && existsSync(join(copy, b)) ? readFileSync(join(copy, b), 'utf8') : null;
+          if (b && diffConfinedToBlocks(await textAtHead(git, copy, b), after)) rel = b;
+        }
+        if (!rel) return { ok: false, reason: notRoadmap(p) };
         if (!paths.includes(rel)) paths.push(rel);
       }
       const notes = applied.notes ?? [];
