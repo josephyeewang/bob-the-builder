@@ -5,11 +5,12 @@ module: "BP"
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
-date:
+date: "2026-12-23"
 trigger: "the owner, 23 Dec 2026: make sure Bob Orchestrate doesn't allow this to ever happen again"
 done_when: "the goal cites where the owner said it and the schema check holds it to that sentence; a placeholder goal fails once work is open; a change to the goal needs a decision-log entry with the owner's words; engineering objectives show under How we get there; Rule 35 restates the goal when work is re-planned; UPGRADE asks the owner, never picks"
 value: "5"
 size: "M"
 serves: ["O8"]
-status: "building"
-receipts: []
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#782 at c01fa0cdd26f"
