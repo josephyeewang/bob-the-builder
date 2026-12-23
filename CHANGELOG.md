@@ -6,6 +6,11 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.99 — 2026-12-23 — The front door picks the best way to run the work, and the Maximizer checks it (D-061, R-BP-11):
+- **Rule 35, "Shape the work":** six cases asked in order (this tab; a long-lived tab only for work the owner steers over days; read-only helpers; build helpers in worktrees; one scripted fan-out; no agent teams) and the caps (3 editing helpers per project, 5 per machine). `.bob/tabs.md` records why each long-lived tab has its own tab.
+- **`ready.mjs` says how to run the ready rows:** which can run side by side (rows may list `files:`), how many helpers are running against the cap, and what to start.
+- **Two Maximizer measures** in the scorecard's Keeps going section: free slots left idle, and days over the cap.
+
 v2.98 — 2026-12-23 — One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails (D-060, R-BP-10):
 - **The spec shows the facts:** a document may hold `<!-- blueprint:<kind> -->` blocks (goal, objectives, not-doing, modules, roadmap) that `render-blueprint.mjs` refills from the fact files on every build; `fact-twice-check.mjs` fails a block that differs from a fresh fill, or one that is unknown or unclosed. The template's Product chapter shows its goal, objectives and not-doing through blocks; the Market chapter is optional.
 - **A reworded copy fails, judged by shape:** in the chapters, cards, handwritten files, root README/AGENTS/CLAUDE, `docs/build-manifest.md` and `docs/PROJECT-STATE.md`, a goal or mission, objectives, modules or roadmap/phase heading or label, a phase or milestone table, or a "Status as of" line must be a block or a short pointer to the Blueprint (the status check's pointer test, now one copy in `rules.mjs`). `<!-- fact-twice: ok <reason> -->` keeps true history. Strict with `.bob/truth.json`, a warning without it; `--warn-shape` keeps it a warning; Bob's own self-test run is strict.

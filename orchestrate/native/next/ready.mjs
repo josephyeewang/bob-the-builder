@@ -17,6 +17,17 @@
 //                    merge-pr.mjs decides again, twice, before it merges.
 //   NEEDS YOUR GO    Rows with status `planned`, building rows held on the owner, and pull requests mayMerge holds only
 //                    for the owner's yes.
+// Under READY TO START, one "how to run" line tells the front door how to run that work (Rule 35, "Shape the work",
+// D-061): which ready rows can run side by side now (each row's `files:` list, rules.mjs filesOf; two rows run side by
+// side only when no file is in both, nor in a row already in a pull request), how many helpers are running against
+// the cap of 3 per project (next/common.mjs CAPS: every open pull request but a roadmap tick, plus each worktree under
+// .claude/worktrees with work not yet in a pull request), and which rows to start in the free slots. What is not known
+// is never assumed safe: running work whose files are not known (a pull request whose row lists no files:, or names no
+// row; a helper worktree with no pull request) blocks every side-by-side start, and is named; a ready row with no
+// `files:` starts only when nothing is running ("files not listed — waits until running work finishes, or list its
+// files"); a row a helper worktree is already building (its unpushed commits' Row: line, or its branch name) is moved
+// to "in progress", never offered. Rule 34's other tests (no shared or single-owner file, each reviewable alone) stay
+// the front door's call.
 // And, when the review timer has written ~/.bob/review/stuck.json (review/stuck.mjs), a fourth:
 //   STUCK            pull requests in any watched repository waiting on checks or review too long, or reviewed and green
 //                    but not merged, as stuck.mjs words them (R-RT-1). No file, no section.
@@ -38,14 +49,15 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
-import { CLOSED, afterOf, isDay, isPlaceholder, sizeOf, valueOf, byValueForSize } from '../../../scripts/blueprint/rules.mjs';
-import { readPr, checksGreen } from '../../ao/gate/github.mjs';
+import { CLOSED, afterOf, filesOf, isDay, isPlaceholder, sizeOf, valueOf, byValueForSize } from '../../../scripts/blueprint/rules.mjs';
+import { riskyWorktrees } from './restart.mjs';
+import { readPr, checksGreen, json } from '../../ao/gate/github.mjs';
 import { realIo } from '../../ao/review/io.mjs';
 import { ownerLogin, defaultBranch } from '../review/pr.mjs';
 import { decideMerge, rowsNamed } from '../review/merge-pr.mjs';
 import { readStuck, describe as describeStuck } from '../review/stuck.mjs';
 import { stuckFile as stuckFileOf } from '../review/config.mjs';
-import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, NO_RECORD_ENV, topRecordFile } from './common.mjs';
+import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, NO_RECORD_ENV, topRecordFile, CAPS, isBuildingPr } from './common.mjs';
 
 const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks]';
 const str = (v) => (v === null || v === undefined ? '' : String(v));
@@ -137,6 +149,158 @@ export function sortRows(rows, { named, today }) {
 }
 
 /**
+ * Do two `files:` entries touch the same file? Equal paths, or one holds the other as a folder. A trailing / is not
+ * needed: "docs" and "docs/page.md" share, since "docs" may be a folder; "docs" and "docs-old" do not.
+ */
+export const sharesFile = (a, b) => {
+  const x = a.replace(/\/+$/, '');
+  const y = b.replace(/\/+$/, '');
+  return x === y || y.startsWith(`${x}/`) || x.startsWith(`${y}/`);
+};
+
+const NOT_LISTED = 'files not listed — waits until running work finishes, or list its files';
+
+/**
+ * How to run the ready rows (Rule 35, "Shape the work"). When something is not known, it is cautious and says so; it
+ * never assumes the work is safe to run side by side.
+ *   start: READY TO START in rank order; byId: Map id → row (for its files:); work: runningWork's answer, or null when
+ *   the open pull requests could not be read.
+ * Running work whose files are not known (a pull request naming no row, or a row with no files:, or a helper worktree
+ * with no pull request yet) blocks every side-by-side start: nothing can be shown to share no file with it. A ready
+ * row with no files: starts only when nothing at all is running, and alone. A row a worktree is already building is
+ * never offered (ready() moves it out of READY TO START first; here it is skipped as a guard).
+ * → { cap, running, free, unknown: [text], sideBySide: [id], solo: id | null, unlisted: [id], afterSolo: [id],
+ *     clash: [{ id, file, with }], start: [id] }
+ */
+export function runPlan({ start, byId, work, cap = CAPS.editingPerProject }) {
+  const running = work ? work.count : null;
+  const out = { cap, running, free: running === null ? null : Math.max(0, cap - running), unknown: [], sideBySide: [], solo: null, unlisted: [], afterSolo: [], clash: [], start: [] };
+  const taken = [];
+  const busy = new Set();
+  const note = (what, rows) => {
+    for (const id of rows) busy.add(id);
+    const listed = rows.length > 0 && rows.every((id) => knownFilesOf(byId.get(id)).length);
+    if (!listed) out.unknown.push(`${what}${rows.length ? ` (${rows.join(', ')})` : ''}`);
+    else for (const id of rows) for (const f of knownFilesOf(byId.get(id))) taken.push({ f, id });
+  };
+  for (const p of work?.prs ?? []) note(`#${p.number}`, p.rows ?? []);
+  // A worktree with no pull request: what it touches is never known, whatever its row lists.
+  for (const w of work?.worktrees ?? []) {
+    const rows = w.rows ?? [];
+    for (const id of rows) busy.add(id);
+    const rowNote = rows.length ? ` (${rows.join(', ')})` : '';
+    out.unknown.push(w.reason ? `${w.branch ?? w.path}${rowNote}: ${w.reason}` : `worktree ${w.branch ?? w.path}${rowNote}`);
+  }
+  if (work?.why) out.unknown.push('helper worktrees (they could not be read)');
+  start.filter((x) => !busy.has(x.id)).forEach((x, i) => {
+    const files = knownFilesOf(byId.get(x.id));
+    if (!files.length) { if (i === 0) out.solo = x.id; else out.unlisted.push(x.id); return; }
+    if (out.solo) { out.afterSolo.push(x.id); return; } // the solo row's files are not known, so nothing runs beside it
+    const hit = files.map((f) => ({ f, t: taken.find((t) => sharesFile(f, t.f)) })).find((h) => h.t);
+    if (hit) { out.clash.push({ id: x.id, file: hit.f, with: hit.t.id }); return; }
+    out.sideBySide.push(x.id);
+    for (const f of files) taken.push({ f, id: x.id });
+  });
+  if (running === null || out.unknown.length) out.start = [];
+  else if (out.solo) out.start = running === 0 ? [out.solo] : [];
+  else out.start = out.sideBySide.slice(0, out.free);
+  return out;
+}
+
+/**
+ * A row's `files:` as plain paths, or none when any entry is a pattern (src/*.mjs): a pattern is not compared as text,
+ * so such a row counts as listing no files, never as sharing none.
+ */
+export const knownFilesOf = (row) => {
+  const f = filesOf(row);
+  return f.some((x) => /[*?[\]{}]/.test(x)) ? [] : f;
+};
+
+/** A row id a branch name carries (bob/r-bp-7-pillar-nuances → R-BP-7), when that row exists; else null. */
+export function rowFromBranch(branch, ids) {
+  for (const m of str(branch).matchAll(/(?:^|[/_-])(r-[a-z0-9]+-[0-9][a-z0-9.]*)(?=$|[/_-])/gi)) {
+    const id = m[1].toUpperCase();
+    if (ids.has(id)) return id;
+  }
+  return null;
+}
+
+/**
+ * Helpers editing now, against the cap: every open pull request but a roadmap tick (common.mjs isBuildingPr), with the
+ * rows its description names, plus each worktree under <root>/.claude/worktrees with uncommitted or unpushed work whose
+ * branch no open pull request has (restart.mjs riskyWorktrees), named by its branch, with the row its unpushed
+ * commits' `Row:` lines name, or else its branch name carries (ids: the Blueprint's row ids). A helper that has changed
+ * nothing yet, or pushed without opening its pull request, is not seen.
+ * A worktree is a leftover copy (not running, not counted, listed in `leftover`) only when it is provably landed: its
+ * branch's newest pull request MERGED, the worktree's HEAD is that pull request's head commit or an ancestor of it, and
+ * it has no uncommitted changes. Anything else that can't be proven counts as running, with the reason: a pull request
+ * closed without merging, commits after the pull request's head, uncommitted changes, or a comparison that can't be
+ * made (no head commit given, a git error, GitHub not read; repo: 'owner/name').
+ * → { count, prs: [{ number, rows }], worktrees: [{ branch, path, rows, reason }], leftover: [{ branch, number }],
+ *     why: null | text }
+ */
+export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), repo = null) {
+  const out = { count: 0, prs: prs.filter(isBuildingPr).map((p) => ({ number: p.number, rows: rowsNamed(p.body) })), worktrees: [], leftover: [], why: null };
+  const branches = new Set(prs.map((p) => str(p.branch)).filter(Boolean));
+  try {
+    const w = await riskyWorktrees(io, root, fs);
+    if (w.why) out.why = `worktrees not read: ${w.why}`;
+    for (const x of w.atRisk) {
+      if (x.branch && branches.has(x.branch)) continue;
+      // A worktree whose folder is gone is not running; one git can't read may be, so it counts, is named, and blocks.
+      if (x.why && /folder is gone/.test(x.why)) continue;
+      const rowsOf = async () => {
+        const log = x.why ? { code: 1 } : await io.git(['-C', x.path, 'log', '--format=%B', 'HEAD', '--not', '--remotes']);
+        const fromLog = log.code === 0 ? rowsNamed(str(log.stdout)).filter((id) => ids.has(id)) : [];
+        const fromBranch = rowFromBranch(x.branch, ids);
+        return fromLog.length ? fromLog : fromBranch ? [fromBranch] : [];
+      };
+      if (x.why) { out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: 'git could not read it' }); continue; }
+      const landed = await landedCheck(io, repo, x);
+      if (landed.leftover) { out.leftover.push({ branch: x.branch, number: landed.number }); continue; }
+      out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: landed.reason });
+    }
+  } catch (e) { out.why = `worktrees not read: ${reason(e)}`; }
+  out.count = out.prs.length + out.worktrees.length;
+  return out;
+}
+
+/**
+ * Is this worktree's work provably landed? Asks GitHub for its branch's pull requests (per branch, --head, so an old
+ * one is found however many came after it) and git whether its HEAD is the newest one's head commit or an ancestor of
+ * it. x: riskyWorktrees' { path, branch, uncommitted }. → { leftover: true, number } | { leftover: false, reason }
+ * (reason null: no pull request in any state, an ordinary helper at work).
+ */
+export async function landedCheck(io, repo, x) {
+  if (!x.branch) return { leftover: false, reason: null };
+  let newest = null;
+  try {
+    if (!repo) throw new Error('the repository is not known');
+    const all = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--head', x.branch, '--limit', '50', '--json', 'number,state,headRefName,headRefOid']), `list the pull requests of ${repo} from ${x.branch}`);
+    for (const p of Array.isArray(all) ? all : []) if (p.headRefName === x.branch && (!newest || newest.number < p.number)) newest = p;
+  } catch (e) { return { leftover: false, reason: `can't tell whether its pull request landed (${reason(e)})` }; }
+  if (!newest) return { leftover: false, reason: null };
+  const n = `#${newest.number}`;
+  const st = str(newest.state).toUpperCase();
+  if (st === 'OPEN') return { leftover: false, reason: `${n} is open` };
+  const after = st === 'MERGED' ? `${n} merged` : `${n} closed without merging`;
+  const sha = str(newest.headRefOid);
+  if (!/^[0-9a-f]{40}$/i.test(sha)) return { leftover: false, reason: `can't compare with ${n}: GitHub gave no head commit` };
+  const head = await io.git(['-C', x.path, 'rev-parse', 'HEAD']);
+  if (head.code !== 0) return { leftover: false, reason: `can't compare with ${n}: git could not read its HEAD` };
+  let within = str(head.stdout).trim() === sha;
+  if (!within) {
+    const anc = await io.git(['-C', x.path, 'merge-base', '--is-ancestor', 'HEAD', sha]);
+    if (anc.code === 0) within = true;
+    else if (anc.code !== 1) return { leftover: false, reason: `can't compare with ${n}: git does not have its head commit` };
+  }
+  if (!within) return { leftover: false, reason: `commits after ${after}` };
+  if (x.uncommitted) return { leftover: false, reason: `uncommitted changes after ${after}` };
+  if (st !== 'MERGED') return { leftover: false, reason: after };
+  return { leftover: true, number: newest.number };
+}
+
+/**
  * merge-pr.mjs's own decision (decideMerge, the one mergeOne makes) on a fresh reading of the pull request, so this list
  * can't call ready what the merge would refuse. → mayMerge's { merge, why?, askFirst? }; throws when unread.
  */
@@ -202,6 +366,16 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
   }
   Object.assign(report, sortRows(rows, { named, today }));
   report.prsKnown = named !== null;
+  const byId = new Map(rows.map((r) => [str(r.id), r]));
+  const work = prs ? await runningWork(io, root, prs, fs, new Set(byId.keys()), report.repo) : null;
+  report.running = work;
+  // A row a helper worktree is already building is in progress, never ready to start (it has no pull request yet).
+  report.inWorktree = [];
+  for (const w of work?.worktrees ?? []) for (const id of w.rows) {
+    const at = report.start.findIndex((x) => x.id === id);
+    if (at >= 0) report.inWorktree.push({ ...report.start.splice(at, 1)[0], branch: w.branch ?? w.path });
+  }
+  report.plan = runPlan({ start: report.start, byId, work });
   report.stuckWork = null;
   if (stuckFile && fs.exists(stuckFile)) {
     try { report.stuckWork = { lines: describeStuck(readStuck(stuckFile, (f) => fs.read(f)), io.now()) }; } catch (e) { report.stuckWork = { lines: [`The stuck list could not be read (${reason(e)}).`] }; }
@@ -210,6 +384,27 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
 }
 
 const rowText = (r) => `${r.id}  ${r.what}${r.value && r.size ? ` (value ${r.value}, size ${r.size})` : ' (not sized)'}${r.date ? ` · ${r.late ? 'LATE, was due' : 'due'} ${r.date}` : ''}`;
+
+/** The "how to run" lines (Rule 35, "Shape the work") for a runPlan, with the running work it was sized on. */
+export function planLines(p, running = null) {
+  const names = [...(running?.prs ?? []).map((x) => `#${x.number}`), ...(running?.worktrees ?? []).map((w) => `worktree ${w.branch ?? w.path}`)];
+  const run = p.running === null ? 'running: not known (open pull requests not read)' : `running: ${p.running} of cap ${p.cap}${names.length ? ` (${names.join(', ')})` : ''}`;
+  const go = p.start.length ? `start: ${p.start.join(', ')}`
+    : p.running === null ? 'start: nothing until the open pull requests can be read'
+      : p.free === 0 ? `start: nothing new until one merges (at the cap of ${p.cap})`
+        : p.unknown.length ? 'start: nothing beside it until that work finishes, or it lists its files'
+          : p.solo ? `start: nothing until running work finishes (${p.solo} runs alone)` : 'start: nothing';
+  const L = [];
+  if (p.unknown.length) L.push(`  how to run: can't show these share nothing: ${p.unknown.join(', ')} lists no files; ${run}; ${go}`);
+  else if (p.solo) L.push(`  how to run: ${p.solo}: ${p.running === 0 ? 'files not listed — runs alone' : NOT_LISTED}; ${run}; ${go}`);
+  else if (p.sideBySide.length) L.push(`  how to run: Can run side by side now: ${p.sideBySide.join(', ')} (no shared files); ${run}; ${go}`);
+  else L.push(`  how to run: nothing ready can start beside the work in progress without sharing a file; ${run}; ${go}`);
+  if (p.unlisted.length) L.push(`  ${p.unlisted.join(', ')}: ${NOT_LISTED}`);
+  if (p.afterSolo.length) L.push(`  ${p.afterSolo.join(', ')}: waits for ${p.solo}, which lists no files`);
+  for (const c of p.clash) L.push(`  not side by side: ${c.id} shares ${c.file} with ${c.with}`);
+  if (running?.why) L.push(`  (${running.why}, so nothing is offered beside them)`);
+  return L;
+}
 
 /** The report in plain lines. */
 export function render(r) {
@@ -224,8 +419,11 @@ export function render(r) {
   if (r.start.length) r.start.forEach((x, i) => L.push(`  ${i + 1}. ${rowText(x)}`));
   else L.push('  nothing');
   if (!r.prsKnown && r.start.length) L.push('  (open pull requests were not read, so one of these may already be in progress)');
+  if (r.plan && r.start.length) L.push(...planLines(r.plan, r.running));
   for (const x of r.waiting) L.push(`  waiting: ${x.id} waits on ${x.waitsOn.join(', ')}`);
   for (const x of r.inPr) L.push(`  in progress: ${x.id} (pull request ${x.prs.map((n) => `#${n}`).join(', ')})`);
+  for (const x of r.inWorktree ?? []) L.push(`  in progress: ${x.id} (worktree ${x.branch}, no pull request yet)`);
+  if (r.running?.leftover?.length) L.push(`  leftover copies (landed, nothing unsaved): ${r.running.leftover.map((x) => `${x.branch} (#${x.number} merged)`).join(', ')}`);
   L.push('');
 
   L.push('READY TO MERGE');
@@ -250,10 +448,13 @@ export function render(r) {
   return L;
 }
 
-/** The top-card record's line for one report (O9's "top card taken"), or null when the repository is not known. */
+/**
+ * The top-card record's line for one report, or null when the repository is not known. top and ready feed O9's "top
+ * card taken"; start, what the "how to run" line told the front door to start now, feeds "free slots left idle".
+ */
 export function topRecordLine(report, now) {
   if (!report.repo) return null;
-  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, ready: report.start.map((x) => x.id), prsKnown: report.prsKnown === true });
+  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, ready: report.start.map((x) => x.id), start: report.plan?.start ?? [], prsKnown: report.prsKnown === true });
 }
 
 /** Adds one line to the record file, making its folder when needed. */
