@@ -9,11 +9,12 @@
 // WHAT. It compares the change with a base commit (committed history only, base...HEAD, as CI sees a pull request) and
 // reads docs/blueprint/decided.yaml's goal and goal_source at both ends. When the goal changes (spacing aside), is
 // written for the first time (over none or the template's placeholder), or goal_source changes, ONE RULE: it passes
-// only if the goal sentence sits inside the quote marks of an owner's-words line (Owner's words (date): "..."), in the
-// section goal_source names: a decision entry, or a spec line that is itself an owner's-words quote. That line may be
-// added by this change or older. Only the text between the quote marks counts; prose around it is the author's. Citing
-// any other sentence, however old (a back-end document's own goal, say), is refused. The recogniser of the owner's
-// words is rules.mjs's, shared with orchestrate's Learning measure and the schema check.
+// only if the goal sentence sits inside the quote marks of an owner's-words line in the section goal_source names (a
+// decision entry, or a spec line that is itself such a quote). Only the strict form counts, a line starting
+// Owner's words (<date>): "..." (rules.mjs ownerWordsPassages; "In his words" or "the owner said" do not), and only
+// the text between its quote marks, read across wrapped lines. The line may be added by this change or older. Citing
+// any other sentence, however old (a back-end document's own goal, say), is refused. Paths are read from DIR, the
+// product root, as schema-check reads them; a missing decided.yaml at HEAD is an error.
 //
 // Usage: node scripts/blueprint/goal-change-check.mjs [DIR] [--base REF]
 //        Without --base: where this branch left origin/$GITHUB_BASE_REF, origin/main or main (git merge-base).
@@ -24,7 +25,7 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { parseYaml } from './yaml-lite.mjs';
-import { addedEntries, goalSourceOf, isPlaceholder, ownerLinesHoldingGoal, sectionOf } from './rules.mjs';
+import { addedEntries, goalSourceOf, goalText, isPlaceholder, ownerLinesHoldingGoal, ownerWordsPassages, sectionOf } from './rules.mjs';
 
 const FILE = 'docs/blueprint/decided.yaml';
 const args = process.argv.slice(2);
@@ -52,7 +53,8 @@ if (tryGit('rev-parse', '--verify', '--quiet', `${base}^{commit}`) === null) sto
 
 // decided.yaml at a commit → { goal, source } (goal null when absent or the placeholder; source as goal_source wrote it).
 function factsAt(ref) {
-  const text = tryGit('show', `${ref}:${FILE}`);
+  // "./" reads the path from DIR, the product root, as schema-check does, even when it is a subfolder of the repository.
+  const text = tryGit('show', `${ref}:./${FILE}`);
   if (text === null) return { goal: null, source: '' };
   let data;
   try { data = parseYaml(text, `${ref}:${FILE}`); } catch (e) { stop(2, `cannot read ${FILE} at ${ref.slice(0, 12)}: ${e.message}`); }
@@ -63,6 +65,8 @@ function factsAt(ref) {
 
 const before = factsAt(base);
 const after = factsAt('HEAD');
+// The Blueprint must be there at the head: a missing decided.yaml is an error, never "nothing to check".
+if (tryGit('cat-file', '-e', `HEAD:./${FILE}`) === null) stop(2, `no ${FILE} at HEAD under ${DIR}; run it from the product root (the folder holding docs/blueprint/)`);
 const goalChanged = before.goal !== null && before.goal !== after.goal;
 const goalFilled = before.goal === null && after.goal !== null;
 const sourceChanged = after.source !== '' && after.source !== before.source;
@@ -78,7 +82,7 @@ if (goal === null) {
 // The owner's-words lines in the cited section, as committed, whose quote holds the goal; and whether each is new.
 const cited = (() => {
   if (!after.src) return { lines: [], why: 'it names no goal_source' };
-  const now = tryGit('show', `HEAD:${after.src.path}`);
+  const now = tryGit('show', `HEAD:./${after.src.path}`);
   const part = now === null ? null : sectionOf(now, after.src.anchor);
   if (part === null) return { lines: [], why: `goal_source ${after.source.replace(/#$/, '')} names no file or heading` };
   const lines = ownerLinesHoldingGoal(part, goal);
@@ -90,6 +94,7 @@ if (!cited.lines.length) {
   const other = others.length ? ` (${others.join(', ')} quotes the owner, but not the goal sentence)` : '';
   stop(1, `REFUSED: this change ${what}, but ${cited.why}${other}. The goal is the owner's sentence: add a "### D-<next>" entry with a line like Owner's words (date): "<their exact words, holding the goal>" and set goal_source to it, or put the goal back.\n  was: ${before.goal ?? '(none yet)'}\n  now: ${goal}`);
 }
-const old = tryGit('show', `${base}:${after.src.path}`) ?? '';
-const isOld = cited.lines.some((l) => old.split(/\r?\n/).includes(l));
+const old = tryGit('show', `${base}:./${after.src.path}`) ?? '';
+const oldPassages = ownerWordsPassages(old).map(goalText);
+const isOld = cited.lines.some((q) => oldPassages.includes(goalText(q)));
 stop(0, `the goal ${goalChanged ? 'changed' : goalFilled ? 'is written for the first time' : 'cites a new goal_source'} and ${after.source.replace(/#$/, '')} holds it in the owner's words (${isOld ? 'a line older than this change' : 'a line this change adds'}) — OK`);

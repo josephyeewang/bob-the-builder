@@ -331,6 +331,23 @@ product "$TMP/g7b"; goalsrc "$TMP/g7b" "docs/spec.md#mission"; awk '/^goal: /{pr
 expect "planted goal that is only a fragment of the source's sentence fails" 1 'the goal is not in its source' -- node "$SC" "$TMP/g7b"
 product "$TMP/g7c"; mkdir -p "$TMP/g7c/docs"; printf '# Back end\n\n## Goal\n\nHelp a small team plan its week in five minutes.\n' > "$TMP/g7c/docs/backend.md"; printf 'goal_source: "docs/backend.md#goal"\n' >> "$TMP/g7c/docs/blueprint/decided.yaml"
 expect "planted goal_source whose section states the goal in plain prose, not an owner's-words quote, fails" 1 "no owner's-words line there" -- node "$SC" "$TMP/g7c"
+# Only the strict form counts (D-058): a line starting Owner's words (<date>): "...". Looser attributions are refused.
+G1S="Help a small team plan its week in five minutes."
+srcdoc() { mkdir -p "$1/docs"; printf '# Back end\n\n## Goal\n\n%s\n' "$2" > "$1/docs/backend.md"; printf 'goal_source: "docs/backend.md#goal"\n' >> "$1/docs/blueprint/decided.yaml"; }
+product "$TMP/g7d"; srcdoc "$TMP/g7d" "In his words: \"$G1S\""
+expect "planted source 'In his words: \"...\"' is not the owner's words -> fails" 1 "no owner's-words line there" -- node "$SC" "$TMP/g7d"
+product "$TMP/g7e"; srcdoc "$TMP/g7e" "Built with the owner's go; target: \"$G1S\""
+expect "planted source 'Built with the owner's go; target: \"...\"' -> fails" 1 "no owner's-words line there" -- node "$SC" "$TMP/g7e"
+product "$TMP/g7f"; srcdoc "$TMP/g7f" "In the review the owner said the plan should read \"$G1S\""
+expect "planted source 'the owner said ... \"...\"' -> fails" 1 "no owner's-words line there" -- node "$SC" "$TMP/g7f"
+product "$TMP/g7g"; srcdoc "$TMP/g7g" "Owner's words (2031-01-05): \"Help a small team plan its
+week in five minutes.\""
+expect "an owner's-words quote wrapped across two lines of one paragraph passes" 0 'every fact file has its shape' -- node "$SC" "$TMP/g7g"
+# Anchors match exactly: #D-1 never lands on D-10 above it; #goal never on "Non-goals".
+product "$TMP/g7h"; printf '# Decisions\n\n### D-10: Later\n\nOwner'"'"'s words (2031-02-01): "ship weekly."\n\n### D-1: The goal\n\nOwner'"'"'s words (2031-01-05): "%s"\n' "$G1S" > "$TMP/g7h/decision-log.md"; printf 'goal_source: "decision-log.md#D-1"\n' >> "$TMP/g7h/docs/blueprint/decided.yaml"
+expect "#D-1 names D-1, not the D-10 above it" 0 'every fact file has its shape' -- node "$SC" "$TMP/g7h"
+product "$TMP/g7i"; mkdir -p "$TMP/g7i/docs"; printf '# Spec\n\n## Non-goals\n\nTime tracking.\n\n## Goal\n\nOwner'"'"'s words (2031-01-05): "%s"\n' "$G1S" > "$TMP/g7i/docs/spec.md"; printf 'goal_source: "docs/spec.md#goal"\n' >> "$TMP/g7i/docs/blueprint/decided.yaml"
+expect "#goal names Goal, not the Non-goals heading above it" 0 'every fact file has its shape' -- node "$SC" "$TMP/g7i"
 product "$TMP/g8"; printf 'strict_goal: maybe\n' >> "$TMP/g8/docs/blueprint/decided.yaml"
 expect "planted strict_goal that is not true or false fails" 1 '"strict_goal" must be true or false' -- node "$SC" "$TMP/g8"
 echo "  no placeholder goal once work is open (D-058)"
@@ -716,6 +733,14 @@ expect "planted new section stating the goal with no owner's words, cited -> REF
 gq "$GF" checkout -q main; gq "$GF" checkout -qb older; setgoal "$GF" "$G1"; src "$GF" "decision-log.md#D-001"; gq "$GF" commit -qam "fill, citing an older owner's-words quote"
 expect "a first fill citing an older owner's-words quote holding the goal passes" 0 "decision-log.md#D-001 holds it in the owner's words \(a line older than this change\)" -- node "$GC" "$GF" --base main
 expect "... and the schema check finds the goal in that quote" 0 'every fact file has its shape' -- node "$SC" "$GF"
+gq "$GF" checkout -q main; gq "$GF" checkout -qb hiswords; setgoal "$GF" "The engine must reach high fidelity on every source."
+printf '\nIn his words: "The engine must reach high fidelity on every source."\n' >> "$GF/docs/backend.md"; src "$GF" "docs/backend.md#goal"; gq "$GF" commit -qam "promotion dressed as a quote"
+expect "planted promotion with 'In his words: \"...\"' in the back-end document -> REFUSED" 1 "no owner's-words line in goal_source docs/backend.md#goal" -- node "$GC" "$GF" --base main
+# A Blueprint in a subfolder of the repository is read from there, never skipped as "no goal".
+GS="$TMP/goalsub"; mkdir -p "$GS"; product "$GS/app"; gq "$GS" init -q -b main; gq "$GS" add -A; gq "$GS" commit -qm base
+gq "$GS" checkout -qb drift; setgoal "$GS/app" "A high-fidelity planning engine."; gq "$GS" commit -qam drift
+expect "planted goal change in a subfolder Blueprint -> REFUSED, not a silent pass" 1 "REFUSED: this change rewrites the Blueprint's goal" -- node "$GC" "$GS/app" --base main
+expect "run from the repository root, where no decided.yaml is, it cannot run (2)" 2 'no docs/blueprint/decided.yaml at HEAD' -- node "$GC" "$GS" --base main
 
 echo "/bob UPGRADE: an existing goal with no goal_source is shown beside the spec's mission line; the owner picks (D-058)"
 UG="$TMP/upgoal"; product "$UG"; printf '\nOur mission: help teams stop planning in meetings.\n' >> "$UG/docs/product-spec.md"; git -C "$UG" init -q

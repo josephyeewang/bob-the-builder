@@ -30,14 +30,15 @@ Owner's words (YYYY-MM-DD, <where it was said>): "<the exact words>"
 
 The date is the day the owner said it, as `YYYY-MM-DD`; the place names where it was said (for example, the session or
 thread); the quote is the owner's own words, never empty. Every check that looks for the owner's approval reads this
-line and nothing else. One such check is copied into a project: `goal-change-check.mjs` fails a pull request that
-changes the goal without a new entry carrying it (below). For every other decided fact, whoever reviews the change
+line and nothing else. One such check is copied into a project: `goal-change-check.mjs` refuses a change to the goal
+unless the goal sentence sits inside the quote marks of such a line, new or older, in the section `goal_source` names
+(below). For every other decided fact, whoever reviews the change
 looks for the line. A check can tell that the line is there and well formed; it can't tell a real quote from an
 invented one, so the owner reading the change is what catches that.
 
 **The goal is the owner's sentence (D-058).** `goal:` is what the product achieves for the people it serves, in the
 owner's words; `goal_source: "<file>#<heading>"` names where they said it: by default the decision-log entry whose
-"Owner's words" line holds the goal (`docs/decision-log.md#D-1`), or a spec section whose line is itself an
+"Owner's words" line holds the goal (`docs/decision-log.md#D-001`, which names the heading `### D-001: ...`; anchors match exactly), or a spec section whose line is itself an
 owner's-words quote (the Product chapter template has no mission of its own: the goal lives in `decided.yaml`). The
 schema check fails when no owner's-words line there holds the goal inside its quote marks, and
 fails the template's placeholder goal once a real row is planned or building; with `strict_goal: true` (the template's

@@ -120,16 +120,22 @@ export const goalSourceOf = (decided) => {
   return i < 0 ? { path: s, anchor: '' } : { path: s.slice(0, i), anchor: s.slice(i + 1) };
 };
 
-// The part of a markdown file an anchor names: from the heading whose GitHub-style slug is the anchor, or which holds
-// the anchor's text (a decision ID such as D-012), to the next heading of the same or a higher level. No anchor: the
-// whole file. → the text, or null when no heading matches.
+// The part of a markdown file an anchor names, matched exactly, never as a substring: the heading whose text is the
+// anchor, or starts with the anchor and a colon (#D-001 names "### D-001: The goal", never D-0010), or whose
+// GitHub-style slug is the anchor (#non-goals names "Non-goals", and #goal never does). It runs to the next heading of
+// the same or a higher level. No anchor: the whole file. → the text, or null when no heading matches.
 const slug = (h) => h.toLowerCase().replace(/[^\w\- ]+/g, '').trim().replace(/ /g, '-');
 export function sectionOf(text, anchor) {
   if (!anchor) return String(text);
   const lines = String(text).split(/\r?\n/);
   const want = anchor.toLowerCase();
   const head = (l) => /^(#{1,6})\s+(.*)$/.exec(l);
-  const at = lines.findIndex((l) => { const h = head(l); return h && (slug(h[2]) === want || h[2].toLowerCase().includes(want)); });
+  const at = lines.findIndex((l) => {
+    const h = head(l);
+    if (!h) return false;
+    const t = h[2].replace(/\s+#+\s*$/, '').trim().toLowerCase();
+    return t === want || t.startsWith(`${want}:`) || slug(t) === want;
+  });
   if (at < 0) return null;
   const level = head(lines[at])[1].length;
   const end = lines.findIndex((l, i) => i > at && head(l) && head(l)[1].length <= level);
@@ -146,7 +152,7 @@ export const OWNER_QUOTE = /(?:\b(?:owner's|his) words\b[^\n"“]{0,60}:|\bthe o
 
 /**
  * The decision-log entries a diff adds (any file named decision-log.md): for each new "## D-<n>" heading, its id, its
- * heading line, its added text, and the lines of it that quote the owner (owner). → [{ id, heading, text, quoted, owner }]
+ * heading line, its added text, and whether a line of it quotes the owner. → [{ id, heading, text, quoted }]
  */
 export function addedEntries(diff) {
   const out = [];
@@ -156,25 +162,37 @@ export function addedEntries(diff) {
     if (l.startsWith('diff --git ')) { entry = null; inLog = /\/decision-log\.md$/.test(l); continue; }
     if (!inLog || !l.startsWith('+') || l.startsWith('+++')) continue;
     const h = /^\+#{2,4}\s+(D-\d+)\b(.*)$/.exec(l);
-    if (h) { entry = { id: h[1], heading: h[2], text: '', quoted: false, owner: [] }; out.push(entry); continue; }
+    if (h) { entry = { id: h[1], heading: h[2], text: '', quoted: false }; out.push(entry); continue; }
     if (!entry) continue;
     entry.text += `${l.slice(1)}\n`;
-    if (OWNER_QUOTE.test(l)) { entry.quoted = true; entry.owner.push(l.slice(1)); }
+    if (OWNER_QUOTE.test(l)) entry.quoted = true;
   }
   return out;
 }
 
-// The text inside the quote marks of a line's owner's-words quote (what OWNER_QUOTE matched), or null when the line
-// quotes no owner. Only that text counts: prose before the label or after the closing quote mark is the author's.
-export function ownerQuoteOf(line) {
-  const m = OWNER_QUOTE.exec(String(line ?? ''));
-  if (!m) return null;
-  return /["“]([^"”\n]{3,})["”]$/.exec(m[0])?.[1] ?? null;
+// The goal's recogniser (D-058), strict and separate from OWNER_QUOTE above (which stays loose for the Learning measure).
+// Only the one recorded form counts: a line that starts with Owner's words (<a date>): and then a quoted passage, as
+// `Owner's words (2031-01-05): "..."` (a leading list mark, blockquote mark or bold marks around the label are allowed).
+// The passage runs to its closing quote mark, across wrapped lines within the same paragraph. "In his words", "the
+// owner said ..." and a quote after "the owner's go" are not this form. → the quoted passages of a text.
+const OWNER_WORDS_START = /^\s*(?:[-*>]\s+)?(?:\*\*|__)?Owner['’]s words \(([^)\n]*\d[^)\n]*)\):(?:\*\*|__)?\s*["“]([^"”]{3,})["”]/;
+export function ownerWordsPassages(text) {
+  const out = [];
+  const paragraphs = String(text ?? '').split(/\r?\n[ \t>]*\r?\n/);
+  for (const p of paragraphs) {
+    const lines = p.split(/\r?\n/);
+    lines.forEach((l, i) => {
+      if (!/^\s*(?:[-*>]\s+)?(?:\*\*|__)?Owner['’]s words \(/.test(l)) return;
+      const rest = lines.slice(i).map((x, j) => (j ? x.replace(/^\s*>?\s?/, '') : x)).join(' ');
+      const m = OWNER_WORDS_START.exec(rest);
+      if (m) out.push(m[2].replace(/\s+/g, ' ').trim());
+    });
+  }
+  return out;
 }
 
-// The goal's one rule (D-058): the lines of a text whose owner's-words quote holds the goal as whole sentences.
-export const ownerLinesHoldingGoal = (text, goal) => String(text ?? '').split(/\r?\n/)
-  .filter((l) => { const q = ownerQuoteOf(l); return q !== null && holdsGoal(q, goal); });
+// The goal's one rule (D-058): the owner's-words passages of a text that hold the goal as whole sentences.
+export const ownerLinesHoldingGoal = (text, goal) => ownerWordsPassages(text).filter((q) => holdsGoal(q, goal));
 
 /** The decision-log entries a diff adds that quote the owner. → [entry id, e.g. "D-055"] */
 export const ownerQuotesIn = (diff) => [...new Set(addedEntries(diff).filter((e) => e.quoted).map((e) => e.id))];

@@ -10,7 +10,7 @@ goal: "<one sentence: what the product is for, as the owner said it: an outcome 
 # has no mission of its own: the goal lives here). The schema check fails when no owner's-words line there holds the
 # goal; goal-change-check.mjs refuses a change to the goal that does not meet the same rule. strict_goal: true makes a
 # missing goal_source fail.
-goal_source: "<docs/decision-log.md#D-n: the entry with the owner's words>"
+goal_source: "<docs/decision-log.md#D-001: the entry with the owner's words>"
 strict_goal: true
 for_whom: "<one line: who it is for>"
 objectives:
