@@ -17,6 +17,13 @@
 //                    merge-pr.mjs decides again, twice, before it merges.
 //   NEEDS YOUR GO    Rows with status `planned`, building rows held on the owner, and pull requests mayMerge holds only
 //                    for the owner's yes.
+// Under READY TO START, one "how to run" line tells the front door how to run that work (Rule 35, "Shape the work",
+// D-061): which ready rows can run side by side now (each row's `files:` list, rules.mjs filesOf; two rows run side by
+// side only when no file is in both, nor in a row already in a pull request), how many helpers are running against
+// the cap of 3 per project (next/common.mjs CAPS: every open pull request but a roadmap tick, plus each worktree under
+// .claude/worktrees with work not yet in a pull request), and which rows to start in the free slots. A row with no
+// `files:` can't be shown to share nothing, so it is said: "files not listed — run one at a time or list files".
+// Rule 34's other tests (no shared or single-owner file, each reviewable alone) stay the front door's call.
 // And, when the review timer has written ~/.bob/review/stuck.json (review/stuck.mjs), a fourth:
 //   STUCK            pull requests in any watched repository waiting on checks or review too long, or reviewed and green
 //                    but not merged, as stuck.mjs words them (R-RT-1). No file, no section.
@@ -38,14 +45,15 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
-import { CLOSED, afterOf, isDay, isPlaceholder, sizeOf, valueOf, byValueForSize } from '../../../scripts/blueprint/rules.mjs';
+import { CLOSED, afterOf, filesOf, isDay, isPlaceholder, sizeOf, valueOf, byValueForSize } from '../../../scripts/blueprint/rules.mjs';
+import { riskyWorktrees } from './restart.mjs';
 import { readPr, checksGreen } from '../../ao/gate/github.mjs';
 import { realIo } from '../../ao/review/io.mjs';
 import { ownerLogin, defaultBranch } from '../review/pr.mjs';
 import { decideMerge, rowsNamed } from '../review/merge-pr.mjs';
 import { readStuck, describe as describeStuck } from '../review/stuck.mjs';
 import { stuckFile as stuckFileOf } from '../review/config.mjs';
-import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, NO_RECORD_ENV, topRecordFile } from './common.mjs';
+import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, NO_RECORD_ENV, topRecordFile, CAPS, isBuildingPr } from './common.mjs';
 
 const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks]';
 const str = (v) => (v === null || v === undefined ? '' : String(v));
@@ -136,6 +144,53 @@ export function sortRows(rows, { named, today }) {
   return { start, waiting, stuck, inPr, needsGo };
 }
 
+/** Do two `files:` entries touch the same file? Equal paths, or one is a folder (ending in /) holding the other. */
+export const sharesFile = (a, b) => a === b || (a.endsWith('/') && b.startsWith(a)) || (b.endsWith('/') && a.startsWith(b));
+
+/**
+ * How to run the ready rows (Rule 35, "Shape the work"). start: READY TO START in rank order; inPr: rows already in a
+ * pull request; byId: Map id → row (for its files:); running: helpers editing now, or null when not known.
+ * → { cap, running, free, sideBySide: [id], solo: id | null, unlisted: [id], clash: [{ id, file, with }], start: [id] }
+ * sideBySide: the ready rows, best first, that share no file with each other or with a row in a pull request. solo:
+ * the top row when it lists no files (it runs alone). start: what fits the free slots (all of sideBySide, or the solo
+ * row, when running is not known).
+ */
+export function runPlan({ start, inPr = [], byId, running, cap = CAPS.editingPerProject }) {
+  const taken = [];
+  for (const x of inPr) for (const f of filesOf(byId.get(x.id))) taken.push({ f, id: x.id });
+  const out = { cap, running, free: running === null ? null : Math.max(0, cap - running), sideBySide: [], solo: null, unlisted: [], clash: [], start: [] };
+  start.forEach((x, i) => {
+    const files = filesOf(byId.get(x.id));
+    if (!files.length) { if (i === 0) out.solo = x.id; else out.unlisted.push(x.id); return; }
+    if (out.solo) { out.unlisted.push(x.id); return; } // the solo row's files are not known, so nothing runs beside it
+    const hit = files.map((f) => ({ f, t: taken.find((t) => sharesFile(f, t.f)) })).find((h) => h.t);
+    if (hit) { out.clash.push({ id: x.id, file: hit.f, with: hit.t.id }); return; }
+    out.sideBySide.push(x.id);
+    for (const f of files) taken.push({ f, id: x.id });
+  });
+  const can = out.solo ? [out.solo] : out.sideBySide;
+  out.start = out.free === null ? can : can.slice(0, out.free);
+  return out;
+}
+
+/**
+ * Helpers editing now, against the cap: every open pull request but a roadmap tick (common.mjs isBuildingPr), plus each
+ * worktree under <root>/.claude/worktrees with uncommitted or unpushed work whose branch no open pull request has
+ * (restart.mjs riskyWorktrees). A helper that has changed nothing yet, or pushed without opening its pull request, is
+ * not seen. → { count, prs: [number], worktrees: [branch or path], why: null | text }
+ */
+export async function runningWork(io, root, prs, fs = realFs) {
+  const out = { count: 0, prs: prs.filter(isBuildingPr).map((p) => p.number), worktrees: [], why: null };
+  const branches = new Set(prs.map((p) => str(p.branch)).filter(Boolean));
+  try {
+    const w = await riskyWorktrees(io, root, fs);
+    if (w.why) out.why = `worktrees not read: ${w.why}`;
+    for (const x of w.atRisk) if (!x.why && !(x.branch && branches.has(x.branch))) out.worktrees.push(x.branch ?? x.path);
+  } catch (e) { out.why = `worktrees not read: ${reason(e)}`; }
+  out.count = out.prs.length + out.worktrees.length;
+  return out;
+}
+
 /**
  * merge-pr.mjs's own decision (decideMerge, the one mergeOne makes) on a fresh reading of the pull request, so this list
  * can't call ready what the merge would refuse. → mayMerge's { merge, why?, askFirst? }; throws when unread.
@@ -202,6 +257,9 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
   }
   Object.assign(report, sortRows(rows, { named, today }));
   report.prsKnown = named !== null;
+  const work = prs ? await runningWork(io, root, prs, fs) : null;
+  report.running = work;
+  report.plan = runPlan({ start: report.start, inPr: report.inPr, byId: new Map(rows.map((r) => [str(r.id), r])), running: work ? work.count : null });
   report.stuckWork = null;
   if (stuckFile && fs.exists(stuckFile)) {
     try { report.stuckWork = { lines: describeStuck(readStuck(stuckFile, (f) => fs.read(f)), io.now()) }; } catch (e) { report.stuckWork = { lines: [`The stuck list could not be read (${reason(e)}).`] }; }
@@ -210,6 +268,21 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
 }
 
 const rowText = (r) => `${r.id}  ${r.what}${r.value && r.size ? ` (value ${r.value}, size ${r.size})` : ' (not sized)'}${r.date ? ` · ${r.late ? 'LATE, was due' : 'due'} ${r.date}` : ''}`;
+
+/** The "how to run" lines (Rule 35, "Shape the work") for a runPlan, with the running work it was sized on. */
+export function planLines(p, running = null) {
+  const NOT_LISTED = 'files not listed — run one at a time or list files';
+  const run = p.running === null ? 'running: not known (open pull requests not read)' : `running: ${p.running} of cap ${p.cap}`;
+  const go = p.start.length ? `start: ${p.start.join(', ')}` : p.free === 0 ? `start: nothing new until one merges (at the cap of ${p.cap})` : 'start: nothing';
+  const L = [];
+  if (p.solo) L.push(`  how to run: ${p.solo}: ${NOT_LISTED}; ${run}; ${go}`);
+  else if (p.sideBySide.length) L.push(`  how to run: Can run side by side now: ${p.sideBySide.join(', ')} (no shared files); ${run}; ${go}`);
+  else L.push(`  how to run: nothing ready can start beside the work in progress without sharing a file; ${run}`);
+  if (p.unlisted.length) L.push(`  ${p.unlisted.join(', ')}: ${NOT_LISTED}`);
+  for (const c of p.clash) L.push(`  not side by side: ${c.id} shares ${c.file} with ${c.with}`);
+  if (running?.why) L.push(`  (${running.why}, so a helper not yet in a pull request may be missing from the count)`);
+  return L;
+}
 
 /** The report in plain lines. */
 export function render(r) {
@@ -224,6 +297,7 @@ export function render(r) {
   if (r.start.length) r.start.forEach((x, i) => L.push(`  ${i + 1}. ${rowText(x)}`));
   else L.push('  nothing');
   if (!r.prsKnown && r.start.length) L.push('  (open pull requests were not read, so one of these may already be in progress)');
+  if (r.plan && r.start.length) L.push(...planLines(r.plan, r.running));
   for (const x of r.waiting) L.push(`  waiting: ${x.id} waits on ${x.waitsOn.join(', ')}`);
   for (const x of r.inPr) L.push(`  in progress: ${x.id} (pull request ${x.prs.map((n) => `#${n}`).join(', ')})`);
   L.push('');

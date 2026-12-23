@@ -1,0 +1,16 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-BP-11"
+what: "The front door picks the best way to run the work, and the Maximizer checks it"
+module: "BP"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date: "2026-12-23"
+trigger: "the owner, 23 Dec 2026: fix all those things"
+done_when: "Rule 35 asks the six cases in order with the caps; a long-lived tab is only for work the owner steers over days and its reason is written in .bob/tabs.md; ready.mjs says which ready rows can run side by side, how many helpers run against the cap and what to start; the scorecard counts free slots left idle and days over the cap, each saying how it is counted and what it can't see (O9)"
+value: "4"
+size: "M"
+serves: ["O7", "O9"]
+files: [rules.md, templates/bob-tabs.md, orchestrate/native/next/, orchestrate/native/measures/, scripts/blueprint/rules.mjs, scripts/blueprint/schema-check.mjs, templates/blueprint-roadmap/rows/, docs/blueprint/decided.yaml, decision-log.md]
+status: "building"
+receipts: []

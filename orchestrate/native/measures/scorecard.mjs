@@ -40,7 +40,10 @@
 //                      copies closed unmerged are named); go to live (the go date in a done row's trigger to the merge
 //                      that ticked it, in whole days); top card taken (ready.mjs's dated record of what topped READY TO
 //                      START against the next pull request opened that names a row; days with no record say so, and a
-//                      first record made without reading GitHub is not judged).
+//                      first record made without reading GitHub is not judged); free slots left idle (ready rows
+//                      not started on a day its last ready.mjs record found fewer than the cap of 3 pull requests
+//                      open, as row-days); over the cap (days more than 3 were open at once). Both count every pull
+//                      request but a roadmap tick as editing work (Rule 35's caps, next/common.mjs CAPS).
 //   Lessons made into checks  of every repeated-problem class in the lessons lists made by the month's end, the share
 //                      that has a check: the list confirmed an existing check, or a fix commit in --dir names the class
 //                      on a Class: line closed at rung 2 or higher (a check, a fresh review or the mistake made
@@ -89,7 +92,8 @@ import { CHAT_KEEP_DAYS, countTouches, fromDays, githubComments, HEURISTIC, isoW
 import { findingRepeats, findingsCover, findingsFile, readFindings } from './findings.mjs';
 import { readSaved, savedBase, saveScorecard, trendLines, windowKey } from './saved.mjs';
 import { countUsage, usageKept, usageMeasures, usageSection } from './usage.mjs';
-import { duplicateBuilds, goToLive, mergeWaitFromReady, OVER_MS, readTopRecords, tickingMerge, topCardTaken } from './maximizer.mjs';
+import { duplicateBuilds, goToLive, idleSlots, mergeWaitFromReady, overCap, OVER_MS, readTopRecords, tickingMerge, topCardTaken } from './maximizer.mjs';
+import { CAPS } from '../next/common.mjs';
 import { loadRows } from '../next/ready.mjs';
 import { realFs, topRecordFile } from '../next/common.mjs';
 import { isInstructionFile, learningKept, lessonsCaught, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
@@ -312,15 +316,16 @@ export async function mergedPrs(io, repo, sinceDay, untilDay) {
 
 /**
  * The pull requests opened from `sinceDay` to `untilDay` in any state, and every open one: what "duplicate builds" and
- * "top card taken" read. → { prs: [{ number, body, createdAt, mergedAt, state, headRefName }], partial }
+ * "top card taken" read, and when each was open for the cap measures. → { prs: [{ number, body, createdAt, mergedAt,
+ * closedAt, state, headRefName }], partial }
  */
 export async function openedPrs(io, repo, sinceDay, untilDay) {
-  const fields = 'number,body,createdAt,mergedAt,state,headRefName';
+  const fields = 'number,body,createdAt,mergedAt,closedAt,state,headRefName';
   const { list, partial } = await searchAll(async (range) => json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--search', `created:${range}`, '--limit', String(SEARCH_CAP), '--json', fields]), `list the pull requests opened in ${repo}`), sinceDay, untilDay);
   const open = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', String(SEARCH_CAP), '--json', fields]), `list the open pull requests of ${repo}`);
   if (!Array.isArray(open)) throw new Error(`list the open pull requests of ${repo}: the answer was not a list`);
   const by = new Map();
-  for (const p of [...list, ...open]) if (Number.isInteger(p?.number)) by.set(p.number, { number: p.number, body: p.body ?? '', createdAt: p.createdAt, mergedAt: p.mergedAt ?? null, state: String(p.state ?? ''), headRefName: p.headRefName ?? '' });
+  for (const p of [...list, ...open]) if (Number.isInteger(p?.number)) by.set(p.number, { number: p.number, body: p.body ?? '', createdAt: p.createdAt, mergedAt: p.mergedAt ?? null, closedAt: p.closedAt ?? null, state: String(p.state ?? ''), headRefName: p.headRefName ?? '' });
   return { prs: [...by.values()], partial: partial || open.length >= SEARCH_CAP };
 }
 
@@ -348,14 +353,14 @@ const prList = (xs, n = 8) => `${xs.slice(0, n).join(', ')}${xs.length > n ? ` a
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * O9 "Keeps going" (the Maximizer, maximizer.mjs): four lines, each with how it is counted. keep: { wait, dups, live,
- * top } as run() counted them, each null when its source could not be read (then `why` says which).
+ * O9 "Keeps going" (the Maximizer, maximizer.mjs): six lines, each with how it is counted. keep: { wait, dups, live,
+ * top, idle, over } as run() counted them, each null when its source could not be read (then `why` says which).
  */
 export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
   const out = ['## Keeps going (O9, the Maximizer)', ''];
   if (light) return [...out, 'Not counted in this light weekly run (it does not read the pull requests); the monthly scorecard counts it.', ''];
   if (!keep) return [...out, 'Not counted: the pull requests could not be read (see below).', ''];
-  const { wait, dups, live, top } = keep;
+  const { wait, dups, live, top, idle, over } = keep;
 
   out.push(`**Merge wait from ready:** `);
   if (!wait) out[out.length - 1] += `not counted: ${keep.waitWhy ?? 'the merged pull requests could not be read'}.`;
@@ -398,6 +403,27 @@ export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
   }
   if (top?.bad) out.push(`${plural(top.bad, 'line')} of the record could not be read and ${top.bad === 1 ? 'was' : 'were'} left out.`);
   out.push(`How it is counted: ready.mjs adds a dated line to ${keep.topFile ?? 'its record file'} each time it prints its list, naming the row on top of READY TO START. For each day, the first line is the top card; the next card started is the first pull request opened after that line that starts a row the line listed as ready: not done by then and named by no earlier pull request, so a follow-up for a done row or a replacement for a row already being built is skipped. Taken means it names the top row. A first line made without reading GitHub is not judged, since a row already in a pull request could then sit on top; nor is one whose top row the next card did not name but had already merged when the line was written (a list printed on a checkout that had not pulled that row's tick). A top row merged any time after the line was still the card to take, so starting another card first counts as not taken. Days with no line are not recorded, not guessed.`, '');
+
+  const cap = CAPS.editingPerProject;
+  out.push(`**Free slots left idle:** `);
+  if (!idle) out[out.length - 1] += `not counted: ${keep.topWhy ?? keep.prsWhy ?? 'the top-card record or the pull requests could not be read'}.`;
+  else if (!idle.recorded) out[out.length - 1] += `not recorded yet: no day in the ${unit} has a line in ${keep.topFile}.`;
+  else {
+    out[out.length - 1] += `**${idle.idleRowDays}** row-day${idle.idleRowDays === 1 ? '' : 's'} a ready row waited while a helper slot was free, on ${plural(idle.daysWithIdle, 'day')} of ${idle.judged} judged (${idle.recorded} recorded of ${keep.days} in the ${unit}).`;
+    const shown = idle.days.filter((d) => d.idle.length);
+    if (shown.length) out.push(`Days: ${shown.map((d) => `${d.day} ${d.idle.join(', ')} (${d.running} of ${cap} running)`).join('; ')}.`);
+    const unjudged = idle.days.filter((d) => d.unjudged);
+    if (unjudged.length) out.push(`Not judged, the day's last look was made without reading GitHub: ${unjudged.map((d) => d.day).join(', ')}.`);
+  }
+  out.push(`How it is counted: for each day, the last line ready.mjs added to ${keep.topFile ?? 'its record file'} is that day's final look at READY TO START. The pull requests open at that moment, every one but a roadmap tick (branch bob/tick-…), are the editing work running; the cap is ${cap} per project (Rule 35), so the free slots are ${cap} minus that. Each ready row on that line that no pull request opened from then to the day's end names was left waiting, and as many of them as there were free slots count as idle row-days. Not seen: days with no ready.mjs run; the hours between runs; a helper working in a worktree before it opens its pull request (so a slot can look free when it was not); rows that could not run side by side because they share files (they count as idle, so read the rows named); a pull request opened before the ${unit} began and closed unmerged inside it.`, '');
+
+  out.push(`**Over the cap:** `);
+  if (!over) out[out.length - 1] += `not counted: ${keep.prsWhy ?? 'the pull requests could not be read'}.`;
+  else {
+    out[out.length - 1] += `**${over.days.length}** day${over.days.length === 1 ? '' : 's'} with more than ${cap} pull requests open at once (the most at once: ${over.peak}), of ${over.considered} pull requests read${over.days.length ? ` (${over.days.map((d) => `${d.day}: ${d.peak} open, ${d.prs.map((n) => `#${n}`).join(', ')}`).join('; ')})` : ''}.`;
+    if (over.unplaced.length) out.push(`Left out, no readable open or close time: ${prList(over.unplaced.map((n) => `#${n}`), 12)}.`);
+  }
+  out.push(`How it is counted: every pull request but a roadmap tick counts as editing work from when it was opened to when it merged or closed (still open: to now). For each day, the count is taken at the day's start and at each opening, the only moments it can rise; a day over ${cap} counts once, with its peak and the pull requests open then. Not measured yet: the cap of ${CAPS.editingPerMachine} across all projects on one machine (this scorecard reads one repository), and helpers working in worktrees before they open a pull request. A pull request opened before the ${unit} began and closed unmerged inside it is not read.`, '');
   return out;
 }
 
@@ -567,7 +593,7 @@ function weeksIn(win) {
  * → { keep: { wait, dups, live, top, days, topFile, ...why }, failed }
  */
 export async function keepsGoing({ io, repo, root, win, merged, home, readFile, notes }) {
-  const keep = { wait: null, dups: null, live: null, top: null, days: daysIn(win).length, topFile: topRecordFile(home) };
+  const keep = { wait: null, dups: null, live: null, top: null, idle: null, over: null, days: daysIn(win).length, topFile: topRecordFile(home) };
   let failed = false;
   const { rows, problems, blueprint } = loadRows(root, realFs);
   for (const p of problems) notes.push(`roadmap row skipped: ${p}`);
@@ -596,8 +622,10 @@ export async function keepsGoing({ io, repo, root, win, merged, home, readFile, 
     notes.push(`pull requests in ${repo} opened ${localDay(addDays(win.from, -1))} to ${localDay(addDays(win.to, 1))}, and every open one: ${opened.length}${got.partial ? ' (read in part)' : ''}`);
     if (got.partial) failed = true;
   } catch (e) { failed = true; notes.push(`pull requests opened in ${repo}: FAILED (${e.message})`); }
-  if (opened && merged) keep.dups = duplicateBuilds([...merged, ...opened], win);
-  else keep.prsWhy = 'the pull requests could not be read';
+  if (opened && merged) {
+    keep.dups = duplicateBuilds([...merged, ...opened], win);
+    keep.over = overCap([...merged, ...opened], win);
+  } else keep.prsWhy = 'the pull requests could not be read';
   let text = null;
   try { text = readFile(keep.topFile); } catch (e) {
     if (e?.code !== 'ENOENT') { failed = true; keep.topWhy = `${keep.topFile} could not be read (${e.message})`; notes.push(`${keep.topFile}: FAILED (${e.message})`); }
@@ -607,6 +635,7 @@ export async function keepsGoing({ io, repo, root, win, merged, home, readFile, 
     else {
       const rec = readTopRecords(text ?? '');
       keep.top = { ...topCardTaken(rec.records, [...(merged ?? []), ...opened], { repo, ...win, doneAt }), bad: rec.bad };
+      keep.idle = idleSlots(rec.records, [...(merged ?? []), ...opened], { repo, ...win });
       notes.push(text === null ? `${keep.topFile}: not there yet` : `${keep.topFile}: ${rec.records.length} lines${rec.bad ? `, ${rec.bad} unreadable` : ''}`);
     }
   }

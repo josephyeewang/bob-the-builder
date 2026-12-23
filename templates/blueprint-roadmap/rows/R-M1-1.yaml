@@ -13,6 +13,7 @@ value: "<optional: 1 to 5, how much finishing it matters>"
 size: "<optional: S, M or L, how much work it is>"
 serves: [O1]       # what the row is for: objective ids from decided.yaml and/or safety, quality; an open row with none is a side quest
 after: []          # optional: the row ids this row waits on, e.g. [R-M1-2]; it is ready once they are all done
+files: []          # optional: the files (or folders, ending in /) its card may touch; ready rows with no file in common can run side by side
 waiting_on_owner:  # optional: a short text naming what the owner must give (a login, a decision); shown under Waiting on you
 status: planned   # planned = needs the owner's go; building = approved, ready or in progress; done, not done, dropped, or parked (then add why: "<the reason>")
 receipts: []

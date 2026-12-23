@@ -4,7 +4,7 @@ import '../../shared/test-tmp.mjs';
 import { cpSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterCheck, rankRows, sortRows, loadRows, ready, render, main } from './ready.mjs';
+import { afterCheck, rankRows, sortRows, loadRows, ready, render, main, runPlan, planLines } from './ready.mjs';
 import { fakeIo, tempCheckout, row } from './fake.test-helper.mjs';
 import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-helper.mjs';
 import { nativeGh } from '../review/fake-native.test-helper.mjs';
@@ -265,4 +265,81 @@ test('R-RT-1: at session start the ready list shows the review timer\'s stuck wo
   assert.ok(out.includes('STUCK (from the review timer)'), out.join('\n'));
   writeFileSync(file, 'not json');
   assert.match(render(await ready({ root, io, stuckFile: file })).join('\n'), /STUCK \(from the review timer\)\n {2}The stuck list could not be read/);
+});
+
+// ---------- how to run the ready rows (Rule 35, "Shape the work", D-061) ----------
+
+test('runPlan: rows sharing no file run side by side, sized by the free slots under the cap of 3', () => {
+  const rows = [
+    R('R-1', { files: ['src/a.mjs'] }), R('R-2', { files: ['src/b.mjs', 'docs/'] }), R('R-3', { files: ['docs/page.md'] }),
+    R('R-4', { files: ['src/c.mjs'] }), R('R-5', { files: ['src/d.mjs'] }), R('R-RUN', { files: ['src/c.mjs'] }),
+  ];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const start = ['R-1', 'R-2', 'R-3', 'R-4', 'R-5'].map((id) => ({ id }));
+  const p = runPlan({ start, inPr: [{ id: 'R-RUN' }], byId, running: 1 });
+  // R-3 sits in R-2's folder; R-4 shares a file with the row already in a pull request.
+  assert.deepEqual(p.sideBySide, ['R-1', 'R-2', 'R-5']);
+  assert.deepEqual(p.clash, [{ id: 'R-3', file: 'docs/page.md', with: 'R-2' }, { id: 'R-4', file: 'src/c.mjs', with: 'R-RUN' }]);
+  assert.equal(p.free, 2);
+  assert.deepEqual(p.start, ['R-1', 'R-2']);
+  const text = planLines(p).join('\n');
+  assert.match(text, /how to run: Can run side by side now: R-1, R-2, R-5 \(no shared files\); running: 1 of cap 3; start: R-1, R-2/);
+  assert.match(text, /not side by side: R-3 shares docs\/page\.md with R-2/);
+});
+
+test('runPlan: a top row with no files: listed runs alone, and later unlisted rows are said', () => {
+  const byId = new Map([R('R-1'), R('R-2', { files: ['a.mjs'] }), R('R-3')].map((r) => [r.id, r]));
+  const p = runPlan({ start: [{ id: 'R-1' }, { id: 'R-2' }, { id: 'R-3' }], byId, running: 0 });
+  assert.equal(p.solo, 'R-1');
+  assert.deepEqual(p.sideBySide, []);
+  assert.deepEqual(p.start, ['R-1']);
+  const text = planLines(p).join('\n');
+  assert.match(text, /how to run: R-1: files not listed — run one at a time or list files; running: 0 of cap 3; start: R-1/);
+  assert.match(text, /R-2, R-3: files not listed — run one at a time or list files/);
+  // A listed top row runs beside other listed rows; an unlisted one further down is only named.
+  const q = runPlan({ start: [{ id: 'R-2' }, { id: 'R-3' }], byId, running: 0 });
+  assert.deepEqual([q.sideBySide, q.unlisted, q.start], [['R-2'], ['R-3'], ['R-2']]);
+});
+
+test('runPlan: at the cap nothing new starts; with running unknown the whole side-by-side list is offered', () => {
+  const byId = new Map([R('R-1', { files: ['a'] }), R('R-2', { files: ['b'] })].map((r) => [r.id, r]));
+  const start = [{ id: 'R-1' }, { id: 'R-2' }];
+  const full = runPlan({ start, byId, running: 4 });
+  assert.equal(full.free, 0);
+  assert.deepEqual(full.start, []);
+  assert.match(planLines(full).join('\n'), /running: 4 of cap 3; start: nothing new until one merges \(at the cap of 3\)/);
+  const unknown = runPlan({ start, byId, running: null });
+  assert.deepEqual(unknown.start, ['R-1', 'R-2']);
+  assert.match(planLines(unknown).join('\n'), /running: not known/);
+});
+
+test('ready: the running count is the open pull requests but roadmap ticks, plus worktrees with work not yet in a pull request', async () => {
+  const root = tempCheckout({
+    'docs/blueprint/rows/R-A.yaml': row('R-A', { value: '5', size: 'S' }).replace('receipts: []', 'files: [src/a.mjs]\nreceipts: []'),
+    'docs/blueprint/rows/R-B.yaml': row('R-B', { value: '3', size: 'S' }).replace('receipts: []', 'files: [src/b.mjs]\nreceipts: []'),
+  });
+  const wt = (name) => join(root, '.claude', 'worktrees', name);
+  const { mkdirSync } = await import('node:fs');
+  for (const n of ['busy', 'clean', 'in-pr']) mkdirSync(wt(n), { recursive: true });
+  const worktrees = [`worktree ${root}\nHEAD ${'1'.repeat(40)}\nbranch refs/heads/main\n`,
+    ...['busy', 'clean', 'in-pr'].map((n) => `worktree ${wt(n)}\nHEAD ${'2'.repeat(40)}\nbranch refs/heads/wt-${n}\n`)].join('\n');
+  const io = fakeIo({ worktrees, wtState: { [wt('busy')]: { status: ' M x.mjs\n' }, [wt('in-pr')]: { ahead: 1 } } });
+  const plain = io.gh;
+  io.gh = async (args) => {
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('number,body,author')) return { code: 0, stdout: JSON.stringify([{ number: 7, body: 'No row: x', author: { login: 'sample-owner' } }, { number: 8, body: 'No row: tick', author: { login: 'sample-owner' } }]), stderr: '' };
+    if (args[0] === 'pr' && args[1] === 'list') return { code: 0, stdout: JSON.stringify([
+      { number: 7, headRefOid: 'a'.repeat(40), headRefName: 'wt-in-pr', baseRefName: 'main', isDraft: true, title: 'helper', statusCheckRollup: [] },
+      { number: 8, headRefOid: 'b'.repeat(40), headRefName: 'bob/tick-R-X-6', baseRefName: 'main', isDraft: true, title: 'tick', statusCheckRollup: [] },
+    ]), stderr: '' };
+    if (args[0] === 'api' && args[1] === 'user') return plain(args);
+    if (args[0] === 'repo' || (args[0] === 'api' && String(args[1]).startsWith('repos/'))) return { code: 0, stdout: JSON.stringify({ default_branch: 'main', defaultBranchRef: { name: 'main' } }), stderr: '' };
+    return plain(args);
+  };
+  const r = await ready({ root, io });
+  assert.equal(r.github.reachable, true, r.github.why);
+  // #7 counts (a helper's draft); #8 is a roadmap tick; wt-busy has uncommitted work and no pull request; wt-in-pr is #7's.
+  assert.deepEqual(r.running.prs, [7]);
+  assert.deepEqual(r.running.worktrees, ['wt-busy']);
+  assert.equal(r.plan.running, 2);
+  assert.match(render(r).join('\n'), /how to run: Can run side by side now: R-A, R-B \(no shared files\); running: 2 of cap 3; start: R-A\n/);
 });

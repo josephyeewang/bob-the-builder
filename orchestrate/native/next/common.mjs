@@ -10,11 +10,13 @@
 //   topRecordFile(home)         → ~/.bob/next/ready-top.jsonl, where ready.mjs adds one dated line each time it prints
 //                                 its list (the one thing it writes: what topped READY TO START, for the scorecard)
 //   realFs                      → { exists, read, list, isDir, real }
+//   CAPS, isBuildingPr(pr)      → Rule 35's caps on helpers that edit files, and which pull requests count against them
 
 import { existsSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { openPrs, json } from '../../ao/gate/github.mjs';
 import { repoFromUrl } from '../review/config.mjs';
+import { TICK_BRANCH_PREFIX } from '../review/after-merge-check.mjs';
 
 /** The commands realIo (ao/review/io.mjs) runs; these scripts use only gh and git. */
 export const GH_GIT = Object.freeze({ ghPath: 'gh', gitPath: 'git', claudePath: 'claude' });
@@ -84,3 +86,17 @@ export const realFs = {
   isDir: (p) => { try { return statSync(p).isDirectory(); } catch { return false; } },
   real: (p) => { try { return realpathSync(p); } catch { return p; } },
 };
+
+/**
+ * Rule 35's caps ("Shape the work", D-061): helpers that edit files at once, per project and per machine. Merge and
+ * review are the bottleneck, so a fourth writer on one project mostly waits or collides. ready.mjs sizes its "start"
+ * list by the project cap; measures/maximizer.mjs counts the days over a cap and the free slots left idle.
+ */
+export const CAPS = Object.freeze({ editingPerProject: 3, editingPerMachine: 5 });
+
+/**
+ * Does this pull request count as editing work in flight against the caps? Every one does (a helper's, the front
+ * door's own, a draft), except a roadmap tick (branch bob/tick-…), which merge-pr.mjs opens after a merge and which
+ * edits only the row it ticks. Reads headRefName (the listing's field) or branch (the gate's openPrs shape).
+ */
+export const isBuildingPr = (pr) => !String(pr?.headRefName ?? pr?.branch ?? '').startsWith(TICK_BRANCH_PREFIX);

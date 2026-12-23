@@ -8,14 +8,20 @@ and checks these tabs itself; the owner never pastes into them.
 
 Helpers and swarms the front door runs inside its own tab are never listed here: they end with their card.
 
+A long-lived tab is only for work the owner steers separately over days (Bob Rule 35, "Shape the work", case 2): the
+front door (one), one lead per active product, or a thinking room while the owner is in it. Anything else runs as
+helpers inside the front door's tab. When the front door opens a tab, it fills **Why its own tab** with which of those
+holds; a tab with no such reason is closed and its work goes back to helpers.
+
 - **Name:** what the front door and the other tabs call it.
-- **Role:** what it does (front door, reviewer, a standing lane).
+- **Role:** what it does (front door, product lead, thinking room).
 - **AI:** which AI runs it (Claude Code, Codex, another).
 - **Folder:** where it works: the project folder for the front door, its own worktree under `.claude/worktrees/` otherwise.
 - **Start line:** the exact paste that starts it, so the front door can start it again after a restart.
+- **Why its own tab:** which case-2 reason holds (the front door; this product's lead; a thinking room the owner is in).
 
 Bob writes this file once and never overwrites it; the front door keeps it current.
 
-| Name | Role | AI | Folder | Start line |
-|---|---|---|---|---|
-| front door | The one tab the owner talks to: plans, starts and checks the other tabs, merges after review | Claude Code | `.` | `claude` in the project folder, then `/bob` |
+| Name | Role | AI | Folder | Start line | Why its own tab |
+|---|---|---|---|---|---|
+| front door | The one tab the owner talks to: plans, starts and checks the other tabs, merges after review | Claude Code | `.` | `claude` in the project folder, then `/bob` | The front door: the one tab the owner talks to |

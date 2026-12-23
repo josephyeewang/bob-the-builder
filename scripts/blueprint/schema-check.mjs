@@ -78,8 +78,9 @@ export const SCHEMA = {
   // value (1-5) and size (S, M, L) are optional: the page ranks the open rows by value for size and lists the rest
   // as "not yet sized". why: the reason a parked row is parked (required when status is parked). after: the row ids
   // this row waits on (a list; it is ready only when all are done). waiting_on_owner: what the owner must give.
+  // files: the files (or folders, ending in /) the row's card may touch, a list (rules.mjs filesOf; next/ready.mjs).
   // serves: what the row is for, a list of objective ids from decided.yaml and/or safety, quality (rules.mjs servesOf).
-  row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', value: 'o', size: 'o', serves: 'o', after: 'o', waiting_on_owner: 'o', status: 'r', why: 'o', receipts: 'k' },
+  row: { id: 'r', what: 'r', module: 'r', milestone: 'k', capability: 'o', owner: 'r', date: 'o', trigger: 'o', done_when: 'r', value: 'o', size: 'o', serves: 'o', after: 'o', files: 'o', waiting_on_owner: 'o', status: 'r', why: 'o', receipts: 'k' },
 };
 const STATUS = new Set(['planned', 'building', 'done', 'not done', 'dropped', 'parked']);
 // The date, placeholder, "no date", value and size rules live in rules.mjs (shared with the page builder and the
@@ -238,6 +239,7 @@ function main() {
       if (id === row.id) out.push(`${where}: "after" names the row itself`);
       else if (!rowIds.has(id)) out.push(`${where}: "after" names ${id}, which has no row file`);
     }
+    if (row && !empty(row.files) && !Array.isArray(row.files)) out.push(`${where}: "files" must be a list of paths, like files: [src/page.mjs, docs/]`);
     if (row && !empty(row.waiting_on_owner) && typeof row.waiting_on_owner !== 'string') out.push(`${where}: "waiting_on_owner" must be a short text`);
     if (row && !empty(row.serves) && !Array.isArray(row.serves)) out.push(`${where}: "serves" must be a list, like serves: [O1, safety]`);
     for (const id of servesOf(row)) {
