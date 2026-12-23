@@ -137,14 +137,23 @@ export function refreshBlueprint({ root, commit = null, now, run = runScript, fa
   if (commit) args.push('--commit', commit);
   const rendered = run('render-blueprint.mjs', args);
   if (rendered.status !== 0) problems.push(`the Blueprint page couldn't be rebuilt (render-blueprint exit ${rendered.status}):\n${tail(rendered)}`);
+  const refilled = refilledFiles(root, rendered.stdout);
   const facts = run('fact-twice-check.mjs', [root]);
   if (facts.status !== 0) {
     if (factTwiceBefore && factTwiceBefore.status !== 0) problems.push(`note: the "fact written once" check was already failing before this change:\n${tail(facts)}`);
     else problems.push(`the "fact written once" check fails after this change:\n${tail(facts)}`);
   }
   const blocking = problems.filter((p) => !p.startsWith('note:'));
-  return { ok: blocking.length === 0, problems, notes: problems.filter((p) => p.startsWith('note:')) };
+  return { ok: blocking.length === 0, problems, notes: problems.filter((p) => p.startsWith('note:')), refilled };
 }
+
+// The page builder prints each hand-written file whose Blueprint blocks it refilled (D-060) on its own line with this
+// prefix (render-blueprint.mjs REFILLED_PREFIX). A change that writes a row commits those files with the row and the
+// pages, or the committed blocks go stale and the fact-twice check fails the next run.
+const REFILLED = 'render-blueprint: refilled Blueprint blocks in: ';
+/** → the absolute paths of the files the render refilled, read from its output. */
+export const refilledFiles = (root, stdout) => String(stdout ?? '').split('\n')
+  .filter((l) => l.startsWith(REFILLED)).map((l) => join(root, l.slice(REFILLED.length).trim()));
 
 const COMMIT = /^[0-9a-f]{7,40}$/i;
 /** The merged pull request a tick names, checked before anything is read → the problem in words, or null. */
@@ -189,7 +198,7 @@ export const receiptFor = (repo, number, sha) => `merged ${repo}#${number} at ${
  *   | { state: 'already' }                                 done already for this pull request: nothing changed
  *   | { state: 'bad', problems }                           the row can't be marked done: nothing changed
  *   | { state: 'broke', problems }                         a Blueprint check broke: the row was put back
- *   | { state: 'done', changed, receipt, on, notes }
+ *   | { state: 'done', changed, receipt, on, notes }      changed: the row, the pages and any file whose blocks were refilled
  */
 export function markRowDone({ repo, number, sha, root, rowId, now, fs, run = runScript }) {
   if (!hasBlueprint(root, fs)) return { state: 'no-blueprint' };
@@ -211,5 +220,5 @@ export function markRowDone({ repo, number, sha, root, rowId, now, fs, run = run
     refreshBlueprint({ root, commit: sha.slice(0, 12), now, run, factTwiceBefore: before });
     return { state: 'broke', problems: checked.problems };
   }
-  return { state: 'done', changed: [file, ...pagePaths(root)], receipt, on, notes: checked.notes };
+  return { state: 'done', changed: [file, ...pagePaths(root), ...checked.refilled], receipt, on, notes: checked.notes };
 }

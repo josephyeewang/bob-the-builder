@@ -40,8 +40,9 @@
 // A REWORDED COPY, judged by the section's shape, not its wording (D-060). In the chapters, cards and handwritten files,
 //   and the root README.md, AGENTS.md, CLAUDE.md, docs/build-manifest.md and docs/PROJECT-STATE.md: a heading, or a
 //   bold label ending in a colon, that states the goal or mission, an objectives list (success metrics, OKRs), a
-//   modules list, or a roadmap or phase plan (roadmap, phases, "Phase 2", milestones, timeline); a table whose header
-//   names a phase, milestone or stage column; or a "Status as of" line. It passes when its section is a generated
+//   modules list, or a roadmap or phase plan (roadmap, phases, phase plan, milestones, timeline; the label ends with
+//   the term, so "Goal of this script" and "Phase 2: Messaging" are not judged); a table keyed by phase, milestone or
+//   stage with a status, progress, done or date column (the capability matrix and deviation tracker pass); or a "Status as of" line. It passes when its section is a generated
 //   block (with at most a short line beside it), or a pointer to the Blueprint page by the same test
 //   status-twice-check.mjs uses (rules.mjs pointerProblem: at most 3 lines and 60 words, linking to
 //   blueprint/BLUEPRINT.md), or carries <!-- fact-twice: ok <reason> --> as the first line under the heading (for a
@@ -178,7 +179,7 @@ function nearestYear(m, d) {
 // A year-less date ("8 Nov", "Nov 8") is easy to misread in prose, so it counts only when it reads as a date: the month
 // is capitalised, so these two patterns match case-sensitively (the word "may" in "Product 2 may ship" is a verb, not a month), and the number is not a label's own
 // number ("Product 2 May", "Phase 3 Mar"). A date with its year is a date in any case.
-const LABEL_NUMBER = /\b(?:product|phase|step|part|version|v|chapter|stage|option|tier|level|round|milestone|module|section|item|rule|sprint|release|track|lane|card|wave|batch|group|team|page|figure|table|appendix)\s*$/i;
+const LABEL_NUMBER = /\b(?:product|phase|step|part|version|v|chapter|stage|option|tier|level|round|module|section|item|rule|sprint|wave|batch|figure|appendix)\s*$/i;
 const DATE_PATTERNS = [
   // ISO, not part of a file name or path: 2026-11-08 but not 2026-11-08-notes.md or /2026-11-08/
   { re: /(?<![\w/.-])(\d{4})-(\d{2})-(\d{2})(?![\w/-]|\.\w)/g, get: (m) => [m[1], m[2], m[3]] },
@@ -236,13 +237,27 @@ for (const file of [...shapeTargets].sort()) {
 // A heading or bold label that states one of the Blueprint's facts. Numbering ("2.", "3a)") and "the/our/product" in
 // front are ignored, so "## 1. Our mission" is read as "mission".
 const LEAD = String.raw`^(?:[\dA-Za-z]{1,3}[.)]\s+)?(?:(?:the|our|product(?:'s)?|project(?:'s)?|overall|main|primary|top[- ]level|core|key|success|build|current|release)\s+)*`;
+// The label must END with the term (a note in brackets, a colon or a dash may follow), so a label that only starts with
+// it ("Goal of this script", "Success metric instrumentation map") is a topic, not the fact. A phase's own section
+// ("Phase 2: Messaging", build notes the protocol keeps in the manifest) is not a plan; a heading naming the plan is.
+const TAIL = String.raw`(?=\s*$|\s*[(:—–-])`;
 const SHAPES = [
-  { what: 'the goal or mission', re: new RegExp(`${LEAD}(?:goals?|mission(?:\\s+statement)?|north[- ]star)\\b`, 'i') },
-  { what: 'an objectives list', re: new RegExp(`${LEAD}(?:objectives|success\\s+metrics|metrics\\s+of\\s+success|okrs?|key\\s+results)\\b`, 'i') },
-  { what: 'a modules list', re: new RegExp(`${LEAD}(?:modules|module\\s+(?:list|map))\\b`, 'i') },
-  { what: 'a roadmap or phase plan', re: new RegExp(`${LEAD}(?:roadmap|phases|phase\\s+(?:plan|table|\\d+)|milestones|(?:build|release)\\s+plan|timeline)\\b`, 'i') },
+  { what: 'the goal or mission', re: new RegExp(`${LEAD}(?:goals?|mission(?:\\s+statement)?|north[- ]star)${TAIL}`, 'i') },
+  { what: 'an objectives list', re: new RegExp(`${LEAD}(?:objectives|success\\s+metrics|metrics\\s+of\\s+success|okrs?|key\\s+results)${TAIL}`, 'i') },
+  { what: 'a modules list', re: new RegExp(`${LEAD}(?:modules|module\\s+(?:list|map))${TAIL}`, 'i') },
+  { what: 'a roadmap or phase plan', re: new RegExp(`${LEAD}(?:roadmap|phases|phase\\s+plan|milestones|(?:build|release)\\s+plan|timeline)${TAIL}`, 'i') },
   { what: 'a "Status as of" header', re: /\bstatus\s+as\s+of\b/i },
 ];
+// A phase table is status only when it is keyed by phase (its first column, after an optional #, is the phase,
+// milestone or stage) AND a column says where each stands. The capability matrix (keyed by capability) and the
+// deviation tracker (phase, deviations found, fixed, trend) are build notes and pass.
+const KEY_COL = /^(phase|milestone|stage)s?$/;
+const STATUS_COL = /^(status|state|progress|done|complete(?:d)?|completion|date|dates|due|eta|target date|finished|shipped|merged)$/;
+function phaseStatusTable(header) {
+  const cells = header.split('|').map((c) => c.replace(/[*_`]/g, '').trim().toLowerCase()).filter(Boolean);
+  const key = cells[0] === '#' ? cells[1] : cells[0];
+  return !!key && KEY_COL.test(key) && cells.some((c) => STATUS_COL.test(c));
+}
 const shapeOf = (label) => {
   const t = label.replace(/[*_`]/g, '').replace(/^[\s#>|-]+/, '').trim();
   return SHAPES.find((sh) => sh.re.test(t)) || null;
@@ -308,13 +323,15 @@ function shapeFindings(text, inside) {
     const b = bm && (bm[3] || /:\s*$/.test(bm[2])) ? [bm[0], bm[1], bm[2].replace(/:\s*$/, '')] : null;
     // A table whose header names a phase or milestone column: a phase table.
     const table = /^\s*\|/.test(raw) && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1])
-      && !/^\s*\|/.test(above) && raw.split('|').map((c) => c.replace(/[*_`]/g, '').trim().toLowerCase()).some((c) => /^(phase|milestone|stage)s?$/.test(c));
+      && !/^\s*\|/.test(above) && phaseStatusTable(raw);
     const statusAsOf = SHAPES[4].re.test(raw.replace(/[*_`]/g, ''));
     if (!b && !table && !statusAsOf) return;
     const sh = b ? shapeOf(b[2]) : null;
     if (b && !sh && !table && !statusAsOf) return;
     let end = i + 1;
-    while (end < lines.length && lines[end].trim() && !HEAD.test(lines[end]) && !(b && LIST.test(lines[end]) && !table)) end++;
+    // A bold label in a list item ends at the next item; a bold label opening a paragraph takes the list under it too.
+    const inList = LIST.test(raw);
+    while (end < lines.length && lines[end].trim() && !HEAD.test(lines[end]) && !(b && inList && LIST.test(lines[end]) && !table)) end++;
     const why = judge(i, end, optLine);
     covered.push([i - 1, end]);
     const what = table ? 'a roadmap or phase table' : sh ? sh.what : SHAPES[4].what;

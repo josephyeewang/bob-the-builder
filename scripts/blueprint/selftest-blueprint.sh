@@ -819,8 +819,8 @@ product "$TMP/h2"; truth "$TMP/h2"; printf '# Weekplan\n\n## Goal\n\nThe goal an
 expect "a short pointer to the Blueprint passes" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/h2"
 product "$TMP/h3"; truth "$TMP/h3"; printf '# Weekplan\n\n## Goal\n\nSee [the Blueprint](docs/blueprint/BLUEPRINT.md#s-2).\nIt is quick.\nIt is shared.\nIt is calm.\n' > "$TMP/h3/README.md"
 expect "a pointer longer than 3 lines fails" 1 'README.md:3: "Goal" .*has 4 lines' -- node "$CHECK" "$TMP/h3"
-product "$TMP/h4"; truth "$TMP/h4"; mkdir -p "$TMP/h4/docs"; printf '# Build manifest\n\n## Phase 1: editor (done)\n<!-- fact-twice: ok the record of what phase 1 shipped -->\nThe editor shipped.\n\n## Phase 2\n<!-- fact-twice: ok -->\nThe store.\n' > "$TMP/h4/docs/build-manifest.md"
-expect "the history opt-out with a reason passes; one with no reason fails" 1 'build-manifest.md:7: "Phase 2" .*gives no reason' -- node "$CHECK" "$TMP/h4"
+product "$TMP/h4"; truth "$TMP/h4"; mkdir -p "$TMP/h4/docs"; printf '# Build manifest\n\n## Roadmap (first draft)\n<!-- fact-twice: ok the first plan, kept as written -->\nThe editor, then the store.\n\n## Milestones\n<!-- fact-twice: ok -->\nThe store.\n' > "$TMP/h4/docs/build-manifest.md"
+expect "the history opt-out with a reason passes; one with no reason fails" 1 'build-manifest.md:7: "Milestones" .*gives no reason' -- node "$CHECK" "$TMP/h4"
 expect "... and the reasoned one is not reported" 0 '' -- bash -c '! node "$1" "$2" | grep -q "build-manifest.md:3"' _ "$CHECK" "$TMP/h4"
 product "$TMP/h5"; truth "$TMP/h5"; mkdir -p "$TMP/h5/docs"; printf '# State\n\nStatus as of last week: the editor is half done.\n\n| Phase | Status |\n|---|---|\n| 1 | done |\n' > "$TMP/h5/docs/PROJECT-STATE.md"; printf '# Agents\n\n**Goal:** a planner teams love.\n\n```\n## Roadmap\n```\n' > "$TMP/h5/AGENTS.md"
 expect "a \"Status as of\" line fails" 1 'PROJECT-STATE.md:3: .*states a "Status as of" header' -- node "$CHECK" "$TMP/h5"
@@ -832,7 +832,7 @@ expect "a bold topic word in running text (no colon) is not a section" 0 "no own
 # Generated blocks: the page builder fills them; a stale one fails like a stale saved page.
 product "$TMP/h7"; truth "$TMP/h7"; printf '\n## The goal\n\n<!-- blueprint:goal -->\n**The goal:** Help a team plan its month.\n<!-- /blueprint:goal -->\n\n<!-- blueprint:roadmap -->\n<!-- /blueprint:roadmap -->\n' >> "$TMP/h7/docs/product-spec.md"
 expect "a stale generated block fails" 1 'product-spec.md:[0-9]+: the blueprint:goal block differs from a fresh fill' -- node "$CHECK" "$TMP/h7"
-expect "render-blueprint refills the blocks" 0 "refilled the Blueprint blocks in docs/product-spec.md" -- render "$TMP/h7"
+expect "render-blueprint refills the blocks" 0 "^render-blueprint: refilled Blueprint blocks in: docs/product-spec.md$" -- render "$TMP/h7"
 expect "... with the goal from decided.yaml" 0 '^\*\*The goal:\*\* Help a small team plan its week in five minutes\.$' -- cat "$TMP/h7/docs/product-spec.md"
 expect "... and the open rows" 0 '^\| R-M1-1 \| Drag a task to another day \| planned \| 2031-03-15 \|$' -- cat "$TMP/h7/docs/product-spec.md"
 expect "... after which the check passes: the block's goal and date are not copies, and its section is the block" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/h7"
@@ -849,6 +849,22 @@ expect "... and passes, strict, once rendered" 0 "no owned fact typed twice.*str
 expect "... showing the objectives" 0 '^- \*\*O1 Fast:\*\* Planning the week takes under five minutes\. \(target: 5 minutes\)$' -- cat "$TMP/h9/docs/product-spec.md"
 mkdir -p "$TMP/tpl2/docs"; cp -R "$HERE/../../templates/blueprint-roadmap" "$TMP/tpl2/docs/blueprint"; cp "$HERE/../../templates/blueprint-roadmap/chapters/product-spec.md" "$TMP/tpl2/docs/product-spec.md"; truth "$TMP/tpl2"
 expect "the template's own chapter matches a fill of the template's facts" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/tpl2"
+# Build notes the protocol keeps in the manifest are not status (Step 5a/5b): the capability matrix (keyed by capability,
+# with a Phase column), the deviation tracker (keyed by phase, no status column) and each phase's own detail section.
+product "$TMP/h10"; truth "$TMP/h10"; mkdir -p "$TMP/h10/docs"
+{ printf '# Build manifest\n\n## Capability traceability matrix\n\n'; sed -n '/^| # | Capability | Phase/,/^$/p' "$HERE/../../build-protocol.md"
+  printf '\n## Deviation tracker\n\n| Phase | Deviations Found | Deviations Fixed | Trend |\n|---|---|---|---|\n| 1 | 3 | 3 | down |\n\n'
+  printf '### Phase 1: Foundations\n\nThe store and the editor; the hot path was tested at the gate.\nTwo deviations, both fixed.\nOne deferred item.\nOne decision logged.\n\n'
+  printf '## Success-metric instrumentation map\n\n- Weekly planners: event plan_saved, wired in phase 2.\n'; } > "$TMP/h10/docs/build-manifest.md"
+cat "$HERE/../../templates/capability-traceability-matrix.md" > "$TMP/h10/docs/matrix.md"; sed -i.bak 's|^handwritten: .*|handwritten: [docs/matrix.md]|' "$TMP/h10/docs/blueprint/blueprint.yaml"
+expect "build notes pass, strict: the matrix (template and as the protocol shows it), the deviation tracker, a phase's own section" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/h10"
+product "$TMP/h11"; truth "$TMP/h11"; printf '# Weekplan\n\n**Objectives:** see [the Blueprint](docs/blueprint/BLUEPRINT.md#s-2).\n- Plans in five minutes.\n- Every week saved.\n- Calm teams.\n' > "$TMP/h11/README.md"
+expect "a bold label's section takes the list under it: a pointer line over a reworded list fails" 1 'README.md:3: "Objectives" .*has 4 lines' -- node "$CHECK" "$TMP/h11"
+product "$TMP/h12"; printf '\n```\n<!-- blueprint:goal -->\nan example\n<!-- /blueprint:goal -->\n```\n' >> "$TMP/h12/docs/market.md"
+expect "a block shown inside a code example is neither judged nor filled" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/h12"
+render "$TMP/h12" >/dev/null
+expect "... and render leaves it as written" 0 '^an example$' -- cat "$TMP/h12/docs/market.md"
+expect "a year-less date after a prose word that is not a label still fails" 1 'date "15 May" \(2031-05-15\)' -- node "$CHECK" "$(plant may4 docs/product-spec.md 'The beta release 15 May is the plan.')"
 
 echo "Bob's own Blueprint (Rule 33) — this repo's docs/blueprint/, read only"
 # CI runs this file, so these lines are where Bob's own Blueprint is checked on every change. Nothing in the repo

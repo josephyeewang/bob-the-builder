@@ -78,7 +78,7 @@ export function addRowNative({ root, title, plan = '', pass, module, owner, mile
     refreshBlueprint({ root, commit, now, run });
     return refuse(`adding row ${id} broke a Blueprint check, so it was taken out again: ${checked.problems.join(' ')}`);
   }
-  const changed = [w.path, ...pagePaths(root)];
+  const changed = [w.path, ...pagePaths(root), ...checked.refilled];
   return { ok: true, id, changed, notes: checked.notes, text: [`Row ${id} added (planned): ${row.what}. Put "Row: ${id}" in the helper's brief; its pull request's description carries that line.`, ...checked.notes].join('\n') };
 }
 

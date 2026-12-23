@@ -285,7 +285,11 @@ export function findBlocks(text) {
   const lines = String(text).split(/\r?\n/);
   const blocks = [], problems = [];
   let cur = null;
+  let fence = null; // a block shown inside a ``` or ~~~ code example is an example: never filled, never judged
   lines.forEach((l, i) => {
+    const f = /^\s*(`{3,}|~{3,})/.exec(l);
+    if (f) { if (fence === null) fence = f[1][0]; else if (f[1][0] === fence) fence = null; return; }
+    if (fence !== null) return;
     const o = BLOCK_OPEN.exec(l), c = BLOCK_CLOSE.exec(l);
     if (o) {
       if (cur) problems.push({ line: cur.open + 1, why: `blueprint:${cur.kind} is not closed before the next block opens` });

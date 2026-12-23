@@ -15,7 +15,9 @@
 //     mermaid text and folds as <details>; header "as of [date], built from [commit]".
 //   • the <!-- blueprint:<kind> --> blocks in hand-written files (the chapters, cards, handwritten list and root files,
 //     rules.mjs BLOCK_ROOT_FILES): refilled from the fact files, so a spec shows the goal, objectives, not-doing,
-//     modules and open roadmap rows without copying them (D-060). Only the text between a block's markers changes.
+//     modules and open roadmap rows without copying them (D-060). Only the text between a block's markers changes. Each
+//     refilled file is printed on its own line, "render-blueprint: refilled Blueprint blocks in: <path>", so a caller that
+//     commits the build commits it too.
 //   • <out>/index.html and <out>/history.html — the rich page and its "History & evidence" page; built, not
 //     saved in the repo. One self-contained file each: inline CSS from templates/blueprint-roadmap/
 //     visual-devices.md's colour tokens (light and dark), no outside scripts, fonts or images. Each shows
@@ -64,6 +66,7 @@ import { CLOSED, NO_DATE, OLDER_THAN_DAYS, afterOf, isEngineering, isSideQuest, 
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STALE_MS = 2 * 60 * 60 * 1000;
+const REFILLED_PREFIX = 'render-blueprint: refilled Blueprint blocks in: ';
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 function setupError(msg) {
@@ -945,7 +948,9 @@ function main() {
   fs.writeFileSync(path.join(opts.out, 'index.html'), index);
   fs.writeFileSync(path.join(opts.out, 'history.html'), history);
   console.log(`render-blueprint: wrote docs/blueprint/BLUEPRINT.md, docs/blueprint/BLUEPRINT-deck.html (${deck.sheets} sheets), ${path.join(opts.out, 'index.html')} and history.html (as of ${model.asOf}, built from ${model.commit}${model.stale ? '; stamp stale → red header' : ''})`);
-  if (fills.length) console.log(`render-blueprint: refilled the Blueprint blocks in ${fills.map((f) => path.relative(opts.root, f.abs)).join(', ')}`);
+  // One line per refilled file, in a fixed form, so a caller that commits the build (the merge tick, add-row) commits
+  // these files too (REFILLED_PREFIX; orchestrate's rows.mjs reads it).
+  for (const f of fills) console.log(`${REFILLED_PREFIX}${path.relative(opts.root, f.abs)}`);
 }
 
 // Compared as real paths: run through a linked folder (macOS temp folders are), the two differ otherwise, and the
@@ -953,4 +958,4 @@ function main() {
 if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]))) main();
 
 // Read by render-deck.mjs, which draws the same model as a numbered slide deck; it imports these, never copies them.
-export { loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen, statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText, servesText, SIDE_QUESTS, LADDER_LEAD, LADDER_NOTE, CONFLICTS_LEAD };
+export { REFILLED_PREFIX, loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen, statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText, servesText, SIDE_QUESTS, LADDER_LEAD, LADDER_NOTE, CONFLICTS_LEAD };
