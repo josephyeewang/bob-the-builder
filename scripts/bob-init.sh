@@ -20,7 +20,8 @@
 #     scripts/loop-check.mjs + .github/workflows/loop-check.yml (the daily dropped-work check)
 #   - Copies scripts/test-summary.mjs (D-048): run tests through it and read the short summary file it writes
 #   - Copies Bob's Blueprint & Roadmap template into docs/blueprint/ (D-043), with its checks in
-#     scripts/blueprint/ and .github/workflows/blueprint-check.yml to run them
+#     scripts/blueprint/ and .github/workflows/blueprint-check.yml to run them; but first looks for an original
+#     Blueprint or spec and, finding one, asks which is THE one instead (D-059). .bob/truth.json names it.
 #   - Writes .gitignore, .env.example, README.md
 #   - Records what it installed, and from which Bob commit, in .bob/installed.json, plus an empty
 #     .bob/differences.md (D-019) — so `/bob UPGRADE` (scripts/bob-upgrade.mjs) can later tell
@@ -35,10 +36,25 @@ set -euo pipefail
 
 PROJECT_NAME="${1:-}"
 if [[ -z "$PROJECT_NAME" ]]; then
-  echo "Usage: bash bob-init.sh <project-name>" >&2
+  echo "Usage: bash bob-init.sh <project-name> [--blueprint <path>] [--spec <path|none>] [--page <path>] [--new]" >&2
   echo "Example: bash bob-init.sh my-new-app" >&2
   exit 1
 fi
+shift
+# Adopt before create (D-059): when the folder already holds a Blueprint, spec or plan under another name, setup
+# prints a read-back and makes no new Blueprint. The owner's answer comes back as these flags (see
+# scripts/lib/install-blueprint.mjs): --blueprint adopts a file or folder as THE Blueprint, --spec names THE spec
+# (none = the Blueprint is the spec), --page the page people read, and --new makes a new Blueprint anyway.
+BP_ARGS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --blueprint|--spec|--page)
+      [[ $# -ge 2 ]] || { echo "Error: $1 needs a path" >&2; exit 1; }
+      BP_ARGS+=("$1" "$2"); shift 2 ;;
+    --new) BP_ARGS+=("--new"); shift ;;
+    *) echo "Error: unknown option '$1'" >&2; exit 1 ;;
+  esac
+done
 
 # Reject anything that isn't a single safe directory name.
 # Allowed: letters, digits, hyphens, underscores, dots (but not as leading char).
@@ -126,8 +142,8 @@ This project uses the **Bob the Builder** protocol.
 
 - **Full reference:** \`$BOB_PATH_DISPLAY/build-protocol.md\` (the long version — templates, appendices, architecture patterns)
 - **Compact reference:** \`$BOB_PATH_DISPLAY/build-protocol-core.md\` (load this at session start)
-- **Current state:** \`docs/build-manifest.md\`
-- **Session start:** read this file → read \`build-protocol-core.md\` → read \`docs/build-manifest.md\` → resume.
+- The one Blueprint, spec and status: see .bob/truth.json.
+- **Session start:** read this file → read \`build-protocol-core.md\` → open the Blueprint named on the line above → resume.
 
 $BOB_POINTER_BLOCK
 
@@ -136,10 +152,6 @@ Narrator Mode is on by default. Say "terse mode" to switch.
 ## What this project is
 
 [2-3 sentences. Filled in during Step 1 (Product Spec).]
-
-## Current phase
-
-See \`docs/build-manifest.md\` for the current phase and progress.
 
 ## Architecture rules
 
@@ -173,7 +185,6 @@ When compacting, always preserve: current build phase, list of modified files, p
 ## Pointers to full specs (progressive disclosure)
 
 - Read \`docs/repo-map.md\` at session start for the compressed view of the codebase.
-- Read \`docs/product-spec.md\` for full product context.
 - Read \`docs/behavioral-core.md\` if working on AI behavior (if this is an AI product).
 - Read \`docs/architecture.md\` for tech stack and constraints.
 - Read \`docs/breadboard.md\` for the user-flow sketch (Shape Up breadboard from Step 4a-pre).
@@ -459,6 +470,7 @@ if [[ ! -f .bob-optional-pointers ]]; then
 docs/behavioral-core.md
 docs/breadboard.md
 docs/repo-map.md
+.bob/truth.json
 EOF
 fi
 if [[ ! -f scripts/loop-check.mjs ]]; then
@@ -480,21 +492,34 @@ fi
 #     typed twice, freshness, status kept twice) copied into scripts/blueprint/
 #     with a workflow that runs them.
 #     An existing docs/blueprint/ is never touched.
+#     Adopt before create (D-059): the installer first looks for an original
+#     Blueprint or spec (in the folder, and in the shared notes folder). When it
+#     finds one it prints a read-back, writes nothing, and setup goes on without
+#     a Blueprint until the owner answers (--blueprint / --spec / --new). Either
+#     way .bob/truth.json names THE Blueprint, page and spec.
 # ──────────────────────────────────────────────────────────────────────
-if [[ -e docs/blueprint ]]; then
-  echo "✓ docs/blueprint/ already exists — leaving it alone."
-elif command -v node >/dev/null 2>&1; then
-  node "$BOB_ROOT/scripts/lib/install-blueprint.mjs" "$PROJECT_DIR" --product "$PROJECT_NAME" \
-    || echo "   ⚠ Could not write docs/blueprint/ — /bob UPGRADE adds it later."
+if command -v node >/dev/null 2>&1; then
+  BP_RC=0
+  node "$BOB_ROOT/scripts/lib/install-blueprint.mjs" "$PROJECT_DIR" --product "$PROJECT_NAME" ${BP_ARGS[@]+"${BP_ARGS[@]}"} || BP_RC=$?
+  if [[ "$BP_RC" == 3 ]]; then
+    echo "   ⚠ No Blueprint was made: ask the owner the question above, then run setup again with their answer:"
+    echo "     bash $BOB_PATH_DISPLAY/scripts/bob-init.sh $PROJECT_NAME --blueprint <path> --spec <path|none>   (or --new)"
+  elif [[ "$BP_RC" != 0 ]]; then
+    echo "   ⚠ Could not write docs/blueprint/ — /bob UPGRADE adds it later."
+  fi
 else
   echo "   ⚠ Node is not installed, so docs/blueprint/ was not written — /bob UPGRADE adds it once Node is installed."
 fi
-mkdir -p scripts/blueprint
-for f in schema-check.mjs fact-twice-check.mjs as-of-check.mjs status-twice-check.mjs deck-check.mjs goal-change-check.mjs rules.mjs yaml-lite.mjs; do
+mkdir -p scripts/blueprint scripts/lib
+for f in schema-check.mjs fact-twice-check.mjs as-of-check.mjs status-twice-check.mjs deck-check.mjs goal-change-check.mjs truth-check.mjs rules.mjs yaml-lite.mjs; do
   if [[ ! -f "scripts/blueprint/$f" ]]; then
     cp "$BOB_ROOT/scripts/blueprint/$f" "scripts/blueprint/$f"
   fi
 done
+# The one reader of .bob/truth.json, which truth-check.mjs and status-twice-check.mjs load from ../lib/.
+if [[ ! -f scripts/lib/truth.mjs ]]; then
+  cp "$BOB_ROOT/scripts/lib/truth.mjs" scripts/lib/truth.mjs
+fi
 if [[ ! -f .github/workflows/blueprint-check.yml ]]; then
   echo "🧭 Writing .github/workflows/blueprint-check.yml (the Blueprint's checks, on pull requests and pushes to the default branch once the repo is on GitHub)..."
   cp "$BOB_ROOT/templates/blueprint-check.yml" .github/workflows/blueprint-check.yml
@@ -579,6 +604,13 @@ fi
 # ──────────────────────────────────────────────────────────────────────
 if [[ ! -f README.md ]]; then
   echo "📝 Writing README.md placeholder..."
+  # The status line links the page .bob/truth.json names: Bob's page when setup made the Blueprint, otherwise the
+  # pointer itself (an adopted Blueprint's page, or none yet while the owner's answer is pending).
+  if [[ -f docs/blueprint/BLUEPRINT.md ]] && grep -q '"page": "docs/blueprint/BLUEPRINT.md"' .bob/truth.json 2>/dev/null; then
+    STATUS_LINE="See [the Blueprint](docs/blueprint/BLUEPRINT.md), the one status page."
+  else
+    STATUS_LINE="The one Blueprint, spec and status: see .bob/truth.json."
+  fi
   cat > README.md <<EOF
 # $PROJECT_NAME
 
@@ -586,7 +618,7 @@ if [[ ! -f README.md ]]; then
 
 ## Status
 
-See [the Blueprint](docs/blueprint/BLUEPRINT.md), the one status page.
+$STATUS_LINE
 
 Built using the [Bob the Builder](https://github.com/josephyeewang/bob-the-builder) protocol.
 EOF

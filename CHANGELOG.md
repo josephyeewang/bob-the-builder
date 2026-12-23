@@ -6,6 +6,12 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.97 — 2026-12-23 — One pointer per project, and Bob adopts the original Blueprint and spec (D-059, R-BP-9):
+- **One pointer:** `.bob/truth.json` names THE Blueprint, its page and THE spec, read through one shared module (`scripts/lib/truth.mjs`). Session start, the front door (Rule 35) and helpers read it first; "the blueprint" means that file, never a new one, and status comes from it, never from the build manifest or a handoff note.
+- **One-truth check:** `scripts/blueprint/truth-check.mjs` fails a missing pointer, a path that does not exist (private paths outside the repo are noted, not checked), an AGENTS, CLAUDE or README line naming another file as status or product context, and two documents each claiming to be the source of truth. Projects run it from their Blueprint workflow; Bob runs it on itself.
+- **Adopt before create:** setup, `/bob UPGRADE` and the installer look for an existing Blueprint, spec or plan first (in the repo and the shared notes folder, `BOB_NOTES_DIR`). Finding one, they write nothing and ask "Which is THE Blueprint, and which is THE spec?"; the answer comes back as `--blueprint`/`--spec`, or `--new`.
+- **The build manifest keeps build notes only:** its phase status points to the Blueprint; setup's AGENTS template carries one pointer line; the status check fails a status section in the manifest once a project has the pointer.
+
 v2.96 — 2026-12-23 — A Blueprint's goal can't drift from the owner's words (D-058, R-BP-8):
 - **The goal cites the owner:** `decided.yaml` may name `goal_source:`, where the owner said the goal; the schema check fails when that place does not hold the goal sentence, and fails a placeholder goal once a real row is open. A goal with no source warns, or fails with `strict_goal: true` (the template's setting).
 - **A goal change needs the owner's yes:** `scripts/blueprint/goal-change-check.mjs` passes a pull request that changes or first fills the goal only if the goal sentence sits inside the quote marks of an owner's-words line in the section `goal_source` names; projects run it from their Blueprint workflow, Bob from its self-test in CI. The owner's-words recogniser now lives once, in `scripts/blueprint/rules.mjs`.

@@ -182,7 +182,7 @@ project-name/
 │   ├── product-spec.md             # Layer 1: WHAT
 │   ├── behavioral-core.md          # Layer 2: HOW it thinks (if AI product)
 │   ├── architecture.md             # Layer 3: HOW it's built (incl. threat model, observability, rollback posture, cost budget)
-│   ├── build-manifest.md           # Layer 5: WHERE we are
+│   ├── build-manifest.md           # Build notes only; WHERE we are is the Blueprint that .bob/truth.json names
 │   ├── decision-log.md             # Non-obvious decisions with rationale
 │   ├── tool-decisions.md           # Tool evaluations and choices
 │   └── domains/                    # Layer 4: subsystem details (prose)
@@ -1148,17 +1148,17 @@ This matrix is the "nothing falls through the cracks" guarantee. Without it, you
 `→ HG:` Human reviews matrix for completeness
 
 **5b: Initialize Manifest**
-- Create `docs/build-manifest.md` with:
-  - **Progress tracker (v2.3)** — visual where-are-we for the user. Updated after every completed step or phase. Format:
+- Create `docs/build-manifest.md` for build notes only (D-059). It is never a second status home: the phase list and progress live on the Blueprint (`.bob/truth.json` names it), and the manifest's progress and phase lines only point there. In a project with `.bob/truth.json`, `status-twice-check.mjs` fails a status section in the manifest. It holds:
+  - **Progress tracker (v2.3)** — shown on the Blueprint page; the manifest points to it. Format:
     ```
     Spec phase:  ▓▓▓▓▓▓▓ 7/7 ✅ complete
     Build phase: ▓▓░░░░░ 2/7 (currently in Phase 3: messaging)
     Hardening:   ░░░░░░░ 0/5
     ```
-    Claude reads this at session start and recites it as part of the Pulse Report (§11.1 rule 9). Claude updates it before declaring any step or phase complete.
-  - Phase list with status column (pending / in-progress / complete)
+    Claude reads it from the Blueprint at session start and recites it as part of the Pulse Report (§11.1 rule 9). Claude updates the Blueprint's rows before declaring any step or phase complete.
+  - Phase list: a pointer to the Blueprint's milestones and rows, which hold each phase's status
   - Capability traceability matrix (from 5a-ii)
-  - Current phase pointer (updated after each phase)
+  - Current phase: a pointer to the Blueprint, never a copy
   - **Hot paths** (1-3 project-wide critical paths that are tested at every phase gate, e.g., "SMS inbound → AI interpretation → task creation → confirmation outbound"). Hot path failure at any phase is a stop condition.
   - **Success-metric instrumentation map (v2.4)** — For each success metric and leading indicator defined in the Product Spec (Step 1a), specify: (a) the analytics event name that proxies it, (b) the build phase that wires it up, (c) the dashboard/query that surfaces it post-launch. Without this map, success metrics are aspiration. Example: north-star "weekly active task creators" → event `task_created` (Phase 3) → PostHog cohort `WAU-creators`. If no analytics tool is chosen yet, this row triggers that decision in `tool-decisions.md`.
   - **Deviation tracker** (running count of spec deviations found per phase — used to monitor build quality trend. Format: `| Phase | Deviations Found | Deviations Fixed | Trend |`)
@@ -1850,9 +1850,9 @@ Before starting Step 1 (Product Spec):
 
 **Resuming-user path (Build Manifest exists):**
 
-1. Read `docs/build-manifest.md` → identify current phase and status; if `docs/blueprint/BLUEPRINT.md` exists, it is the "where are we" page for milestones, roadmap rows and capabilities (D-043)
+1. Read `.bob/truth.json` and open THE Blueprint it names: it is "the blueprint" whenever anyone says the word, and the "where are we" page for the current phase, milestones, roadmap rows and capabilities (D-043, D-059). Never generate or open another. Without the pointer, read `docs/blueprint/BLUEPRINT.md` if it exists and say that `/bob UPGRADE` writes `.bob/truth.json`. The build manifest keeps build notes only; its phase status is never the status
 2. Read relevant project memory
-3. Check for a handoff note from a prior session (if you use one — common pattern: a synced folder like `~/sync/handoffs/<project>.md` shared across your machines). Surface any open questions FIRST.
+3. Check for a handoff note from a prior session (if you use one — common pattern: a synced folder like `~/sync/handoffs/<project>.md` shared across your machines). Surface any open questions FIRST. A handoff note never holds status: where it disagrees with the Blueprint, the Blueprint wins.
 4. State as a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]."
 5. If resuming a build phase: re-read the relevant domain spec before proposing work
 6. If the human has a different intent (e.g., they want to EVOLVE, not continue building): switch modes — and use the Preamble Template (§11.2) when entering the new mode.

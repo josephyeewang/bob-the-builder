@@ -284,10 +284,10 @@ If anything in the last two columns was skipped during build → MUST run at har
 1. Read CLAUDE.md silently, and `rules.md` group 1 ("Every session, every step"), as the RULES section above requires.
 2. Check `docs/build-manifest.md`:
    - **NO → first-time user / fresh project.** Follow the Streamlined Startup in the MODES section above (silent detection → one narration block → single mode question). Show the Journey Map only AFTER NEW mode is selected.
-   - **YES → returning user.** Read it, identify current phase and status. Read relevant project memory. State a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." Narrator Mode is silently ON — do not announce it.
-3. If the project has `docs/blueprint/`, read `docs/blueprint/BLUEPRINT.md`: it is the "where are we" page for milestones, roadmap rows and capabilities (D-043), as in Appendix C.
+   - **YES → returning user.** Take the current phase and status from the Blueprint (step 3), never from the manifest, which keeps build notes only. Read relevant project memory. State a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." Narrator Mode is silently ON — do not announce it.
+3. **One truth (D-059):** read `.bob/truth.json` first and open THE Blueprint it names (its `page`). That file is "the blueprint" whenever anyone says the word, and its `spec` is THE spec; never generate or open another Blueprint. With no `.bob/truth.json` but a `docs/blueprint/`, read `docs/blueprint/BLUEPRINT.md` and say in one line that `/bob UPGRADE` writes the pointer. Status, milestones, roadmap rows and capabilities come from the Blueprint (D-043), never from the build manifest or a handoff note, as in Appendix C.
 4. If resuming a build phase: re-read the relevant domain spec.
-5. If you keep handoff notes across sessions/machines (e.g., a synced folder pattern), check for one and surface any open questions first.
+5. If you keep handoff notes across sessions/machines (e.g., a synced folder pattern), check for one and surface any open questions first. A handoff note carries open questions, never status: where it disagrees with the Blueprint, the Blueprint wins.
 
 ---
 

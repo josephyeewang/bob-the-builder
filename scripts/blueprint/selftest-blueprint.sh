@@ -13,6 +13,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/bob-blueprint-selftest.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
+# Setup and UPGRADE also look for an original Blueprint in the shared notes folder (D-059): point that at an empty
+# folder, so a real one on this computer never changes a result.
+export BOB_NOTES_DIR="$TMP/no-shared-notes"
 PASS=0; FAIL=0
 
 # judge <name> <wanted-exit> <grep-pattern-or-empty> <exit> <output>: count and print one result. LAST_OUT keeps the
@@ -827,4 +830,6 @@ expect "the deck's self-test passes, Bob's saved deck included (selftest-deck.sh
 echo ""
 echo "selftest-blueprint: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]
-[[ "$FAIL" == 0 ]] && bash "$HERE/selftest-status.sh"  # the "one status home" checks; the guard is needed: macOS bash 3.2 does not stop on a failed [[ ]] under set -e
+# The "one status home" checks, then the one-truth checks (D-059, Bob's own .bob/truth.json included). One && list, so
+# its exit is the script's: the guard is needed because macOS bash 3.2 does not stop on a failed [[ ]] under set -e.
+[[ "$FAIL" == 0 ]] && bash "$HERE/selftest-status.sh" && bash "$HERE/selftest-truth.sh"

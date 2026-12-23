@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# selftest-truth.sh — proves the one-truth checks catch what they were written for and pass clean text (D-059; Rule 28's
+# discipline, as in selftest-blueprint.sh):
+#   • truth-check.mjs fails when .bob/truth.json is missing beside docs/blueprint/, names a path that does not exist,
+#     when an instruction file names another file as the status or the product context, and when two documents each
+#     call themselves the source of truth; it notes a private path outside the repo without failing;
+#   • status-twice-check.mjs holds docs/build-manifest.md strictly in a project with .bob/truth.json.
+# Everything runs on made-up products in a temp folder. The last lines read Bob's own repo (Rule 33).
+#
+# Usage:  bash scripts/blueprint/selftest-truth.sh      (exit 0 = all pass)
+# Needs:  bash, node >= 18.
+
+# The fixtures below write literal backticks (Markdown code spans) on purpose.
+# shellcheck disable=SC2016
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BOB="$(cd "$HERE/../.." && pwd)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/bob-truth-selftest.XXXXXX")"
+trap 'rm -rf "$TMP"' EXIT
+TC="$HERE/truth-check.mjs"
+ST="$HERE/status-twice-check.mjs"
+PASS=0; FAIL=0
+
+# expect <name> <wanted-exit> <grep-pattern-or-empty> -- <command...>
+expect() {
+  local name="$1" want="$2" pattern="$3"; shift 4
+  local out code
+  set +e; out="$("$@" 2>&1)"; code=$?; set -e
+  if [[ "$code" == "$want" ]] && { [[ -z "$pattern" ]] || grep -qE -- "$pattern" <<<"$out"; }; then
+    echo "  PASS  $name"; PASS=$((PASS + 1))
+  else
+    echo "  FAIL  $name (exit $code, wanted $want; pattern: ${pattern:-none})"
+    # shellcheck disable=SC2001
+    sed 's/^/        | /' <<<"$out"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+# clean <dir>: a product with a Blueprint folder, its page, a spec, and a pointer naming all three.
+clean() {
+  local d="$1"
+  mkdir -p "$d/docs/blueprint" "$d/.bob"
+  printf 'product: "made-up"\n' > "$d/docs/blueprint/blueprint.yaml"
+  printf '# Made-up — Blueprint\n\nThis page is the one current view.\n' > "$d/docs/blueprint/BLUEPRINT.md"
+  printf '# Product spec\n\nWhat the product does.\n' > "$d/docs/product-spec.md"
+  printf '{\n  "blueprint": "docs/blueprint",\n  "page": "docs/blueprint/BLUEPRINT.md",\n  "spec": "docs/product-spec.md",\n  "status": "blueprint"\n}\n' > "$d/.bob/truth.json"
+  printf '# Made-up\n\n- The one Blueprint, spec and status: see .bob/truth.json.\n- Read `docs/architecture.md` for the tech stack.\n' > "$d/AGENTS.md"
+  printf '# Made-up\n\n## Status\n\nSee [the Blueprint](docs/blueprint/BLUEPRINT.md), the one status page.\n' > "$d/README.md"
+}
+
+echo "truth-check.mjs — one Blueprint, one spec, one status home (D-059)"
+clean "$TMP/t1"
+expect "a clean project passes, naming its Blueprint, page and spec" 0 "one truth — Blueprint docs/blueprint, page docs/blueprint/BLUEPRINT.md, spec docs/product-spec.md" -- node "$TC" "$TMP/t1"
+mkdir -p "$TMP/t0"
+expect "a project with no Blueprint and no pointer has nothing to check" 0 "nothing to check" -- node "$TC" "$TMP/t0"
+
+clean "$TMP/t2"; rm "$TMP/t2/.bob/truth.json"
+expect "planted: docs/blueprint/ with no .bob/truth.json -> FAILS" 1 "\.bob/truth\.json: missing" -- node "$TC" "$TMP/t2"
+
+clean "$TMP/t3"; sed -i.bak 's#"docs/product-spec.md"#"docs/old-spec.md"#' "$TMP/t3/.bob/truth.json"
+expect "planted: truth.json names a spec that does not exist -> FAILS" 1 '"spec" names docs/old-spec.md, which does not exist' -- node "$TC" "$TMP/t3"
+
+clean "$TMP/t4"; sed -i.bak 's#"status": "blueprint"#"status": "docs/build-manifest.md"#' "$TMP/t4/.bob/truth.json"
+expect "planted: truth.json puts status anywhere but the Blueprint -> FAILS" 1 '"status" must be "blueprint"' -- node "$TC" "$TMP/t4"
+clean "$TMP/t4b"; printf '{ "blueprint": "docs/blueprint" ' > "$TMP/t4b/.bob/truth.json"
+expect "planted: truth.json that is not valid JSON -> FAILS" 1 "not valid JSON" -- node "$TC" "$TMP/t4b"
+
+clean "$TMP/t5"; sed -i.bak 's#"docs/product-spec.md"#"~/private-notes/no-such-spec.md"#' "$TMP/t5/.bob/truth.json"
+expect "a private path outside the repo is noted, not checked, and does not fail" 0 "outside the repo \(private, not checked here\)" -- node "$TC" "$TMP/t5"
+
+clean "$TMP/t6"; printf '\n- **Status:** `docs/build-manifest.md`\n' >> "$TMP/t6/AGENTS.md"; printf '# Manifest\n' > "$TMP/t6/docs/build-manifest.md"
+expect "planted: AGENTS.md names the build manifest as the status -> FAILS" 1 "AGENTS\.md:[0-9]+: names docs/build-manifest\.md as the status" -- node "$TC" "$TMP/t6"
+clean "$TMP/t7"; printf '\nCurrent state: see blueprint.yaml and docs/build-manifest.md\n' >> "$TMP/t7/CLAUDE.md"; printf '# Manifest\n' > "$TMP/t7/docs/build-manifest.md"
+expect "planted: CLAUDE.md names two current-state homes -> FAILS on the second, not on the Blueprint's own fact file" 1 "CLAUDE\.md:[0-9]+: names docs/build-manifest\.md as the current state" -- node "$TC" "$TMP/t7"
+expect "... and a bare Blueprint fact-file name is allowed" 0 "" -- bash -c "! node '$TC' '$TMP/t7' | grep -q 'names blueprint.yaml'"
+clean "$TMP/t8"; sed -i.bak 's#"docs/product-spec.md"#null#' "$TMP/t8/.bob/truth.json"; printf -- '- Read `docs/product-spec.md` for full product context.\n' >> "$TMP/t8/AGENTS.md"
+expect "planted: AGENTS.md sends readers to another spec for product context -> FAILS" 1 "names docs/product-spec\.md as the product context, but \.bob/truth\.json names the spec as none" -- node "$TC" "$TMP/t8"
+clean "$TMP/t9"; printf -- '- Read `docs/product-spec.md` for full product context.\n' >> "$TMP/t9/AGENTS.md"
+expect "... while naming the spec truth.json names passes" 0 "one truth" -- node "$TC" "$TMP/t9"
+clean "$TMP/t10"; printf -- '<!-- truth-check: ok a how-to example, not this project'"'"'s status -->\n- Status: `docs/example.md`\n' >> "$TMP/t10/AGENTS.md"
+expect "an escaped line with a reason passes" 0 "one truth" -- node "$TC" "$TMP/t10"
+clean "$TMP/t11"; printf -- '- Status: `docs/example.md` <!-- truth-check: ok -->\n' >> "$TMP/t11/AGENTS.md"
+expect "an escape with no reason fails" 1 "escape gives no reason" -- node "$TC" "$TMP/t11"
+clean "$TMP/t12"; printf '```\nStatus: docs/build-manifest.md\n```\n' >> "$TMP/t12/AGENTS.md"
+expect "a status line inside a code block is an example, not a claim" 0 "one truth" -- node "$TC" "$TMP/t12"
+
+clean "$TMP/t13"; mkdir -p "$TMP/t13/docs/planning"
+printf '# Hardening roadmap\n\nThis document is the single source of truth.\n' > "$TMP/t13/docs/planning/hardening.md"
+printf '<html><body><p>Source of truth when other docs are ambiguous.</p></body></html>\n' > "$TMP/t13/docs/overview.html"
+expect "planted: two more documents each call themselves the source of truth -> FAILS, naming them" 1 "3 documents each call themselves the source of truth: docs/blueprint/BLUEPRINT.md:[0-9]+, docs/overview\.html:[0-9]+, docs/planning/hardening\.md:[0-9]+" -- node "$TC" "$TMP/t13"
+clean "$TMP/t14"; printf '# Lens catalogue\n\nThis file is the source of truth for what each lens checks.\n' > "$TMP/t14/docs/lenses.md"
+printf '# Notes\n\nSource of truth when other docs are ambiguous.\n' > "$TMP/t14/docs/notes.md"
+expect "a scoped claim (source of truth for one narrow thing) is not counted; one claimant beside the Blueprint's own page fails" 1 "2 documents .*docs/notes\.md" -- node "$TC" "$TMP/t14"
+rm "$TMP/t14/docs/notes.md"
+expect "... and with only the Blueprint's own page claiming it, it passes" 0 "one truth" -- node "$TC" "$TMP/t14"
+
+echo "status-twice-check.mjs — the build manifest keeps build notes only, with .bob/truth.json (D-059)"
+clean "$TMP/m1"; printf '# Build manifest\n\n## Current phase\nPhase 3 of 7: messaging. The importer is done and the exporter is half built.\n\n## Hot paths\nSMS in, task out.\n' > "$TMP/m1/docs/build-manifest.md"
+expect "planted: a phase-status section in the manifest FAILS without --strict" 1 "FAILS — docs/build-manifest\.md keeps 1 status section" -- node "$ST" "$TMP/m1"
+expect "... naming the manifest's Current phase heading" 1 "docs/build-manifest\.md:3: \"Current phase\"" -- node "$ST" "$TMP/m1"
+clean "$TMP/m2"; printf '# Build manifest\n\n## Current phase\nSee .bob/truth.json for the one Blueprint.\n\n## Hot paths\nSMS in, task out.\n' > "$TMP/m2/docs/build-manifest.md"
+expect "a manifest whose phase section points to .bob/truth.json passes" 0 "no status section outside the Blueprint" -- node "$ST" "$TMP/m2"
+cp -R "$TMP/m1" "$TMP/m3"; rm "$TMP/m3/.bob/truth.json"
+expect "without .bob/truth.json the manifest stays warn-only, as before" 0 "" -- node "$ST" "$TMP/m3"
+clean "$TMP/m4"; printf '# Other notes\n\n## Current phase\nPhase 3 of 7: messaging. The importer is done and the exporter is half built.\n' > "$TMP/m4/docs/notes.md"
+expect "the manifest's extra labels apply only to the manifest" 0 "no status section outside the Blueprint" -- node "$ST" "$TMP/m4"
+clean "$TMP/m5"; printf '# Made-up\n\n## Where we are\nThe one Blueprint, spec and status: see .bob/truth.json.\n' > "$TMP/m5/AGENTS.md"
+expect "a status heading pointing to .bob/truth.json is a pointer" 0 "no status section outside the Blueprint" -- node "$ST" "$TMP/m5" --strict
+
+echo "Bob's own repo (Rule 33) — read only"
+expect "Bob has one truth: its .bob/truth.json names docs/blueprint/" 0 "one truth — Blueprint docs/blueprint" -- node "$TC" "$BOB"
+
+echo ""
+echo "selftest-truth: $PASS passed, $FAIL failed"
+[[ "$FAIL" == 0 ]]

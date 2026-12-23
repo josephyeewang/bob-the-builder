@@ -1,8 +1,8 @@
 # The Blueprint checks (Bob D-029, D-043) — copied by bob-init (and /bob UPGRADE) to .github/workflows/blueprint-check.yml.
 #
 # Runs on pull requests and pushes to the default branch once the repo is on GitHub. Two checks keep docs/blueprint/ true, a third
-# keeps it fresh, a fourth keeps it the only status home, a fifth keeps the saved deck in step, and a sixth keeps the goal
-# the owner's:
+# keeps it fresh, a fourth keeps it the only status home, a fifth keeps the saved deck in step, a sixth keeps the goal
+# the owner's, and a seventh keeps one Blueprint, one spec and one status home:
 #   - scripts/blueprint/schema-check.mjs: every fact file has its fields (a missing field fails, never "nothing found")
 #   - scripts/blueprint/fact-twice-check.mjs: no owned fact (a date, a target, a rule, a capability) is typed again
 #     in a chapter or a card
@@ -18,10 +18,15 @@
 #   - scripts/blueprint/deck-check.mjs: WARNS (never fails) when the saved slide deck, docs/blueprint/BLUEPRINT-deck.html,
 #     no longer matches the fact files it was built from or was edited by hand; skipped while there is no deck yet.
 #     Add --strict to make it fail instead.
-# All six are copies of Bob's scripts with no dependencies; /bob UPGRADE brings newer versions. Run them by hand with:
+#   - scripts/blueprint/truth-check.mjs: FAILS when .bob/truth.json (the one pointer to THE Blueprint, page and spec) is
+#     missing beside docs/blueprint/, names a file that does not exist (a private path outside the repo is noted, not
+#     checked), when AGENTS.md, CLAUDE.md or README.md names another file as the status, source of truth or product
+#     context, or when two documents each call themselves the source of truth (D-059). It reads scripts/lib/truth.mjs.
+# All seven are copies of Bob's scripts with no dependencies; /bob UPGRADE brings newer versions. Run them by hand with:
 #   node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs . && node scripts/blueprint/as-of-check.mjs .
 #   node scripts/blueprint/status-twice-check.mjs . && node scripts/blueprint/deck-check.mjs .
 #   node scripts/blueprint/goal-change-check.mjs . --base origin/main
+#   node scripts/blueprint/truth-check.mjs .
 # READ-ONLY: it reads files in the repo and needs no secrets. A project with no docs/blueprint/ skips them, saying so.
 # The full history is fetched so the freshness check can see the default branch's newest change.
 name: Blueprint checks
@@ -76,3 +81,9 @@ jobs:
         run: |
           if [ ! -d docs/blueprint ] || [ ! -f scripts/blueprint/goal-change-check.mjs ]; then echo "No docs/blueprint/ or no goal check yet — skipped (/bob UPGRADE adds it)."; exit 0; fi
           node scripts/blueprint/goal-change-check.mjs . --base "$BASE"
+      # After the goal step, and run even when an earlier step failed, so every finding shows in one run.
+      - name: One Blueprint, one spec, one status home (.bob/truth.json)
+        if: ${{ !cancelled() }}
+        run: |
+          if [ ! -f scripts/blueprint/truth-check.mjs ] || [ ! -f scripts/lib/truth.mjs ]; then echo "No one-truth check yet — skipped (/bob UPGRADE adds it)."; exit 0; fi
+          node scripts/blueprint/truth-check.mjs .
