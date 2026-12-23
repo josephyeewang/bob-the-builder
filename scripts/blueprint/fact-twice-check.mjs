@@ -37,12 +37,13 @@
 //   block (goal, objectives, not-doing, modules, roadmap) that render-blueprint.mjs fills from the fact files. FAILS
 //   when a block's text differs from a fresh fill (a stale or hand-edited block), or a block is unknown or unclosed;
 //   the lines inside a good block are skipped by every other test here. Blocks are read in the files below.
-// A REWORDED COPY, judged by the section's shape, not its wording (D-060). In the chapters, cards and handwritten files,
-//   and the root README.md, AGENTS.md, CLAUDE.md, docs/build-manifest.md and docs/PROJECT-STATE.md: a heading, or a
-//   bold label ending in a colon, that states the goal or mission, an objectives list (success metrics, OKRs), a
-//   modules list, or a roadmap or phase plan (roadmap, phases, phase plan, milestones, timeline; the label ends with
-//   the term, so "Goal of this script" and "Phase 2: Messaging" are not judged); a table keyed by phase, milestone or
-//   stage with a status, progress, done or date column (the capability matrix and deviation tracker pass); or a "Status as of" line. It passes when its section is a generated
+// A REWORDED COPY, judged by the section's shape, not its wording (D-060). Only where a second copy grows OUTSIDE the
+//   Blueprint: the root README.md, AGENTS.md, CLAUDE.md, docs/build-manifest.md, docs/PROJECT-STATE.md and the spec
+//   .bob/truth.json names (the Blueprint's own chapters and cards are held by the tests above instead): a heading, or a
+//   bold label ending in a colon, whose last words name the goal or mission, objectives, modules, or the roadmap or
+//   plan (lastWords and shapeOf below; "Goal of this script" and "Phase 2: Messaging" are not judged); a table keyed by
+//   phase, milestone or stage with a status, progress, done or date column (the capability matrix and deviation tracker
+//   pass); or a line opening with "Status as of". It passes when its section is a generated
 //   block (with at most a short line beside it), or a pointer to the Blueprint page by the same test
 //   status-twice-check.mjs uses (rules.mjs pointerProblem: at most 3 lines and 60 words, linking to
 //   blueprint/BLUEPRINT.md), or carries <!-- fact-twice: ok <reason> --> as the first line under the heading (for a
@@ -52,8 +53,9 @@
 // and ../lib/truth.mjs (the pointer links .bob/truth.json allows).
 // LIMIT, said plainly: what is still not caught is the fact worded in ordinary paragraphs with no heading or label that
 //   names it (a goal sentence in an intro paragraph, a plan in running prose under "Overview"), and a plan under a
-//   heading that names it some other way ("Health plan", "What we build in March"). Status sections are status-twice-
-//   check.mjs's, not this check's. The review checks for the rest.
+//   heading that names it some other way ("What we build in March"); and any restated section in a file outside the
+//   scope above (a domain spec, a design doc, an architecture contract: the Blueprint's chapters are read word for word
+//   only). Status sections are status-twice-check.mjs's, not this check's. The review checks for the rest.
 //
 // Usage:  node scripts/blueprint/fact-twice-check.mjs [product-root] [--warn-shape]   (default: current folder)
 // Exit:   0 = no owned fact typed twice · 1 = findings (each printed as path:line) · 2 = setup error
@@ -61,7 +63,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { pointerLinks } from '../lib/truth.mjs';
+import { pointerLinks, readTruth, resolveTruthPath } from '../lib/truth.mjs';
 import { ISO, isPlaceholder, escapeNote, findBlocks, blockBody, BLOCK_ROOT_FILES, pointerProblem, wordCount, POINTER_MAX_LINES, POINTER_MAX_WORDS } from './rules.mjs';
 
 const flags = { warnShape: false };
@@ -214,17 +216,29 @@ function datesIn(text) {
 }
 
 // ── generated blocks and section shapes (D-060) ──────────────────────────────────────────────────────────────
-// The files a reworded copy of the goal, objectives, modules or plan usually hides in: the chapters, cards and
-// handwritten files above, the root README, AGENTS and CLAUDE files, and the two status files older Bob projects keep.
+// Blocks are read in every file the page builder fills: the chapters, cards and handwritten files above, and the root
+// README, AGENTS and CLAUDE files and the two status files older Bob projects keep (rules.mjs BLOCK_ROOT_FILES).
+// Restated sections are read only where a second copy grows OUTSIDE the Blueprint: those root and status files, and
+// the spec .bob/truth.json names. The Blueprint's own chapters and cards are part of it, held by the word-for-word and
+// stale-block tests instead.
 const facts = { decided, blueprint, rows };
-const shapeTargets = new Set(targets);
+const rootFiles = [];
 for (const rel of BLOCK_ROOT_FILES) {
   const abs = path.join(root, rel);
-  if (fs.existsSync(abs) && fs.statSync(abs).isFile()) shapeTargets.add(abs);
+  if (fs.existsSync(abs) && fs.statSync(abs).isFile()) rootFiles.push(abs);
 }
+const truthRead = readTruth(root);
+const specFile = (() => {
+  if (!truthRead.truth || typeof truthRead.truth.spec !== 'string') return null;
+  const p = resolveTruthPath(root, truthRead.truth.spec);
+  const abs = p.inRepo ? path.join(root, p.rel) : null;
+  return abs && fs.existsSync(abs) && fs.statSync(abs).isFile() && abs.endsWith('.md') ? abs : null;
+})();
+const blockTargets = new Set([...targets, ...rootFiles, ...(specFile ? [specFile] : [])]);
+const shapeTargets = new Set([...rootFiles, ...(specFile ? [specFile] : [])]);
 const blockLines = new Map(); // file → Set of 0-based line numbers inside a well-formed block, markers included
 const blockFindings = [];
-for (const file of [...shapeTargets].sort()) {
+for (const file of [...blockTargets].sort()) {
   const rel = path.relative(root, file);
   const text = fs.readFileSync(file, 'utf8');
   const { blocks, problems } = findBlocks(text);
@@ -246,7 +260,7 @@ for (const file of [...shapeTargets].sort()) {
 // hyphen inside a word keeps the word whole, so "Next-day delivery" and "Goal-setting" are not terms, and a label that
 // ends elsewhere ("Goal of this script", "Business plan pricing") is a topic, not the fact.
 // "Plan" counts only as the product's plan: a bare "Plan" or "The plan", or a roadmap-type phrase (project, build,
-// release, delivery, implementation, development, product or launch plan). Every other "<x> plan" (observability,
+// release, delivery, implementation, development, product, launch or phase plan). Every other "<x> plan" (observability,
 // rollback, test, migration) is a build note the protocol asks for. Status is not judged here: status-twice-check.mjs
 // owns it, one check per concern.
 const GOAL = 'the goal or mission';
@@ -254,7 +268,8 @@ const OBJ = 'an objectives list';
 const MODS = 'a modules list';
 const PLAN = 'a roadmap or phase plan';
 const STATUS_AS_OF = { what: 'a "Status as of" header', re: /\bstatus\s+as\s+of\b/i };
-const PLAN_KINDS = ['project', 'build', 'release', 'delivery', 'implementation', 'development', 'product', 'launch'];
+const STATUS_AS_OF_LINE = /^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(?:\*\*|__)?\s*(?:(?:current|project)\s+)?status\s+as\s+of\b/i;
+const PLAN_KINDS = ['project', 'build', 'release', 'delivery', 'implementation', 'development', 'product', 'launch', 'phase'];
 const LAST_TWO = {
   'next steps': PLAN, 'success metrics': OBJ, 'key results': OBJ, 'north star': GOAL, 'mission statement': GOAL,
   ...Object.fromEntries(PLAN_KINDS.flatMap((k) => [[`${k} plan`, PLAN], [`${k} plans`, PLAN]])),
@@ -300,7 +315,7 @@ function phaseStatusTable(header) {
   return !!key && KEY_COL.test(key) && cells.some((c) => STATUS_COL.test(c));
 }
 // The pointers status-twice-check.mjs accepts: also a link to .bob/truth.json or the page it names (truth.mjs pointerLinks).
-const LINKS = pointerLinks(root);
+const LINKS = pointerLinks(root, truthRead);
 // The start of a bold label that ends in a colon, the next section a paragraph label runs up to.
 const LABEL_START = /^\s*(\*\*|__)[^*_\n]+?(?::\1|\1:)/;
 const OPT_OUT = /^<!--\s*fact-twice:\s*ok\b\s*(.*?)\s*-->$/i;
@@ -372,7 +387,9 @@ function shapeFindings(text, inside) {
     // A table whose header names a phase or milestone column: a phase table.
     const table = /^\s*\|/.test(raw) && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1])
       && !/^\s*\|/.test(above) && phaseStatusTable(raw);
-    const statusAsOf = STATUS_AS_OF.re.test(raw.replace(/[*_`]/g, ''));
+    // "Status as of" opening the line (after list, quote or bold marks), never mid-sentence; in a heading or a label it is
+    // read through shapeOf.
+    const statusAsOf = STATUS_AS_OF_LINE.test(raw);
     if (!b && !table && !statusAsOf) return;
     // "Phases" is the neutral grouping word: as a label ("**S-complexity phases:** ~1 session") it names no plan.
     const sh = b && !isNeutralGroup(b[2]) ? shapeOf(b[2]) : null;
@@ -382,7 +399,10 @@ function shapeFindings(text, inside) {
     // next bold label, blank lines included, so a label, a blank line, then a pointer or a generated block is judged as
     // one section. A table or a "Status as of" line is its own paragraph.
     const inList = LIST.test(raw);
-    if (b && !inList && !table) {
+    // A label with text of its own after the colon ("**Roadmap:** see the Blueprint") is a one-line paragraph: it ends at
+    // the first blank line. Only a bare label ("**Roadmap:**" alone) takes what follows, up to the next heading or label.
+    const ownText = b && raw.slice(raw.indexOf(b[1], raw.indexOf(b[1]) + b[1].length) + b[1].length).replace(/^\s*:?\s*/, '').trim() !== '';
+    if (b && !inList && !table && !ownText) {
       while (end < lines.length && !HEAD.test(lines[end]) && !LABEL_START.test(lines[end])) end++;
     } else {
       while (end < lines.length && lines[end].trim() && !HEAD.test(lines[end]) && !(b && inList && LIST.test(lines[end]) && !table)) end++;
@@ -487,7 +507,7 @@ if (shapes.length && !strictShape) {
 }
 if (strictShape) for (const s of shapes) findings.push(shapeMsg(s));
 if (findings.length) {
-  console.log(`fact-twice-check: ${findings.length} owned fact(s) typed twice in ${shapeTargets.size} hand-written file(s):`);
+  console.log(`fact-twice-check: ${findings.length} owned fact(s) typed twice in ${blockTargets.size} hand-written file(s):`);
   for (const f of findings) console.log(`  ${f}`);
   process.exit(1);
 }

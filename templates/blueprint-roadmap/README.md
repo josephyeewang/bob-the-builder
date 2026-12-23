@@ -21,6 +21,13 @@ facts instead of re-typing them.
 | `chapters/product-spec.md` | the Product chapter: depth only; copy to `docs/product-spec.md`. Its goal, objectives and not-doing are `<!-- blueprint:<kind> -->` blocks the page builder fills from `decided.yaml` (D-060) | ordinary docs changes; the blocks by the page builder only |
 | `chapters/market.md` | optional: keep only for real market work. The Market chapter: landscape, comparison, "why not just ask a general AI", what we take, positioning, coverage, watch list, competitor cards; copy to `docs/market.md` | ordinary docs changes |
 
+**What the fact checks read (D-060).** `scripts/blueprint/fact-twice-check.mjs` runs three tests, each on its own set of files:
+- **Word-for-word copies** (a date, a target, a rule or a capability typed again) are checked in the Blueprint's chapters (as `blueprint.yaml` lists them), its cards (`docs/blueprint/cards/`) and the `handwritten:` files.
+- **Stale generated blocks** (`<!-- blueprint:<kind> -->`) are checked in all of those, plus the root `README.md`, `AGENTS.md` and `CLAUDE.md`, `docs/build-manifest.md`, `docs/PROJECT-STATE.md` and the spec `.bob/truth.json` names.
+- **Restated sections** (a heading or label naming the goal, objectives, modules or the plan, a phase-status table, or a "Status as of" line, that is neither a pointer nor a block) are checked only where a second copy grows outside the Blueprint: the root `README.md`, `AGENTS.md` and `CLAUDE.md`, `docs/build-manifest.md`, `docs/PROJECT-STATE.md` and the spec `.bob/truth.json` names. They fail once `.bob/truth.json` exists, and warn before.
+
+The Blueprint's own chapters and cards are part of it, so they are not read for restated sections. Status sections are `status-twice-check.mjs`'s to check.
+
 **The owner's words, one format.** A change to a decided fact (`decided.yaml`, `exit-tests.yaml` or `tests/exit/`)
 adds an entry to the product's decision log in the same change, and that entry carries exactly one line:
 

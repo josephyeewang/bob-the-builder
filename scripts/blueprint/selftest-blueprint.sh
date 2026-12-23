@@ -803,7 +803,7 @@ expect "the rendered fixture still passes the fact-twice check" 0 "no owned fact
 
 echo "one home per fact: Blueprint blocks and restated sections (fact-twice-check.mjs, D-060)"
 # truth <product>: the project says the Blueprint is its one truth, which makes a restated section fail.
-truth() { mkdir -p "$1/.bob"; printf '{"blueprint": "docs/blueprint", "page": "docs/blueprint/BLUEPRINT.md", "spec": null, "status": "blueprint"}\n' > "$1/.bob/truth.json"; }
+truth() { mkdir -p "$1/.bob"; printf '{"blueprint": "docs/blueprint", "page": "docs/blueprint/BLUEPRINT.md", "spec": "docs/product-spec.md", "status": "blueprint"}\n' > "$1/.bob/truth.json"; }
 # The false alarm that pushed a real spec out of the checks: a label's number before "may" read as a date.
 expect "\"Product 2 may\" is not a date" 0 "no owned fact typed twice" -- node "$CHECK" "$(plant may1 docs/product-spec.md 'Product 2 may ship after the editor, and Phase 3 May work waits on it.')"
 expect "... while a real year-less date still fails" 1 'date "15 May" \(2031-05-15\)' -- node "$CHECK" "$(plant may2 docs/product-spec.md 'The editor lands 15 May.')"
@@ -894,6 +894,25 @@ expect "guards: a label ending elsewhere (Business plan pricing), a plan that is
 # A bold label's section runs to the next heading or label, so a label, a blank line, then a pointer or a block passes.
 product "$TMP/hw8"; truth "$TMP/hw8"; printf '# Weekplan\n\n**Roadmap:**\n\nSee [the Blueprint](docs/blueprint/BLUEPRINT.md#s-5c).\n\n**Goal:**\n\n<!-- blueprint:goal -->\n**The goal:** Help a small team plan its week in five minutes.\n<!-- /blueprint:goal -->\n' > "$TMP/hw8/README.md"
 expect "a bold label, a blank line, then a pointer or a generated block passes" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/hw8"
+# Scope: restated sections are read only outside the Blueprint (root files, the build manifest, PROJECT-STATE and the
+# spec .bob/truth.json names). The Blueprint's own chapters and cards are read word for word only.
+product "$TMP/hs1"; truth "$TMP/hs1"; printf '\n## Roadmap\n\nThe editor first.\nThen the store.\nThen sharing.\nThen launch.\n' >> "$TMP/hs1/docs/market.md"
+printf '## 7 · Next\n\nThe next rows are on [the page](../BLUEPRINT.md#s-5c).\nThey are ranked there.\nBy value for size.\nLate rows first.\n' > "$TMP/hs1/docs/blueprint/cards/M1.md"
+expect "a Blueprint chapter (Market) or card is not read for restated sections" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/hs1"
+product "$TMP/hs2"; truth "$TMP/hs2"; printf '\n## Roadmap\n\nThe editor first.\nThen the store.\nThen sharing.\nThen launch.\n' >> "$TMP/hs2/docs/product-spec.md"
+expect "... while the spec .bob/truth.json names is" 1 'docs/product-spec.md:[0-9]+: "Roadmap" states a roadmap or phase plan' -- node "$CHECK" "$TMP/hs2"
+product "$TMP/hs3"; truth "$TMP/hs3"; printf '# Weekplan\n\n## Phase plan\n\nPhase 1 the editor.\nPhase 2 the store.\nPhase 3 sharing.\nPhase 4 launch.\n' > "$TMP/hs3/README.md"
+expect "\"Phase plan\" is a plan phrase" 1 'README.md:3: "Phase plan" states a roadmap or phase plan' -- node "$CHECK" "$TMP/hs3"
+# A one-line label with its own text ends at the first blank line; a bare label takes what follows.
+product "$TMP/hs4"; truth "$TMP/hs4"; printf '# Weekplan\n\n**Roadmap:** see [the Blueprint](docs/blueprint/BLUEPRINT.md#s-5c).\n\nWeekplan is a small planner.\nIt runs in the browser.\nIt keeps one week.\nIt shares with the team.\n' > "$TMP/hs4/README.md"
+expect "a one-line label pointer is judged alone, not with the paragraphs after it" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/hs4"
+product "$TMP/hs5"; truth "$TMP/hs5"; printf '# Weekplan\n\n**Roadmap:** the editor, then the store, then sharing.\n\nWeekplan is a small planner.\n' > "$TMP/hs5/README.md"
+expect "... while a one-line label that restates the plan fails" 1 'README.md:3: "Roadmap" states a roadmap or phase plan' -- node "$CHECK" "$TMP/hs5"
+# "Status as of" counts at the start of a line, or in a heading or label; never mid-sentence.
+product "$TMP/hs6"; truth "$TMP/hs6"; printf '# Weekplan\n\nWe keep no copy: the page shows the status as of its last build.\n' > "$TMP/hs6/README.md"
+expect "\"status as of\" mid-sentence is not a header" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/hs6"
+product "$TMP/hs7"; truth "$TMP/hs7"; printf '# Weekplan\n\n- **Status as of Monday:** the editor is half done.\n' > "$TMP/hs7/README.md"
+expect "... while a list item opening with it is" 1 'README.md:3: .*states a "Status as of" header' -- node "$CHECK" "$TMP/hs7"
 product "$TMP/h11"; truth "$TMP/h11"; printf '# Weekplan\n\n**Objectives:** see [the Blueprint](docs/blueprint/BLUEPRINT.md#s-2).\n- Plans in five minutes.\n- Every week saved.\n- Calm teams.\n' > "$TMP/h11/README.md"
 expect "a bold label's section takes the list under it: a pointer line over a reworded list fails" 1 'README.md:3: "Objectives" .*has 4 lines' -- node "$CHECK" "$TMP/h11"
 product "$TMP/h12"; printf '\n```\n<!-- blueprint:goal -->\nan example\n<!-- /blueprint:goal -->\n```\n' >> "$TMP/h12/docs/market.md"
