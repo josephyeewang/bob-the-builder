@@ -663,7 +663,7 @@ Never just power through. Disengagement compounds — a user who said "sounds go
 
 *Building a new product from scratch. Follow every step in order.*
 
-**The Blueprint holds the short facts (D-043).** Every project has one Blueprint facts folder (`decided.yaml`, `blueprint.yaml`, `rows/`): `docs/blueprint/` (or a private facts folder, see `.bob/truth.json`); inside a repo it is always `docs/blueprint/`, because every Bob tool reads it there. `bob-init` makes it from Bob's template, or adopts the project's own (D-059); `templates/blueprint-roadmap/README.md` says which file holds what. An original page, PRD or design the project had before is recorded in `.bob/truth.json` as `original`: the facts are filled from it (the goal quoted as the owner's words, with a read-back to the owner) and its prose stays a chapter the page links. It never replaces the facts and is never copied into a second narrative. The steps below write each short fact in the facts folder, once, instead of in a document of their own:
+**The Blueprint holds the short facts (D-043).** Every project has one Blueprint facts folder (`decided.yaml`, `blueprint.yaml`, `rows/`): always `docs/blueprint/`, because every Bob tool (the ready list, the merge tick, add-row, the page builder, the checks) reads it there. A page built from those facts may live elsewhere, even privately (`page: private:<label>`). `bob-init` makes it from Bob's template, or adopts the project's own (D-059); `templates/blueprint-roadmap/README.md` says which file holds what. An original page, PRD or design the project had before is recorded in `.bob/truth.json` as `original`: the facts are filled from it (the goal quoted as the owner's words, with a read-back to the owner) and its prose stays a chapter the page links. It never replaces the facts and is never copied into a second narrative. The steps below write each short fact in the facts folder, once, instead of in a document of their own:
 
 | Fact | Written at | Its one home |
 |---|---|---|
@@ -1809,7 +1809,7 @@ Before starting Step 1 (Product Spec):
 - [ ] Create project directory (wherever you keep your projects)
 - [ ] `git init` + initial commit
 - [ ] Create `docs/` directory
-- [ ] `docs/blueprint/` (or a private facts folder, see `.bob/truth.json`) exists and `.bob/truth.json` names it (`bob-init` does this; without it, `node "$(realpath ~/.claude/skills/bob/..)/scripts/lib/install-blueprint.mjs" . --product <name>`, which first asks which existing page or spec is the original, and never copies the template once the pointer exists)
+- [ ] `docs/blueprint/` exists and `.bob/truth.json` names it (`bob-init` does this; without it, `node "$(realpath ~/.claude/skills/bob/..)/scripts/lib/install-blueprint.mjs" . --product <name>`, which first asks which existing page or spec is the original, and never copies the template once the pointer exists)
 - [ ] Create placeholder CLAUDE.md (will be populated at Step 6)
 - [ ] Push to GitHub
 - [ ] Register in any multi-machine sync scripts you use (optional)

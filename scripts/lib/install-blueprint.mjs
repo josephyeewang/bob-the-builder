@@ -30,8 +30,8 @@
 //                       the facts folder docs/blueprint/ (made from the template if missing), and the owner's session
 //                       fills the facts from the original. The original never becomes THE Blueprint and is never
 //                       copied into a second narrative. A file given to --blueprint is treated the same way.
-//   --blueprint <dir>   docs/blueprint (already holding the facts) or private:<label> (a facts folder kept outside
-//                       the repo); any other folder is refused, because every Bob tool reads docs/blueprint
+//   --blueprint <dir>   docs/blueprint (already holding the facts); any other folder, or a private: one, is refused,
+//                       because every Bob tool reads docs/blueprint
 //   --spec <path|none>  THE product spec (none = the Blueprint is the spec)
 //   --page <path>       the rendered page, when it is not docs/blueprint/BLUEPRINT.md (a project's own page builder
 //                       is fine as long as it reads the facts)
@@ -184,8 +184,9 @@ function copyTemplate(root, product) {
 
 // → { created: true|false, dir, render, pointer } | { adopted: true, truth, originals, created, render }
 //   | { needsAnswer: true, found } | { created: false, truth: 'present' }
-// THE Blueprint is always a facts folder (decided.yaml, blueprint.yaml, rows/): inside a repo always docs/blueprint
-// (every Bob tool reads it there), or private:<label> for one kept outside the repo. --blueprint takes only those. An original page, PRD or design (--original, or a file given to --blueprint)
+// THE Blueprint is always the facts folder docs/blueprint (decided.yaml, blueprint.yaml, rows/), which every Bob tool
+// reads; --blueprint takes only that. An original page, PRD or design (--original, or a repo file given to --blueprint;
+// a private one as private:<label>)
 // is ADOPTED: recorded in .bob/truth.json as "original", with the facts folder made from the template if there is
 // none; the owner's session then fills the facts from it. Adopting never makes a page THE Blueprint and never writes a
 // second narrative. Once .bob/truth.json exists, this never copies the template again, whatever folder it names.
@@ -201,9 +202,10 @@ export function installBlueprint(root, { product, blueprint, spec, page, origina
   if (specValue && !there(specValue)) throw missing('--spec', specValue);
   const origs = [].concat(original || []);
   if (blueprint) {
+    if (blueprint.startsWith(PRIVATE)) throw new Error(`installBlueprint: --blueprint ${blueprint} is refused: THE Blueprint is always docs/blueprint, the facts folder every Bob tool reads. Record a private design with --original ${blueprint}, or a private page built from the facts with --page`);
     if (!there(blueprint)) throw missing('--blueprint', blueprint);
     if (statSync(abs(blueprint)).isDirectory()) {
-      if (!isBlueprintValue(blueprint)) throw new Error(`installBlueprint: --blueprint ${blueprint} is refused: inside a repo THE Blueprint facts folder is always docs/blueprint (every Bob tool reads it there), or private:<label> for one kept outside the repo. Give a page, PRD or design with --original instead`);
+      if (!isBlueprintValue(blueprint)) throw new Error(`installBlueprint: --blueprint ${blueprint} is refused: THE Blueprint facts folder is always docs/blueprint (every Bob tool reads it there). Give a page, PRD or design with --original instead`);
       if (!existsSync(join(abs(blueprint), FACTS_MARK))) throw new Error(`installBlueprint: --blueprint ${blueprint} is a folder with no ${FACTS_MARK}, so it is not a Blueprint facts folder. Name a facts folder, or give the pages in it with --original`);
       writeTruth(root, { blueprint, page, spec: specValue });
       return { adopted: true, truth: readTruth(root).truth, originals: [] };

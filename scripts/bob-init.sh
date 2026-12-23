@@ -36,7 +36,7 @@ set -euo pipefail
 
 PROJECT_NAME="${1:-}"
 if [[ -z "$PROJECT_NAME" ]]; then
-  echo "Usage: bash bob-init.sh <project-name> [--original <path>] [--blueprint docs/blueprint|private:<label>] [--spec <path|none>] [--page <path>] [--new]" >&2
+  echo "Usage: bash bob-init.sh <project-name> [--original <path>] [--blueprint docs/blueprint] [--spec <path|none>] [--page <path>] [--new]" >&2
   echo "Example: bash bob-init.sh my-new-app" >&2
   exit 1
 fi
@@ -44,7 +44,7 @@ shift
 # Adopt before create (D-059): when the folder already holds a Blueprint, spec or plan under another name, setup
 # prints a read-back and makes no new Blueprint. The owner's answer comes back as these flags (see
 # scripts/lib/install-blueprint.mjs): --original adopts a page, PRD or design as the original (THE Blueprint stays a
-# facts folder, filled from it), --blueprint names docs/blueprint (or a private facts folder), --spec names THE spec
+# facts folder, filled from it), --blueprint names docs/blueprint when it already holds the facts, --spec names THE spec
 # (none = the Blueprint is the spec), --page the page people read, and --new makes a new Blueprint anyway.
 BP_ARGS=()
 while [[ $# -gt 0 ]]; do

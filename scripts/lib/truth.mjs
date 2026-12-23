@@ -8,11 +8,10 @@
 //
 // THE FILE (JSON):
 //   {
-//     "blueprint": "<THE Blueprint: always a facts folder (decided.yaml, blueprint.yaml, rows/). Inside the repo it
-//                   is always docs/blueprint (every Bob tool reads it there); private:<label> names a facts folder
-//                   kept outside the repo, whose own tools run where it lives>",
+//     "blueprint": "docs/blueprint",   // always: THE Blueprint is the project's facts folder (decided.yaml,
+//                                      // blueprint.yaml, rows/), the one place every Bob tool reads status from
 //     "page":      "<the rendered page people read (docs/blueprint/BLUEPRINT.md by default; a project's own page
-//                   builder is fine as long as it reads the facts)>",
+//                   builder, even a private one, private:<label>, is fine as long as it is built FROM those facts)>",
 //     "spec":      "<THE product spec, or null when the Blueprint is the spec>",
 //     "original":  "<optional: an original the project had before (an overview page, a PRD, a private design) — or a
 //                   list of them. Its prose is a chapter the page links; its facts were filled into the folder>",
@@ -38,9 +37,11 @@ export const TRUTH_POINTER_LINE = 'The one Blueprint, spec and status: see .bob/
 const FIELDS = ['blueprint', 'page', 'spec', 'original', 'status', 'notes'];
 // The fact file that makes a folder a Blueprint facts folder.
 export const FACTS_MARK = 'decided.yaml';
-// The only values "blueprint" may take: the repo's docs/blueprint, or a private facts folder (D-059).
+// The only value "blueprint" may take (D-059). The ready list, the merge tick, add-row, the page builder and the checks
+// all read docs/blueprint, so a facts folder anywhere else (another folder, a private one) would be a second status
+// home. A private design or page is recorded as "original" or "page" instead.
 export const REPO_FACTS = 'docs/blueprint';
-export const isBlueprintValue = (v) => v.replace(/^\.\//, '').replace(/\/+$/, '') === REPO_FACTS || v.startsWith(PRIVATE);
+export const isBlueprintValue = (v) => v.replace(/^\.\//, '').replace(/\/+$/, '') === REPO_FACTS;
 export const originalsOf = (t) => (t && t.original ? (Array.isArray(t.original) ? t.original : [t.original]) : []);
 
 export const PRIVATE = 'private:';
@@ -80,7 +81,7 @@ export function validateTruth(t) {
   }
   if (!(t.spec === null || (typeof t.spec === 'string' && t.spec.trim()))) errs.push('"spec" must name a path, or be null when the Blueprint is the spec');
   if (typeof t.blueprint === 'string' && t.blueprint.trim() && !isBlueprintValue(t.blueprint)) {
-    errs.push(`"blueprint" is ${t.blueprint}; inside the repo THE Blueprint is always docs/blueprint (every Bob tool reads it there), or private:<label> for a facts folder kept outside the repo. Record a page, PRD or design as "original" instead`);
+    errs.push(`"blueprint" is ${t.blueprint}; THE Blueprint is always docs/blueprint, the facts folder every Bob tool reads status from. Record a page, PRD or design (private ones too, as private:<label>) as "original", or a page built from the facts as "page"`);
   }
   for (const k of ['blueprint', 'page', 'spec']) {
     if (typeof t[k] === 'string' && /^(\/|~|[A-Za-z]:[\\/])/.test(t[k])) errs.push(`"${k}" is an absolute or home-folder path; write a file outside the repo as private:<its path in the shared notes folder>`);

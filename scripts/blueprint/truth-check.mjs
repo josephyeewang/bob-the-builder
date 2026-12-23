@@ -7,7 +7,8 @@
 //
 // FAILS (exit 1) when:
 //   1. the project has docs/blueprint/ but no .bob/truth.json, or the file has the wrong shape, or its "blueprint"
-//      is not docs/blueprint holding decided.yaml (a private:<label> facts folder is noted, not checked). An
+//      is not docs/blueprint holding decided.yaml (a private folder is refused too: only "original" and "page" may
+//      be private:<label>). An
 //      original page, PRD or design is recorded as "original", and its path is checked like the others;
 //   2. a path truth.json names does not exist, or sits outside the repo without the private: form. A private:<label>
 //      path (a file in the shared notes folder) is named as "private, not checked here", because GitHub cannot see
