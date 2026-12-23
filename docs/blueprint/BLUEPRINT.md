@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-23, built from `b1a68df47a16`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-23, built from `f668c917938c`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -15,7 +15,7 @@
 - **One-line purpose:** Let a product leader who does not write code build, audit and evolve real products with an AI coding assistant, to a standard that holds up.
 - **Overall health (counts per light):** ● Green 3 · ◐ Amber 6 · ○ Red 0 · ◌ Not scored 1
 - **Target dates for "done":** no milestones yet
-- **Recently shipped:** A Blueprint's goal can't drift from the owner's words `R-BP-8` · Check that Claude and Codex start with Bob loaded `R-SK-3` · A second reviewer when Claude is unavailable; reviews record each finding's kind `R-RG-3`
+- **Recently shipped:** One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9` · A Blueprint's goal can't drift from the owner's words `R-BP-8` · Check that Claude and Codex start with Bob loaded `R-SK-3`
 - **Late:** The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, due Tue 22 Dec 2026 · Make M8 real: the Blueprint wired into every project `R-OR-09`, due Mon 7 Dec 2026
 - **Waiting on you:** 1, listed in [5d](#s-5d); live list: kept privately by the owner, outside this public repo
 - **As of 2026-12-23;** newer changes are written down in the row files and the changelog
@@ -312,8 +312,8 @@ flowchart TB
 - `Done Thu 17 Dec 2026:` Every open roadmap row names which of the five promises it serves, so side quests show and are refused `R-BP-6`
 - `Tue 22 Dec 2026:` The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`
 - `Done Wed 23 Dec 2026:` A Blueprint's goal can't drift from the owner's words `R-BP-8`
+- `Done Wed 23 Dec 2026:` One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9`
 - `Building · No date:` Every project's Blueprint is filled and is its only status home (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-4`
-- `Building · No date:` One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones (when: the owner, 23 Dec 2026: go for it (one-truth plan)) `R-BP-9`
 
 <details><summary>8 · More detail</summary>
 
@@ -514,7 +514,7 @@ No capabilities listed yet.
 | `MT` Protocol and rules | — | — | nothing | yes | none | Effect on other projects |
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
-| `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-BP-7` `R-BP-9` `R-OR-09` | Wired into every project |
+| `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-BP-7` `R-OR-09` | Wired into every project |
 | `RG` Review and merge gate | — | — | nothing | yes | none | Last-second window |
 | `RT` Review timer | — | — | `RG` | yes | none | Scheduled job |
 | `AM` After-merge alarm | — | — | `RG` | yes | none | Advisory only |
@@ -526,7 +526,7 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
+**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -538,8 +538,7 @@ Approved rows (status `building`) with every row in their `after:` list done and
 
 1. **Late** · The Blueprint carries every nuance of the owner's eight pillars `R-BP-7` · serves O8 · value 5, size M · Tue 22 Dec 2026
 2. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · serves O8 · value 5, size L · Mon 7 Dec 2026
-3. One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9` · serves O8 · value 5, size M · when: the owner, 23 Dec 2026: go for it (one-truth plan)
-4. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
+3. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 
 <a id="s-5c-go"></a>
 #### Needs your go
@@ -564,7 +563,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 | `R-BP-6` | Every open roadmap row names which of the five promises it serves, so side quests show and are refused | `BP` | — | ORCHESTRATE lead | Thu 17 Dec 2026 | decided.yaml holds O6 to O10 for the five promises; every open row has serves:; the schema check fails an open row with none in Bob; the page and the deck list side quests under Needs your go | done | merged josephyeewang/bob-the-builder#762 at 95a3dbdd8b2a |
 | `R-BP-7` | The Blueprint carries every nuance of the owner's eight pillars | `BP` | — | ORCHESTRATE lead | Tue 22 Dec 2026 | decided.yaml holds the ladder and the conflicts that still apply, the rejected objectives under not doing, and each pillar's remaining targets in O6 to O11, each saying honestly what is not measured yet; the page and the deck show them; the owner has reviewed it | building | — |
 | `R-BP-8` | A Blueprint's goal can't drift from the owner's words | `BP` | — | ORCHESTRATE lead | Wed 23 Dec 2026 | the goal cites where the owner said it and the schema check holds it to that sentence; a placeholder goal fails once work is open; a change to the goal needs a decision-log entry with the owner's words; engineering objectives show under How we get there; Rule 35 restates the goal when work is re-planned; UPGRADE asks the owner, never picks | done | merged josephyeewang/bob-the-builder#782 at c01fa0cdd26f |
-| `R-BP-9` | One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones | `BP` | — | ORCHESTRATE lead | when: the owner, 23 Dec 2026: go for it (one-truth plan) | .bob/truth.json names THE Blueprint, page and spec, with one shared reader; truth-check fails a missing pointer, a missing path, an instruction file naming another status or spec file, and two documents claiming to be the source of truth; session start, helpers and Rule 35 read the pointer first and never make another Blueprint; setup and UPGRADE look for originals first and ask which is THE Blueprint and THE spec before writing anything; the build manifest keeps build notes only | building | — |
+| `R-BP-9` | One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones | `BP` | — | ORCHESTRATE lead | Wed 23 Dec 2026 | .bob/truth.json names THE Blueprint, page and spec, with one shared reader; truth-check fails a missing pointer, a missing path, an instruction file naming another status or spec file, and two documents claiming to be the source of truth; session start, helpers and Rule 35 read the pointer first and never make another Blueprint; setup and UPGRADE look for originals first and ask which is THE Blueprint and THE spec before writing anything; the build manifest keeps build notes only | done | merged josephyeewang/bob-the-builder#785 at f668c917938c |
 | `R-LS-1` | Count how often the owner steps in: read from chat and GitHub records; propose larger cards when the count runs high | `LS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a weekly count of the owner's touches (go, answers, pastes, relays) is shown with its trend | done | merged josephyeewang/bob-the-builder#747 at 3b209beb8306 |
 | `R-LS-2` | Lessons and the scorecard run on a schedule, keep their output, and a ticked lesson becomes a proposed check | `LS` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | the weekly and monthly jobs are printed for the owner's paste; output files are kept; a ticked lesson opens a proposed check | done | merged josephyeewang/bob-the-builder#747 at 3b209beb8306 |
 | `R-LS-3` | Learning (O10) measured in the scorecard: the monthly scorecard proposes stale rules, counts lessons caught within a week, rules added against checks added, and changes to the AI's own instructions without the owner's yes | `LS` | — | owner | Fri 18 Dec 2026 | the scorecard's Learning section shows the four O10 measures, each with how it is counted, tested on fixtures | done | merged josephyeewang/bob-the-builder#775 at bb066c86f02a |
@@ -636,6 +635,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-23, built from `b1a68df47a16`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-23, built from `f668c917938c`. Never deleted: the research library and history keep every entry._
 
-_Page weight: 641 lines, 33 rows shown, 0 collapsed._
+_Page weight: 640 lines, 33 rows shown, 0 collapsed._
