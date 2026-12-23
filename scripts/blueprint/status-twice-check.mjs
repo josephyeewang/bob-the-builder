@@ -30,7 +30,7 @@
 //   does not exist: the pointer would be a broken link.
 // WARNS BY DEFAULT (exit 0; on GitHub Actions also a warning note per section), so a project that just took the check
 //   is shown its copies without being blocked. --strict exits 1 on any finding, for a project that has cleaned up.
-// Needs yaml-lite.mjs (to read the handwritten: list) and rules.mjs (the note escape) beside it. With no blueprint.yaml it still reads
+// Needs yaml-lite.mjs (to read the handwritten: list) and rules.mjs (the note escape and the pointer test) beside it. With no blueprint.yaml it still reads
 //   the fixed files above.
 // LIMIT, said plainly: it finds status sections by their labels. Status written under another heading, or in plain
 //   prose, is not caught; the review checks for that.
