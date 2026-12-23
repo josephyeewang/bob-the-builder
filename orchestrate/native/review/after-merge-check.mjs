@@ -102,13 +102,13 @@ export function tickChange(files, tickPaths, confined = () => false) {
 }
 
 /** A file's whole text at a commit, read raw from GitHub, or null when it isn't there or can't be read. */
-export function fileAt(run, repo, file, ref) {
+function fileAt(run, repo, file, ref) {
   if (!SHA.test(String(ref ?? ''))) return null;
   const at = String(file).split('/').map(encodeURIComponent).join('/');
   try { return run('gh', ['api', '-H', 'Accept: application/vnd.github.raw', `repos/${repo}/contents/${at}?ref=${ref}`]); } catch { return null; }
 }
 /** → (path) => whether that file's change from `parent` to `sha` is confined to its Blueprint blocks. */
-export const confinedAt = (run, repo, sha, parent, judge = NO_JUDGE) => (file) => judge(fileAt(run, repo, file, parent), fileAt(run, repo, file, sha)) === true;
+const confinedAt = (run, repo, sha, parent, judge = NO_JUDGE) => (file) => judge(fileAt(run, repo, file, parent), fileAt(run, repo, file, sha)) === true;
 
 /**
  * The push itself. → { ignore: reason } | { flag: reason } | null (go on and compare)
