@@ -83,6 +83,16 @@ expect "planted: AGENTS.md names the build manifest as the status -> FAILS" 1 "A
 clean "$TMP/t7"; printf '\nCurrent state: see blueprint.yaml and docs/build-manifest.md\n' >> "$TMP/t7/CLAUDE.md"; printf '# Manifest\n' > "$TMP/t7/docs/build-manifest.md"
 expect "planted: CLAUDE.md names two current-state homes -> FAILS on the second, not on the Blueprint's own fact file" 1 "CLAUDE\.md:[0-9]+: names docs/build-manifest\.md as the current state" -- node "$TC" "$TMP/t7"
 expect "... and a bare Blueprint fact-file name is allowed" 0 "" -- bash -c "! node '$TC' '$TMP/t7' | grep -q 'names blueprint.yaml'"
+clean "$TMP/t7b"; printf -- '- HTTP status codes: see `docs/api.md`.\n- The status field of an order: see `docs/orders.md`.\n' >> "$TMP/t7b/AGENTS.md"
+expect "the word status inside another term (HTTP status codes, a status field) is not a status claim" 0 "one truth" -- node "$TC" "$TMP/t7b"
+clean "$TMP/t7c"; printf -- '- See `docs/notes.md` for status.\n- Status page: `docs/old-status.md`\n' >> "$TMP/t7c/AGENTS.md"
+expect "planted: 'for status' naming another file -> FAILS" 1 "AGENTS\.md:[0-9]+: names docs/notes\.md as the status" -- node "$TC" "$TMP/t7c"
+expect "planted: 'Status page:' naming another file -> FAILS" 1 "AGENTS\.md:[0-9]+: names docs/old-status\.md as the status" -- node "$TC" "$TMP/t7c"
+# The "not written yet" note follows the pointer's own Blueprint, not docs/blueprint/.
+clean "$TMP/t5f"; rm "$TMP/t5f/docs/product-spec.md"; printf 'product: "made-up"\nas_of: "<YYYY-MM-DD>"\n' > "$TMP/t5f/docs/blueprint/blueprint.yaml"
+mkdir -p "$TMP/t5f/plan"; printf 'product: "made-up"\nas_of: "2031-01-05"\n' > "$TMP/t5f/plan/blueprint.yaml"
+sed -i.bak -e 's#"blueprint": "docs/blueprint"#"blueprint": "plan"#' -e 's#"page": "docs/blueprint/BLUEPRINT.md"#"page": "plan/blueprint.yaml"#' "$TMP/t5f/.bob/truth.json"
+expect "an adopted, filled Blueprint elsewhere: its missing spec FAILS even though docs/blueprint/ is unfilled" 1 '"spec" names docs/product-spec\.md, which does not exist' -- node "$TC" "$TMP/t5f"
 clean "$TMP/t8"; sed -i.bak 's#"docs/product-spec.md"#null#' "$TMP/t8/.bob/truth.json"; printf -- '- Read `docs/product-spec.md` for full product context.\n' >> "$TMP/t8/AGENTS.md"
 expect "planted: AGENTS.md sends readers to another spec for product context -> FAILS" 1 "names docs/product-spec\.md as the product context, but \.bob/truth\.json names the spec as none" -- node "$TC" "$TMP/t8"
 clean "$TMP/t9"; printf -- '- Read `docs/product-spec.md` for full product context.\n' >> "$TMP/t9/AGENTS.md"
@@ -125,13 +135,23 @@ printf 'product: "made-up"\nmilestones:\n  - id: B1\n    name: "Foundations"\n  
 row "$TMP/p1" R-1 "a" B1 "done"; row "$TMP/p1" R-2 "b" B1 "done"; row "$TMP/p1" R-3 "c" B2 "done"; row "$TMP/p1" R-4 "d" B2 building
 row "$TMP/p1" R-5 "e" B2 planned; row "$TMP/p1" R-6 "f" B2 dropped; row "$TMP/p1" R-7 "g" B2 parked; row "$TMP/p1" R-8 "<a short sentence>" B2 planned
 row "$TMP/p1" R-9 "h" "" "not done"
-expect "counts done rows per milestone, in order; dropped, parked and placeholder rows are out of scope" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · B2 Messaging ▓▓░░░░░ 1/3 · No milestone ░░░░░░░ 0/1 · overall 3/6 rows done$" -- node "$PR" "$TMP/p1"
+expect "counts done rows per milestone, in order; dropped, parked and placeholder rows are out of scope" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · B2 Messaging ▓▓░░░░░ 1/3 · No milestone ░░░░░░░ 0/1 · hardening: not planned yet · overall 3/6 rows done \(not complete: hardening is not planned yet\)$" -- node "$PR" "$TMP/p1"
 row "$TMP/p1" R-4 "d" B2 "done"
-expect "... and moves only when a row does" 0 "B2 Messaging ▓▓▓▓▓░░ 2/3 .* overall 4/6 rows done$" -- node "$PR" "$TMP/p1"
+expect "... and moves only when a row does" 0 "B2 Messaging ▓▓▓▓▓░░ 2/3 .* overall 4/6 rows done" -- node "$PR" "$TMP/p1"
+# Every build row done but no hardening planned: never reads as complete (Step 5a plans the Hardening milestone).
+clean "$TMP/p3"; mkdir -p "$TMP/p3/docs/blueprint/rows"
+printf 'product: "made-up"\nmilestones:\n  - id: B1\n    name: "Foundations"\n' > "$TMP/p3/docs/blueprint/blueprint.yaml"
+row "$TMP/p3" R-1 "a" B1 "done"; row "$TMP/p3" R-2 "b" B1 "done"
+expect "planted: all build rows done, no hardening milestone -> 'hardening: not planned yet', not complete" 0 "B1 Foundations ▓▓▓▓▓▓▓ 2/2 · hardening: not planned yet · overall 2/2 rows done \(not complete: hardening is not planned yet\)$" -- node "$PR" "$TMP/p3"
+printf '  - id: H\n    name: "Hardening"\n' >> "$TMP/p3/docs/blueprint/blueprint.yaml"
+for a in a b c d e j f; do row "$TMP/p3" "R-H-$a" "audit $a" H planned; done
+expect "with the Hardening milestone and its rows planned, they count, and nothing says not planned" 0 "^Progress: B1 Foundations ▓▓▓▓▓▓▓ 2/2 · H Hardening ░░░░░░░ 0/7 · overall 2/9 rows done$" -- node "$PR" "$TMP/p3"
+for a in a b c d e j f; do row "$TMP/p3" "R-H-$a" "audit $a" H "done"; done
+expect "... and the build reads complete only once the hardening rows are done" 0 "H Hardening ▓▓▓▓▓▓▓ 7/7 · overall 9/9 rows done$" -- node "$PR" "$TMP/p3"
 clean "$TMP/p2"; mkdir -p "$TMP/p2/docs"; printf '<h1>Goal</h1>\n' > "$TMP/p2/docs/overview.html"
 printf '{ "blueprint": "docs/overview.html", "page": "docs/overview.html", "spec": null, "status": "blueprint" }\n' > "$TMP/p2/.bob/truth.json"
 expect "a Blueprint that is a page has no rows to count, and says where the progress is" 0 "no rows to count — the Blueprint is docs/overview\.html" -- node "$PR" "$TMP/p2"
-expect "Bob's own progress line is counted from its rows" 0 "^Progress: .*overall [0-9]+/[0-9]+ rows done$" -- node "$PR" "$BOB"
+expect "Bob's own progress line is counted from its rows" 0 "^Progress: .*overall [0-9]+/[0-9]+ rows done" -- node "$PR" "$BOB"
 
 echo "Bob's own repo (Rule 33) — read only"
 expect "Bob has one truth: its .bob/truth.json names docs/blueprint/" 0 "one truth — Blueprint docs/blueprint" -- node "$TC" "$BOB"

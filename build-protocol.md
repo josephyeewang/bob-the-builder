@@ -363,8 +363,8 @@ In a consumer task app, specs were written comprehensively upfront (good) but ne
 |------|------|---------------|
 | **Spec Gate** | After all specs written (Steps 1-5 in NEW mode) | Specs are internally consistent; a model from a different family has reviewed Product Spec + Architecture + Behavioral Core |
 | **Phase Gate** | After each build phase (Na/Nb/Nc) | All checks below pass; specs reconciled; propagation complete |
-| **Hardening Gate** | After all build phases complete | Security audit, data integrity audit, and spec-code consistency audit all pass |
-| **Ship Gate** | Before launch | All hardening items resolved or explicitly deferred with rationale |
+| **Hardening Gate** | After all build phases complete | Security audit, data integrity audit, and spec-code consistency audit all pass (their rows under the Hardening milestone are done) |
+| **Ship Gate** | Before launch | All hardening items resolved or explicitly deferred with rationale: every row under the Hardening milestone done, or deferred with its reason |
 
 **Phase Gate detail (System Integrity Check — required before every phase transition):**
 
@@ -1095,6 +1095,12 @@ flowchart LR
 **5a: Define Phases**
 - Break the build into sequential phases (typically 5-12)
 - Each phase is a milestone in `docs/blueprint/blueprint.yaml` `milestones` (ID, name, estimate: a date, or the template's `<YYYY-MM-DD>` placeholder with the trigger in `condition` while there is none), and the work in it is one roadmap row per file in `docs/blueprint/rows/` (what, module, capability, owner, date or trigger, done-when, status). The Build Manifest keeps the phase details below that the Blueprint does not hold and names the milestone by its ID
+- **Plan hardening now, as its own milestone (D-059).** After the last build phase, add a milestone named "Hardening" (its trigger: "after the last build phase") with one row per Step [N+1] audit: security (a), adversarial and abuse (b), integration seam (c), data integrity (d), spec-code consistency (e), liveness (j), and fix and final reconcile (f), each `status: planned` with its audit's question as `done_when`. A build is complete only when these rows are done; `scripts/blueprint/progress.mjs` says "hardening: not planned yet" and never reads a Blueprint without them as complete.
+- **Where every other completion is recorded** (status lives only in the Blueprint's rows; the manifest holds none):
+  - *Reconcile ([N]c) and deploy verification:* part of the phase. A phase's rows are marked done only after its reconcile, and, for a phase marked "Deploy verification required: Yes", only with the deploy check in the row's receipts.
+  - *Audits* (the 6.5a machine audit, phase-boundary panels, AUDIT mode): each run and its Material count go in `docs/audit-ledger.json` (Rule 30(d)); a finding that needs work becomes a row.
+  - *Launch (the Ship Gate):* the Hardening milestone's rows all done or explicitly deferred with a reason. Bob's scope ends at "ready to ship"; a launch with its own work (a store listing, a migration, a first-customer switch) gets its own rows.
+  - *Learning extraction ([N+2]):* the retro and decision-log entries it writes are its home.
 - Each phase entry:
   - **Name:** Short descriptive name
   - **Scope:** What gets built (list specific subsystems, features, or capabilities)
@@ -1509,6 +1515,8 @@ Run `bash ~/.claude/skills/bob/../scripts/repo-map.sh` from the project root. Up
 
 *After all build phases are complete. Run these as scoped audits, not generic "audit everything."*
 
+**Each audit below is one row under the Hardening milestone that Step 5a planned** (if it is missing, add it now). Mark an audit's row done, with its receipts (the findings and their fixes or recorded deferrals), when its `→ HG` passes; the fix-and-reconcile row (f) is last. The progress line counts them, so hardening shows as unfinished until every row is done.
+
 **Important: Use fresh sessions for each audit.** Start a new Claude Code session for each hardening audit (a/b/c). A fresh session reviews from clean context without implementation bias — like a code reviewer who didn't write the code. This is the **writer/reviewer pattern**: the builder sessions wrote the code; the hardening sessions review it independently. Do NOT run hardening in the same session that built the last phase.
 
 **[N+1]a: Security Audit**
@@ -1706,7 +1714,7 @@ In addition to the markdown verdict table, Claude writes findings to `audit-arti
 - Fix all approved items from the six audits (a, b, c, d, e, j)
 - Final spec update: all docs now reflect what was actually built
 - Capability Traceability Matrix updated — all statuses final, and every `live` or `e2e` Works value names its evidence
-- The Blueprint's hardening rows marked done, with receipts (the Build Manifest keeps only its notes on what hardening found)
+- The Hardening milestone's rows (Step 5a) all marked done, with receipts, ending with this row (f); that is where hardening is recorded complete. The Build Manifest keeps only its notes on what hardening found.
 - **PR-back prompt (v2.13)** — at the end of full-scope hardening, Claude offers the [N+2]c PR-back template proactively (don't wait for Step [N+2]). Suggested phrasing: *"Hardening passed. Before we move to Learning Extraction, run `bash ~/.claude/skills/bob/../scripts/bob-stats.sh` for the fix-commit ratio — that one number is the most useful signal Bob can get on whether the protocol helped. Paste the output into a GitHub issue or email it to joe@joe.wang. Skip if you'd rather; one report per shipped project is plenty."*
 - `→ HG:` Hardening gate passed
 

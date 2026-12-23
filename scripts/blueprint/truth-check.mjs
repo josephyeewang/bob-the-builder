@@ -33,9 +33,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readTruth, truthPaths, TRUTH_FILE } from '../lib/truth.mjs';
+import { readTruth, resolveTruthPath, truthPaths, TRUTH_FILE } from '../lib/truth.mjs';
 
-const CLAIM_RE = /\b(status|source of truth|read (?:this |it )?first|current state|current phase|where we are|one current view|product context)\b/i;
+// "status" counts only as a label or a status home ("Status: ...", "status page", "current status", "for status"),
+// never as part of another term ("HTTP status codes: see docs/api.md").
+const CLAIM_RE = /\b(status(?=[*_`\s]*(?::|—|–|\s-\s|\s+(?:page|home|lives|is)\b))|(?:current|project) status|for (?:the )?status|source of truth|read (?:this |it )?first|current state|current phase|where we are|one current view|product context)\b/i;
 // "the source of truth for <one narrow thing>" (a catalogue of lenses, a list of prices) is scoped, not a claim to be
 // the project's truth, so it is not counted.
 const SOT_RE = /\b(?:source of truth|one current view)\b(?!\s+(?:for|of|on|about)\s)/i;
@@ -147,8 +149,10 @@ export function checkTruth(root, { also = [] } = {}) {
   // 2. Each path it names exists (inside the repo).
   // The Product Spec of a fresh project is named before NEW Step 1 writes it: while the Blueprint is still unfilled
   // (its as_of is the template's placeholder), a missing spec at that path is noted, not failed.
-  const bpYaml = path.join(root, 'docs', 'blueprint', 'blueprint.yaml');
-  const unfilled = fs.existsSync(bpYaml) && /^as_of:\s*"?</m.test(fs.readFileSync(bpYaml, 'utf8'));
+  // The pointer's own Blueprint decides it: its blueprint.yaml when it is a facts folder; a page is never "unfilled".
+  const bpAbs = resolveTruthPath(root, truth.blueprint).abs;
+  const bpYaml = bpAbs && fs.existsSync(bpAbs) && fs.statSync(bpAbs).isDirectory() ? path.join(bpAbs, 'blueprint.yaml') : null;
+  const unfilled = !!bpYaml && fs.existsSync(bpYaml) && /^as_of:\s*"?</m.test(fs.readFileSync(bpYaml, 'utf8'));
   for (const p of truthPaths(root, truth)) {
     if (p.private) notes.push(`"${p.field}": ${p.given} is outside the repo (private, not checked here).`);
     else if (!p.inRepo) findings.push(`${TRUTH_FILE}: "${p.field}" names ${p.given}, which is outside the repo. Write a file in the shared notes folder as private:<its path there>; anything else belongs in the repo.`);
@@ -181,7 +185,7 @@ export function checkTruth(root, { also = [] } = {}) {
       for (const ref of [...new Set(refs)]) {
         if (ok(ref)) continue;
         const what = /product context/i.test(claim[1]) ? `the product context, but ${TRUTH_FILE} names the spec as ${specName}`
-          : `the ${claim[1].toLowerCase()}, but ${TRUTH_FILE} names ${truth.page} as the one status page`;
+          : `the ${claim[1].toLowerCase().replace(/^for (the )?/, '')}, but ${TRUTH_FILE} names ${truth.page} as the one status page`;
         findings.push(`${rel}:${i + 1}: names ${ref} as ${what}. Point to ${TRUTH_FILE} instead ("The one Blueprint, spec and status: see .bob/truth.json."), or add <!-- truth-check: ok <reason> --> if it is not a status or truth claim.`);
       }
     });

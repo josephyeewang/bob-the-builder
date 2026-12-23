@@ -75,7 +75,9 @@ const quoted = (s) => `"${String(s).replace(/["\\\n\r]/g, '').trim()}"`;
 // ── Adopt before create (D-059) ──────────────────────────────────────────────────────────────────────────────
 // The names an original Blueprint, roadmap or spec goes by. bob-upgrade.mjs names a project's older documents with
 // the same pattern, so the two never disagree.
-export const ORIGINAL_NAME = /blueprint|roadmap|overview.*\.html$|product-spec|^prd|spec.*\.md$|^project-state|^build-manifest/i;
+// "spec" counts only as its own word in the name (spec.md, product-spec.md, tech_spec_v2.md, specs.md), never
+// inside another word (retrospective.md, inspection.md, respect.md).
+export const ORIGINAL_NAME = /blueprint|roadmap|overview.*\.html$|product-spec|^prd|(?:^|[-_.\s])specs?(?:[-_.\s][^/]*)?\.md$|^project-state|^build-manifest/i;
 // An HTML page under docs/ that holds a goal or a roadmap is a Blueprint by another name, whatever it is called.
 const GOAL_PAGE = /\b(goal|roadmap|objectives?)\b/i;
 export { notesDir };
@@ -131,10 +133,15 @@ export function readBack(found, cmd) {
 // there is nothing to choose, so the pointer names it. When other originals sit beside it, the owner picks.
 // → { status: 'present' } | { status: 'written', truth } | { status: 'needs-answer', found } | { status: 'none' }
 // --new (isNew) is the owner saying docs/blueprint/ is THE Blueprint, whatever else sits beside it.
-export function ensureTruth(root, { product, spec = null, notes, isNew = false } = {}) {
+// With no spec given and the Blueprint still unfilled (set up before NEW Step 1), the spec is where Step 1 writes it,
+// as for a fresh project; a filled Blueprint with no spec named keeps the Blueprint as the spec.
+export function ensureTruth(root, { product, spec, notes, isNew = false } = {}) {
   if (readTruth(root).exists) return { status: 'present' };
   const found = findOriginals(root, { product, notes });
   if ((isNew && existsSync(join(resolve(root), 'docs', 'blueprint'))) || (found.length === 1 && found[0].path === 'docs/blueprint')) {
+    const bpYaml = join(resolve(root), 'docs', 'blueprint', 'blueprint.yaml');
+    const unfilled = existsSync(bpYaml) && /^as_of:\s*"?</m.test(readFileSync(bpYaml, 'utf8'));
+    if (spec === undefined) spec = unfilled ? FRESH_SPEC : null;
     writeTruth(root, { blueprint: 'docs/blueprint', page: 'docs/blueprint/BLUEPRINT.md', spec });
     return { status: 'written', truth: readTruth(root).truth };
   }
@@ -158,7 +165,7 @@ export function installBlueprint(root, { product, blueprint, spec, page, isNew =
     writeTruth(root, { blueprint, page, spec: specValue });
     return { adopted: true, truth: readTruth(root).truth };
   }
-  if (existsSync(dir)) return { created: false, dir, pointer: ensureTruth(root, { product, spec: specValue, notes, isNew }) };
+  if (existsSync(dir)) return { created: false, dir, pointer: ensureTruth(root, { product, spec: spec === undefined ? undefined : specValue, notes, isNew }) };
   if (!isNew && !truth.exists) {
     const found = findOriginals(root, { product, notes });
     if (found.length) return { needsAnswer: true, found };

@@ -516,6 +516,12 @@ else
 fi
 mkdir -p scripts/blueprint scripts/lib
 for f in schema-check.mjs fact-twice-check.mjs as-of-check.mjs status-twice-check.mjs deck-check.mjs goal-change-check.mjs truth-check.mjs rules.mjs yaml-lite.mjs; do
+  # The one-truth check fails docs/blueprint/ with no pointer, so while the owner's answer is pending it is not
+  # copied (as /bob UPGRADE does); setup run again with the answer copies it.
+  if [[ "$f" == truth-check.mjs && -d docs/blueprint && ! -f .bob/truth.json ]]; then
+    echo "   ⚠ scripts/blueprint/truth-check.mjs not copied yet: it waits for .bob/truth.json (the owner's answer above), so the Blueprint checks stay green."
+    continue
+  fi
   if [[ ! -f "scripts/blueprint/$f" ]]; then
     cp "$BOB_ROOT/scripts/blueprint/$f" "scripts/blueprint/$f"
   fi

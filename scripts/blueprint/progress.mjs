@@ -6,6 +6,10 @@
 // blueprint.yaml's order, then rows under no milestone), how many of its rows are done out of those still in scope.
 // Dropped and parked rows are out of scope; "not done" rows count against it; template placeholder rows are skipped.
 //
+// HARDENING. A build is not done when its phases are: Step 5a also plans a "Hardening" milestone with one row per
+// Step [N+1] audit. A Blueprint whose rows hold no hardening milestone (or one with no rows in scope) says
+// "hardening: not planned yet", and its overall count is never read as complete.
+//
 // It finds the Blueprint through .bob/truth.json (scripts/lib/truth.mjs), or docs/blueprint/ without one. A Blueprint
 // that is a page rather than a facts folder has no rows to count, and it says so: the progress is what that page says.
 //
@@ -19,6 +23,8 @@ import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
 import { readTruth, resolveTruthPath } from '../lib/truth.mjs';
 
 const OUT_OF_SCOPE = new Set(['dropped', 'parked']);
+// The milestone Step 5a plans for Step [N+1]: named "Hardening" (any case).
+const HARDENING = /harden/i;
 const WIDTH = 7;
 const bar = (done, total) => {
   const n = total ? Math.round((done / total) * WIDTH) : 0;
@@ -55,16 +61,18 @@ export function countProgress(folder) {
   const out = groups.filter((g) => g.rows.length).map((g) => ({ id: g.id, name: g.name, done: g.rows.filter((r) => str(r.status) === 'done').length, total: g.rows.length }));
   const done = out.reduce((n, g) => n + g.done, 0);
   const total = out.reduce((n, g) => n + g.total, 0);
-  return { groups: out, done, total };
+  const hardeningPlanned = out.some((g) => g.id && HARDENING.test(g.name || g.id));
+  return { groups: out, done, total, hardeningPlanned };
 }
 
 export function progressLine(root) {
   const { folder, page } = locate(path.resolve(root));
   if (!folder) return `Progress: no rows to count — the Blueprint is ${page}; read its progress there.`;
-  const { groups, done, total } = countProgress(folder);
+  const { groups, done, total, hardeningPlanned } = countProgress(folder);
   if (!total) return 'Progress: no rows yet — the Blueprint has no roadmap rows in scope.';
   const parts = groups.map((g) => `${g.id ? `${g.id}${g.name ? ` ${g.name}` : ''}` : 'No milestone'} ${bar(g.done, g.total)} ${g.done}/${g.total}`);
-  return `Progress: ${parts.join(' · ')} · overall ${done}/${total} rows done`;
+  if (!hardeningPlanned) parts.push('hardening: not planned yet');
+  return `Progress: ${parts.join(' · ')} · overall ${done}/${total} rows done${hardeningPlanned ? '' : ' (not complete: hardening is not planned yet)'}`;
 }
 
 function main() {

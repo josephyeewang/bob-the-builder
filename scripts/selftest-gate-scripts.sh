@@ -1459,6 +1459,15 @@ expect "Bob's own steps: the schema check passes" 0 "every fact file has its sha
 # Older-document names widened to specs and overview pages.
 mkdir -p "$BP/names/docs"; printf '<h1>x</h1>\n' > "$BP/names/docs/architecture-overview.html"; printf '# PRD\n' > "$BP/names/PRD.md"
 expect "UPGRADE report: names spec and overview pages as older documents too" 0 "plan documents: PRD.md, docs/architecture-overview.html\." -- bpup names
+# "spec" counts only as its own word in a file name: a retrospective or an inspection note is no original.
+mkdir -p "$TMP/bp-words/docs"; printf '# x\n' > "$TMP/bp-words/docs/retrospective.md"; printf '# x\n' > "$TMP/bp-words/docs/inspection.md"
+expect "installer: retrospective.md and inspection.md are not originals -> the template is made" 0 "Wrote docs/blueprint/" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-words" --product words
+# A setup re-run beside docs/blueprint/ and a spec (no pointer yet) does not copy the one-truth check, which would fail.
+expect "bob-init re-run waiting for the owner's answer: the one-truth check is not copied" 0 "" -- bash -c "rm -rf '$BP/ptr5'; cp -R '$BP/ptr2' '$BP/ptr5'; rm -f '$BP/ptr5/scripts/blueprint/truth-check.mjs' '$BP/ptr5/.bob/truth.json'; (cd '$BP' && GIT_CONFIG_GLOBAL='$BP/gitconfig' GIT_CONFIG_NOSYSTEM=1 bash '$HERE/bob-init.sh' ptr5 >/dev/null 2>&1); test ! -e '$BP/ptr5/scripts/blueprint/truth-check.mjs' && test ! -e '$BP/ptr5/.bob/truth.json'"
+# An older project set up before Step 1 (docs/blueprint/ unfilled, its only original): the pointer names the spec
+# where Step 1 will write it, not "the Blueprint is the spec".
+bpinit ptr6; rm "$BP/ptr6/.bob/truth.json"
+expect "UPGRADE --apply truth on an unfilled docs/blueprint/: the spec is docs/product-spec.md" 0 '"spec": "docs/product-spec.md"' -- bash -c "(cd '$BP/ptr6' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply truth >/dev/null) && cat '$BP/ptr6/.bob/truth.json'"
 
 # ── 28. decision-entry-check.mjs: a change to Bob's rules carries a decision (D-045) ──
 echo "decision-entry-check.mjs (D-045)"
