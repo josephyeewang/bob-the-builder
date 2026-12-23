@@ -285,3 +285,17 @@ test('lessons run: proposes after writing the list, keeps stdout to the path, an
   await lessons({ argv: ['--skip', 'memory', '--skip', 'github', '--skip', 'commits', '--skip', 'extra', '--no-propose'], home, io, now: NOW, knownChecks: ['x'], propose: async () => { skipped.push(1); return { code: 0, lines: [] }; }, print: () => {}, warn: () => {} });
   assert.equal(skipped.length, 0);
 });
+
+// D-060: the files the page builder refilled outside docs/blueprint/ are staged with the row, as the tick and add-row do.
+test('propose: the files the page builder refilled are staged with the row', async () => {
+  const home = lessonsHome();
+  const w = fakeWorld();
+  const wt = join(w.root, '.claude', 'worktrees', 'lesson-missing-test-20261214');
+  const addRow = (o) => { const r = w.addRow(o); return { ...r, changed: [...r.changed, join(o.root, 'docs', 'product-spec.md')] }; };
+  const refresh = (o) => ({ ...w.refresh(o), refilled: [join(o.root, 'README.md')] });
+  const r = await proposeTicked({ home, to: w.root, run: w.run, now: NOW, refresh, addRow, factTwice: w.factTwice });
+  assert.equal(r.code, 0, r.lines.join('\n'));
+  const add = w.calls.find((c) => c.cmd === 'git' && c.args[0] === 'add');
+  assert.deepEqual(add.args, ['add', '--', 'docs/blueprint', 'docs/product-spec.md', 'README.md']);
+  assert.equal(add.cwd, wt);
+});

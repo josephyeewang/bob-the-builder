@@ -33,7 +33,7 @@
 
 import { readdirSync, readFileSync, realpathSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ghEnv, runCmd } from '../../ao/review/io.mjs';
 import { nodeFs } from '../../ao/front-door/config.mjs';
@@ -225,7 +225,11 @@ export async function proposeOne({ t, tg, run, now, refresh = refreshBlueprint, 
       if (!w.ok) throw new Error(`the row ${rowId} can't be rewritten (${w.reason})`);
       const checked = refresh({ root: wt, now: now.toISOString(), factTwiceBefore: before });
       if (!checked.ok) throw new Error(`the Blueprint checks fail with the row: ${checked.problems.join(' ')}`);
-      must(await run('git', ['add', '--', 'docs/blueprint'], { cwd: wt }), 'staging the row');
+      // The files the page builder refilled outside docs/blueprint/ (a spec's roadmap block, D-060) are staged with the
+      // row, as the tick, add-row and Go land them; left out, the committed block would go stale.
+      const refilled = [...new Set([...(r.changed ?? []), ...(checked.refilled ?? [])].map((f) => relative(wt, f)))]
+        .filter((f) => f && !f.startsWith('..') && !f.startsWith(`docs${sep}blueprint${sep}`));
+      must(await run('git', ['add', '--', 'docs/blueprint', ...refilled], { cwd: wt }), 'staging the row');
       must(await run('git', ['commit', '-q', '-F', '-'], { cwd: wt, input: `Roadmap: proposed check from lesson ${t.lesson} (needs your go)\n\nNo row: proposed check from lesson ${t.lesson}\n` }), 'committing the row');
       must(await run('git', ['push', '-q', '-u', 'origin', 'HEAD'], { cwd: wt }), 'pushing the branch');
     }

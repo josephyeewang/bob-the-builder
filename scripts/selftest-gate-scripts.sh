@@ -1440,6 +1440,8 @@ expect "UPGRADE --apply truth: docs/blueprint/ is the only original, so the poin
 bpinit ptr1b; rm "$BP/ptr1b/.bob/truth.json"; printf '\n## Roadmap\n\nThe editor first.\nThen the store.\nThen sharing.\nThen launch.\n' >> "$BP/ptr1b/README.md"
 expect "UPGRADE --apply truth: the note lists the fact-twice check's new strict failures" 0 "fact-twice-check\.mjs now fails here; turn each into a pointer to the Blueprint" -- bpup ptr1b --apply truth
 expect "... naming the restated section" 1 'README\.md:[0-9]+: "Roadmap" states a roadmap or phase plan' -- bash -c "cd '$BP/ptr1b' && node scripts/blueprint/fact-twice-check.mjs ."
+expect "... and every later UPGRADE report says so too, not only the run that wrote the pointer" 0 'fact-twice-check\.mjs is strict here and fails on these.*' -- bpup ptr1b
+expect "... naming the section there too" 0 'README\.md:[0-9]+: "Roadmap" states a roadmap or phase plan' -- bpup ptr1b
 bpinit ptr2; rm "$BP/ptr2/.bob/truth.json"; printf '# Spec\n' > "$BP/ptr2/docs/product-spec.md"
 expect "UPGRADE --apply truth beside a spec: asks, writes nothing" 0 "Found: docs/blueprint, docs/product-spec.md\." -- bpup ptr2 --apply truth
 expect "... no pointer written" 0 "" -- test ! -e "$BP/ptr2/.bob/truth.json"
@@ -1483,6 +1485,97 @@ printf '# Build manifest\n\nBuild notes only.\n\n## Current phase\nSee .bob/trut
   printf '## Where we are\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n\n## Next steps\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n'
 } > "$BP/steps/AGENTS.md"
 printf '\n## Roadmap\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n' >> "$BP/steps/README.md"
+# Class guard (D-060): every document Bob's protocol tells a project to write, with the headings it requires, from Bob's
+# own templates where they exist. A check that flags any of these flags what Bob asks for, so it fails here first.
+STEPS="$BP/steps"; ROOTB="$HERE/.."
+# Product spec (Step 1a): the template chapter already copied, then each item Step 1a lists, as its own heading. The items
+# marked "→ Blueprint" are linked, never typed (the roadmap and the success metrics).
+cat >> "$STEPS/docs/product-spec.md" <<'SPEC'
+
+## What is this product?
+
+A small planner for teams that plan their week together.
+
+## Who is it for?
+
+Small teams with no project manager.
+
+## What problem does it solve?
+
+Planning the week takes too long.
+
+## What are the core capabilities?
+
+Each capability's detail sits under its ID below; the list is on the Blueprint.
+
+## Non-goals
+
+What we are not doing is on the Blueprint: [section 2a](blueprint/BLUEPRINT.md#s-2a).
+
+## What's the roadmap beyond MVP?
+
+Phases and rows: [the Blueprint](blueprint/BLUEPRINT.md#s-5c).
+
+## User scenarios
+
+A lead opens the planner on Monday and moves three tasks.
+
+## Success metrics
+
+The objectives and targets: [the Blueprint](blueprint/BLUEPRINT.md#s-2).
+
+## Activation definition
+
+A user is activated when they save their first plan.
+
+## Business model
+
+Free for two people; paid beyond that.
+
+## Data classification
+
+Task text only; no regulated data.
+
+## Constraints
+
+One developer, a small budget.
+SPEC
+# Market chapter (optional; the template's own).
+cp "$ROOTB/templates/blueprint-roadmap/chapters/market.md" "$STEPS/docs/market.md"
+# Behavioral core (Step 2): Bob's template.
+cp "$ROOTB/templates/behavioral-core.md" "$STEPS/docs/behavioral-core.md"
+# Architecture contract (Step 3a): each item it lists.
+{
+  printf '# Architecture Contract\n'
+  for h in "Tech stack" "Architectural patterns" "Provider abstractions" "Security baseline" "Threat model" "Observability plan" \
+           "Rollback / kill-switch posture" "Cost model" "Cost-budget guardrail" "Accessibility posture" "Internationalization posture" \
+           "Compliance scope" "Constraints" "Red flags"; do
+    printf '\n## %s\n\nWritten for this product.\nIt names what it covers.\nIt says why.\nIt lists what is left out.\n' "$h"
+  done
+} > "$STEPS/docs/architecture.md"
+# Domain specs (Step 4b), with a short Status field as a decision record keeps it.
+mkdir -p "$STEPS/docs/domains"
+{
+  printf '# Messaging\n\n**Status:** accepted\n\nStatus: draft until the phase gate.\n'
+  for h in "Purpose" "Data model" "API surface" "State machine" "Integration points" "Edge cases and error handling"; do
+    printf '\n## %s\n\nWritten for this subsystem.\nIt names its inputs.\nIt names its outputs.\nIt lists its errors.\n' "$h"
+  done
+} > "$STEPS/docs/domains/messaging.md"
+# Build manifest (Steps 5a, 5b): every section 5b lists, the capability matrix from Bob's template, the deviation tracker in
+# its stated format, and each phase's definition with the fields 5a requires.
+{
+  printf '\n## Hot paths\n\n- Sign up, then create the first task.\n'
+  printf '\n## Success-metric instrumentation map\n\n- Weekly planners: event plan_saved, wired in phase 2.\n'
+  printf '\n'; cat "$ROOTB/templates/capability-traceability-matrix.md"
+  printf '\n## Deviation tracker\n\n| Phase | Deviations Found | Deviations Fixed | Trend |\n|---|---|---|---|\n| 1 | 2 | 2 | down |\n'
+  printf '\n## Decisions\n\nSee docs/decision-log.md.\n\n## Deviations\n\nNone yet.\n'
+  printf '\n## Phases\n'
+  for n in 1 2; do
+    printf '\n### Phase %s: Foundations %s\n\n' "$n" "$n"
+    printf -- '- **Regression scenarios:** re-run the sign-up flow.\n- **Complexity:** M\n- **Deploy verification required?** Yes\n'
+    printf -- '- **Rollback plan:** turn the feature flag off.\n'
+  done
+} >> "$STEPS/docs/build-manifest.md"
 expect "Bob's own steps: the one-truth check passes" 0 "one truth — Blueprint docs/blueprint, page docs/blueprint/BLUEPRINT.md, spec docs/product-spec.md" -- bash -c "cd '$BP/steps' && node scripts/blueprint/truth-check.mjs ."
 expect "Bob's own steps: the status check passes, strict" 0 "no status section outside the Blueprint" -- bash -c "cd '$BP/steps' && node scripts/blueprint/status-twice-check.mjs . --strict"
 expect "Bob's own steps: the fact-twice check passes, strict (restated sections included)" 0 "no owned fact typed twice.*strict" -- bash -c "cd '$BP/steps' && node scripts/blueprint/fact-twice-check.mjs ."

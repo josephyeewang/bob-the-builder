@@ -825,6 +825,15 @@ function afterPointerNote() {
   if (out.length) pointerNote = out.join("\n");
 }
 let pointerNote = null;
+// Whenever the pointer exists, the fact-twice check is strict here (D-060): every run of UPGRADE, not only the one that
+// writes the pointer, says what it fails on, so the owner hears it from the report, not from a red check.
+function strictFactsNote() {
+  if (!readTruth(PROJ).exists) return null;
+  const r = spawnSync(process.execPath, [join(BOB_ROOT, "scripts", "blueprint", "fact-twice-check.mjs"), PROJ], { encoding: "utf8" });
+  if (r.status === 0) return null;
+  const lines = (r.stdout + r.stderr).split("\n").filter((l) => /^\s+\S/.test(l)).slice(0, 12);
+  return `\nThis project has .bob/truth.json, so fact-twice-check.mjs is strict here and fails on these; turn each into a pointer to the Blueprint, a <!-- blueprint:<kind> --> block the page builder fills, or, for true history, <!-- fact-twice: ok <reason> -->:\n${lines.map((l) => `  ${l.trim()}`).join("\n")}`;
+}
 function applyTruth() {
   if (readTruth(PROJ).exists) return "already present — left alone";
   if (opt.blueprint || opt.original) return applyBlueprint();
@@ -1091,6 +1100,7 @@ if (opt.apply || opt.interactive) {
   }
   if (blueprintNote) console.log(`\nThe new Blueprint holds only the template so far:\n${blueprintNote}`);
   if (pointerNote) console.log(`\nThe one pointer is written (D-059), so the checks now hold this project to it:\n${indentLines(pointerNote, "  ")}`);
+  else { const facts = strictFactsNote(); if (facts) console.log(facts); }
   if (changedFiles.length) {
     console.log(`\nFiles changed: ${changedFiles.join(", ")}`);
     if (existsSync(backupDir)) console.log(`Backups of the previous copies: ${join(".bob", "backups", TODAY)}/`);
@@ -1199,6 +1209,8 @@ if (CITED.size) {
 }
 const goalNote = goalSourceNote();
 if (goalNote) console.log(goalNote);
+const factsNote = strictFactsNote();
+if (factsNote) console.log(factsNote);
 const actionable = PIECES.filter((p) => SAFE_FOR_ALL.has(statuses[p.id].status));
 console.log("\nWhat to do next");
 if (actionable.length) {

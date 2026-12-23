@@ -51,7 +51,9 @@
 // Needs rules.mjs and yaml-lite.mjs beside it (the date, placeholder, pointer and block rules live in rules.mjs, once),
 // and ../lib/truth.mjs (the pointer links .bob/truth.json allows).
 // LIMIT, said plainly: what is still not caught is the fact worded in ordinary paragraphs with no heading or label that
-//   names it (a goal sentence in an intro paragraph, a plan in running prose under "Overview"). The review checks for it.
+//   names it (a goal sentence in an intro paragraph, a plan in running prose under "Overview"), and a plan under a
+//   heading that names it some other way ("Health plan", "What we build in March"). Status sections are status-twice-
+//   check.mjs's, not this check's. The review checks for the rest.
 //
 // Usage:  node scripts/blueprint/fact-twice-check.mjs [product-root] [--warn-shape]   (default: current folder)
 // Exit:   0 = no owned fact typed twice · 1 = findings (each printed as path:line) · 2 = setup error
@@ -242,20 +244,28 @@ for (const file of [...shapeTargets].sort()) {
 // colon, a bracket, a dash, or a hyphen with a space before it), emoji, punctuation and numbering are dropped, and so are
 // a trailing year, quarter or half ("Roadmap 2027"); then its last word, or last two, must be a plan or fact term. A
 // hyphen inside a word keeps the word whole, so "Next-day delivery" and "Goal-setting" are not terms, and a label that
-// ends elsewhere ("Goal of this script", "Business plan pricing") is a topic, not the fact. A label that ends in a term
-// for another reason ("Health plan") counts; <!-- fact-twice: ok <reason> --> is its escape.
+// ends elsewhere ("Goal of this script", "Business plan pricing") is a topic, not the fact.
+// "Plan" counts only as the product's plan: a bare "Plan" or "The plan", or a roadmap-type phrase (project, build,
+// release, delivery, implementation, development, product or launch plan). Every other "<x> plan" (observability,
+// rollback, test, migration) is a build note the protocol asks for. Status is not judged here: status-twice-check.mjs
+// owns it, one check per concern.
 const GOAL = 'the goal or mission';
 const OBJ = 'an objectives list';
 const MODS = 'a modules list';
 const PLAN = 'a roadmap or phase plan';
-const STATUS = 'a status section';
 const STATUS_AS_OF = { what: 'a "Status as of" header', re: /\bstatus\s+as\s+of\b/i };
-const LAST_TWO = { 'next steps': PLAN, 'success metrics': OBJ, 'key results': OBJ, 'north star': GOAL, 'mission statement': GOAL };
+const PLAN_KINDS = ['project', 'build', 'release', 'delivery', 'implementation', 'development', 'product', 'launch'];
+const LAST_TWO = {
+  'next steps': PLAN, 'success metrics': OBJ, 'key results': OBJ, 'north star': GOAL, 'mission statement': GOAL,
+  ...Object.fromEntries(PLAN_KINDS.flatMap((k) => [[`${k} plan`, PLAN], [`${k} plans`, PLAN]])),
+};
 const LAST_ONE = {
   goal: GOAL, goals: GOAL, mission: GOAL, objective: OBJ, objectives: OBJ, okr: OBJ, okrs: OBJ, modules: MODS,
-  roadmap: PLAN, roadmaps: PLAN, plan: PLAN, plans: PLAN, milestone: PLAN, milestones: PLAN, timeline: PLAN,
-  now: PLAN, next: PLAN, later: PLAN, phases: PLAN, status: STATUS,
+  roadmap: PLAN, roadmaps: PLAN, milestone: PLAN, milestones: PLAN, timeline: PLAN,
+  now: PLAN, next: PLAN, later: PLAN, phases: PLAN,
 };
+// A bare "Plan" or "The plan" is the product's plan; "plan" after any other word is matched only through LAST_TWO.
+const BARE_PLAN = (w) => (w.length === 1 && /^plans?$/.test(w[0])) || (w.length === 2 && w[0] === 'the' && /^plans?$/.test(w[1]));
 // A plan's own slot as a subsection title: a quarter or half ("Q1 2027", "H2 2027") or a month and year ("March 2027").
 const PERIOD = /^(?:q[1-4]|h[12]|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{4}$/i;
 const DROP_LAST = /^(?:\d{4}(?:-\d{2,4})?|q[1-4]|h[12])$/;
@@ -267,17 +277,12 @@ function lastWords(label) {
   while (words.length && DROP_LAST.test(words[words.length - 1])) words.pop();
   return words;
 }
-// A plan the build itself keeps, named by the word before "plan", is a build note, not the product's plan: each phase's
-// "Rollback plan" (Step 5a), a test or migration plan, an incident response plan.
-const BUILD_PLAN = new Set(['rollback', 'test', 'testing', 'migration', 'deploy', 'deployment', 'backup', 'recovery', 'incident',
-  'response', 'remediation', 'contingency', 'mitigation', 'fallback', 'instrumentation', 'capacity', 'communication']);
 const shapeOf = (label) => {
   if (STATUS_AS_OF.re.test(String(label).replace(/[*_`]/g, ''))) return STATUS_AS_OF;
   const w = lastWords(label);
   if (w[0] === '__period__') return { what: PLAN };
-  const last = w[w.length - 1];
-  if ((last === 'plan' || last === 'plans') && BUILD_PLAN.has(w[w.length - 2])) return null;
-  const what = LAST_TWO[w.slice(-2).join(' ')] ?? LAST_ONE[last];
+  if (BARE_PLAN(w)) return { what: PLAN };
+  const what = LAST_TWO[w.slice(-2).join(' ')] ?? LAST_ONE[w[w.length - 1]];
   return what ? { what } : null;
 };
 // The one neutral grouping heading: "Phases" over per-phase build-note sections ("### Phase 1: Foundations"). It is judged
