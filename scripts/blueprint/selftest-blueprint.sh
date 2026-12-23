@@ -913,6 +913,12 @@ product "$TMP/hs6"; truth "$TMP/hs6"; printf '# Weekplan\n\nWe keep no copy: the
 expect "\"status as of\" mid-sentence is not a header" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/hs6"
 product "$TMP/hs7"; truth "$TMP/hs7"; printf '# Weekplan\n\n- **Status as of Monday:** the editor is half done.\n' > "$TMP/hs7/README.md"
 expect "... while a list item opening with it is" 1 'README.md:3: .*states a "Status as of" header' -- node "$CHECK" "$TMP/hs7"
+# A label's section takes the list, table or block that continues it, even after a blank line, but not the ordinary
+# paragraphs after that.
+product "$TMP/hl1"; truth "$TMP/hl1"; printf '# Weekplan\n\n**Objectives:** see [the Blueprint](docs/blueprint/BLUEPRINT.md#s-2).\n\n- Plans in five minutes.\n- Every week saved.\n- Calm teams.\n' > "$TMP/hl1/README.md"
+expect "a label pointer, a blank line, then a reworded list fails" 1 'README.md:3: "Objectives" .*has 4 lines' -- node "$CHECK" "$TMP/hl1"
+product "$TMP/hl2"; truth "$TMP/hl2"; printf '# Weekplan\n\n**Goal:**\n\n<!-- blueprint:goal -->\n**The goal:** Help a small team plan its week in five minutes.\n<!-- /blueprint:goal -->\n\nWeekplan is a small planner.\nIt runs in the browser.\nIt keeps one week.\nIt shares with the team.\n' > "$TMP/hl2/README.md"
+expect "a bare label, a generated block, then ordinary paragraphs passes (the paragraphs are not part of it)" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/hl2"
 product "$TMP/h11"; truth "$TMP/h11"; printf '# Weekplan\n\n**Objectives:** see [the Blueprint](docs/blueprint/BLUEPRINT.md#s-2).\n- Plans in five minutes.\n- Every week saved.\n- Calm teams.\n' > "$TMP/h11/README.md"
 expect "a bold label's section takes the list under it: a pointer line over a reworded list fails" 1 'README.md:3: "Objectives" .*has 4 lines' -- node "$CHECK" "$TMP/h11"
 product "$TMP/h12"; printf '\n```\n<!-- blueprint:goal -->\nan example\n<!-- /blueprint:goal -->\n```\n' >> "$TMP/h12/docs/market.md"

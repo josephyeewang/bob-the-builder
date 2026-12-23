@@ -109,6 +109,19 @@ export function pointerLinks(root, read = readTruth(root)) {
   return links;
 }
 
+/**
+ * The spec .bob/truth.json names, as a file in the repo that may hold Blueprint blocks: its absolute path when it is a
+ * .md file that exists, else null (no pointer, spec null, a private or missing file). The page builder refills blocks in
+ * it and fact-twice-check.mjs judges it, through this one resolver, so the two read the same file (D-060).
+ */
+export function truthSpecFile(root, read = readTruth(root)) {
+  if (!read.truth || typeof read.truth.spec !== 'string') return null;
+  const p = resolveTruthPath(root, read.truth.spec);
+  if (!p.inRepo) return null;
+  const abs = path.join(path.resolve(root), p.rel);
+  return fs.existsSync(abs) && fs.statSync(abs).isFile() && abs.endsWith('.md') ? abs : null;
+}
+
 // → { exists, truth, errors, file }. truth is null when the file is missing or unreadable.
 export function readTruth(root) {
   const file = path.join(path.resolve(root), TRUTH_FILE);

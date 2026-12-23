@@ -1442,6 +1442,9 @@ expect "UPGRADE --apply truth: the note lists the fact-twice check's new strict 
 expect "... naming the restated section" 1 'README\.md:[0-9]+: "Roadmap" states a roadmap or phase plan' -- bash -c "cd '$BP/ptr1b' && node scripts/blueprint/fact-twice-check.mjs ."
 expect "... and every later UPGRADE report says so too, not only the run that wrote the pointer" 0 'fact-twice-check\.mjs is strict here and fails on these.*' -- bpup ptr1b
 expect "... naming the section there too" 0 'README\.md:[0-9]+: "Roadmap" states a roadmap or phase plan' -- bpup ptr1b
+bpinit ptr1c; printf 'extra: &anchor x\n' >> "$BP/ptr1c/docs/blueprint/blueprint.yaml"
+expect "... and a fact-twice setup error (exit 2) is said as one, in the check's own words, not as findings" 0 'fact-twice-check\.mjs could not run here \(exit 2\).*' -- bpup ptr1c
+expect "... quoting its message" 0 'blueprint\.yaml:[0-9]+: anchors' -- bpup ptr1c
 bpinit ptr2; rm "$BP/ptr2/.bob/truth.json"; printf '# Spec\n' > "$BP/ptr2/docs/product-spec.md"
 expect "UPGRADE --apply truth beside a spec: asks, writes nothing" 0 "Found: docs/blueprint, docs/product-spec.md\." -- bpup ptr2 --apply truth
 expect "... no pointer written" 0 "" -- test ! -e "$BP/ptr2/.bob/truth.json"

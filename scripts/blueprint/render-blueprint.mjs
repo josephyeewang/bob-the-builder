@@ -59,6 +59,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
+import { truthSpecFile } from '../lib/truth.mjs';
 // The two import each other: the deck draws this file's model, and this file writes the deck. Neither uses the other's
 // names until main() runs, after both have loaded.
 import { buildDeck, deckPath } from './render-deck.mjs';
@@ -902,7 +903,7 @@ function renderHistory(m, tokens) {
 
 // ── main ─────────────────────────────────────────────────────────────────────────────────────────────────────
 // The hand-written files that may hold <!-- blueprint:<kind> --> blocks (D-060): every chapter (a file, or each .md under
-// a folder), each card, each handwritten path, and BLOCK_ROOT_FILES; the same files fact-twice-check.mjs reads for them.
+// a folder), each card, each handwritten path, BLOCK_ROOT_FILES and the spec .bob/truth.json names; the same files fact-twice-check.mjs reads for them.
 // → [{ abs, before, after }] for each file whose blocks a fresh fill changes; nothing is written here.
 function blockFills(root, data) {
   const bp = path.join(root, 'docs', 'blueprint');
@@ -918,6 +919,9 @@ function blockFills(root, data) {
   add(path.join('docs', 'blueprint', 'cards'));
   for (const h of list(data.blueprint.handwritten)) if (typeof h === 'string') add(h);
   for (const f of BLOCK_ROOT_FILES) add(f);
+  // The spec .bob/truth.json names, whatever its path: the same file fact-twice-check.mjs judges (truth.mjs truthSpecFile).
+  const spec = truthSpecFile(root);
+  if (spec) add(path.relative(root, spec));
   const out = [];
   for (const abs of [...files].sort()) {
     const before = fs.readFileSync(abs, 'utf8');

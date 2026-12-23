@@ -831,6 +831,8 @@ function strictFactsNote() {
   if (!readTruth(PROJ).exists) return null;
   const r = spawnSync(process.execPath, [join(BOB_ROOT, "scripts", "blueprint", "fact-twice-check.mjs"), PROJ], { encoding: "utf8" });
   if (r.status === 0) return null;
+  // Exit 2 is a setup error (a fact file it can't read), not findings: say so, in the check's own words.
+  if (r.status !== 1) return `\nfact-twice-check.mjs could not run here (exit ${r.status}), so its strict test is not known; its own words:\n${(r.stdout + r.stderr).trim().split("\n").slice(0, 6).map((l) => `  ${l}`).join("\n")}`;
   const lines = (r.stdout + r.stderr).split("\n").filter((l) => /^\s+\S/.test(l)).slice(0, 12);
   return `\nThis project has .bob/truth.json, so fact-twice-check.mjs is strict here and fails on these; turn each into a pointer to the Blueprint, a <!-- blueprint:<kind> --> block the page builder fills, or, for true history, <!-- fact-twice: ok <reason> -->:\n${lines.map((l) => `  ${l.trim()}`).join("\n")}`;
 }

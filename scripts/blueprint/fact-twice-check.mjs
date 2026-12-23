@@ -63,7 +63,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { pointerLinks, readTruth, resolveTruthPath } from '../lib/truth.mjs';
+import { pointerLinks, readTruth, truthSpecFile } from '../lib/truth.mjs';
 import { ISO, isPlaceholder, escapeNote, findBlocks, blockBody, BLOCK_ROOT_FILES, pointerProblem, wordCount, POINTER_MAX_LINES, POINTER_MAX_WORDS } from './rules.mjs';
 
 const flags = { warnShape: false };
@@ -228,12 +228,7 @@ for (const rel of BLOCK_ROOT_FILES) {
   if (fs.existsSync(abs) && fs.statSync(abs).isFile()) rootFiles.push(abs);
 }
 const truthRead = readTruth(root);
-const specFile = (() => {
-  if (!truthRead.truth || typeof truthRead.truth.spec !== 'string') return null;
-  const p = resolveTruthPath(root, truthRead.truth.spec);
-  const abs = p.inRepo ? path.join(root, p.rel) : null;
-  return abs && fs.existsSync(abs) && fs.statSync(abs).isFile() && abs.endsWith('.md') ? abs : null;
-})();
+const specFile = truthSpecFile(root, truthRead); // the same resolver render-blueprint.mjs fills it through
 const blockTargets = new Set([...targets, ...rootFiles, ...(specFile ? [specFile] : [])]);
 const shapeTargets = new Set([...rootFiles, ...(specFile ? [specFile] : [])]);
 const blockLines = new Map(); // file → Set of 0-based line numbers inside a well-formed block, markers included
@@ -402,10 +397,20 @@ function shapeFindings(text, inside) {
     // A label with text of its own after the colon ("**Roadmap:** see the Blueprint") is a one-line paragraph: it ends at
     // the first blank line. Only a bare label ("**Roadmap:**" alone) takes what follows, up to the next heading or label.
     const ownText = b && raw.slice(raw.indexOf(b[1], raw.indexOf(b[1]) + b[1].length) + b[1].length).replace(/^\s*:?\s*/, '').trim() !== '';
-    if (b && !inList && !table && !ownText) {
-      while (end < lines.length && !HEAD.test(lines[end]) && !LABEL_START.test(lines[end])) end++;
-    } else {
-      while (end < lines.length && lines[end].trim() && !HEAD.test(lines[end]) && !(b && inList && LIST.test(lines[end]) && !table)) end++;
+    while (end < lines.length && lines[end].trim() && !HEAD.test(lines[end]) && !(b && inList && LIST.test(lines[end]) && !table)) end++;
+    if (b && !inList && !table) {
+      // A paragraph label's section is its own paragraph, then what continues it, even after a blank line: for a bare
+      // label ("**Goal:**" alone) the next paragraph, whatever it is; then any list, table or generated block that
+      // follows. It stops at a heading, another label, or an ordinary paragraph after that.
+      const nextLine = (j) => { while (j < lines.length && !lines[j].trim()) j++; return j; };
+      const runFrom = (j) => {
+        if (kind[j] === 'block') { while (j < lines.length && kind[j] === 'block') j++; return j; }
+        while (j < lines.length && lines[j].trim() && !HEAD.test(lines[j])) j++;
+        return j;
+      };
+      const stops = (j) => j >= lines.length || HEAD.test(lines[j]) || LABEL_START.test(lines[j]);
+      if (!ownText) { const k = nextLine(end); if (!stops(k)) end = runFrom(k); }
+      for (let k = nextLine(end); !stops(k) && (kind[k] === 'block' || LIST.test(lines[k]) || /^\s*\|/.test(lines[k])); k = nextLine(end)) end = runFrom(k);
     }
     const why = judge(i, end, optLine);
     covered.push([i - 1, end]);
