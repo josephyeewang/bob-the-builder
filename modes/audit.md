@@ -38,6 +38,7 @@ A7 can be re-invoked anytime; standard cadence = a Curated panel after each majo
 Claude reads (in parallel where possible):
 - Complete file and directory structure
 - CLAUDE.md (if exists)
+- The Blueprint, if the project has one (`docs/blueprint/`): the product's goal, objectives, modules and roadmap are read **there**, in its fact files, never from a spec or README copy (D-060). Where another document states them differently, that is a finding (two truths), not a second source to reconcile by eye; `node <bob>/scripts/blueprint/fact-twice-check.mjs .` lists the copies it can see
 - All docs/, specs/, README, or process files
 - Git log (recent 50 commits — understand development arc)
 - Memory files (if exist)

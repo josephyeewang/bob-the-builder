@@ -18,33 +18,55 @@
 // WHAT FAILS: in that live text, (a) any date on or after the OLDEST date the data holds (a stale copy of a
 //   moved date is the usual drift, so it need not equal a current date); dates may be ISO, "8 Nov 2026",
 //   "Nov 8, 2026", or year-less "8 Nov" / "Sun 8 Nov" / "Nov 8" (the year taken as the one nearest the as-of
-//   date); (b) an owned sentence, ignoring case, spacing and *_`~ marks; (c) a table row with a cell that is
+//   date; a year-less date needs a capitalised month and a day that is not a label's number, so "Product 2 may"
+//   and "Phase 3 May" are not dates); (b) an owned sentence, ignoring case, spacing and *_`~ marks; (c) a table row with a cell that is
 //   exactly a capability name.
 // WHAT IT SKIPS, so honest text passes: the chapter banner line ("Chapter of the Blueprint…"); quotations (lines
 //   starting with ">", and text inside "…" or “…”); frozen history (between <!-- frozen --> and <!-- /frozen -->);
 //   dates older than the oldest date the data holds; dates that are part of a file name or path
 //   (2026-10-28-report.md); placeholders like <YYYY-MM-DD>.
-// NOT SKIPPED: a "generated" block (<!-- generated --> … <!-- /generated -->) inside a hand-written file. Only the
-//   page builder's own output is generated, and it writes no chapter or card; a generated block in a hand-written
-//   file is therefore hand-typed, so it is reported and its facts are checked like any other text. Link to the
-//   Blueprint page instead.
+// NOT SKIPPED: a bare "generated" block (<!-- generated --> … <!-- /generated -->) inside a hand-written file. The page
+//   builder fills only <!-- blueprint:<kind> --> blocks (below); a bare generated block is therefore hand-typed, so it
+//   is reported and its facts are checked like any other text. Use a blueprint block or link to the Blueprint page.
 // WARNS, NEVER FAILS, when a line in that text states a second overall goal ("The overall goal: …", "Goal: …") that is
 //   not decided.yaml's goal (D-058), in that text or in the root README.md, AGENTS.md or CLAUDE.md: the goal has one home, and a chapter's own goal is how a Blueprint drifts from
 //   the owner's words. A back-end chapter's goal for itself is fine once it says so without "overall".
 // WARNS, NEVER FAILS, when a path under chapters: or handwritten: doesn't exist or holds no .md file, and when no file
 //   was read at all. A check that scanned nothing must not look like one that found nothing.
-// Needs rules.mjs and yaml-lite.mjs beside it (the date and placeholder rules live in rules.mjs, once).
-// LIMIT, said plainly: a paraphrase is not caught, only a copy. The review checks for paraphrased facts.
+// BLUEPRINT BLOCKS (D-060): a hand-written file may SHOW a fact through a <!-- blueprint:<kind> --> … <!-- /blueprint:<kind> -->
+//   block (goal, objectives, not-doing, modules, roadmap) that render-blueprint.mjs fills from the fact files. FAILS
+//   when a block's text differs from a fresh fill (a stale or hand-edited block), or a block is unknown or unclosed;
+//   the lines inside a good block are skipped by every other test here. Blocks are read in the files below.
+// A REWORDED COPY, judged by the section's shape, not its wording (D-060). In the chapters, cards and handwritten files,
+//   and the root README.md, AGENTS.md, CLAUDE.md, docs/build-manifest.md and docs/PROJECT-STATE.md: a heading, or a
+//   bold label ending in a colon, that states the goal or mission, an objectives list (success metrics, OKRs), a
+//   modules list, or a roadmap or phase plan (roadmap, phases, "Phase 2", milestones, timeline); a table whose header
+//   names a phase, milestone or stage column; or a "Status as of" line. It passes when its section is a generated
+//   block (with at most a short line beside it), or a pointer to the Blueprint page by the same test
+//   status-twice-check.mjs uses (rules.mjs pointerProblem: at most 3 lines and 60 words, linking to
+//   blueprint/BLUEPRINT.md), or carries <!-- fact-twice: ok <reason> --> as the first line under the heading (for a
+//   bold label or table, the line above), for true history. Code blocks and frozen text are skipped. FAILS when the
+//   project has .bob/truth.json (the Blueprint is its one truth); WARNS without it, or with --warn-shape.
+// Needs rules.mjs and yaml-lite.mjs beside it (the date, placeholder, pointer and block rules live in rules.mjs, once).
+// LIMIT, said plainly: a paraphrase in plain prose under an unrelated heading is not caught; the review checks for it.
 //
-// Usage:  node scripts/blueprint/fact-twice-check.mjs [product-root]     (default: current folder)
+// Usage:  node scripts/blueprint/fact-twice-check.mjs [product-root] [--warn-shape]   (default: current folder)
 // Exit:   0 = no owned fact typed twice · 1 = findings (each printed as path:line) · 2 = setup error
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, isPlaceholder, escapeNote } from './rules.mjs';
+import { ISO, isPlaceholder, escapeNote, findBlocks, blockBody, BLOCK_ROOT_FILES, pointerProblem, wordCount, POINTER_MAX_LINES, POINTER_MAX_WORDS } from './rules.mjs';
 
-const root = path.resolve(process.argv[2] || '.');
+const flags = { warnShape: false };
+let rootArg = null;
+for (const a of process.argv.slice(2)) {
+  if (a === '--warn-shape') flags.warnShape = true;
+  else if (a.startsWith('--')) { console.error(`fact-twice-check: unknown option ${a}`); process.exit(2); }
+  else if (rootArg === null) rootArg = a;
+  else { console.error(`fact-twice-check: unexpected argument ${a}`); process.exit(2); }
+}
+const root = path.resolve(rootArg || '.');
 const bp = path.join(root, 'docs', 'blueprint');
 
 function setupError(msg) {
@@ -153,21 +175,26 @@ function nearestYear(m, d) {
   }
   return best.y;
 }
+// A year-less date ("8 Nov", "Nov 8") is easy to misread in prose, so it counts only when it reads as a date: the month
+// is capitalised, so these two patterns match case-sensitively (the word "may" in "Product 2 may ship" is a verb, not a month), and the number is not a label's own
+// number ("Product 2 May", "Phase 3 Mar"). A date with its year is a date in any case.
+const LABEL_NUMBER = /\b(?:product|phase|step|part|version|v|chapter|stage|option|tier|level|round|milestone|module|section|item|rule|sprint|release|track|lane|card|wave|batch|group|team|page|figure|table|appendix)\s*$/i;
 const DATE_PATTERNS = [
   // ISO, not part of a file name or path: 2026-11-08 but not 2026-11-08-notes.md or /2026-11-08/
   { re: /(?<![\w/.-])(\d{4})-(\d{2})-(\d{2})(?![\w/-]|\.\w)/g, get: (m) => [m[1], m[2], m[3]] },
   { re: new RegExp(`\\b(\\d{1,2})\\s+${MONRE}\\s+(\\d{4})\\b`, 'gi'), get: (m) => [m[3], MON[m[2].slice(0, 3).toLowerCase()], m[1]] },
   { re: new RegExp(`\\b${MONRE}\\s+(\\d{1,2}),?\\s+(\\d{4})\\b`, 'gi'), get: (m) => [m[3], MON[m[1].slice(0, 3).toLowerCase()], m[2]] },
-  { re: new RegExp(`\\b(\\d{1,2})\\s+${MONRE}(?!\\s+\\d{4})\\b`, 'gi'), get: (m) => [null, MON[m[2].slice(0, 3).toLowerCase()], m[1]] },
-  { re: new RegExp(`\\b${MONRE}\\s+(\\d{1,2})(?!\\d|,?\\s+\\d{4})\\b`, 'gi'), get: (m) => [null, MON[m[1].slice(0, 3).toLowerCase()], m[2]] },
+  { re: new RegExp(`\\b(\\d{1,2})\\s+${MONRE}(?!\\s+\\d{4})\\b`, 'g'), get: (m) => [null, MON[m[2].slice(0, 3).toLowerCase()], m[1]], dayFirst: true },
+  { re: new RegExp(`\\b${MONRE}\\s+(\\d{1,2})(?!\\d|,?\\s+\\d{4})\\b`, 'g'), get: (m) => [null, MON[m[1].slice(0, 3).toLowerCase()], m[2]] },
 ];
 function datesIn(text) {
   const found = [];
   const taken = [];
-  for (const { re, get } of DATE_PATTERNS) {
+  for (const { re, get, dayFirst } of DATE_PATTERNS) {
     for (const m of text.matchAll(re)) {
       const s = m.index, e = s + m[0].length;
       if (taken.some(([a, b]) => s < b && e > a)) continue;
+      if (dayFirst && LABEL_NUMBER.test(text.slice(0, s))) continue; // "Product 2 May": the number belongs to the label
       let [y, mo, d] = get(m);
       mo = Number(mo); d = Number(d);
       if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31)) continue;
@@ -180,17 +207,146 @@ function datesIn(text) {
   return found;
 }
 
+// ── generated blocks and section shapes (D-060) ──────────────────────────────────────────────────────────────
+// The files a reworded copy of the goal, objectives, modules or plan usually hides in: the chapters, cards and
+// handwritten files above, the root README, AGENTS and CLAUDE files, and the two status files older Bob projects keep.
+const facts = { decided, blueprint, rows };
+const shapeTargets = new Set(targets);
+for (const rel of BLOCK_ROOT_FILES) {
+  const abs = path.join(root, rel);
+  if (fs.existsSync(abs) && fs.statSync(abs).isFile()) shapeTargets.add(abs);
+}
+const blockLines = new Map(); // file → Set of 0-based line numbers inside a well-formed block, markers included
+const blockFindings = [];
+for (const file of [...shapeTargets].sort()) {
+  const rel = path.relative(root, file);
+  const text = fs.readFileSync(file, 'utf8');
+  const { blocks, problems } = findBlocks(text);
+  const inside = new Set();
+  for (const b of blocks) {
+    for (let i = b.open; i <= b.close; i++) inside.add(i);
+    if (b.body !== blockBody(b.kind, facts)) {
+      blockFindings.push(`${rel}:${b.open + 1}: the blueprint:${b.kind} block differs from a fresh fill of the fact files; edit docs/blueprint/ (never the block) and run render-blueprint.mjs to refill it`);
+    }
+  }
+  for (const p of problems) blockFindings.push(`${rel}:${p.line}: ${p.why}`);
+  blockLines.set(file, inside);
+}
+
+// A heading or bold label that states one of the Blueprint's facts. Numbering ("2.", "3a)") and "the/our/product" in
+// front are ignored, so "## 1. Our mission" is read as "mission".
+const LEAD = String.raw`^(?:[\dA-Za-z]{1,3}[.)]\s+)?(?:(?:the|our|product(?:'s)?|project(?:'s)?|overall|main|primary|top[- ]level|core|key|success|build|current|release)\s+)*`;
+const SHAPES = [
+  { what: 'the goal or mission', re: new RegExp(`${LEAD}(?:goals?|mission(?:\\s+statement)?|north[- ]star)\\b`, 'i') },
+  { what: 'an objectives list', re: new RegExp(`${LEAD}(?:objectives|success\\s+metrics|metrics\\s+of\\s+success|okrs?|key\\s+results)\\b`, 'i') },
+  { what: 'a modules list', re: new RegExp(`${LEAD}(?:modules|module\\s+(?:list|map))\\b`, 'i') },
+  { what: 'a roadmap or phase plan', re: new RegExp(`${LEAD}(?:roadmap|phases|phase\\s+(?:plan|table|\\d+)|milestones|(?:build|release)\\s+plan|timeline)\\b`, 'i') },
+  { what: 'a "Status as of" header', re: /\bstatus\s+as\s+of\b/i },
+];
+const shapeOf = (label) => {
+  const t = label.replace(/[*_`]/g, '').replace(/^[\s#>|-]+/, '').trim();
+  return SHAPES.find((sh) => sh.re.test(t)) || null;
+};
+const OPT_OUT = /^<!--\s*fact-twice:\s*ok\b\s*(.*?)\s*-->$/i;
+const HEAD = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const LIST = /^\s*(?:[-*+]|\d+[.)])\s/;
+
+// → [{ line, label, what, why }] for each section in the text that states a Blueprint fact and is neither a generated
+// block, a pointer to the Blueprint (the same test status-twice-check.mjs uses) nor opted out.
+function shapeFindings(text, inside) {
+  const lines = text.split(/\r?\n/);
+  const kind = [];
+  let fence = null, frozen = false;
+  for (const [i, raw] of lines.entries()) {
+    const line = raw.trim();
+    const f = /^(`{3,}|~{3,})/.exec(line);
+    if (f) { if (fence === null) fence = f[1][0]; else if (f[1][0] === fence) fence = null; kind.push('code'); continue; }
+    if (fence !== null) { kind.push('code'); continue; }
+    if (/<!--\s*frozen\s*-->/i.test(line)) frozen = true;
+    if (/<!--\s*\/frozen\s*-->/i.test(line)) { frozen = false; kind.push('frozen'); continue; }
+    kind.push(frozen ? 'frozen' : inside.has(i) ? 'block' : 'live');
+  }
+  // Judge a section's body: the lines that are not inside a generated block, trimmed and non-empty.
+  const judge = (from, to, optLine) => {
+    const opt = optLine !== null ? OPT_OUT.exec(optLine) : null;
+    if (opt) return opt[1] ? null : 'its fact-twice opt-out gives no reason; write one after "ok"';
+    let hasBlock = false;
+    const body = [];
+    for (let j = from; j < to; j++) {
+      if (kind[j] === 'block') { hasBlock = true; continue; }
+      const t = lines[j].trim();
+      if (t && !(j === from && OPT_OUT.test(t))) body.push(t);
+    }
+    if (hasBlock && body.length <= POINTER_MAX_LINES && wordCount(body) <= POINTER_MAX_WORDS) return null;
+    return pointerProblem(body);
+  };
+  const found = [];
+  const covered = []; // [start, end) of sections already judged, so a label inside one is not reported twice
+  const heads = [];
+  lines.forEach((raw, i) => { const h = kind[i] === 'live' && HEAD.exec(raw); if (h) heads.push({ i, level: h[1].length, text: h[2] }); });
+  heads.forEach((h, k) => {
+    if (covered.some(([a, b]) => h.i > a && h.i < b)) return;
+    const sh = shapeOf(h.text);
+    if (!sh) return;
+    const next = heads.slice(k + 1).find((n) => n.level <= h.level);
+    const end = next ? next.i : lines.length;
+    covered.push([h.i, end]);
+    let first = h.i + 1;
+    while (first < end && !lines[first].trim()) first++;
+    const optLine = first < end && OPT_OUT.test(lines[first].trim()) ? lines[first].trim() : null;
+    const why = judge(h.i + 1, end, optLine);
+    if (why) found.push({ line: h.i + 1, label: h.text, what: sh.what, why });
+  });
+  lines.forEach((raw, i) => {
+    if (kind[i] !== 'live' || HEAD.test(raw) || covered.some(([a, b]) => i > a && i < b)) return;
+    const above = i > 0 ? lines[i - 1].trim() : '';
+    const optLine = OPT_OUT.test(above) ? above : null;
+    // A paragraph's first line (after a blank line, a heading or an opt-out) or a list item, opening with a bold label
+    // that ends in a colon (**Goal:** or **Goal**:); a bold word in running text ("**Success metrics** (one north-star
+    // metric...)") names a topic, not a section that states the fact.
+    const bm = (!above || optLine || HEAD.test(lines[i - 1]) || LIST.test(raw)) && /^\s*(?:(?:[-*+]|\d+[.)])\s+)?(\*\*|__)(.+?)\1(:?)/.exec(raw);
+    const b = bm && (bm[3] || /:\s*$/.test(bm[2])) ? [bm[0], bm[1], bm[2].replace(/:\s*$/, '')] : null;
+    // A table whose header names a phase or milestone column: a phase table.
+    const table = /^\s*\|/.test(raw) && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}/.test(lines[i + 1])
+      && !/^\s*\|/.test(above) && raw.split('|').map((c) => c.replace(/[*_`]/g, '').trim().toLowerCase()).some((c) => /^(phase|milestone|stage)s?$/.test(c));
+    const statusAsOf = SHAPES[4].re.test(raw.replace(/[*_`]/g, ''));
+    if (!b && !table && !statusAsOf) return;
+    const sh = b ? shapeOf(b[2]) : null;
+    if (b && !sh && !table && !statusAsOf) return;
+    let end = i + 1;
+    while (end < lines.length && lines[end].trim() && !HEAD.test(lines[end]) && !(b && LIST.test(lines[end]) && !table)) end++;
+    const why = judge(i, end, optLine);
+    covered.push([i - 1, end]);
+    const what = table ? 'a roadmap or phase table' : sh ? sh.what : SHAPES[4].what;
+    const label = table ? raw.trim() : b ? b[2] : raw.trim();
+    if (why) found.push({ line: i + 1, label: label.length > 80 ? `${label.slice(0, 77).trimEnd()}...` : label, what, why });
+  });
+  return found.sort((a, b) => a.line - b.line);
+}
+
+const shapes = [];
+for (const file of [...shapeTargets].sort()) {
+  const rel = path.relative(root, file);
+  for (const f of shapeFindings(fs.readFileSync(file, 'utf8'), blockLines.get(file))) shapes.push({ rel, ...f });
+}
+// Strict where the project has said the Blueprint is its one truth (.bob/truth.json); a warning elsewhere, so a project
+// that just took this check is shown its copies before it is blocked by them. --warn-shape keeps it a warning.
+const truthFile = path.join(root, '.bob', 'truth.json');
+const strictShape = fs.existsSync(truthFile) && !flags.warnShape;
+
 // ── the scan ─────────────────────────────────────────────────────────────────────────────────────────────────
-const findings = [];
+const findings = [...blockFindings];
 for (const file of [...targets].sort()) {
   const rel = path.relative(root, file);
+  const inside = blockLines.get(file) || new Set();
   let frozen = false;
   fs.readFileSync(file, 'utf8').split(/\r?\n/).forEach((raw, i) => {
+    if (inside.has(i)) return;                              // a generated block: judged above against a fresh fill
     const line = raw.trim();
     if (/<!--\s*frozen\s*-->/i.test(line)) { frozen = true; return; }
     if (/<!--\s*\/frozen\s*-->/i.test(line)) { frozen = false; return; }
     if (/<!--\s*generated\s*-->/i.test(line)) {
-      findings.push(`${rel}:${i + 1}: a "generated" block in a hand-written file — nothing fills it, so it is hand-typed; link to the Blueprint page instead`);
+      findings.push(`${rel}:${i + 1}: a "generated" block in a hand-written file — nothing fills it, so it is hand-typed; use a <!-- blueprint:<kind> --> block, or link to the Blueprint page instead`);
       return;
     }
     if (/<!--\s*\/generated\s*-->/i.test(line)) return;
@@ -233,8 +389,10 @@ for (const note of notes) {
 for (const name of ['README.md', 'AGENTS.md', 'CLAUDE.md']) {
   const file = path.join(root, name);
   if (targets.has(file) || !fs.existsSync(file)) continue;
+  const inside = blockLines.get(file) || new Set();
   let frozenS = false;
   fs.readFileSync(file, 'utf8').split(/\r?\n/).forEach((raw, i) => {
+    if (inside.has(i)) return;
     const line = raw.trim();
     if (/<!--\s*frozen\s*-->/i.test(line)) { frozenS = true; return; }
     if (/<!--\s*\/frozen\s*-->/i.test(line)) { frozenS = false; return; }
@@ -246,9 +404,19 @@ for (const g of goalNotes) {
   console.log(`fact-twice-check: warning (does not block) — ${g}`);
   if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=A second overall goal::${escapeNote(g)}`);
 }
+const shapeMsg = (s) => `${s.rel}:${s.line}: "${s.label}" states ${s.what} outside the Blueprint (${s.why}). Show it with a <!-- blueprint:<kind> --> block the page builder fills, or leave a pointer (at most ${POINTER_MAX_LINES} lines and ${POINTER_MAX_WORDS} words) linking to docs/blueprint/BLUEPRINT.md; for true history, put <!-- fact-twice: ok <reason> --> right under the heading (for a bold label or table, on the line above).`;
+if (shapes.length && !strictShape) {
+  const why = fs.existsSync(truthFile) ? '--warn-shape' : 'no .bob/truth.json yet, so this warns; it fails once the project has one';
+  console.log(`fact-twice-check: warning (does not block; ${why}) — ${shapes.length} section(s) restate a Blueprint fact:`);
+  for (const s of shapes) {
+    console.log(`  ${shapeMsg(s)}`);
+    if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=A Blueprint fact restated::${escapeNote(shapeMsg(s))}`);
+  }
+}
+if (strictShape) for (const s of shapes) findings.push(shapeMsg(s));
 if (findings.length) {
-  console.log(`fact-twice-check: ${findings.length} owned fact(s) typed twice in ${targets.size} hand-written file(s):`);
+  console.log(`fact-twice-check: ${findings.length} owned fact(s) typed twice in ${shapeTargets.size} hand-written file(s):`);
   for (const f of findings) console.log(`  ${f}`);
   process.exit(1);
 }
-console.log(`fact-twice-check: no owned fact typed twice (${targets.size} hand-written file(s); ${dates.length} owned date(s) from ${oldest ?? '—'}; ${owned.length} owned sentence(s); ${capNames.length} capability name(s))`);
+console.log(`fact-twice-check: no owned fact typed twice (${targets.size} hand-written file(s); ${dates.length} owned date(s) from ${oldest ?? '—'}; ${owned.length} owned sentence(s); ${capNames.length} capability name(s); ${shapeTargets.size} file(s) read for restated sections${strictShape ? ', strict' : ''})`);

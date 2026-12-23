@@ -3,18 +3,26 @@
 <!--
   Copy to docs/product-spec.md (the path blueprint.yaml names for
   "Product"). This chapter holds DEPTH only. Short facts have one home
-  in docs/blueprint/ and are linked, never re-typed:
-    • the goal, objectives and targets → front page section 2
-      (decided.yaml); this chapter has no mission section of its own
-    • "not doing" → section 2a (decided.yaml)
+  in docs/blueprint/ and are shown or linked, never re-typed:
+    • the goal, objectives and targets → decided.yaml, SHOWN below in
+      the blueprint:goal and blueprint:objectives blocks that
+      render-blueprint.mjs fills; this chapter has no mission
+      section of its own. Never edit inside a block: change
+      decided.yaml (with its decision-log entry) and re-render
+    • "not doing" → decided.yaml, shown in the blueprint:not-doing block
     • the one-line customer and the pain → section 2b (decided.yaml)
     • the capability list → section 3.c (blueprint.yaml); this
       chapter holds each capability's detail under its ID, never the
       list itself
     • dates and the plan → section 5c (blueprint.yaml, rows/*.yaml);
-      no chapter has a roadmap section
+      no chapter has a roadmap section of its own (a blueprint:roadmap
+      block may show the open rows; a blueprint:modules block, the
+      modules)
   scripts/blueprint/fact-twice-check.mjs fails a change that re-types
-  one of those facts here.
+  one of those facts here, a block that no longer matches the fact
+  files, and (once the project has .bob/truth.json) a reworded goal,
+  objectives, modules or roadmap section that is neither a block nor a
+  short pointer to the Blueprint page.
 
   Small product: the Product and Market chapters may be one file with
   two headings ("# Product" and "# Market"), so a personal tool isn't
@@ -25,9 +33,22 @@
 <a id="product"></a>
 # Product
 
-The goal and objectives:
-[front page, section 2](blueprint/BLUEPRINT.md#s-2).
-What we are not doing: [section 2a](blueprint/BLUEPRINT.md#s-2a).
+Shown from the Blueprint, never typed here
+([front page, section 2](blueprint/BLUEPRINT.md#s-2)):
+
+<!-- blueprint:goal -->
+_Not written yet: the goal lives in docs/blueprint/decided.yaml._
+<!-- /blueprint:goal -->
+
+<!-- blueprint:objectives -->
+_Not written yet: the objectives live in docs/blueprint/decided.yaml._
+<!-- /blueprint:objectives -->
+
+What we are not doing ([section 2a](blueprint/BLUEPRINT.md#s-2a)):
+
+<!-- blueprint:not-doing -->
+_Not written yet: "not doing" lives in docs/blueprint/decided.yaml._
+<!-- /blueprint:not-doing -->
 
 <a id="who"></a>
 ## Who it's for and what they need

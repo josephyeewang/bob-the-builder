@@ -13,6 +13,9 @@
 // WHAT IT WRITES:
 //   • docs/blueprint/BLUEPRINT.md — the phone view, saved in the repo; plain text GitHub draws, with the map as
 //     mermaid text and folds as <details>; header "as of [date], built from [commit]".
+//   • the <!-- blueprint:<kind> --> blocks in hand-written files (the chapters, cards, handwritten list and root files,
+//     rules.mjs BLOCK_ROOT_FILES): refilled from the fact files, so a spec shows the goal, objectives, not-doing,
+//     modules and open roadmap rows without copying them (D-060). Only the text between a block's markers changes.
 //   • <out>/index.html and <out>/history.html — the rich page and its "History & evidence" page; built, not
 //     saved in the repo. One self-contained file each: inline CSS from templates/blueprint-roadmap/
 //     visual-devices.md's colour tokens (light and dark), no outside scripts, fonts or images. Each shows
@@ -57,7 +60,7 @@ import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
 // The two import each other: the deck draws this file's model, and this file writes the deck. Neither uses the other's
 // names until main() runs, after both have loaded.
 import { buildDeck, deckPath } from './render-deck.mjs';
-import { CLOSED, NO_DATE, OLDER_THAN_DAYS, afterOf, isEngineering, isSideQuest, servesOf, isPlaceholder, isDay, byDateThenId, byDateUndatedLast, sizeOf, valueOf, scoreOf, byValueForSize } from './rules.mjs';
+import { CLOSED, NO_DATE, OLDER_THAN_DAYS, afterOf, isEngineering, isSideQuest, servesOf, isPlaceholder, isDay, byDateThenId, byDateUndatedLast, sizeOf, valueOf, scoreOf, byValueForSize, fillBlocks, BLOCK_ROOT_FILES } from './rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STALE_MS = 2 * 60 * 60 * 1000;
@@ -895,6 +898,32 @@ function renderHistory(m, tokens) {
 }
 
 // ── main ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// The hand-written files that may hold <!-- blueprint:<kind> --> blocks (D-060): every chapter (a file, or each .md under
+// a folder), each card, each handwritten path, and BLOCK_ROOT_FILES; the same files fact-twice-check.mjs reads for them.
+// → [{ abs, before, after }] for each file whose blocks a fresh fill changes; nothing is written here.
+function blockFills(root, data) {
+  const bp = path.join(root, 'docs', 'blueprint');
+  const files = new Set();
+  const add = (rel) => {
+    const abs = path.resolve(root, rel);
+    if (!abs.startsWith(root + path.sep) || !fs.existsSync(abs)) return;
+    if (abs.startsWith(path.join(bp, 'history') + path.sep) || abs === path.join(bp, 'BLUEPRINT.md')) return;
+    if (fs.statSync(abs).isDirectory()) { for (const n of fs.readdirSync(abs).sort()) add(path.join(rel, n)); return; }
+    if (abs.endsWith('.md')) files.add(abs);
+  };
+  for (const c of list(data.blueprint.chapters)) if (c && typeof c.path === 'string') add(c.path);
+  add(path.join('docs', 'blueprint', 'cards'));
+  for (const h of list(data.blueprint.handwritten)) if (typeof h === 'string') add(h);
+  for (const f of BLOCK_ROOT_FILES) add(f);
+  const out = [];
+  for (const abs of [...files].sort()) {
+    const before = fs.readFileSync(abs, 'utf8');
+    const after = fillBlocks(before, data);
+    if (after !== before) out.push({ abs, before, after });
+  }
+  return out;
+}
+
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (!fs.existsSync(path.join(opts.root, 'docs', 'blueprint'))) setupError(`no docs/blueprint/ under ${opts.root}`);
@@ -908,12 +937,15 @@ function main() {
   const history = renderHistory(model, tokens);
   // The saved slide deck is built here too, so every rebuild (a row tool or a hand edit) keeps both saved pages in step.
   const deck = buildDeck(opts.root, data);
+  const fills = blockFills(opts.root, data);
   fs.writeFileSync(path.join(opts.root, 'docs', 'blueprint', 'BLUEPRINT.md'), phone);
+  for (const f of fills) fs.writeFileSync(f.abs, f.after);
   fs.writeFileSync(deckPath(opts.root), deck.html);
   fs.mkdirSync(opts.out, { recursive: true });
   fs.writeFileSync(path.join(opts.out, 'index.html'), index);
   fs.writeFileSync(path.join(opts.out, 'history.html'), history);
   console.log(`render-blueprint: wrote docs/blueprint/BLUEPRINT.md, docs/blueprint/BLUEPRINT-deck.html (${deck.sheets} sheets), ${path.join(opts.out, 'index.html')} and history.html (as of ${model.asOf}, built from ${model.commit}${model.stale ? '; stamp stale → red header' : ''})`);
+  if (fills.length) console.log(`render-blueprint: refilled the Blueprint blocks in ${fills.map((f) => path.relative(opts.root, f.abs)).join(', ')}`);
 }
 
 // Compared as real paths: run through a linked folder (macOS temp folders are), the two differ otherwise, and the

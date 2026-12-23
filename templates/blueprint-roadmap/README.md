@@ -18,8 +18,8 @@ facts instead of re-typing them.
 | `competitor-card.md` | the competitor card's fixed fields, Head then 1 to 9, in order (cards live in the Market chapter) | the Market chapter's change; generated fields by the page builder only |
 | `map.md` | the main architecture diagram as text [mermaid], wide (desktop) and tall (phone) layouts, and the one-cut rule | the page builder only (generated from the module and step lists) |
 | `visual-devices.md` | colour tokens (light and dark, defined once), light chips with symbol and word, receipts, folds, the 72-character prose rule | a change the owner approves |
-| `chapters/product-spec.md` | the Product chapter: depth only; copy to `docs/product-spec.md` | ordinary docs changes |
-| `chapters/market.md` | the Market chapter: landscape, comparison, "why not just ask a general AI", what we take, positioning, coverage, watch list, competitor cards; copy to `docs/market.md` | ordinary docs changes |
+| `chapters/product-spec.md` | the Product chapter: depth only; copy to `docs/product-spec.md`. Its goal, objectives and not-doing are `<!-- blueprint:<kind> -->` blocks the page builder fills from `decided.yaml` (D-060) | ordinary docs changes; the blocks by the page builder only |
+| `chapters/market.md` | optional: keep only for real market work. The Market chapter: landscape, comparison, "why not just ask a general AI", what we take, positioning, coverage, watch list, competitor cards; copy to `docs/market.md` | ordinary docs changes |
 
 **The owner's words, one format.** A change to a decided fact (`decided.yaml`, `exit-tests.yaml` or `tests/exit/`)
 adds an entry to the product's decision log in the same change, and that entry carries exactly one line:

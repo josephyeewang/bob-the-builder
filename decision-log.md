@@ -949,3 +949,23 @@ Bob's own `decided.yaml` names no `goal_source`: Bob's goal sentence is stated n
 **Why:** the goal is the one fact every plan answers to, and a review that compares each version with the last cannot see a slow drift. Tying the goal to the owner's sentence, and its changes to their yes, makes the drift a failing check instead of a later surprise.
 
 **What would change it:** the owner asks for a stricter default (engineering objectives must be labelled, or every Blueprint strict), or a project shows the "second overall goal" warning firing on honest text often enough to need a narrower pattern.
+
+---
+
+### D-060: One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails
+
+**Date:** 2026-12-23 (R-BP-10, part of the one-truth plan; it edits modes/evolve.md and modes/audit.md, so it merges only with the owner's yes)
+
+Owner's words (2026-12-23): "Go for it." The plan it approved: the Blueprint is the one truth for a product, and every other document shows its facts or points to it, never keeps its own copy. The owner's complaint that started the plan, in his words: "somehow there's a product spec or a product context that's being captured maybe in an MD file somewhere, and that's not being synced with the blueprint. The whole point of this blueprint was not to create a second source of truth".
+
+**What happened.** Across several projects, the goal, objectives, module list and plan were written twice: once in the Blueprint's fact files and again, in other words, in a product spec, AGENTS.md, a build manifest or a project-state file. The fact-twice check caught only word-for-word copies, so a reworded copy passed and drifted. Bob's own template made it worse: every project got a Product chapter and a Market chapter copied whole, a second, empty home for those facts. And one real spec had to be left out of the checks because the date reader took "Product 2 may" for a date.
+
+**Decision:**
+- **The spec shows the facts; it never copies them.** A hand-written file may hold `<!-- blueprint:<kind> -->` … `<!-- /blueprint:<kind> -->` blocks for the goal, objectives, not-doing, modules and the open roadmap rows. `render-blueprint.mjs` fills them from the fact files each time it builds the page. `fact-twice-check.mjs` fails a block whose text differs from a fresh fill, the same rule as "the saved page matches a fresh build". The fill code lives in `rules.mjs`, which every copied check already carries, so a project needs no new file. The template's Product chapter now shows its goal, objectives and not-doing through blocks, and its Market chapter is marked optional.
+- **A reworded copy fails, judged by shape, not wording.** In the chapters, cards and handwritten files, plus the root README, AGENTS.md and CLAUDE.md, `docs/build-manifest.md` and `docs/PROJECT-STATE.md`: a heading or bold label (ending in a colon) that states the goal or mission, objectives, modules or a roadmap or phase plan; a table with a phase, milestone or stage column; or a "Status as of" line. Each must be a generated block or a pointer to the Blueprint page by the same test the status check uses. That pointer test moved into `rules.mjs`, so both checks use one copy. `<!-- fact-twice: ok <reason> -->` keeps true history. It fails where the project has `.bob/truth.json`, the marker that the Blueprint is its one truth, and warns elsewhere. Bob's own run in `selftest-blueprint.sh` passes `--warn-shape` for this one version, then goes strict.
+- **The date reader no longer misreads a label.** A date with no year now counts only with a capitalised month and a day number that is not a label's own number ("Product 2", "Phase 3"). A date with its year counts in any case.
+- **EVOLVE keeps the Blueprint in step.** Step E2: when scope changes, the same change edits the fact files, adds or edits the roadmap row it delivers, and re-renders. E5 confirms it. AUDIT's inventory reads the goal, objectives, modules and roadmap from the Blueprint and treats a differing copy as a finding.
+
+**Why:** a fact written in two places drifts. Wording checks cannot see a paraphrase, but a section's shape gives it away: a "Mission" heading with a paragraph under it is a second goal, whatever its words. Showing the facts through filled blocks keeps the spec readable on its own without making it a second home for them.
+
+**What would change it:** the shape test firing on honest text often enough to need narrower labels, or a project needing a block kind beyond these five.

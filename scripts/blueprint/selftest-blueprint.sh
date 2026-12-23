@@ -788,12 +788,65 @@ expect "an explicit --ref that does not exist is a setup error, never a quiet sk
 expect "an explicit --ref outside git is a setup error" 2 "not in a git repository" -- node "$AC" "$TMP/a4" --ref main
 expect "the rendered fixture still passes the fact-twice check" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/r1"
 
+echo "one home per fact: Blueprint blocks and restated sections (fact-twice-check.mjs, D-060)"
+# truth <product>: the project says the Blueprint is its one truth, which makes a restated section fail.
+truth() { mkdir -p "$1/.bob"; printf '{}\n' > "$1/.bob/truth.json"; }
+# The false alarm that pushed a real spec out of the checks: a label's number before "may" read as a date.
+expect "\"Product 2 may\" is not a date" 0 "no owned fact typed twice" -- node "$CHECK" "$(plant may1 docs/product-spec.md 'Product 2 may ship after the editor, and Phase 3 May work waits on it.')"
+expect "... while a real year-less date still fails" 1 'date "15 May" \(2031-05-15\)' -- node "$CHECK" "$(plant may2 docs/product-spec.md 'The editor lands 15 May.')"
+expect "... and a lower-case month with its year is still a date" 1 'date "20 march 2031"' -- node "$CHECK" "$(plant may3 docs/product-spec.md 'We ship on 20 march 2031.')"
+# A reworded goal in the root README: the wording is new, so only its shape gives it away.
+product "$TMP/h1"; printf '# Weekplan\n\n## Our mission\n\nWe make weekly planning quick for small groups.\n' > "$TMP/h1/README.md"
+expect "a reworded goal in README warns while the project has no .bob/truth.json" 0 '^  README.md:3: "Our mission" states the goal or mission' -- node "$CHECK" "$TMP/h1"
+expect "... saying why it only warns" 0 'warning \(does not block; no .bob/truth.json yet' -- node "$CHECK" "$TMP/h1"
+truth "$TMP/h1"
+expect "... and fails once it has one" 1 'README.md:3: "Our mission" states the goal or mission outside the Blueprint' -- node "$CHECK" "$TMP/h1"
+expect "... unless --warn-shape keeps it a warning" 0 'warning \(does not block; --warn-shape\)' -- node "$CHECK" "$TMP/h1" --warn-shape
+product "$TMP/h2"; truth "$TMP/h2"; printf '# Weekplan\n\n## Goal\n\nThe goal and objectives: [the Blueprint](docs/blueprint/BLUEPRINT.md#s-2).\n' > "$TMP/h2/README.md"
+expect "a short pointer to the Blueprint passes" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/h2"
+product "$TMP/h3"; truth "$TMP/h3"; printf '# Weekplan\n\n## Goal\n\nSee [the Blueprint](docs/blueprint/BLUEPRINT.md#s-2).\nIt is quick.\nIt is shared.\nIt is calm.\n' > "$TMP/h3/README.md"
+expect "a pointer longer than 3 lines fails" 1 'README.md:3: "Goal" .*has 4 lines' -- node "$CHECK" "$TMP/h3"
+product "$TMP/h4"; truth "$TMP/h4"; mkdir -p "$TMP/h4/docs"; printf '# Build manifest\n\n## Phase 1: editor (done)\n<!-- fact-twice: ok the record of what phase 1 shipped -->\nThe editor shipped.\n\n## Phase 2\n<!-- fact-twice: ok -->\nThe store.\n' > "$TMP/h4/docs/build-manifest.md"
+expect "the history opt-out with a reason passes; one with no reason fails" 1 'build-manifest.md:7: "Phase 2" .*gives no reason' -- node "$CHECK" "$TMP/h4"
+expect "... and the reasoned one is not reported" 0 '' -- bash -c '! node "$1" "$2" | grep -q "build-manifest.md:3"' _ "$CHECK" "$TMP/h4"
+product "$TMP/h5"; truth "$TMP/h5"; mkdir -p "$TMP/h5/docs"; printf '# State\n\nStatus as of last week: the editor is half done.\n\n| Phase | Status |\n|---|---|\n| 1 | done |\n' > "$TMP/h5/docs/PROJECT-STATE.md"; printf '# Agents\n\n**Goal:** a planner teams love.\n\n```\n## Roadmap\n```\n' > "$TMP/h5/AGENTS.md"
+expect "a \"Status as of\" line fails" 1 'PROJECT-STATE.md:3: .*states a "Status as of" header' -- node "$CHECK" "$TMP/h5"
+expect "a phase table fails" 1 'PROJECT-STATE.md:5: .*states a roadmap or phase table' -- node "$CHECK" "$TMP/h5"
+expect "a bold goal label in AGENTS.md fails" 1 'AGENTS.md:3: "Goal" states the goal or mission' -- node "$CHECK" "$TMP/h5"
+expect "a heading inside a code block is an example, not a section" 0 '' -- bash -c '! node "$1" "$2" | grep -q "AGENTS.md:6"' _ "$CHECK" "$TMP/h5"
+product "$TMP/h6"; truth "$TMP/h6"; printf '# Weekplan\n\n- **Success metrics** (how we know it works) are listed on the page.\n' > "$TMP/h6/README.md"
+expect "a bold topic word in running text (no colon) is not a section" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/h6"
+# Generated blocks: the page builder fills them; a stale one fails like a stale saved page.
+product "$TMP/h7"; truth "$TMP/h7"; printf '\n## The goal\n\n<!-- blueprint:goal -->\n**The goal:** Help a team plan its month.\n<!-- /blueprint:goal -->\n\n<!-- blueprint:roadmap -->\n<!-- /blueprint:roadmap -->\n' >> "$TMP/h7/docs/product-spec.md"
+expect "a stale generated block fails" 1 'product-spec.md:[0-9]+: the blueprint:goal block differs from a fresh fill' -- node "$CHECK" "$TMP/h7"
+expect "render-blueprint refills the blocks" 0 "refilled the Blueprint blocks in docs/product-spec.md" -- render "$TMP/h7"
+expect "... with the goal from decided.yaml" 0 '^\*\*The goal:\*\* Help a small team plan its week in five minutes\.$' -- cat "$TMP/h7/docs/product-spec.md"
+expect "... and the open rows" 0 '^\| R-M1-1 \| Drag a task to another day \| planned \| 2031-03-15 \|$' -- cat "$TMP/h7/docs/product-spec.md"
+expect "... after which the check passes: the block's goal and date are not copies, and its section is the block" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/h7"
+cp "$TMP/h7/docs/product-spec.md" "$TMP/h7-spec1"; render "$TMP/h7" >/dev/null
+expect "a second render leaves the filled file byte-identical" 0 "" -- cmp "$TMP/h7-spec1" "$TMP/h7/docs/product-spec.md"
+product "$TMP/h8"; printf '\n<!-- blueprint:goal -->\nx\n\n<!-- blueprint:vision -->\n' >> "$TMP/h8/docs/market.md"
+expect "an unclosed block fails" 1 'market.md:[0-9]+: blueprint:goal is not closed' -- node "$CHECK" "$TMP/h8"
+expect "an unknown block kind fails" 1 'unknown block "blueprint:vision"' -- node "$CHECK" "$TMP/h8"
+# The template's product chapter shows the goal, objectives and not-doing through blocks.
+product "$TMP/h9"; truth "$TMP/h9"; cp "$HERE/../../templates/blueprint-roadmap/chapters/product-spec.md" "$TMP/h9/docs/product-spec.md"
+expect "the template's product chapter, copied into a product with a goal, is stale until rendered" 1 'the blueprint:goal block differs' -- node "$CHECK" "$TMP/h9"
+render "$TMP/h9" >/dev/null
+expect "... and passes, strict, once rendered" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/h9"
+expect "... showing the objectives" 0 '^- \*\*O1 Fast:\*\* Planning the week takes under five minutes\. \(target: 5 minutes\)$' -- cat "$TMP/h9/docs/product-spec.md"
+mkdir -p "$TMP/tpl2/docs"; cp -R "$HERE/../../templates/blueprint-roadmap" "$TMP/tpl2/docs/blueprint"; cp "$HERE/../../templates/blueprint-roadmap/chapters/product-spec.md" "$TMP/tpl2/docs/product-spec.md"; truth "$TMP/tpl2"
+expect "the template's own chapter matches a fill of the template's facts" 0 "no owned fact typed twice" -- node "$CHECK" "$TMP/tpl2"
+
 echo "Bob's own Blueprint (Rule 33) — this repo's docs/blueprint/, read only"
 # CI runs this file, so these lines are where Bob's own Blueprint is checked on every change. Nothing in the repo
 # is written: the render runs on a copy in the temp folder.
 BOB="$(cd "$HERE/../.." && pwd)"
 expect "Bob's fact files have their shape" 0 "every fact file has its shape" -- node "$SC" "$BOB"
-expect "Bob's chapters type no owned fact twice" 0 "no owned fact typed twice" -- node "$CHECK" "$BOB"
+# Restated sections (D-060) only warn on Bob for this one version (--warn-shape), and are shown under the result; drop
+# --warn-shape at the next version so Bob is held to them as strictly as a project with .bob/truth.json.
+BOB_FACT_LOG="$(ANNOTATE=1 expect_shown "Bob's chapters type no owned fact twice (restated sections warn for now; its lines follow)" 0 "no owned fact typed twice" -- node "$CHECK" "$BOB" --warn-shape; echo "PASS=$PASS FAIL=$FAIL")"
+eval "$(tail -1 <<<"$BOB_FACT_LOG")"
+sed '$d' <<<"$BOB_FACT_LOG"
 # Bob itself, in CI on a pull request: a change to Bob's own goal carries the owner's words (D-058). Run locally, there
 # is no pull request to judge, so it is skipped.
 if [[ -n "${GITHUB_BASE_REF:-}" ]]; then

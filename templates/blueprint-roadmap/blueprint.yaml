@@ -11,7 +11,7 @@ summary:                 # the judgment fields of the executive summary, written
 chapters:                # point each at a file this project has and remove the rest; the fact-twice check warns about a missing one
   - name: Product
     path: docs/product-spec.md
-  - name: Market
+  - name: Market          # optional: keep only when the project does real market work
     path: docs/market.md
   - name: Behavior
     path: docs/behavioral-core.md

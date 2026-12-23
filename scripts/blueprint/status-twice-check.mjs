@@ -43,15 +43,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { escapeNote } from './rules.mjs';
+import { escapeNote, POINTER_LINK, POINTER_MAX_LINES, POINTER_MAX_WORDS, plainText, wordCount, pointerProblem } from './rules.mjs';
 
 // "What's next" with a straight or curly apostrophe, or none.
 const STATUS_RE = /\b(where we are|current status|next steps|what['’]?s next|open items|current continuation)\b/i;
 const ESCAPE_RE = /^<!--\s*status-twice:\s*ok\b\s*(.*?)\s*-->$/i;
-const POINTER_LINK = 'blueprint/BLUEPRINT.md';
-const POINTER_MAX_LINES = 3;
-// One long line can restate as much as a page, so a pointer is also short: at most this many words.
-const POINTER_MAX_WORDS = 60;
+// What a pointer is (POINTER_LINK, at most POINTER_MAX_LINES lines and POINTER_MAX_WORDS words) lives in rules.mjs, shared
+// with fact-twice-check.mjs.
 
 function setupError(msg) {
   console.error(`status-twice-check: ${msg}`);
@@ -82,9 +80,6 @@ const isStatusLabel = (t) => STATUS_RE.test(t.replace(/[*_`]/g, ''));
 // The word alone, or followed by ":", "(" or a dash; never "Status codes", "Status values" or "status=behind".
 const isBareStatusLabel = (t) => /^(project\s+)?status\s*($|[:(—–-])/i.test(t.replace(/[*_`]/g, '').trim());
 const FIELD_MAX_WORDS = 12;
-// A section's text as read: its lines joined, link targets and *_` marks dropped. Both word limits count with it.
-const plainText = (body) => body.join(' ').replace(/\]\([^)]*\)/g, ']').replace(/[*_`]/g, '');
-const wordCount = (body) => plainText(body).split(/\s+/).filter(Boolean).length;
 function runsPastField(body) {
   // A sentence end inside the text: . ! or ? followed by a space and more text. An abbreviation ("e.g. ") counts as
   // one too; a short field rarely holds one.
@@ -96,12 +91,7 @@ function runsPastField(body) {
 function judgeSection(body, escapeLine) {
   const esc = escapeLine ? ESCAPE_RE.exec(escapeLine) : null;
   if (esc) return esc[1] ? null : 'its status-twice escape gives no reason; write one after "ok"';
-  const links = body.some((l) => l.includes(POINTER_LINK));
-  const words = wordCount(body);
-  if (!links) return `it does not link to ${POINTER_LINK}`;
-  if (body.length > POINTER_MAX_LINES) return `it links to ${POINTER_LINK} but has ${body.length} lines (a pointer has at most ${POINTER_MAX_LINES})`;
-  if (words > POINTER_MAX_WORDS) return `it links to ${POINTER_LINK} but runs to ${words} words (a pointer has at most ${POINTER_MAX_WORDS})`;
-  return null;
+  return pointerProblem(body);
 }
 
 // A long bold lead-in is shown cut, so the report stays one readable line.
