@@ -6,6 +6,10 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.95 — 2026-12-22 — The Blueprint carries every nuance of the owner's eight pillars (D-057, R-BP-7):
+- **A ladder for every Blueprint:** `decided.yaml` may carry `ladder:` (which objective wins a conflict, highest first) and `conflicts:` (how each conflict met so far is settled). The schema check, the page, the deck and the template all know it.
+- **Bob's own Blueprint:** the owner's ladder and the conflicts that still apply; the rejected objectives and the design's other not-doing lines; and the pillar targets still missing from O6 to O11, each saying what is not measured yet.
+
 v2.94 — 2026-12-18 — ORCHESTRATE's promises measured, built while the owner was away on their go "please go autonomously" (D-054):
 - **Bob's objectives follow the owner's design pillars:** O6 Anywhere, O7 One Door, O8 One Truth, O9 Maximizer, O10 Learning and the new O11 Minimizer (#767).
 - **The scorecard measures each promise:**

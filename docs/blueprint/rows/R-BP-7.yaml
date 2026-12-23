@@ -1,0 +1,15 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-BP-7"
+what: "The Blueprint carries every nuance of the owner's eight pillars"
+module: "BP"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date: "2026-12-22"
+trigger: "the owner said on 22 Dec 2026: make sure the nuances are captured properly"
+done_when: "decided.yaml holds the ladder and the conflicts that still apply, the rejected objectives under not doing, and each pillar's remaining targets in O6 to O11, each saying honestly what is not measured yet; the page and the deck show them; the owner has reviewed it"
+value: "5"
+size: "M"
+serves: ["O8"]
+status: "building"
+receipts: []

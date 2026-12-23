@@ -32,7 +32,8 @@ import { MARK, stampDeck } from './deck-check.mjs';
 import { scopingItemProblems } from './schema-check.mjs';
 import {
   loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen,
-  statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText, servesText, SIDE_QUESTS,
+  statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText, servesText, SIDE_QUESTS, LADDER_LEAD, LADDER_NOTE,
+  CONFLICTS_LEAD,
 } from './render-blueprint.mjs';
 
 function setupError(msg) {
@@ -442,6 +443,18 @@ function sheets(m, data, scoping) {
     S.push({ section: 'Decided', name: 'Objectives and rules', title: 'Objectives and rules', sub: filled(m.goal), body: B.join('') });
   }
 
+  // 9b · the ladder: which objective wins a conflict (decided.yaml, optional; D-057)
+  if (m.ladder.length || m.conflicts.length) {
+    const B = [];
+    if (m.ladder.length) B.push(tbl(['#', 'Objective', 'Why it sits here'], m.ladder.map((r, i) => tr([num(String(i + 1)), `<b>${esc(r.label)}</b>`, esc(r.why)]))));
+    if (m.conflicts.length) B.push(`<div class="cols c1">${lab(CONFLICTS_LEAD)}</div>`, tbl(['Conflict', 'Who wins', 'How'], m.conflicts.map((c) => tr([`<b>${esc(c.between)}</b>`, esc(c.wins), esc(c.how)]))));
+    S.push({
+      section: 'Decided', name: 'The ladder', title: 'When objectives conflict',
+      sub: m.ladder.length ? `${LADDER_LEAD} ${m.ladder.map((r) => r.label).join(' > ')}. ${LADDER_NOTE}` : LADDER_NOTE,
+      body: B.join(''),
+    });
+  }
+
   // 10 · not doing
   const notDoing = real(m.notDoing, 'what');
   if (notDoing.length) {
@@ -609,7 +622,7 @@ ${all.map((s) => sheetHtml(s, all.length, m, all)).join('\n\n')}
 `;
 }
 
-const MODEL_FIELDS = ['title', 'asOf', 'goal', 'forWhom', 'risk', 'read', 'waiting', 'objectives', 'notDoing', 'modules', 'planes', 'capabilities', 'open', 'done', 'loop', 'milestones', 'research', 'recentlyShipped', 'ready', 'go', 'held', 'sideQuests', 'waitingRows', 'late', 'shown', 'older'];
+const MODEL_FIELDS = ['title', 'asOf', 'goal', 'forWhom', 'risk', 'read', 'waiting', 'objectives', 'ladder', 'conflicts', 'notDoing', 'modules', 'planes', 'capabilities', 'open', 'done', 'loop', 'milestones', 'research', 'recentlyShipped', 'ready', 'go', 'held', 'sideQuests', 'waitingRows', 'late', 'shown', 'older'];
 
 // The saved deck's path under a product root; render-blueprint.mjs writes it there on every build.
 export const deckPath = (root) => path.join(root, 'docs', 'blueprint', 'BLUEPRINT-deck.html');

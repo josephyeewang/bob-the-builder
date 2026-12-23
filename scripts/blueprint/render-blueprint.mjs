@@ -183,6 +183,17 @@ const filled = (v) => { const t = str(v).trim(); return t && !isPlaceholder(t) ?
 // A row's newest date: its own date or a YYYY-MM-DD written inside a receipt, whichever is later.
 const newestDay = (r) => [r.date, ...list(r.receipts).flatMap((x) => str(x).match(/\d{4}-\d{2}-\d{2}/g) || [])].filter(isDay).sort().pop() || null;
 
+// The ladder (decided.yaml, optional; D-057): which wins when two objectives pull against each other, highest first.
+// Each rung is an objective id or safety, quality; its label is the objective's id and name, or the word itself.
+function ladderOf(decided) {
+  const byId = new Map(list(decided.objectives).map((o) => [str(o.id), o]));
+  return list(decided.ladder).filter((r) => str(r?.id)).map((r) => {
+    const id = str(r.id);
+    const o = byId.get(id);
+    return { id, label: o ? `${id} ${str(o.name)}` : id.charAt(0).toUpperCase() + id.slice(1), why: str(r.why) };
+  });
+}
+
 function buildModel(data, opts) {
   const { decided, blueprint, exitTests, rows } = data;
   const planes = [];
@@ -288,6 +299,8 @@ function buildModel(data, opts) {
     goal: str(decided.goal),
     forWhom: str(decided.for_whom),
     objectives: list(decided.objectives),
+    ladder: ladderOf(decided),
+    conflicts: list(decided.conflicts),
     notDoing: list(decided.not_doing),
     modules, planes, capabilities, open, done, milestones, plan, strip, recentlyShipped, rowsOf, chapterFor, loop,
     ready, go, held, sideQuests, waitingRows, late, older, shown,
@@ -377,6 +390,9 @@ function mm(v) {
 }
 // gl(): data → a gantt task name, where ":" ";" and "#" are syntax: drop them.
 const gl = (v) => str(v).replace(/[\r\n:;#<>"`]/g, ' ').replace(/\s+/g, ' ').trim() || 'item';
+const LADDER_LEAD = 'When two objectives pull against each other, the higher one wins:';
+const LADDER_NOTE = 'The ladder is for real conflicts only; in normal running every objective is met at once.';
+const CONFLICTS_LEAD = 'Conflicts already met, and how each is settled:';
 const code = (v) => `\`${str(v).replace(/[`\r\n]/g, ' ')}\``;
 const table = (head, rowsOut) => [`| ${head.join(' | ')} |`, `|${head.map(() => '---').join('|')}|`, ...rowsOut.map((r) => `| ${r.join(' | ')} |`)];
 const chipMd = (l) => `${l.sym} ${l.word}`;
@@ -413,6 +429,14 @@ function renderPhone(m) {
   L.push('<a id="s-2"></a>', '## 2 · Objectives', '', `> **Overall goal:** ${md(m.goal)}`, '');
   L.push(...table(['ID', 'Short name', 'One-line promise', 'Target, as a number', "How it's measured"],
     m.objectives.map((o) => [code(o.id), md(o.name), md(o.promise), md(o.target), md(o.measured_by)])), '');
+  if (m.ladder.length) {
+    L.push(`**${LADDER_LEAD}** ${m.ladder.map((r) => md(r.label)).join(' > ')}. ${LADDER_NOTE}`, '');
+    L.push(...table(['#', 'Objective', 'Why it sits here'], m.ladder.map((r, i) => [String(i + 1), md(r.label), md(r.why)])), '');
+  }
+  if (m.conflicts.length) {
+    L.push(`**${CONFLICTS_LEAD}**`, '');
+    L.push(...table(['Conflict', 'Who wins', 'How'], m.conflicts.map((c) => [md(c.between), md(c.wins), md(c.how)])), '');
+  }
 
   L.push('<a id="s-2a"></a>', '## 2a · Not doing', '');
   L.push(...(m.notDoing.length ? table(['What we are not doing', 'Why', 'What would make us revisit it'],
@@ -676,6 +700,14 @@ function renderIndex(m, tokens) {
   B.push(`<h2 id="s-2">2 · Objectives</h2><blockquote><b>Overall goal:</b> ${esc(m.goal)}</blockquote>`);
   B.push(htable(['ID', 'Short name', 'One-line promise', 'Target, as a number', "How it's measured"],
     m.objectives.map((o) => [rid(o.id), esc(o.name), esc(o.promise), esc(o.target), esc(o.measured_by)])));
+  if (m.ladder.length) {
+    B.push(`<p class="prose"><b>${esc(LADDER_LEAD)}</b> ${m.ladder.map((r) => esc(r.label)).join(' &gt; ')}. ${esc(LADDER_NOTE)}</p>`);
+    B.push(htable(['#', 'Objective', 'Why it sits here'], m.ladder.map((r, i) => [String(i + 1), esc(r.label), esc(r.why)])));
+  }
+  if (m.conflicts.length) {
+    B.push(`<p class="prose"><b>${esc(CONFLICTS_LEAD)}</b></p>`);
+    B.push(htable(['Conflict', 'Who wins', 'How'], m.conflicts.map((c) => [esc(c.between), esc(c.wins), esc(c.how)])));
+  }
   B.push('<h2 id="s-2a">2a · Not doing</h2>');
   B.push(m.notDoing.length ? htable(['What we are not doing', 'Why', 'What would make us revisit it'], m.notDoing.map((n) => [esc(n.what), esc(n.why), esc(n.revisit_if)])) : '<p>Nothing ruled out yet.</p>');
 
@@ -875,4 +907,4 @@ function main() {
 if (process.argv[1] && fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(path.resolve(process.argv[1]))) main();
 
 // Read by render-deck.mjs, which draws the same model as a numbered slide deck; it imports these, never copies them.
-export { loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen, statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText, servesText, SIDE_QUESTS };
+export { loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen, statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText, servesText, SIDE_QUESTS, LADDER_LEAD, LADDER_NOTE, CONFLICTS_LEAD };

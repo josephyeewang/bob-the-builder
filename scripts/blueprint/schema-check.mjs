@@ -18,9 +18,12 @@ import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
 import { ISO, NO_DATE, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, isFilledItem, isPlaceholder, isSideQuest, mustServe, servesOf } from './rules.mjs';
 
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
-// a nested object describes each item of a list; map({...}) describes a nested map (the key is required).
+// a nested object describes each item of a list; map({...}) describes a nested map (the key is required);
+// optional({...}) describes a list whose key may be absent.
 const IS_MAP = Symbol('map');
+const IS_OPTIONAL = Symbol('optional');
 const map = (shape) => ({ ...shape, [IS_MAP]: true });
+const optional = (shape) => ({ ...shape, [IS_OPTIONAL]: true });
 export const SCHEMA = {
   'decided.yaml': {
     goal: 'r', for_whom: 'r',
@@ -30,6 +33,11 @@ export const SCHEMA = {
     capabilities_adopted: 'k',
     // Optional: true makes an open row (planned or building) with no serves: a failure, not a warning (D-052).
     rows_must_serve: 'o',
+    // Optional: the ladder, which wins when two objectives pull against each other (D-057). Its order is the
+    // priority, highest first; each id is an objective id or safety, quality (what a row may serve). conflicts: the
+    // conflicts already met and how each is settled.
+    ladder: optional({ id: 'r', why: 'o' }),
+    conflicts: optional({ between: 'r', wins: 'r', how: 'r' }),
   },
   'exit-tests.yaml': {
     exit_tests: { milestone: 'r', test: 'r', passes_when: 'r' },
@@ -91,7 +99,7 @@ function checkShape(value, shape, where, out) {
       continue;
     }
     if (typeof rule === 'object') {
-      if (!has) { out.push(`${where}: missing "${key}" (a list)`); continue; }
+      if (!has) { if (!rule[IS_OPTIONAL]) out.push(`${where}: missing "${key}" (a list)`); continue; }
       if (v === null) continue; // an empty list is allowed; required items are a product decision, not a shape one
       if (!Array.isArray(v)) { out.push(`${where}: "${key}" must be a list`); continue; }
       v.forEach((item, i) => checkShape(item, rule, `${where} ${key}[${i}]${item && item.id ? ` (${item.id})` : ''}`, out));
@@ -191,6 +199,18 @@ function main() {
   const strict = mustServe(decided);
   if (decided && !empty(decided.rows_must_serve) && !['true', 'false'].includes(String(decided.rows_must_serve).trim())) {
     out.push(`docs/blueprint/decided.yaml: "rows_must_serve" must be true or false, not "${decided.rows_must_serve}"`);
+  }
+  // The ladder names only what a row may serve, each once: a misspelt or repeated rung would rank nothing.
+  if (decided && Array.isArray(decided.ladder)) {
+    const seen = new Set();
+    decided.ladder.forEach((rung, i) => {
+      const id = String(rung?.id ?? '').trim();
+      if (!id) return; // the shape check already names a missing id
+      const where = `docs/blueprint/decided.yaml ladder[${i}]`;
+      if (!servable.has(id)) out.push(`${where}: "${id}" is not an objective id in decided.yaml or one of ${SERVES_WORDS.join(', ')}`);
+      if (seen.has(id)) out.push(`${where}: "${id}" is on the ladder twice`);
+      seen.add(id);
+    });
   }
   const rowsDir = path.join(bp, 'rows');
   const rowFiles = fs.existsSync(rowsDir) ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')).sort() : [];

@@ -14,6 +14,15 @@ objectives:
 # Optional. true: an open roadmap row (planned or building) whose serves: names no objective fails the schema check;
 # without it, the check only warns. Either way the page lists such rows as side quests that need your yes.
 rows_must_serve: false
+# Optional: the ladder, which objective wins when two pull against each other, highest first; each id is an objective
+# id above, or safety or quality. conflicts: the conflicts already met and how each is settled. Uncomment to use.
+# ladder:
+#   - id: O1
+#     why: "<why it outranks the ones below>"
+# conflicts:
+#   - between: "<objective> vs <objective>"
+#     wins: "<which wins>"
+#     how: "<how it is settled in practice>"
 not_doing:
   - what: "<what we are not doing>"
     why: "<why>"
