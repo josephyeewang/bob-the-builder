@@ -369,7 +369,7 @@ function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {},
   };
   const plainGh = io.gh;
   io.gh = async (args) => {
-    if (args[0] === 'pr' && args[1] === 'list' && args.includes('all')) return landedDown ? { code: 1, stdout: '', stderr: 'gh: network down' } : { code: 0, stdout: JSON.stringify(landed), stderr: '' };
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('all')) return landedDown ? { code: 1, stdout: '', stderr: 'gh: network down' } : { code: 0, stdout: JSON.stringify(landed.filter((p) => p.headRefName === args[args.indexOf('--head') + 1])), stderr: '' };
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('number,body,author')) return { code: 0, stdout: JSON.stringify(prs.map((p) => ({ number: p.number, body: p.body, author: { login: 'sample-owner' } }))), stderr: '' };
     if (args[0] === 'pr' && args[1] === 'list') return { code: 0, stdout: JSON.stringify(prs.map((p) => ({ number: p.number, headRefOid: 'a'.repeat(40), headRefName: p.branch, baseRefName: 'main', isDraft: true, title: 't', statusCheckRollup: [] }))), stderr: '' };
     if (args[0] === 'api' && String(args[1]).startsWith('repos/')) return { code: 0, stdout: JSON.stringify({ default_branch: 'main' }), stderr: '' };

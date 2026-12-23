@@ -240,20 +240,25 @@ export function rowFromBranch(branch, ids) {
 export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), repo = null) {
   const out = { count: 0, prs: prs.filter(isBuildingPr).map((p) => ({ number: p.number, rows: rowsNamed(p.body) })), worktrees: [], leftover: [], leftoverWhy: null, why: null };
   const branches = new Set(prs.map((p) => str(p.branch)).filter(Boolean));
-  let landed = null; // branch → its newest merged or closed pull request, read once, only when needed
+  // The newest merged or closed pull request of a worktree's branch, asked per branch (--head), so an old one is found
+  // however many pull requests came after it; null when it has none, or when GitHub can't say (then it still counts).
   const landedOf = async (branch) => {
-    if (landed === null) {
-      landed = new Map();
-      try {
-        if (!repo) throw new Error('the repository is not known');
-        const all = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--limit', '200', '--json', 'number,state,headRefName']), `list the pull requests of ${repo}`);
-        for (const p of Array.isArray(all) ? all : []) {
-          const st = str(p.state).toUpperCase();
-          if ((st === 'MERGED' || st === 'CLOSED') && (!landed.has(p.headRefName) || landed.get(p.headRefName).number < p.number)) landed.set(p.headRefName, { number: p.number, state: st.toLowerCase() });
-        }
-      } catch (e) { out.leftoverWhy = `pull requests in every state not read (${reason(e)}), so a leftover copy of landed work may be counted as running`; }
+    if (!branch) return null;
+    try {
+      if (!repo) throw new Error('the repository is not known');
+      const all = json(await io.gh(['pr', 'list', '--repo', repo, '--state', 'all', '--head', branch, '--limit', '50', '--json', 'number,state,headRefName']), `list the pull requests of ${repo} from ${branch}`);
+      let best = null;
+      for (const p of Array.isArray(all) ? all : []) {
+        const st = str(p.state).toUpperCase();
+        if (p.headRefName !== branch) continue;
+        if (st === 'OPEN') return null; // an open one: the worktree is running (it is normally matched before this)
+        if ((st === 'MERGED' || st === 'CLOSED') && (!best || best.number < p.number)) best = { number: p.number, state: st.toLowerCase() };
+      }
+      return best;
+    } catch (e) {
+      out.leftoverWhy = `pull requests in every state not read (${reason(e)}), so a leftover copy of landed work may be counted as running`;
+      return null;
     }
-    return branch ? landed.get(branch) ?? null : null;
   };
   try {
     const w = await riskyWorktrees(io, root, fs);
