@@ -21,7 +21,7 @@
 
 A7 can be re-invoked anytime; standard cadence = a Curated panel after each major phase + a Full Enchilada before launch. **As of v2.30 (Rule 24) this cadence is required, not advisory** — the Curated panel + the Anti-Forgetting Gate are meant to fire at each phase boundary and hold advancement until they ran (tracked in `audit-ledger.json`), so the human does not have to remember to call them. *Not yet checked by a script:* the builder has to run them; no check reads the ledger for missing audits.
 
-**A8: Re-entry** — After remediation + scoped hardening, Claude presents next-step options based on Build Manifest state: resume building unbuilt capabilities (→ NEW mode Step 7, with inherited hardening obligations attached to each phase), switch to EVOLVE for new features (including external-fit candidates from A7f/g/h), or re-invoke A7 mid-build to re-scope.
+**A8: Re-entry** — After remediation + scoped hardening, Claude presents next-step options based on the Blueprint's rows (`.bob/truth.json` names it): resume building unbuilt capabilities (→ NEW mode Step 7, with inherited hardening obligations attached to each phase), switch to EVOLVE for new features (including external-fit candidates from A7f/g/h), or re-invoke A7 mid-build to re-scope.
 
 ---
 
@@ -38,6 +38,7 @@ A7 can be re-invoked anytime; standard cadence = a Curated panel after each majo
 Claude reads (in parallel where possible):
 - Complete file and directory structure
 - CLAUDE.md (if exists)
+- The Blueprint, if the project has one (`docs/blueprint/`): the product's goal, objectives, modules and roadmap are read **there**, in its fact files, never from a spec or README copy (D-060). Where another document states them differently, that is a finding (two truths), not a second source to reconcile by eye; `node <bob>/scripts/blueprint/fact-twice-check.mjs .` lists the copies it can see
 - All docs/, specs/, README, or process files
 - Git log (recent 50 commits — understand development arc)
 - Memory files (if exist)
@@ -226,7 +227,7 @@ Retros feed the **Lens Retro Ritual** (`_lens-retro.md` §B): collected into `le
 
 ### Step A8: Re-entry
 
-After remediation and scoped hardening are complete, the project is aligned to the Build Protocol. Claude presents the next-step options based on Build Manifest state:
+After remediation and scoped hardening are complete, the project is aligned to the Build Protocol. Claude presents the next-step options based on the Blueprint's rows (`.bob/truth.json` names it):
 
 - **If unbuilt capabilities remain:** "Your project is aligned and the built surface is hardened. There are [N] unbuilt capabilities with [M] hardening obligations registered against them. To continue building, resume in NEW mode at Step 7 (Build Phases) — each phase will pick up its inherited hardening items at verification. A final full-scope hardening pass runs at Step [N+1] before launch."
 - **If the product is feature-complete:** "Your project is aligned and fully hardened. For new features or changes, use MODE: EVOLVE — start at E1."

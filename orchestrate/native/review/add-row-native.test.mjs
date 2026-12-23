@@ -125,3 +125,16 @@ test('arguments: a repo path or --land, and the title, pass test and module', ()
   assert.match(parseArgs(['/p', '--title', 't', '--module', 'M1']).error, /--done-when is needed/);
   assert.match(parseArgs(['--title', 't']).error, /repo path/);
 });
+
+// D-060: a new planned row shows in a spec's roadmap block, so add-row commits the refilled spec with the row.
+test('a spec with a roadmap block: add-row refills it and lists it among the files to commit', () => {
+  const root = product();
+  const spec = join(root, 'docs', 'product-spec.md');
+  writeFileSync(spec, '# Product\n\n<!-- blueprint:roadmap -->\n<!-- /blueprint:roadmap -->\n');
+  const r = addRowNative({ ...ROW, root, now: NOW });
+  assert.equal(r.ok, true, r.text);
+  assert.ok(r.changed.includes(spec), `the spec is among the files to commit: ${r.changed.join(', ')}`);
+  assert.match(readFileSync(spec, 'utf8'), /^\| R-M1-2 \| Export the weekly list/m);
+  const check = spawnSync(process.execPath, [join(BOB, 'scripts', 'blueprint', 'fact-twice-check.mjs'), root], { encoding: 'utf8' });
+  assert.doesNotMatch(check.stdout, /differs from a fresh fill/, check.stdout);
+});

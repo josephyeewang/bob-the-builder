@@ -18,7 +18,10 @@
 // the file's own hooks could clash; R-TS-1), two optional
 // templates, and whether the commit-time document check blocks or only warns. The Blueprint & Roadmap (D-043):
 // a project with no docs/blueprint/ gets Bob's template there, plus its checks and their workflow; an existing
-// docs/blueprint/ is never touched, and older roadmap documents are only named, never moved. Two more are hand steps it reports
+// docs/blueprint/ is never touched, and older roadmap documents are only named, never moved. Adopt before create
+// (D-059): when the project already keeps a Blueprint, spec or plan under another name, it makes no new Blueprint; it
+// prints "Found: <list>. Which is THE Blueprint, and which is THE spec?" and writes .bob/truth.json only from the
+// owner's answer (--original <path> --spec <path|none>, or --new for a fresh one). Two more are hand steps it reports
 // and never applies, because the project fills the file in itself (D-036): the Works column of its Capability
 // Traceability Matrix, and its copy of the wiring check (templates/wired.test.mjs, with its own CONFIG).
 //
@@ -44,7 +47,8 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findMatrix, projectFiles } from "./lib/capability-matrix.mjs";
-import { installBlueprint } from "./lib/install-blueprint.mjs";
+import { ADOPT_NEXT, ensureTruth, installBlueprint, ORIGINAL_NAME, readBack } from "./lib/install-blueprint.mjs";
+import { readTruth } from "./lib/truth.mjs";
 import { AGENTS_POINTER, CODEX_GUARD, importsAgents } from "./lib/bob-project.mjs";
 
 const BOB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -53,7 +57,7 @@ const FORMAT = 1;
 
 // ── Arguments ────────────────────────────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
-const opt = { project: process.cwd(), apply: null, enforce: null, interactive: false, record: false, today: null, listDiffs: false };
+const opt = { project: process.cwd(), apply: null, enforce: null, interactive: false, record: false, today: null, listDiffs: false, blueprint: null, spec: undefined, page: null, isNew: false };
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === "--project") opt.project = resolve(argv[++i] || ".");
@@ -63,6 +67,12 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === "--record-install") opt.record = true;
   else if (a === "--list-differences") opt.listDiffs = true;
   else if (a === "--today") opt.today = argv[++i];
+  // The owner's answer to "Which is THE Blueprint, and which is THE spec?" (D-059).
+  else if (a === "--blueprint") opt.blueprint = argv[++i];
+  else if (a === "--spec") opt.spec = argv[++i];
+  else if (a === "--page") opt.page = argv[++i];
+  else if (a === "--original") opt.original = argv[++i];
+  else if (a === "--new") opt.isNew = true;
   else if (a === "--help" || a === "-h") { usage(); process.exit(0); }
   else { console.error(`bob-upgrade: unknown option "${a}"`); usage(); process.exit(2); }
 }
@@ -72,7 +82,12 @@ function usage() {
   ${CMD} --apply all          apply every safe update (newer versions + missing pieces)
   ${CMD} --apply <a,b>        apply just the named items (names are in the report)
   ${CMD} --interactive        ask yes/no for each item
-  ${CMD} --enforce <a,b>      switch safety checks in trial mode (or the commit-time document check) on, so they stop work`);
+  ${CMD} --enforce <a,b>      switch safety checks in trial mode (or the commit-time document check) on, so they stop work
+  With --apply, the owner's answer when UPGRADE found an original Blueprint or spec (D-059):
+    --original <path> --spec <path|none>                    adopt that page, PRD or design as the original; THE Blueprint
+                                                            stays a facts folder (docs/blueprint/), filled from it
+    --blueprint docs/blueprint                              docs/blueprint already holds the facts
+    --new [--spec <path|none>]                              make a new Blueprint from Bob's template anyway`);
 }
 const fail = (msg) => { console.error(`bob-upgrade: ${msg}`); process.exit(2); };
 
@@ -168,7 +183,13 @@ const PIECES = [
   // A product copies the after-merge flag by hand (orchestrate/native/README.md); Bob refreshes a copy it finds, since an
   // old copy misreads a newer review pass (D-045 added "ask=" to it) and flags every merge. Never added where absent.
   { id: "after-merge-check", kind: "file", path: ".github/workflows/after-merge-check.mjs", source: "orchestrate/native/review/after-merge-check.mjs", bobPath: "orchestrate/native/review/after-merge-check.mjs", decisions: ["D-045"], onlyIfPresent: true,
+    needs: ["after-merge-blocks-judge"],
     what: "the after-merge flag's script (opens an issue when a merge skipped review); an old copy misreads the current review pass" },
+  // The judge the after-merge flag imports from beside itself (D-060): a roadmap tick may carry a spec's refilled Blueprint
+  // blocks and nothing else. It sits in .github/workflows/, never read from the pushed code, so a push can't rewrite it
+  // without the workflows permission. Shown only where the flag itself is.
+  { id: "after-merge-blocks-judge", kind: "file", path: ".github/workflows/blocks-judge.mjs", source: "orchestrate/native/review/blocks-judge.mjs", bobPath: "orchestrate/native/review/blocks-judge.mjs", decisions: ["D-060"], onlyBeside: "after-merge-check",
+    what: "the after-merge flag's block judge: a roadmap tick may change another file only inside its Blueprint blocks" },
 
   { id: "guard-settings-block-no-verify", kind: "setting", event: "PreToolUse", matcher: "Bash", marker: "block-no-verify.js", hookFile: "block-no-verify.js",
     needs: ["guard-block-no-verify", "guard-shell-scan"], warnable: true, decisions: ["D-017"], equiv: "no-verify",
@@ -189,8 +210,8 @@ const PIECES = [
   { id: "blueprint-schema-check", kind: "file", path: "scripts/blueprint/schema-check.mjs", source: "scripts/blueprint/schema-check.mjs", decisions: ["D-029", "D-043"], with: "blueprint",
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
     what: "the Blueprint's first check: every fact file in docs/blueprint/ has its fields" },
-  { id: "blueprint-fact-twice-check", kind: "file", path: "scripts/blueprint/fact-twice-check.mjs", source: "scripts/blueprint/fact-twice-check.mjs", decisions: ["D-029", "D-043"], with: "blueprint",
-    needs: ["blueprint-rules", "blueprint-yaml-reader"],
+  { id: "blueprint-fact-twice-check", kind: "file", path: "scripts/blueprint/fact-twice-check.mjs", source: "scripts/blueprint/fact-twice-check.mjs", decisions: ["D-029", "D-043", "D-060"], with: "blueprint",
+    needs: ["blueprint-rules", "blueprint-yaml-reader", "blueprint-truth-reader"],
     what: "the Blueprint's second check: no date, target, rule or capability is typed twice" },
   { id: "blueprint-as-of-check", kind: "file", path: "scripts/blueprint/as-of-check.mjs", source: "scripts/blueprint/as-of-check.mjs", decisions: ["D-046"], with: "blueprint",
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
@@ -198,11 +219,16 @@ const PIECES = [
   { id: "blueprint-deck-check", kind: "file", path: "scripts/blueprint/deck-check.mjs", source: "scripts/blueprint/deck-check.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the Blueprint's deck check: warns when the saved slide deck no longer matches the fact files or was edited by hand" },
   { id: "blueprint-status-twice-check", kind: "file", path: "scripts/blueprint/status-twice-check.mjs", source: "scripts/blueprint/status-twice-check.mjs", decisions: ["D-043"], with: "blueprint",
-    needs: ["blueprint-rules", "blueprint-yaml-reader"],
+    needs: ["blueprint-rules", "blueprint-yaml-reader", "blueprint-truth-reader"],
     what: "the Blueprint's status check: warns when AGENTS.md, README.md or docs/ keep their own status section instead of a pointer to the Blueprint" },
   { id: "blueprint-goal-change-check", kind: "file", path: "scripts/blueprint/goal-change-check.mjs", source: "scripts/blueprint/goal-change-check.mjs", decisions: ["D-058"], with: "blueprint",
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
     what: "the Blueprint's goal check: a pull request that changes the goal must cite an owner's-words quote holding the new goal sentence" },
+  { id: "blueprint-truth-check", kind: "file", path: "scripts/blueprint/truth-check.mjs", source: "scripts/blueprint/truth-check.mjs", decisions: ["D-059"], with: "blueprint",
+    needs: ["blueprint-truth-reader"],
+    what: "the Blueprint's one-truth check: .bob/truth.json names THE Blueprint, page and spec, they exist, and no instruction file or second document claims to be the status or the source of truth" },
+  { id: "blueprint-truth-reader", kind: "file", path: "scripts/lib/truth.mjs", source: "scripts/lib/truth.mjs", decisions: ["D-059"], with: "blueprint",
+    what: "the one reader of .bob/truth.json, which the one-truth, status and fact checks load" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the small file reader the four Blueprint checks use" },
   // The shared date, placeholder, value and size rules. Its own piece, needed by each check that reads it, so a project
@@ -210,8 +236,8 @@ const PIECES = [
   { id: "blueprint-rules", kind: "file", path: "scripts/blueprint/rules.mjs", source: "scripts/blueprint/rules.mjs", decisions: ["D-046"], with: "blueprint",
     what: "the Blueprint's shared rules (dates, placeholders, value and size) the Blueprint checks read" },
   { id: "blueprint-check-workflow", kind: "file", path: ".github/workflows/blueprint-check.yml", source: "templates/blueprint-check.yml", decisions: ["D-043"], with: "blueprint",
-    needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-status-twice-check", "blueprint-deck-check", "blueprint-goal-change-check", "blueprint-rules", "blueprint-yaml-reader"],
-    what: "runs the six Blueprint checks (shape, facts typed twice, freshness and not-filled-in warning, status kept twice, saved deck in step, the goal changed only with the owner's words) on GitHub on every push" },
+    needs: ["blueprint", "blueprint-schema-check", "blueprint-fact-twice-check", "blueprint-as-of-check", "blueprint-status-twice-check", "blueprint-deck-check", "blueprint-goal-change-check", "blueprint-truth-check", "blueprint-truth-reader", "blueprint-rules", "blueprint-yaml-reader"],
+    what: "runs the seven Blueprint checks (shape, facts typed twice, freshness and not-filled-in warning, status kept twice, saved deck in step, the goal changed only with the owner's words, one truth) on GitHub on every push" },
 
   { id: "required-checks", kind: "owned", path: ".claude/required-checks.json", template: "templates/required-checks.json", decisions: ["D-018"],
     equiv: "merge-guard", what: "this project's list of checks a merge must pass (starts empty = \"no automatic checks on GitHub yet\")" },
@@ -227,6 +253,8 @@ const PIECES = [
     what: "optional: the list of everything promised but not yet done" },
   { id: "blueprint", kind: "blueprint", path: "docs/blueprint", decisions: ["D-029", "D-043"],
     what: "the Blueprint & Roadmap: the goal, objectives, \"not doing\", capabilities, modules and roadmap rows, each written once, in Bob's template" },
+  { id: "truth", kind: "truth", path: ".bob/truth.json", decisions: ["D-059"], with: "blueprint",
+    what: "the one pointer naming THE Blueprint, its page and THE spec, which every session and helper reads first" },
   { id: "commit-sweep", kind: "sweep", decisions: ["D-019"],
     what: "the document check that runs on every commit — blocks the commit, or only warns" },
   // ── The front door's files and Bob in every AI (R-TS-1). Each is written once and never overwritten; the two
@@ -481,6 +509,10 @@ const LABEL = {
   "optional-present": "Present",
   "blueprint-present": "Present",
   "blueprint-missing": "Missing — no Blueprint & Roadmap yet (docs/blueprint/)",
+  "truth-present": "Present",
+  "truth-missing": "Missing — no .bob/truth.json saying which file is THE Blueprint and THE spec",
+  "truth-wait": "Waiting for .bob/truth.json — not copied yet, so the Blueprint checks stay green until the owner names THE Blueprint",
+  "truth-na": "Not used yet (no Blueprint: it is written when the Blueprint is made or adopted)",
   "optional-absent": "Optional — not installed (only added if you name it)",
   "sweep-block": "On — a commit with serious document problems is stopped",
   "sweep-ready": "Warning only — the check passes today, so it can safely be switched to stopping commits",
@@ -551,6 +583,11 @@ function blockNeedsHand(piece) {
 let settingsWarn = false;
 function statusOf(piece, { runChecks = true } = {}) {
   const rec = manifest?.pieces?.[piece.id];
+  // The one-truth check fails a project with docs/blueprint/ and no pointer. While the pointer waits for the owner's
+  // answer, the check is not copied, so UPGRADE never turns the project's checks red on its own; the report says so.
+  if (piece.id === "blueprint-truth-check" && !readTruth(PROJ).exists && existsSync(pj("docs/blueprint")) && projectContent(piece) === null && DIFFS[piece.id] === undefined) {
+    return { status: "truth-wait" };
+  }
   if (piece.kind === "import") {
     if (!existsSync(pj("AGENTS.md"))) return { status: "hidden" };
     if (DIFFS[piece.id] !== undefined) return { status: "purpose" };
@@ -572,6 +609,7 @@ function statusOf(piece, { runChecks = true } = {}) {
     }
     if (piece.onlyIfWarn && cur === null && !settingsWarn) return { status: "hidden" };
     if (piece.onlyIfPresent && cur === null) return { status: "hidden" };
+    if (piece.onlyBeside && cur === null && projectContent(byId[piece.onlyBeside]) === null) return { status: "hidden" };
     const bob = bobContent(piece);
     if (cur === null) {
       if (DIFFS[piece.id] !== undefined) return { status: "purpose" };
@@ -604,8 +642,15 @@ function statusOf(piece, { runChecks = true } = {}) {
   }
   if (piece.kind === "optional") return { status: existsSync(pj(piece.path)) ? "optional-present" : "optional-absent" };
   if (piece.kind === "blueprint") {
-    if (existsSync(pj(piece.path))) return { status: "blueprint-present" };
+    // A Blueprint adopted elsewhere (named in .bob/truth.json) is THE Blueprint: Bob never adds a second one (D-059).
+    if (existsSync(pj(piece.path)) || readTruth(PROJ).exists) return { status: "blueprint-present" };
     return { status: DIFFS[piece.id] !== undefined ? "purpose" : "blueprint-missing" };
+  }
+  if (piece.kind === "truth") {
+    if (readTruth(PROJ).exists) return { status: "truth-present" };
+    if (DIFFS[piece.id] !== undefined) return { status: "purpose" };
+    // With no Blueprint yet, the blueprint piece writes the pointer when it makes or adopts one.
+    return { status: existsSync(pj("docs/blueprint")) ? "truth-missing" : "truth-na" };
   }
   if (piece.kind === "hand") return handStatus(piece);
   if (piece.kind === "pointer") {
@@ -628,10 +673,12 @@ function statusOf(piece, { runChecks = true } = {}) {
   return { status: "hidden" };
 }
 // Settings entries first, so the warn-only helper knows whether it is needed.
-const ORDER = [...PIECES.filter((p) => p.kind === "setting"), ...PIECES.filter((p) => p.kind !== "setting")];
+// Then the Blueprint and its pointer, so a pointer written in this run lets the one-truth check be copied in the same run.
+const FIRST = new Set(["blueprint", "truth"]);
+const ORDER = [...PIECES.filter((p) => p.kind === "setting"), ...PIECES.filter((p) => FIRST.has(p.kind)), ...PIECES.filter((p) => p.kind !== "setting" && !FIRST.has(p.kind))];
 
 // ── Applying ─────────────────────────────────────────────────────────────────────────────────────
-const SAFE_FOR_ALL = new Set(["newer", "missing", "owned-missing", "pointer-missing", "import-missing", "blueprint-missing"]);
+const SAFE_FOR_ALL = new Set(["newer", "missing", "owned-missing", "pointer-missing", "import-missing", "blueprint-missing", "truth-missing"]);
 const backupDir = pj(join(".bob", "backups", TODAY));
 const changedFiles = [];
 function backup(rel) {
@@ -696,7 +743,9 @@ function applyOwned(piece) {
 // ── The Blueprint (D-043): Bob's template, copied once; an existing docs/blueprint/ is never touched ─────────────
 // A project's older roadmap or blueprint documents are only NAMED: moving their content into the fact files is a
 // follow-up for the owner's session, because only the owner can say which of two disagreeing copies is true.
-const ROADMAP_NAME = /roadmap|blueprint|^project-state\.md$|^build-manifest\.md$/i;
+// The names come from the installer's adopt-before-create search (D-059), so the two never disagree: roadmap and
+// blueprint files, overview pages, product specs, PRDs, PROJECT-STATE and build manifests.
+const ROADMAP_NAME = ORIGINAL_NAME;
 function existingRoadmapDocs() {
   const ours = new Set(PIECES.filter((p) => p.path).map((p) => p.path));
   const found = projectFiles(PROJ, [".md", ".txt", ".html"], { maxDepth: 5 })
@@ -719,16 +768,83 @@ const FIRST_DATE_NOTE = (indent) =>
   `${indent}check red on every dated line in this project's documents from that date on (a launch date typed in the Product Spec, say).\n` +
   `${indent}To fix each line: link to the milestone or row that now owns the date instead of re-typing it; wrap old history in\n` +
   `${indent}<!-- frozen --> ... <!-- /frozen -->; or quote it. node scripts/blueprint/fact-twice-check.mjs . lists every line.`;
+const ANSWER_CMD = `${CMD} --apply blueprint`;
+const bpOptions = () => ({ product: PROJECT_NAME, blueprint: opt.blueprint, spec: opt.spec, page: opt.page, original: opt.original, isNew: opt.isNew });
 function applyBlueprint() {
-  if (existsSync(pj("docs/blueprint"))) return "already present — left alone (Bob never overwrites a Blueprint)";
-  const r = installBlueprint(PROJ, { product: PROJECT_NAME });
+  if (opt.blueprint || opt.original) {
+    // The owner answered (D-059): a facts folder is adopted as THE Blueprint; a page, PRD or design is recorded as the
+    // original, with the facts folder made from the template if there is none, and filled from it later.
+    let r;
+    try { r = installBlueprint(PROJ, bpOptions()); } catch (e) { return `not changed — ${e.message}`; }
+    if (r.adopted) {
+      changedFiles.push(".bob/truth.json");
+      if (r.created && !changedFiles.includes("docs/blueprint/")) changedFiles.push("docs/blueprint/");
+      afterPointerNote();
+      if (r.originals.length) return `adopted ${r.originals.join(", ")} as the original: recorded in .bob/truth.json; THE Blueprint is the facts folder docs/blueprint/${r.created ? " (made from Bob's template)" : ""}; spec ${r.truth.spec ?? "the Blueprint itself"}. ${ADOPT_NEXT}`;
+      return `adopted ${r.truth.blueprint} as THE Blueprint (page ${r.truth.page}; spec ${r.truth.spec ?? "the Blueprint itself"}): wrote .bob/truth.json; no new Blueprint was made`;
+    }
+    return "already present — .bob/truth.json already names THE Blueprint (left alone)";
+  }
+  if (existsSync(pj("docs/blueprint")) || readTruth(PROJ).exists) return "already present — left alone (Bob never overwrites a Blueprint)";
+  let r;
+  try { r = installBlueprint(PROJ, bpOptions()); } catch (e) { return `not changed — ${e.message}`; }
+  if (r.needsAnswer) return `not created — this project already keeps its own:\n${indentLines(readBack(r.found, ANSWER_CMD), "    ")}`;
   if (!r.created) return "already present — left alone (Bob never overwrites a Blueprint)";
+  if (!changedFiles.includes(".bob/truth.json") && readTruth(PROJ).exists) changedFiles.push(".bob/truth.json");
   if (!changedFiles.includes("docs/blueprint/")) changedFiles.push("docs/blueprint/");
   blueprintNote = [roadmapDocsNote("  "), FIRST_DATE_NOTE("  ")].filter(Boolean).join("\n");
   const page = r.render?.rendered ? "; built its page, docs/blueprint/BLUEPRINT.md" : `; its page is not built yet (${r.render?.why ?? "no answer"}): run render-blueprint.mjs`;
-  return `created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)${page}`;
+  const spec = readTruth(PROJ).truth?.spec;
+  const specNote = spec ? `; .bob/truth.json names ${spec} as the spec` : "; .bob/truth.json names no spec file (none exists yet; the Blueprint is the spec until one does, and truth-check asks for it to be named once docs/product-spec.md is written)";
+  return `created docs/blueprint/ from Bob's template (product name filled in; the as-of date is set when it is first filled)${page}${specNote}`;
 }
 let blueprintNote = null;
+
+// ── The one pointer (D-059): .bob/truth.json names THE Blueprint, page and spec ──────────────────────────────────
+// A project that already has docs/blueprint/: when it is the only original found, the pointer names it (there is
+// nothing to choose). When other originals sit beside it (a spec, an overview page, a PROJECT-STATE note), UPGRADE
+// writes nothing and asks the owner which is THE Blueprint and which is THE spec; their answer comes back as flags.
+// Once the pointer exists, the one-truth and status checks hold the project to it: an AGENTS or README line naming
+// the build manifest as status, or another spec as the product context, and a status section in the build manifest,
+// now fail. So does the fact-twice check's restated-section test (D-060), which is strict once the pointer exists: a
+// goal, objectives, modules, roadmap or status section that is neither a pointer nor a generated block. Run Bob's copies
+// of all three here and say what they find, so the owner hears it now, not from a red check.
+const AFTER_POINTER = [
+  ["truth-check.mjs", "turn these into pointers to .bob/truth.json"],
+  ["status-twice-check.mjs", "turn these into pointers to .bob/truth.json"],
+  ["fact-twice-check.mjs", "turn each into a pointer to the Blueprint, a <!-- blueprint:<kind> --> block the page builder fills, or, for true history, <!-- fact-twice: ok <reason> -->"],
+];
+function afterPointerNote() {
+  const out = [];
+  for (const [name, fix] of AFTER_POINTER) {
+    const r = spawnSync(process.execPath, [join(BOB_ROOT, "scripts", "blueprint", name), PROJ], { encoding: "utf8" });
+    if (r.status === 0) continue;
+    const lines = (r.stdout + r.stderr).split("\n").filter((l) => /^\s+\S/.test(l)).slice(0, 12);
+    out.push(`${name} now fails here; ${fix} before the next pull request:`, ...lines);
+  }
+  if (out.length) pointerNote = out.join("\n");
+}
+let pointerNote = null;
+// Whenever the pointer exists, the fact-twice check is strict here (D-060): every run of UPGRADE, not only the one that
+// writes the pointer, says what it fails on, so the owner hears it from the report, not from a red check.
+function strictFactsNote() {
+  if (!readTruth(PROJ).exists) return null;
+  const r = spawnSync(process.execPath, [join(BOB_ROOT, "scripts", "blueprint", "fact-twice-check.mjs"), PROJ], { encoding: "utf8" });
+  if (r.status === 0) return null;
+  // Exit 2 is a setup error (a fact file it can't read), not findings: say so, in the check's own words.
+  if (r.status !== 1) return `\nfact-twice-check.mjs could not run here (exit ${r.status}), so its strict test is not known; its own words:\n${(r.stdout + r.stderr).trim().split("\n").slice(0, 6).map((l) => `  ${l}`).join("\n")}`;
+  const lines = (r.stdout + r.stderr).split("\n").filter((l) => /^\s+\S/.test(l)).slice(0, 12);
+  return `\nThis project has .bob/truth.json, so fact-twice-check.mjs is strict here and fails on these; turn each into a pointer to the Blueprint, a <!-- blueprint:<kind> --> block the page builder fills, or, for true history, <!-- fact-twice: ok <reason> -->:\n${lines.map((l) => `  ${l.trim()}`).join("\n")}`;
+}
+function applyTruth() {
+  if (readTruth(PROJ).exists) return "already present — left alone";
+  if (opt.blueprint || opt.original) return applyBlueprint();
+  if (!existsSync(pj("docs/blueprint"))) return "not needed yet — it is written when the Blueprint is made or adopted";
+  const r = ensureTruth(PROJ, { product: PROJECT_NAME, spec: opt.spec === "none" ? null : opt.spec, isNew: opt.isNew });
+  if (r.status === "written") { changedFiles.push(".bob/truth.json"); afterPointerNote(); return "wrote .bob/truth.json: docs/blueprint/ is the only Blueprint found, so it is THE Blueprint"; }
+  if (r.status === "needs-answer") return `not written — more than one candidate:\n${indentLines(readBack(r.found, `${CMD} --apply truth`), "    ")}`;
+  return "already present — left alone";
+}
 
 // ── The goal cites the owner's words (D-058) ──────────────────────────────────────────────────────────────────────
 // An existing Blueprint whose goal names no goal_source: UPGRADE never edits decided.yaml. It shows the current goal
@@ -835,18 +951,11 @@ function applySweep() {
   return "switched on: a commit with serious document problems is now stopped";
 }
 
-const UP_TO_DATE = new Set(["current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "sweep-block", "hand-done", "hand-na"]);
+const UP_TO_DATE = new Set(["current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "truth-present", "truth-na", "sweep-block", "hand-done", "hand-na"]);
 const OWN_NOTE = (own) => `this project has its own version (${own}) — left alone; if it's a deliberate difference, list it in .bob/differences.md`;
 const named = (p) => `${p.what} [${p.id}]`;
-function applyOne(piece, st, { explicit }) {
-  if (st.status === "purpose") return explicit ? `left alone — listed in .bob/differences.md ("${DIFFS[piece.id] || "no reason given"}"). Remove that line first if you want Bob's version.` : null;
-  if (st.status === "blueprint-present") return explicit ? "already present — left alone (Bob never overwrites a Blueprint)" : null;
-  if (UP_TO_DATE.has(st.status)) return explicit ? "already up to date" : null;
-  if (st.status === "own" && !explicit) return null;
-  if (st.status === "import-unlinked") return explicit ? `not changed — ${IMPORT_HAND}` : null;
-  if (st.status === "block-hand") return explicit ? `not changed — ${st.why}:\n${indentLines(st.lines, "        ")}` : null;
-  if (st.status === "needs-testcmd" && (!explicit || piece.kind === "setting")) return explicit ? `not switched on — ${NEEDS_TESTCMD}` : null;
-  if (!explicit && !SAFE_FOR_ALL.has(st.status)) return null;
+// The pieces a piece needs, brought in when missing or older; each says so on its own line.
+function bringNeeds(piece) {
   for (const dep of piece.needs || []) {
     const d = byId[dep];
     const ds = statusOf(d, { runChecks: false });
@@ -855,6 +964,18 @@ function applyOne(piece, st, { explicit }) {
       console.log(`  ${named(d)}: ${res} (needed by ${piece.id})`);
     }
   }
+}
+function applyOne(piece, st, { explicit }) {
+  if (st.status === "purpose") return explicit ? `left alone — listed in .bob/differences.md ("${DIFFS[piece.id] || "no reason given"}"). Remove that line first if you want Bob's version.` : null;
+  if (st.status === "blueprint-present") return explicit ? "already present — left alone (Bob never overwrites a Blueprint)" : null;
+  // Named on its own, a piece that is up to date still brings what it needs (the after-merge flag's block judge, D-060).
+  if (UP_TO_DATE.has(st.status)) { if (explicit) bringNeeds(piece); return explicit ? "already up to date" : null; }
+  if (st.status === "own" && !explicit) return null;
+  if (st.status === "import-unlinked") return explicit ? `not changed — ${IMPORT_HAND}` : null;
+  if (st.status === "block-hand") return explicit ? `not changed — ${st.why}:\n${indentLines(st.lines, "        ")}` : null;
+  if (st.status === "needs-testcmd" && (!explicit || piece.kind === "setting")) return explicit ? `not switched on — ${NEEDS_TESTCMD}` : null;
+  if (!explicit && !SAFE_FOR_ALL.has(st.status)) return null;
+  bringNeeds(piece);
   if (piece.kind === "file") return applyFile(piece);
   if (piece.kind === "block") return applyBlock(piece);
   if (piece.kind === "import") return applyImport();
@@ -868,6 +989,7 @@ function applyOne(piece, st, { explicit }) {
   }
   if (piece.kind === "owned" || piece.kind === "optional") return applyOwned(piece);
   if (piece.kind === "blueprint") return applyBlueprint();
+  if (piece.kind === "truth") return applyTruth();
   if (piece.kind === "hand") return "not changed — a hand step: Bob never edits this file for you. The report (run without --apply) says what to do.";
   if (piece.kind === "pointer") return applyPointer();
   if (piece.kind === "sweep") return applySweep();
@@ -943,7 +1065,7 @@ async function chooseInteractively() {
   const picked = [];
   for (const p of PIECES) {
     const st = statuses[p.id];
-    if (!["newer", "missing", "removed", "changed", "differs", "owned-missing", "owned-damaged", "pointer-missing", "import-missing", "blueprint-missing", "sweep-ready", "optional-absent"].includes(st.status)) continue;
+    if (!["newer", "missing", "removed", "changed", "differs", "owned-missing", "owned-damaged", "pointer-missing", "import-missing", "blueprint-missing", "truth-missing", "sweep-ready", "optional-absent"].includes(st.status)) continue;
     const ans = await rl.question(`${p.what} [${p.id}] — ${LABEL[st.status]}. Apply? [y/N] `);
     if (/^y/i.test(ans.trim())) picked.push(p.id);
   }
@@ -979,6 +1101,8 @@ if (opt.apply || opt.interactive) {
     for (const l of notApplied) console.log(`  ${l}`);
   }
   if (blueprintNote) console.log(`\nThe new Blueprint holds only the template so far:\n${blueprintNote}`);
+  if (pointerNote) console.log(`\nThe one pointer is written (D-059), so the checks now hold this project to it:\n${indentLines(pointerNote, "  ")}`);
+  else { const facts = strictFactsNote(); if (facts) console.log(facts); }
   if (changedFiles.length) {
     console.log(`\nFiles changed: ${changedFiles.join(", ")}`);
     if (existsSync(backupDir)) console.log(`Backups of the previous copies: ${join(".bob", "backups", TODAY)}/`);
@@ -1003,8 +1127,8 @@ const reasonless = Object.entries(DIFFS).filter(([, r]) => !r).map(([id]) => id)
 if (reasonless.length) console.log(`⚠ .bob/differences.md lists ${reasonless.join(", ")} with no reason — add one line saying why.`);
 console.log("(\"Safety checks\" below are small programs Claude Code runs automatically before or after Claude acts [hooks]. Names in [brackets] are what you type to apply one.)");
 
-const GROUPS = ["owned-damaged", "newer", "missing", "removed", "owned-missing", "pointer-missing", "import-missing", "blueprint-missing", "needs-testcmd", "hand-needed", "hand-newer", "block-hand", "import-unlinked", "own", "changed", "differs", "hand-changed", "purpose", "sweep-failing", "sweep-ready", "sweep-block", "optional-absent", "current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "hand-done", "sweep-na", "hand-na"];
-const QUIET = new Set(["current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "hand-done", "sweep-na", "hand-na"]);
+const GROUPS = ["owned-damaged", "newer", "missing", "removed", "owned-missing", "pointer-missing", "import-missing", "blueprint-missing", "truth-missing", "truth-wait", "needs-testcmd", "hand-needed", "hand-newer", "block-hand", "import-unlinked", "own", "changed", "differs", "hand-changed", "purpose", "sweep-failing", "sweep-ready", "sweep-block", "optional-absent", "current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "truth-present", "truth-na", "hand-done", "sweep-na", "hand-na"];
+const QUIET = new Set(["current", "owned-present", "pointer-present", "import-present", "optional-present", "blueprint-present", "truth-present", "truth-na", "hand-done", "sweep-na", "hand-na"]);
 // Groups that share a heading (two kinds of "Present") print as one.
 const byLabel = new Map();
 for (const g of GROUPS) {
@@ -1029,10 +1153,20 @@ for (const [label, rows] of byLabel) {
       if (g === "removed") console.log(`      If it was removed on purpose, add a line to .bob/differences.md: - ${p.id}: <why>`);
     } else if (g === "blueprint-missing") {
       console.log(`      Why Bob has it: ${explain(p.decisions)}`);
-      console.log(`      Applying it copies Bob's template into docs/blueprint/ (product name filled in; the as-of date is set when it is first filled) and nothing else; an existing docs/blueprint/ is never touched. Until then its checks pass on the project's existing documents.`);
+      console.log(`      Applying it copies Bob's template into docs/blueprint/ (product name filled in; the as-of date is set when it is first filled) and writes .bob/truth.json naming it; an existing docs/blueprint/ is never touched. Until then its checks pass on the project's existing documents.`);
+      console.log(`      Adopt before create (D-059): if this project already keeps a Blueprint, spec or plan under another name, applying it makes no new Blueprint. It asks "Which is THE Blueprint, and which is THE spec?" and waits for the owner's answer: --apply blueprint --original <path> --spec <path|none>, or --new to start a fresh one.`);
       const note = roadmapDocsNote("      ");
       if (note) console.log(note);
       console.log(FIRST_DATE_NOTE("      "));
+    } else if (g === "truth-wait") {
+      console.log(`      Why Bob has it: ${explain(p.decisions)}`);
+      console.log("      It fails a project that has docs/blueprint/ but no .bob/truth.json, so copying it now would turn this project's Blueprint checks red on every pull request. It is copied once the pointer exists: answer the [truth] item first, then run UPGRADE again.");
+    } else if (g === "truth-missing") {
+      console.log(`      Why Bob has it: ${explain(p.decisions)}`);
+      const found = existingRoadmapDocs();
+      console.log(found.length
+        ? `      This project keeps docs/blueprint/ and also ${found.join(", ")}. Applying it asks the owner which is THE Blueprint and which is THE spec, and writes nothing until they answer (--original <path> --spec <path|none>, or --new to keep docs/blueprint/). Until then the one-truth check is not copied, so nothing turns red. Once it is written, an AGENTS or README line naming the build manifest as status or another spec as the product context, and a status section in the build manifest, fail; applying it lists them.`
+        : "      docs/blueprint/ is the only Blueprint here, so applying it writes .bob/truth.json naming it.");
     } else if (g === "import-unlinked") {
       console.log(`      ${IMPORT_HAND}`);
     } else if (g === "block-hand") {
@@ -1077,6 +1211,8 @@ if (CITED.size) {
 }
 const goalNote = goalSourceNote();
 if (goalNote) console.log(goalNote);
+const factsNote = strictFactsNote();
+if (factsNote) console.log(factsNote);
 const actionable = PIECES.filter((p) => SAFE_FOR_ALL.has(statuses[p.id].status));
 console.log("\nWhat to do next");
 if (actionable.length) {

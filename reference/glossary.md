@@ -7,11 +7,12 @@
 
 ### The five core documents
 
-- **Product Spec** — The "WHAT" document. Plain-English description of what you're building, who it's for, what problem it solves, and how you'll know it worked. Lives at `docs/product-spec.md`. Comes first because every later document refers to it.
+- **Product Spec** — The "WHAT" document. Plain-English description of what you're building, who it's for, what problem it solves, and how you'll know it worked. Lives at the path `.bob/truth.json` names as the spec (`docs/product-spec.md` by default). Comes first because every later document refers to it.
 - **Behavioral Core** — The "HOW IT THINKS" document. Only exists if your product has an AI making decisions. Defines confidence thresholds, tone, what the AI is allowed to do without asking, and what it must refuse. Lives at `docs/behavioral-core.md`.
 - **Architecture Contract** — The "HOW IT'S BUILT" document. Tech stack, security baseline, threat model, observability plan, cost budget, what the system explicitly does NOT support. Lives at `docs/architecture.md`.
 - **Domain Specs** — One document per subsystem (e.g., "messaging", "billing", "scheduler"). Details: data models, APIs, state machines, edge cases. Live in `docs/domains/`.
-- **Build Manifest** — The "WHERE WE ARE" document. Phases, current status, what's done, what's deferred, deviations from plan. Lives at `docs/build-manifest.md`. The only document that tracks *current state* — all others describe *desired state*.
+- **Build Manifest** — The build-notes document: hot paths, what's deferred, deviations from plan, propagation flags. Lives at `docs/build-manifest.md`. It holds no status: where we are (phases, what's done) is the Blueprint that `.bob/truth.json` names, whose rows track *current state* (D-059).
+- **`.bob/truth.json`** — The one pointer per project: which file is THE Blueprint, its page, and THE product spec. Every session and helper reads it first, so "the blueprint" always means the same file (D-059).
 
 ### Gates (places we pause)
 

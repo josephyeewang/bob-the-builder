@@ -1,0 +1,16 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-BP-9"
+what: "One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones"
+module: "BP"
+milestone:
+capability:
+owner: "ORCHESTRATE lead"
+date: "2026-12-23"
+trigger: "the owner, 23 Dec 2026: go for it (one-truth plan)"
+done_when: ".bob/truth.json names THE Blueprint, page and spec, with one shared reader; truth-check fails a missing pointer, a missing path, an instruction file naming another status or spec file, and two documents claiming to be the source of truth; session start, helpers and Rule 35 read the pointer first and never make another Blueprint; setup and UPGRADE look for originals first and ask which is THE Blueprint and THE spec before writing anything; the build manifest keeps build notes only"
+value: "5"
+size: "M"
+serves: ["O8"]
+status: "done"
+receipts:
+  - "merged josephyeewang/bob-the-builder#785 at f668c917938c"

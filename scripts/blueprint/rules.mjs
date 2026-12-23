@@ -1,5 +1,6 @@
 // rules.mjs — the Blueprint's small shared rules, in one place: what a date looks like, what an unfilled placeholder
-// looks like, the deliberate "no date", the value and size of a roadmap row (D-046), and what a row serves (D-052).
+// looks like, the deliberate "no date", the value and size of a roadmap row (D-046), what a row serves (D-052), what a
+// pointer to the Blueprint is, and the generated blocks a spec shows the Blueprint's facts with (D-060).
 //
 // schema-check.mjs checks the fact files with them, render-blueprint.mjs ranks and words the page with them,
 // fact-twice-check.mjs finds the owned dates with them, and as-of-check.mjs reads the as-of date with them; those two and
@@ -200,3 +201,124 @@ export const ownerLinesHoldingGoal = (text, goal) => ownerWordsPassages(text).fi
 
 /** The decision-log entries a diff adds that quote the owner. → [entry id, e.g. "D-055"] */
 export const ownerQuotesIn = (diff) => [...new Set(addedEntries(diff).filter((e) => e.quoted).map((e) => e.id))];
+
+// ── A pointer to the Blueprint (D-043, D-060) ────────────────────────────────────────────────────────────────────────
+// A section outside the Blueprint that only points at it: at most POINTER_MAX_LINES non-empty lines and
+// POINTER_MAX_WORDS words, linking to the page. status-twice-check.mjs (a status section) and fact-twice-check.mjs (a
+// goal, objectives, modules or roadmap section) both judge with it, so the two agree on what a pointer is.
+export const POINTER_LINK = 'blueprint/BLUEPRINT.md';
+export const POINTER_MAX_LINES = 3;
+// One long line can restate as much as a page, so a pointer is also short: at most this many words.
+export const POINTER_MAX_WORDS = 60;
+// A section's text as read: its lines joined, link targets and *_` marks dropped. Both word limits count with it.
+export const plainText = (body) => body.join(' ').replace(/\]\([^)]*\)/g, ']').replace(/[*_`]/g, '');
+export const wordCount = (body) => plainText(body).split(/\s+/).filter(Boolean).length;
+// → null when `body` (a section's non-empty lines, trimmed) is a pointer, else why it is not. `extraLinks`: other texts
+// a pointer may link to instead (the status check reads them from the project's truth file, D-059).
+export function pointerProblem(body, extraLinks = []) {
+  const words = wordCount(body);
+  if (!body.some((l) => l.includes(POINTER_LINK) || extraLinks.some((x) => l.includes(x)))) return `it does not link to ${POINTER_LINK}`;
+  if (body.length > POINTER_MAX_LINES) return `it links to ${POINTER_LINK} but has ${body.length} lines (a pointer has at most ${POINTER_MAX_LINES})`;
+  if (words > POINTER_MAX_WORDS) return `it links to ${POINTER_LINK} but runs to ${words} words (a pointer has at most ${POINTER_MAX_WORDS})`;
+  return null;
+}
+
+// ── Generated blocks: a spec SHOWS the Blueprint's facts, never copies them (D-060) ──────────────────────────────────
+// A hand-written chapter may hold a marked region the page builder fills from the fact files:
+//   <!-- blueprint:goal -->            decided.yaml goal
+//   <!-- blueprint:objectives -->      decided.yaml objectives (id, name, promise, target)
+//   <!-- blueprint:not-doing -->       decided.yaml not_doing
+//   <!-- blueprint:modules -->         blueprint.yaml modules (id, name, role)
+//   <!-- blueprint:roadmap -->         the open rows (planned, building) from rows/*.yaml
+// each closed by <!-- /blueprint:<kind> --> on its own line. render-blueprint.mjs rewrites what sits between the two
+// markers; fact-twice-check.mjs fails a block whose text differs from a fresh fill, the same way a saved page must match
+// a fresh build. Edit the fact file and re-render; never edit inside a block.
+export const BLOCK_KINDS = Object.freeze(['goal', 'objectives', 'not-doing', 'modules', 'roadmap']);
+// The files beyond the chapters, cards and handwritten list that are read (fact-twice-check.mjs) and filled
+// (render-blueprint.mjs): the root files every assistant reads first, and the status files older Bob projects keep.
+export const BLOCK_ROOT_FILES = Object.freeze(['README.md', 'AGENTS.md', 'CLAUDE.md', 'docs/build-manifest.md', 'docs/PROJECT-STATE.md']);
+const BLOCK_OPEN = /^\s*<!--\s*blueprint:([a-z-]+)\s*-->\s*$/;
+const BLOCK_CLOSE = /^\s*<!--\s*\/blueprint:([a-z-]+)\s*-->\s*$/;
+const cell = (v) => str(v).replace(/[\r\n|]+/g, ' ').replace(/\s+/g, ' ').trim();
+const realText = (v) => { const t = cell(v); return t && !isPlaceholder(t) ? t : ''; };
+const notYet = (what, file) => `_Not written yet: ${what} in docs/blueprint/${file}._`;
+// → the markdown a block of this kind shows, from the parsed fact files { decided, blueprint, rows }.
+export function blockBody(kind, facts) {
+  const decided = facts?.decided || {}, blueprint = facts?.blueprint || {};
+  const rows = Array.isArray(facts?.rows) ? facts.rows : [];
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  if (kind === 'goal') {
+    const g = realText(decided.goal);
+    return g ? `**The goal:** ${g}` : notYet('the goal lives', 'decided.yaml');
+  }
+  if (kind === 'objectives') {
+    const os = arr(decided.objectives).filter((o) => realText(o?.promise));
+    if (!os.length) return notYet('the objectives live', 'decided.yaml');
+    return os.map((o) => {
+      const target = realText(o.target);
+      const name = realText(o.name);
+      return `- **${cell(o.id)}${name ? ` ${name}` : ''}:** ${realText(o.promise)}${target ? ` (target: ${target})` : ''}`;
+    }).join('\n');
+  }
+  if (kind === 'not-doing') {
+    const ns = arr(decided.not_doing).filter((n) => realText(n?.what));
+    if (!ns.length) return notYet('"not doing" lives', 'decided.yaml');
+    return ns.map((n) => {
+      const why = realText(n.why), again = realText(n.revisit_if);
+      return `- **${realText(n.what)}**${why ? `: ${why}` : ''}${again ? ` (revisit if: ${again})` : ''}`;
+    }).join('\n');
+  }
+  if (kind === 'modules') {
+    const ms = arr(blueprint.modules).filter((m) => realText(m?.name));
+    if (!ms.length) return notYet('the modules live', 'blueprint.yaml');
+    return ms.map((m) => { const role = realText(m.role); return `- **${cell(m.id)} ${realText(m.name)}**${role ? `: ${role}` : ''}`; }).join('\n');
+  }
+  if (kind === 'roadmap') {
+    const open = rows.filter((r) => r && OPEN_STATUS.includes(str(r.status).trim()) && realText(r.what)).sort(byDateUndatedLast);
+    if (!open.length) return '_No open roadmap row yet: each row lives in its own file in docs/blueprint/rows/._';
+    const when = (r) => (isDay(r.date) ? r.date : realText(r.trigger) ? `when: ${realText(r.trigger)}` : '');
+    return ['| ID | What | Status | Date or trigger |', '|---|---|---|---|',
+      ...open.map((r) => `| ${cell(r.id)} | ${realText(r.what)} | ${cell(r.status)} | ${when(r)} |`)].join('\n');
+  }
+  return null;
+}
+
+// The blocks in a text. → { blocks: [{ kind, open, close, body }] (0-based line numbers of the markers; body is the
+// lines between, joined), problems: [{ line, why }] } for an unknown kind, a block never closed, or a stray close.
+export function findBlocks(text) {
+  const lines = String(text).split(/\r?\n/);
+  const blocks = [], problems = [];
+  let cur = null;
+  let fence = null; // a block shown inside a ``` or ~~~ code example is an example: never filled, never judged
+  lines.forEach((l, i) => {
+    const f = /^\s*(`{3,}|~{3,})/.exec(l);
+    if (f) { if (fence === null) fence = f[1][0]; else if (f[1][0] === fence) fence = null; return; }
+    if (fence !== null) return;
+    const o = BLOCK_OPEN.exec(l), c = BLOCK_CLOSE.exec(l);
+    if (o) {
+      if (cur) problems.push({ line: cur.open + 1, why: `blueprint:${cur.kind} is not closed before the next block opens` });
+      if (!BLOCK_KINDS.includes(o[1])) { problems.push({ line: i + 1, why: `unknown block "blueprint:${o[1]}" (known: ${BLOCK_KINDS.join(', ')})` }); cur = null; return; }
+      cur = { kind: o[1], open: i };
+    } else if (c) {
+      if (!cur || c[1] !== cur.kind) { problems.push({ line: i + 1, why: `<!-- /blueprint:${c[1]} --> closes no open blueprint:${c[1]} block` }); return; }
+      blocks.push({ ...cur, close: i, body: lines.slice(cur.open + 1, i).join('\n') });
+      cur = null;
+    }
+  });
+  if (cur) problems.push({ line: cur.open + 1, why: `blueprint:${cur.kind} is never closed (add <!-- /blueprint:${cur.kind} --> on its own line)` });
+  return { blocks, problems };
+}
+
+// "Diff confined to Blueprint blocks", the tick checks' test, lives in orchestrate/native/review/blocks-judge.mjs, a file
+// with no imports that a product copies beside after-merge-check.mjs, so the code that judges a push never comes from it.
+// Its parser is a small copy of findBlocks above; blocks-judge.test.mjs keeps the two in step.
+
+// The text with every block refilled from the fact files (blocks with problems are left as they are).
+export function fillBlocks(text, facts) {
+  const { blocks } = findBlocks(text);
+  if (!blocks.length) return String(text);
+  const nl = /\r\n/.test(text) ? '\r\n' : '\n';
+  const lines = String(text).split(/\r?\n/);
+  for (const b of [...blocks].reverse()) lines.splice(b.open + 1, b.close - b.open - 1, ...blockBody(b.kind, facts).split('\n'));
+  return lines.join(nl);
+}

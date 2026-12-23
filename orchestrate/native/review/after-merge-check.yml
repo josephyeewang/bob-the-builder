@@ -2,7 +2,8 @@
 # neither came from a pull request whose head carries a bob/review success posted by an expected login, nor is a
 # roadmap tick. It undoes nothing, and it is advisory: the same push could change this workflow. A merge made with a
 # workflow's GITHUB_TOKEN starts no run, so it is not checked. This file is the template for a product: to use it,
-# copy this file and after-merge-check.mjs into the product repo's .github/workflows/ (see orchestrate/native/README.md),
+# copy this file, after-merge-check.mjs and blocks-judge.mjs (the tick's block judge, which the script imports from
+# beside itself, D-060) into the product repo's .github/workflows/ (see orchestrate/native/README.md),
 # then set the repository variable BOB_REVIEW_LOGINS (Settings → Secrets and variables → Actions → Variables) to the
 # owner's GitHub login, the one review-pr.mjs runs as. Until it is set, every merge is flagged. To check a branch other
 # than main, change both `branches` below and CHECK_BRANCH. A push whose commit message carries a CI skip marker starts no run,

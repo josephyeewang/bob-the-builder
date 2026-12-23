@@ -2,7 +2,7 @@
 
 ORCHESTRATE runs a Bob product through one loop: talk, roadmap, build, check, back to the roadmap. This folder holds its code, every module except M8. M8, the Blueprint & Roadmap, is Bob's `templates/blueprint-roadmap/` and `scripts/blueprint/`.
 
-**Status:** what is running, parked or dropped, and every date, is on [the Blueprint](../docs/blueprint/BLUEPRINT.md), the one status page.
+**Status:** what is running, parked or dropped, and every date, is on the one Blueprint that [`.bob/truth.json`](../.bob/truth.json) names.
 
 **What it is (D-041):** ORCHESTRATE is Bob's Rule 34. It builds on the native tools (helpers, worktrees, background runs, tab-to-tab messages) and adds only what they lack, in `native/`: the review before merge and the roadmap tick. The other folders (`modules/`, `setup/`, `wiring/`, and `ao/` apart from the rules, reviewer and roadmap pieces `native/` reuses) hold the earlier engine.
 

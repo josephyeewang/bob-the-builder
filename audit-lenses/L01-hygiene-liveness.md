@@ -45,7 +45,7 @@ Per D-003 (orchestrate, don't reinvent): this lens does NOT implement any toolin
 - Inputs to load:
   - Codebase access (read + execute permissions)
   - `docs/architecture-contract.md` for threat model + observability plan
-  - `docs/build-manifest.md` for phase status + Capability Traceability Matrix
+  - the Blueprint `.bob/truth.json` names for phase status (its rows), and `docs/build-manifest.md` for the Capability Traceability Matrix
 - Install / verify tooling (per language stack):
   - **JS/TS:** `npm i -g knip`; `npm i -g playwright`; ensure `vitest` available
   - **Python:** `pip install vulture ruff deptry pytest`
@@ -206,7 +206,7 @@ Per D-003 (orchestrate, don't reinvent): this lens does NOT implement any toolin
 
 1. **No runnable target available.** Surface "Liveness unverifiable" as the headline. Static portions (L01a-e) can still run. Recommend providing a runnable target before next audit.
 2. **Required tooling missing and cannot be installed.** Document which tool, why it can't be installed, and which findings cannot be produced as a result.
-3. **No CTM / Build Manifest exists.** Scope map cannot be produced. Recommend completing Build Manifest first (Bob NEW mode Step 5).
+3. **No Blueprint rows and no CTM exist.** Scope map cannot be produced. Recommend completing Bob NEW mode Step 5 first (the phases as Blueprint milestones and rows, plus the Capability Traceability Matrix).
 
 ## Cross-lens handoff
 

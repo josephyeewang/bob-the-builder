@@ -30,6 +30,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/bob-selftest.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
+# Setup and UPGRADE also look for an original Blueprint in the shared notes folder (D-059): point that at an empty
+# folder, so a real one on this computer never changes a result.
+export BOB_NOTES_DIR="$TMP/no-shared-notes"
 PASS=0; FAIL=0
 
 # expect <name> <wanted-exit> <grep-pattern-or-empty> -- <command...>
@@ -632,7 +635,7 @@ expect "hand: --apply all leaves the matrix as it was" 0 "" -- cmp -s "$H/docs/m
 expect "hand: naming one is refused with the reason" 0 "a hand step: Bob never edits this file for you" -- ub hand --apply capability-matrix-works
 printf '# Capability Traceability Matrix\n| Capability | Phase 1 | Works | Evidence |\n|---|---|---|---|\n| sign in | E | e2e | signin.e2e.test |\n' > "$H/docs/matrix.md"
 sed "s|SOURCE: \['src'\]|SOURCE: ['lib']|" "$OB/templates/wired.test.mjs" > "$H/tests/wired.test.mjs"
-expect "hand: Works added and a set-up copy of the current wiring check -> both listed as present" 0 "^  bob-pointer, claude-import, blueprint, capability-matrix-works, wiring-check$" -- ub hand
+expect "hand: Works added and a set-up copy of the current wiring check -> both listed as present" 0 "^  bob-pointer, claude-import, blueprint, truth, capability-matrix-works, wiring-check$" -- ub hand
 expect "... and nothing is left by hand" 0 "" -- bash -c "out=\$(cd '$H' && GIT_CONFIG_GLOBAL='$UG/gitconfig' node '$OB/scripts/bob-upgrade.mjs' --today 2026-01-02) && ! grep -q 'By hand' <<<\"\$out\""
 echo "// a newer line from a later Bob" >> "$OB/templates/wired.test.mjs"
 git -C "$OB" commit -qam "Wiring check reads one more case — D-036"
@@ -643,7 +646,7 @@ echo "- wiring-check: this project scans one more import form" >> "$H/.bob/diffe
 expect "hand: listed in .bob/differences.md -> left alone" 0 "\[wiring-check\]" -- bash -c "(cd '$H' && GIT_CONFIG_GLOBAL='$UG/gitconfig' node '$OB/scripts/bob-upgrade.mjs' --today 2026-01-02) | sed -n '/^Changed here on purpose/,/^\$/p'"
 sed -i.bak '/^- wiring-check:/d' "$H/.bob/differences.md"; rm "$H/tests/wired.test.mjs"
 printf '## Phase 1 Report\n### Wiring and Simplicity\n- Gate 17: no units of work\n' > "$H/docs/phase-1-report.md"
-expect "hand: 'Gate 17: no units of work' recorded -> no wiring step asked for" 0 "^  bob-pointer, claude-import, blueprint, capability-matrix-works, wiring-check$" -- ub hand
+expect "hand: 'Gate 17: no units of work' recorded -> no wiring step asked for" 0 "^  bob-pointer, claude-import, blueprint, truth, capability-matrix-works, wiring-check$" -- ub hand
 git -C "$OB" checkout -q HEAD~1 -- templates/wired.test.mjs && git -C "$OB" commit -qam "back to the current wiring check"
 
 # ── 14. commit-sweep.sh (D-020): blocking mode judges what is being committed ─
@@ -1290,7 +1293,14 @@ expect "UPGRADE report: its older roadmap documents are named, not moved" 0 "alr
 expect "UPGRADE report: filling the Blueprint is left to the owner's session" 0 "follow-up" -- bpup old
 expect "UPGRADE report: warns that the first real date turns the fact-twice check on, and how to fix it (D-046)" 0 "link to the milestone or row that now owns the date" -- bpup old
 expect "UPGRADE report: changes nothing" 0 "" -- test ! -e "$BP/old/docs/blueprint"
-expect "UPGRADE --apply all: adds docs/blueprint/" 0 "\[blueprint\]: created docs/blueprint/" -- bpup old --apply all
+expect "UPGRADE report: says applying asks which original is THE Blueprint (D-059)" 0 "Adopt before create \(D-059\)" -- bpup old
+# Adopt before create (D-059): with originals in the folder, --apply all makes no new Blueprint and asks.
+expect "UPGRADE --apply all beside older plans: no new Blueprint, the read-back instead" 0 "Which is THE Blueprint, and which is THE spec\?" -- bpup old --apply all
+expect "... naming what it found" 0 "Found: PROJECT-STATE.md, docs/plans/roadmap.md\." -- bpup old --apply all
+expect "... and writing neither docs/blueprint/ nor .bob/truth.json" 0 "" -- bash -c "test ! -e '$BP/old/docs/blueprint' && test ! -e '$BP/old/.bob/truth.json'"
+expect "UPGRADE --apply all --new (the owner says start a new one): adds docs/blueprint/" 0 "\[blueprint\]: created docs/blueprint/" -- bpup old --apply all --new
+expect "... and .bob/truth.json naming it" 0 '"blueprint": "docs/blueprint"' -- cat "$BP/old/.bob/truth.json"
+expect "... and the one-truth check, which its workflow runs and which passes" 0 "one truth — Blueprint docs/blueprint" -- bash -c "cd '$BP/old' && grep -q 'node scripts/blueprint/truth-check.mjs' .github/workflows/blueprint-check.yml && node scripts/blueprint/truth-check.mjs ."
 expect "... with the product name filled in" 0 '^product: "old"$' -- grep -E '^product:' "$BP/old/docs/blueprint/blueprint.yaml"
 expect "... and its page built once (UPGRADE's blueprint piece renders it)" 0 "" -- test -s "$BP/old/docs/blueprint/BLUEPRINT.md"
 expect "... and the as-of date left for the owner's first fill" 0 '^as_of: "<YYYY-MM-DD' -- grep -E '^as_of:' "$BP/old/docs/blueprint/blueprint.yaml"
@@ -1318,7 +1328,9 @@ expect "the Blueprint workflow's push trigger names branches (no bare push:, so 
 # live, not switched off).
 mkdir -p "$BP/dated/docs"
 printf '# Product\n\nThe beta opens Feb 3 for ten teams.\nGeneral launch is planned for 2099-06-30.\n' > "$BP/dated/docs/product-spec.md"
-expect "dated project: --apply all adds the Blueprint" 0 "\[blueprint\]: created docs/blueprint/" -- bpup dated --apply all
+expect "dated project: --apply all finds its Product Spec and asks first (D-059)" 0 "Found: docs/product-spec.md\." -- bpup dated --apply all
+expect "dated project: --apply all --new --spec docs/product-spec.md adds the Blueprint" 0 "\[blueprint\]: created docs/blueprint/" -- bpup dated --apply all --new --spec docs/product-spec.md
+expect "... and .bob/truth.json names that spec as THE spec" 0 '"spec": "docs/product-spec.md"' -- cat "$BP/dated/.bob/truth.json"
 expect "dated project: the workflow's commands pass on the fresh Blueprint" 0 "no owned fact typed twice" -- bash -c "cd '$BP/dated' && node scripts/blueprint/schema-check.mjs . && node scripts/blueprint/fact-twice-check.mjs ."
 sed -i.bak 's/^as_of: .*/as_of: "2031-01-15"/' "$BP/dated/docs/blueprint/blueprint.yaml"; rm "$BP/dated/docs/blueprint/blueprint.yaml.bak"
 expect "dated project: once the owner sets a date, the re-typed dates fail" 1 "product-spec.md:[0-9]+: date \"2099-06-30\"" -- bash -c "cd '$BP/dated' && node scripts/blueprint/fact-twice-check.mjs ."
@@ -1359,9 +1371,238 @@ for bpid in blueprint-schema-check blueprint-fact-twice-check blueprint-as-of-ch
   expect "$bpid declares the shared rules file as a need" 0 '"blueprint-rules"' -- awk -v id="id: \"$bpid\"" 'index($0, id) { getline; print }' "$HERE/bob-upgrade.mjs"
 done
 # The installer itself: refuses to write into an existing folder, and refuses a bad date.
-expect "installer: an existing docs/blueprint/ -> left alone, says so" 0 "already exists — leaving it alone" -- node "$HERE/lib/install-blueprint.mjs" "$BP/has" --product x
+expect "installer: an existing docs/blueprint/ (named by its pointer) -> left alone, says so" 0 "leaving it alone" -- node "$HERE/lib/install-blueprint.mjs" "$BP/has" --product x
 expect "installer: no product name -> refused, nothing written" 2 "a product name is needed" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-none"
 expect "installer: ... and no folder left behind" 0 "" -- test ! -e "$TMP/bp-none/docs/blueprint"
+
+# ── 27b. One pointer, and adopt before create (D-059) ────────────────────────
+echo "One pointer per project; Bob adopts the original Blueprint and spec (D-059)"
+expect "bob-init (empty folder): writes .bob/truth.json naming the template Blueprint" 0 '"blueprint": "docs/blueprint"' -- cat "$BP/bp-new/.bob/truth.json"
+expect "bob-init: its AGENTS.md carries the one pointer line" 0 "^- The one Blueprint, spec and status: see \.bob/truth\.json\.$" -- cat "$BP/bp-new/AGENTS.md"
+expect "bob-init: its AGENTS.md names no other status or product-context file" 0 "" -- bash -c "! grep -nE 'Current state|Read \`docs/product-spec.md\`|docs/build-manifest.md' '$BP/bp-new/AGENTS.md'"
+expect "bob-init: the one-truth check and its reader are copied in, and pass on the scaffold" 0 "one truth — Blueprint docs/blueprint" -- bash -c "cd '$BP/bp-new' && test -f scripts/lib/truth.mjs && node scripts/blueprint/truth-check.mjs ."
+# A folder that already holds an original Blueprint (an overview page) and a spec.
+mkdir -p "$BP/orig/docs"; printf '<html><body><h1>Goal</h1><p>Roadmap.</p></body></html>\n' > "$BP/orig/docs/architecture-overview.html"
+printf '# PRD\n' > "$BP/orig/docs/product-spec.md"
+ORIG_OUT="$(cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" orig 2>&1)"
+expect "bob-init beside an original: prints the read-back" 0 "Found: docs/architecture-overview.html, docs/product-spec.md\." -- printf '%s\n' "$ORIG_OUT"
+expect "... asking which is THE Blueprint and which is THE spec" 0 "Which is THE Blueprint, and which is THE spec\?" -- printf '%s\n' "$ORIG_OUT"
+expect "... and makes no Blueprint and no pointer" 0 "" -- bash -c "test ! -e '$BP/orig/docs/blueprint' && test ! -e '$BP/orig/.bob/truth.json'"
+expect "... while the rest of setup still finishes" 0 "Project scaffolded" -- printf '%s\n' "$ORIG_OUT"
+expect "... and its README points to .bob/truth.json, not a page that does not exist" 0 "see \.bob/truth\.json" -- cat "$BP/orig/README.md"
+(cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" orig --original docs/architecture-overview.html --spec docs/product-spec.md >/dev/null 2>&1)
+expect "bob-init --original (the owner's answer): records the original in .bob/truth.json" 0 '"original": "docs/architecture-overview.html"' -- cat "$BP/orig/.bob/truth.json"
+expect "... while THE Blueprint is the facts folder docs/blueprint/ (the facts are filled from the original)" 0 '"blueprint": "docs/blueprint"' -- cat "$BP/orig/.bob/truth.json"
+expect "... which is made from the template, with its decided.yaml" 0 "" -- test -f "$BP/orig/docs/blueprint/decided.yaml"
+expect "... with the spec the owner named" 0 '"spec": "docs/product-spec.md"' -- cat "$BP/orig/.bob/truth.json"
+expect "... and the original itself is left exactly as it was" 0 "" -- grep -qx '<html><body><h1>Goal</h1><p>Roadmap.</p></body></html>' "$BP/orig/docs/architecture-overview.html"
+expect "... and the one-truth check passes on it" 0 "one truth — Blueprint docs/blueprint" -- bash -c "cd '$BP/orig' && node scripts/blueprint/truth-check.mjs ."
+# Fix 1 (round 4): setup run again on an adopted project never copies the template again, whatever the pointer names.
+bptree "$BP/orig" | grep -v "/\.git/" > "$BP/orig-before"
+(cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" orig >/dev/null 2>&1)
+expect "bob-init re-run on the adopted project: nothing new appears" 0 "" -- bash -c "diff '$BP/orig-before' <(bptree '$BP/orig' | grep -v '/\.git/')"
+mkdir -p "$TMP/bp-adopt/facts"; printf 'goal: \"x\"\n' > "$TMP/bp-adopt/facts/decided.yaml"
+expect "installer --blueprint naming a facts folder other than docs/blueprint: refused (every Bob tool reads docs/blueprint)" 2 "THE Blueprint facts folder is always docs/blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt" --product x --blueprint facts
+expect "... and nothing written" 0 "" -- test ! -e "$TMP/bp-adopt/.bob/truth.json"
+mkdir -p "$TMP/bp-adopt3/docs/blueprint"; printf 'goal: \"x\"\n' > "$TMP/bp-adopt3/docs/blueprint/decided.yaml"
+expect "installer --blueprint docs/blueprint: adopts it" 0 "Adopted docs/blueprint as THE Blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt3" --product x --blueprint docs/blueprint
+expect "installer run again with no flags: nothing is copied over the adopted folder" 0 "already names THE Blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt3" --product x
+mkdir -p "$TMP/notes2/facts" "$TMP/bp-adopt4"; printf 'goal: \"x\"\n' > "$TMP/notes2/facts/decided.yaml"
+expect "installer --blueprint private:x: refused (THE Blueprint is always docs/blueprint; a private facts folder would be a second status home)" 2 "is refused: THE Blueprint is always docs/blueprint" -- env BOB_NOTES_DIR="$TMP/notes2" node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt4" --product x --blueprint private:facts
+expect "... and nothing written" 0 "" -- bash -c "test ! -e '$TMP/bp-adopt4/.bob' && test ! -e '$TMP/bp-adopt4/docs/blueprint'"
+mkdir -p "$TMP/bp-adopt2/notes"; printf 'x\n' > "$TMP/bp-adopt2/notes/readme.md"
+expect "installer --blueprint naming another folder with no decided.yaml: refused" 2 "THE Blueprint facts folder is always docs/blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-adopt2" --product x --blueprint notes
+expect "UPGRADE on the adopted project: the Blueprint counts as present, none is offered" 0 "" -- bash -c "out=\$(cd '$BP/orig' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02) && ! grep -q 'Missing — no Blueprint' <<<\"\$out\""
+expect "UPGRADE --apply blueprint on it: left alone" 0 "already present — left alone" -- bpup orig --apply blueprint
+expect "... and the facts folder is still the one the pointer names (no second one)" 0 "" -- bash -c "test -d '$BP/orig/docs/blueprint' && [ \"\$(find '$BP/orig' -name decided.yaml -not -path '*/.git/*' | wc -l | tr -d ' ')\" = 1 ]"
+# The installer on its own: candidates -> read-back (exit 3), nothing written; --new -> the template.
+mkdir -p "$TMP/bp-cand/docs"; printf '# Project state\n' > "$TMP/bp-cand/PROJECT-STATE.md"
+expect "installer: an original found -> read-back, exit 3" 3 "Which is THE Blueprint" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-cand" --product cand
+expect "installer: ... nothing written" 0 "" -- bash -c "test ! -e '$TMP/bp-cand/docs/blueprint' && test ! -e '$TMP/bp-cand/.bob'"
+expect "installer: --new -> the template, and the pointer" 0 "Wrote docs/blueprint/" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-cand" --product cand --new
+expect "installer: --blueprint naming a missing file -> refused" 2 "does not exist" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-none2" --product x --blueprint docs/nope.html
+# The shared notes folder (a setting, BOB_NOTES_DIR): a page there whose name holds the product's name is an original.
+mkdir -p "$TMP/notes/blueprints" "$TMP/bp-notes"; printf '<h1>Goal</h1>\n' > "$TMP/notes/blueprints/notes-app-blueprint.html"; printf 'x\n' > "$TMP/notes/blueprints/notes-appetite.html"
+expect "installer: a Blueprint in the shared notes folder is found, named private:<label>" 3 "Found: private:blueprints/notes-app-blueprint\.html\." -- env BOB_NOTES_DIR="$TMP/notes" node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-notes" --product notes-app
+expect "installer: ... matched by whole name, not a longer one" 0 "" -- bash -c "! env BOB_NOTES_DIR='$TMP/notes' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-notes' --product notes-app | grep -q appetite"
+# An older Bob project: docs/blueprint/ and no pointer.
+expect "installer: ... and no notes folder is read without the BOB_NOTES_DIR setting" 0 "Wrote docs/blueprint/" -- env -u BOB_NOTES_DIR HOME="$TMP/notes" node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-notes2" --product notes-app
+expect "installer: adopting it writes private:<label> into .bob/truth.json, never an absolute path" 0 '"original": "private:blueprints/notes-app-blueprint.html"' -- bash -c "env BOB_NOTES_DIR='$TMP/notes' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-notes' --product notes-app --original private:blueprints/notes-app-blueprint.html --page private:pages/app.html >/dev/null && cat '$TMP/bp-notes/.bob/truth.json'"
+expect "... with a private page built from the facts, and THE Blueprint still docs/blueprint" 0 '"page": "private:pages/app.html"' -- bash -c "grep -q '\"blueprint\": \"docs/blueprint\"' '$TMP/bp-notes/.bob/truth.json' && cat '$TMP/bp-notes/.bob/truth.json'"
+expect "... and the one-truth check passes on --original private:x plus page private:y (noted, not checked)" 0 "private, not checked here" -- bash -c "cd '$TMP/bp-notes' && node '$HERE/blueprint/truth-check.mjs' ."
+expect "... and nothing in it names the notes folder itself" 0 "" -- bash -c "! grep -q '$TMP' '$TMP/bp-notes/.bob/truth.json'"
+mkdir -p "$TMP/bp-notes3"
+expect "installer: an absolute path inside the notes folder is turned into private:<label>" 0 '"original": "private:blueprints/notes-app-blueprint.html"' -- bash -c "env BOB_NOTES_DIR='$TMP/notes' node '$HERE/lib/install-blueprint.mjs' '$TMP/bp-notes3' --product x --blueprint '$TMP/notes/blueprints/notes-app-blueprint.html' >/dev/null && cat '$TMP/bp-notes3/.bob/truth.json'"
+bpinit ptr1; rm "$BP/ptr1/.bob/truth.json"
+expect "UPGRADE: docs/blueprint/ with no pointer -> the pointer is missing" 0 "Missing — no \.bob/truth\.json" -- bpup ptr1
+expect "UPGRADE --apply truth: docs/blueprint/ is the only original, so the pointer names it" 0 "\[truth\]: wrote \.bob/truth\.json" -- bpup ptr1 --apply truth
+# D-060: once the pointer is written, the fact-twice check's restated-section test is strict; UPGRADE lists what it finds.
+bpinit ptr1b; rm "$BP/ptr1b/.bob/truth.json"; printf '\n## Roadmap\n\nThe editor first.\nThen the store.\nThen sharing.\nThen launch.\n' >> "$BP/ptr1b/README.md"
+expect "UPGRADE --apply truth: the note lists the fact-twice check's new strict failures" 0 "fact-twice-check\.mjs now fails here; turn each into a pointer to the Blueprint" -- bpup ptr1b --apply truth
+expect "... naming the restated section" 1 'README\.md:[0-9]+: "Roadmap" states a roadmap or phase plan' -- bash -c "cd '$BP/ptr1b' && node scripts/blueprint/fact-twice-check.mjs ."
+expect "... and every later UPGRADE report says so too, not only the run that wrote the pointer" 0 'fact-twice-check\.mjs is strict here and fails on these.*' -- bpup ptr1b
+expect "... naming the section there too" 0 'README\.md:[0-9]+: "Roadmap" states a roadmap or phase plan' -- bpup ptr1b
+bpinit ptr1c; printf 'extra: &anchor x\n' >> "$BP/ptr1c/docs/blueprint/blueprint.yaml"
+expect "... and a fact-twice setup error (exit 2) is said as one, in the check's own words, not as findings" 0 'fact-twice-check\.mjs could not run here \(exit 2\).*' -- bpup ptr1c
+expect "... quoting its message" 0 'blueprint\.yaml:[0-9]+: anchors' -- bpup ptr1c
+bpinit ptr2; rm "$BP/ptr2/.bob/truth.json"; printf '# Spec\n' > "$BP/ptr2/docs/product-spec.md"
+expect "UPGRADE --apply truth beside a spec: asks, writes nothing" 0 "Found: docs/blueprint, docs/product-spec.md\." -- bpup ptr2 --apply truth
+expect "... no pointer written" 0 "" -- test ! -e "$BP/ptr2/.bob/truth.json"
+expect "... and its read-back offers --new as keep docs/blueprint/" 0 "--new .*keep docs/blueprint/ as THE Blueprint" -- bpup ptr2 --apply truth
+# While the pointer waits for the owner, UPGRADE does not copy the one-truth check, so the project's checks stay green.
+# A project from before the check: neither the file nor its install record.
+rm "$BP/ptr2/scripts/blueprint/truth-check.mjs"
+node -e 'const f=process.argv[1],fs=require("fs"),m=JSON.parse(fs.readFileSync(f,"utf8"));delete m.pieces["blueprint-truth-check"];fs.writeFileSync(f,JSON.stringify(m,null,2))' "$BP/ptr2/.bob/installed.json"
+expect "UPGRADE report: the one-truth check waits for the pointer, and says why" 0 "Waiting for \.bob/truth\.json" -- bpup ptr2
+expect "UPGRADE --apply all: does not copy it while the pointer waits" 0 "" -- bash -c "(cd '$BP/ptr2' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply all >/dev/null); test ! -e '$BP/ptr2/scripts/blueprint/truth-check.mjs'"
+cp -R "$BP/ptr2" "$BP/ptr3"
+expect "UPGRADE --apply all --new beside a spec: keeps docs/blueprint/ as THE Blueprint" 0 '"blueprint": "docs/blueprint"' -- bash -c "(cd '$BP/ptr3' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply all --new >/dev/null) && cat '$BP/ptr3/.bob/truth.json'"
+expect "... and in the same run copies the one-truth check, which passes" 0 "one truth — Blueprint docs/blueprint" -- bash -c "cd '$BP/ptr3' && node scripts/blueprint/truth-check.mjs ."
+# bob-init re-run on a folder with docs/blueprint/ beside a spec: says the pointer waits, not that no Blueprint was made.
+cp -R "$BP/ptr2" "$BP/ptr4"
+PTR4_OUT="$(cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" ptr4 2>&1)"
+expect "bob-init beside docs/blueprint/ and a spec: says docs/blueprint/ is here and no pointer was written" 0 "docs/blueprint/ is here, but other originals sit beside it" -- printf '%s\n' "$PTR4_OUT"
+expect "... never that no Blueprint was made" 0 "" -- bash -c "! grep -q 'No Blueprint was made' <<<\"\$1\"" _ "$PTR4_OUT"
+(cd "$BP" && GIT_CONFIG_GLOBAL="$BP/gitconfig" GIT_CONFIG_NOSYSTEM=1 bash "$HERE/bob-init.sh" ptr4 --new >/dev/null 2>&1)
+expect "bob-init --new there: the pointer keeps docs/blueprint/" 0 '"blueprint": "docs/blueprint"' -- cat "$BP/ptr4/.bob/truth.json"
+expect "UPGRADE --apply truth --blueprint docs/blueprint --spec docs/product-spec.md: writes the owner's answer" 0 '"spec": "docs/product-spec.md"' -- bash -c "(cd '$BP/ptr2' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply truth --blueprint docs/blueprint --spec docs/product-spec.md >/dev/null) && cat '$BP/ptr2/.bob/truth.json'"
+# Follow Bob's own steps, stay green (D-059): a fresh project, then NEW Step 1 (the Product Spec, started from the
+# Blueprint's Product chapter), Step 5b (a build manifest of build notes) and Step 6a (AGENTS.md as the protocol now
+# says). The project's own one-truth, status and fact checks must all pass on the result.
+expect "fresh project: the pointer names docs/product-spec.md as THE spec from the start" 0 '"spec": "docs/product-spec.md"' -- cat "$BP/bp-new/.bob/truth.json"
+bpinit steps
+expect "fresh project, before Step 1: the spec not written yet is a note, not a failure" 0 "not written yet \(NEW Step 1 writes it\)" -- bash -c "cd '$BP/steps' && node scripts/blueprint/truth-check.mjs ."
+cp "$BP/steps/docs/blueprint/chapters/product-spec.md" "$BP/steps/docs/product-spec.md"
+printf '# Build manifest\n\nBuild notes only.\n\n## Current phase\nSee .bob/truth.json.\n\n## Hot paths\n- Sign up, then create the first task.\n\n## Deferred items\n- Export, until the second phase.\n' > "$BP/steps/docs/build-manifest.md"
+# ... with the build notes Step 5a/5b put there (D-060 judges status shapes only): the capability matrix as the protocol
+# shows it, the deviation tracker in its stated format, and a phase's own detail section.
+{ printf '\n## Capability traceability matrix\n\n'; sed -n '/^| # | Capability | Phase/,/^$/p' "$HERE/../build-protocol.md"
+  printf '\n## Deviation tracker\n\n| Phase | Deviations Found | Deviations Fixed | Trend |\n|---|---|---|---|\n| 1 | 2 | 2 | down |\n\n'
+  printf '### Phase 1: Foundations\n\nThe store and the editor; the hot path held at the gate.\n'; } >> "$BP/steps/docs/build-manifest.md"
+{
+  printf '# steps\n\n'
+  printf 'This project uses the Bob the Builder protocol at `~/.claude/skills/bob/../build-protocol.md` (full reference) and `~/.claude/skills/bob/../build-protocol-core.md` (compact session reference). Read the core reference at session start; consult the full reference for templates, appendices, and architecture patterns. Resume from the Blueprint that `.bob/truth.json` names.\n\n'
+  printf '## What this project is\n\nA small planner for teams.\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n\n'
+  printf '## Pointers\n\n- Read docs/domains/messaging.md before working on SMS features.\n- Read `docs/architecture.md` for tech stack and constraints.\n\n'
+  # The pointer line under status-like headings, as a project keeps them: both checks must accept it (D-060).
+  printf '## Where we are\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n\n## Next steps\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n'
+} > "$BP/steps/AGENTS.md"
+printf '\n## Roadmap\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n' >> "$BP/steps/README.md"
+# Class guard (D-060): every document Bob's protocol tells a project to write, with the headings it requires, from Bob's
+# own templates where they exist. A check that flags any of these flags what Bob asks for, so it fails here first.
+STEPS="$BP/steps"; ROOTB="$HERE/.."
+# Product spec (Step 1a): the template chapter already copied, then each item Step 1a lists, as its own heading. The items
+# marked "→ Blueprint" are linked, never typed (the roadmap and the success metrics).
+cat >> "$STEPS/docs/product-spec.md" <<'SPEC'
+
+## What is this product?
+
+A small planner for teams that plan their week together.
+
+## Who is it for?
+
+Small teams with no project manager.
+
+## What problem does it solve?
+
+Planning the week takes too long.
+
+## What are the core capabilities?
+
+Each capability's detail sits under its ID below; the list is on the Blueprint.
+
+## Non-goals
+
+What we are not doing is on the Blueprint: [section 2a](blueprint/BLUEPRINT.md#s-2a).
+
+## What's the roadmap beyond MVP?
+
+Phases and rows: [the Blueprint](blueprint/BLUEPRINT.md#s-5c).
+
+## User scenarios
+
+A lead opens the planner on Monday and moves three tasks.
+
+## Success metrics
+
+The objectives and targets: [the Blueprint](blueprint/BLUEPRINT.md#s-2).
+
+## Activation definition
+
+A user is activated when they save their first plan.
+
+## Business model
+
+Free for two people; paid beyond that.
+
+## Data classification
+
+Task text only; no regulated data.
+
+## Constraints
+
+One developer, a small budget.
+SPEC
+# Market chapter (optional; the template's own).
+cp "$ROOTB/templates/blueprint-roadmap/chapters/market.md" "$STEPS/docs/market.md"
+# Behavioral core (Step 2): Bob's template.
+cp "$ROOTB/templates/behavioral-core.md" "$STEPS/docs/behavioral-core.md"
+# Architecture contract (Step 3a): each item it lists.
+{
+  printf '# Architecture Contract\n'
+  for h in "Tech stack" "Architectural patterns" "Provider abstractions" "Security baseline" "Threat model" "Observability plan" \
+           "Rollback / kill-switch posture" "Cost model" "Cost-budget guardrail" "Accessibility posture" "Internationalization posture" \
+           "Compliance scope" "Constraints" "Red flags"; do
+    printf '\n## %s\n\nWritten for this product.\nIt names what it covers.\nIt says why.\nIt lists what is left out.\n' "$h"
+  done
+} > "$STEPS/docs/architecture.md"
+# Domain specs (Step 4b), with a short Status field as a decision record keeps it.
+mkdir -p "$STEPS/docs/domains"
+{
+  printf '# Messaging\n\n**Status:** accepted\n\nStatus: draft until the phase gate.\n'
+  for h in "Purpose" "Data model" "API surface" "State machine" "Integration points" "Edge cases and error handling"; do
+    printf '\n## %s\n\nWritten for this subsystem.\nIt names its inputs.\nIt names its outputs.\nIt lists its errors.\n' "$h"
+  done
+} > "$STEPS/docs/domains/messaging.md"
+# Build manifest (Steps 5a, 5b): every section 5b lists, the capability matrix from Bob's template, the deviation tracker in
+# its stated format, and each phase's definition with the fields 5a requires.
+{
+  printf '\n## Hot paths\n\n- Sign up, then create the first task.\n'
+  printf '\n## Success-metric instrumentation map\n\n- Weekly planners: event plan_saved, wired in phase 2.\n'
+  printf '\n'; cat "$ROOTB/templates/capability-traceability-matrix.md"
+  printf '\n## Deviation tracker\n\n| Phase | Deviations Found | Deviations Fixed | Trend |\n|---|---|---|---|\n| 1 | 2 | 2 | down |\n'
+  printf '\n## Decisions\n\nSee docs/decision-log.md.\n\n## Deviations\n\nNone yet.\n'
+  printf '\n## Phases\n'
+  for n in 1 2; do
+    printf '\n### Phase %s: Foundations %s\n\n' "$n" "$n"
+    printf -- '- **Regression scenarios:** re-run the sign-up flow.\n- **Complexity:** M\n- **Deploy verification required?** Yes\n'
+    printf -- '- **Rollback plan:** turn the feature flag off.\n'
+  done
+} >> "$STEPS/docs/build-manifest.md"
+expect "Bob's own steps: the one-truth check passes" 0 "one truth — Blueprint docs/blueprint, page docs/blueprint/BLUEPRINT.md, spec docs/product-spec.md" -- bash -c "cd '$BP/steps' && node scripts/blueprint/truth-check.mjs ."
+expect "Bob's own steps: the status check passes, strict" 0 "no status section outside the Blueprint" -- bash -c "cd '$BP/steps' && node scripts/blueprint/status-twice-check.mjs . --strict"
+expect "Bob's own steps: the fact-twice check passes, strict (restated sections included)" 0 "no owned fact typed twice.*strict" -- bash -c "cd '$BP/steps' && node scripts/blueprint/fact-twice-check.mjs ."
+expect "Bob's own steps: the schema check passes" 0 "every fact file has its shape" -- bash -c "cd '$BP/steps' && node scripts/blueprint/schema-check.mjs ."
+# Older-document names widened to specs and overview pages.
+mkdir -p "$BP/names/docs"; printf '<h1>x</h1>\n' > "$BP/names/docs/architecture-overview.html"; printf '# PRD\n' > "$BP/names/PRD.md"
+expect "UPGRADE report: names spec and overview pages as older documents too" 0 "plan documents: PRD.md, docs/architecture-overview.html\." -- bpup names
+# "spec" counts only as its own word in a file name: a retrospective or an inspection note is no original.
+mkdir -p "$TMP/bp-words/docs"; printf '# x\n' > "$TMP/bp-words/docs/retrospective.md"; printf '# x\n' > "$TMP/bp-words/docs/inspection.md"
+expect "installer: retrospective.md and inspection.md are not originals -> the template is made" 0 "Wrote docs/blueprint/" -- node "$HERE/lib/install-blueprint.mjs" "$TMP/bp-words" --product words
+# A setup re-run beside docs/blueprint/ and a spec (no pointer yet) does not copy the one-truth check, which would fail.
+expect "bob-init re-run waiting for the owner's answer: the one-truth check is not copied" 0 "" -- bash -c "rm -rf '$BP/ptr5'; cp -R '$BP/ptr2' '$BP/ptr5'; rm -f '$BP/ptr5/scripts/blueprint/truth-check.mjs' '$BP/ptr5/.bob/truth.json'; (cd '$BP' && GIT_CONFIG_GLOBAL='$BP/gitconfig' GIT_CONFIG_NOSYSTEM=1 bash '$HERE/bob-init.sh' ptr5 >/dev/null 2>&1); test ! -e '$BP/ptr5/scripts/blueprint/truth-check.mjs' && test ! -e '$BP/ptr5/.bob/truth.json'"
+# An older project set up before Step 1 (docs/blueprint/ unfilled, its only original): the pointer names the spec
+# where Step 1 will write it, not "the Blueprint is the spec".
+bpinit ptr6; rm "$BP/ptr6/.bob/truth.json"
+expect "UPGRADE --apply truth with no spec file anywhere: spec null, never a path nothing will write" 0 '"spec": null' -- bash -c "(cd '$BP/ptr6' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply truth >/dev/null) && cat '$BP/ptr6/.bob/truth.json'"
+# UPGRADE --new with no --spec on an existing project: the one spec file already there is named; none -> null with a note.
+mkdir -p "$BP/newspec/docs"; printf '# Spec\n' > "$BP/newspec/docs/product-spec.md"
+expect "UPGRADE --apply all --new beside one spec file: the pointer names it" 0 '"spec": "docs/product-spec.md"' -- bash -c "(cd '$BP/newspec' && GIT_CONFIG_GLOBAL='$BP/gitconfig' node '$HERE/bob-upgrade.mjs' --today 2031-03-02 --apply all --new >/dev/null) && cat '$BP/newspec/.bob/truth.json'"
+mkdir -p "$BP/nospec"
+expect "UPGRADE --apply all --new with no spec file: says no spec file is named" 0 "names no spec file" -- bpup nospec --apply all --new
+expect "... and the pointer's spec is null" 0 '"spec": null' -- cat "$BP/nospec/.bob/truth.json"
+printf '# Spec\n' > "$BP/nospec/docs/product-spec.md"
+expect "... and once docs/product-spec.md is written, truth-check asks for it to be named" 1 '"spec" is null .*but docs/product-spec\.md exists' -- bash -c "cd '$BP/nospec' && node scripts/blueprint/truth-check.mjs ."
 
 # ── 28. decision-entry-check.mjs: a change to Bob's rules carries a decision (D-045) ──
 echo "decision-entry-check.mjs (D-045)"
@@ -1405,6 +1646,16 @@ git -C "$HERE/.." show 043043b0:orchestrate/native/review/after-merge-check.mjs 
 expect "UPGRADE: a pre-D-045 after-merge-check copy -> Bob has a newer version" 0 "\\[after-merge-check\\]" -- bash -c "cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01"
 expect "UPGRADE --apply after-merge-check: refreshed to Bob's" 0 "" -- bash -c "(cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01 --apply after-merge-check >/dev/null) && cmp -s '$AM/old/.github/workflows/after-merge-check.mjs' '$HERE/../orchestrate/native/review/after-merge-check.mjs'"
 expect "UPGRADE: no copy -> not offered" 0 "" -- bash -c "! (cd '$AM/none' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01) | grep -q after-merge-check"
+# D-060: the flag's block judge comes with it into .github/workflows/, and the copy loads it from there, never from the
+# pushed checkout's scripts/: a planted scripts/blueprint/rules.mjs that would call every change "confined" is not read.
+expect "UPGRADE --apply after-merge-check: its block judge is copied beside it" 0 "" -- cmp -s "$AM/old/.github/workflows/blocks-judge.mjs" "$HERE/../orchestrate/native/review/blocks-judge.mjs"
+mkdir -p "$AM/old/scripts/blueprint"; printf 'export const diffConfinedToBlocks = () => true;\nexport const BLOCK_KINDS = [];\n' > "$AM/old/scripts/blueprint/rules.mjs"
+expect "the installed copy judges with the judge beside it, not a planted scripts/blueprint/rules.mjs" 0 "^false$" -- node --input-type=module -e "const m = await import('$AM/old/.github/workflows/after-merge-check.mjs'); const B = (t) => '# P\\n\\n' + t + '\\n\\n<!-- blueprint:roadmap -->\\nx\\n<!-- /blueprint:roadmap -->\\n'; console.log(m.tickJudge(B('a'), B('b')));"
+rm -r "$AM/old/scripts"
+rm "$AM/old/.github/workflows/blocks-judge.mjs"
+expect "UPGRADE --apply after-merge-check on an up-to-date flag still brings its missing block judge" 0 "\\[after-merge-blocks-judge\\]: .*needed by after-merge-check" -- bash -c "cd '$AM/old' && node '$HERE/bob-upgrade.mjs' --today 2031-01-01 --apply after-merge-check"
+expect "... byte for byte" 0 "" -- cmp -s "$AM/old/.github/workflows/blocks-judge.mjs" "$HERE/../orchestrate/native/review/blocks-judge.mjs"
+expect "... and it loads with no scripts/ folder in the project at all" 0 "^function$" -- node --input-type=module -e "const m = await import('$AM/old/.github/workflows/after-merge-check.mjs'); console.log(typeof m.tickJudge);"
 # D-048: the test-summary wrapper. Its own node:test suite, then /bob UPGRADE: a project without it is offered it, --apply
 # copies Bob's exactly, and a project with its own same-job tool keeps that one.
 echo "test-summary.mjs"

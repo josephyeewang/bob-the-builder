@@ -17,8 +17,8 @@ import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 // STATUS) owns both; tick-row.test.mjs fails the day they differ. They are not imported from there because the
 // updater's installed copy of orchestrate/ carries only yaml-lite.mjs and rules.mjs from scripts/ (M4 install-check
 // OUTSIDE_FILES), not schema-check.mjs.
-export const ROW_FIELDS = Object.freeze(['id', 'what', 'module', 'milestone', 'capability', 'owner', 'date', 'trigger', 'done_when', 'value', 'size', 'serves', 'after', 'waiting_on_owner', 'status', 'why', 'receipts']);
-export const OMIT_WHEN_EMPTY = new Set(['value', 'size', 'serves', 'after', 'waiting_on_owner', 'why']);
+export const ROW_FIELDS = Object.freeze(['id', 'what', 'module', 'milestone', 'capability', 'owner', 'date', 'trigger', 'done_when', 'value', 'size', 'evolution', 'serves', 'after', 'waiting_on_owner', 'status', 'why', 'receipts']);
+export const OMIT_WHEN_EMPTY = new Set(['value', 'size', 'evolution', 'serves', 'after', 'waiting_on_owner', 'why']);
 const ROW_REQUIRED = Object.freeze(['id', 'what', 'module', 'owner', 'done_when', 'status']);
 export const ROW_STATUS = Object.freeze(['planned', 'building', 'done', 'not done', 'dropped', 'parked']);
 export const ROW_ID = /^R-[A-Za-z0-9._-]{1,120}$/;
@@ -97,6 +97,9 @@ export function rowYaml(row) {
       // The row ids this row waits on, and what it serves: kept as lists, so a rewrite (a tick) never drops them.
       const ids = Array.isArray(v) ? v : [v];
       lines.push(`${k}: [${ids.map((x) => q(x)).join(', ')}]`);
+    } else if (k === 'evolution') {
+      // EVOLVE's marker (D-059): written as a bare true or false, so a rewrite (a tick) keeps it a boolean.
+      lines.push(`evolution: ${v === true || String(v).trim() === 'true' ? 'true' : 'false'}`);
     } else if (k === 'receipts') {
       const list = Array.isArray(v) ? v : [];
       lines.push(list.length ? `receipts:\n${list.map((x) => `  - ${q(x)}`).join('\n')}` : 'receipts: []');
@@ -134,14 +137,23 @@ export function refreshBlueprint({ root, commit = null, now, run = runScript, fa
   if (commit) args.push('--commit', commit);
   const rendered = run('render-blueprint.mjs', args);
   if (rendered.status !== 0) problems.push(`the Blueprint page couldn't be rebuilt (render-blueprint exit ${rendered.status}):\n${tail(rendered)}`);
+  const refilled = refilledFiles(root, rendered.stdout);
   const facts = run('fact-twice-check.mjs', [root]);
   if (facts.status !== 0) {
     if (factTwiceBefore && factTwiceBefore.status !== 0) problems.push(`note: the "fact written once" check was already failing before this change:\n${tail(facts)}`);
     else problems.push(`the "fact written once" check fails after this change:\n${tail(facts)}`);
   }
   const blocking = problems.filter((p) => !p.startsWith('note:'));
-  return { ok: blocking.length === 0, problems, notes: problems.filter((p) => p.startsWith('note:')) };
+  return { ok: blocking.length === 0, problems, notes: problems.filter((p) => p.startsWith('note:')), refilled };
 }
+
+// The page builder prints each hand-written file whose Blueprint blocks it refilled (D-060) on its own line with this
+// prefix (render-blueprint.mjs REFILLED_PREFIX). A change that writes a row commits those files with the row and the
+// pages, or the committed blocks go stale and the fact-twice check fails the next run.
+const REFILLED = 'render-blueprint: refilled Blueprint blocks in: ';
+/** → the absolute paths of the files the render refilled, read from its output. */
+export const refilledFiles = (root, stdout) => String(stdout ?? '').split('\n')
+  .filter((l) => l.startsWith(REFILLED)).map((l) => join(root, l.slice(REFILLED.length).trim()));
 
 const COMMIT = /^[0-9a-f]{7,40}$/i;
 /** The merged pull request a tick names, checked before anything is read → the problem in words, or null. */
@@ -186,7 +198,7 @@ export const receiptFor = (repo, number, sha) => `merged ${repo}#${number} at ${
  *   | { state: 'already' }                                 done already for this pull request: nothing changed
  *   | { state: 'bad', problems }                           the row can't be marked done: nothing changed
  *   | { state: 'broke', problems }                         a Blueprint check broke: the row was put back
- *   | { state: 'done', changed, receipt, on, notes }
+ *   | { state: 'done', changed, receipt, on, notes }      changed: the row, the pages and any file whose blocks were refilled
  */
 export function markRowDone({ repo, number, sha, root, rowId, now, fs, run = runScript }) {
   if (!hasBlueprint(root, fs)) return { state: 'no-blueprint' };
@@ -208,5 +220,5 @@ export function markRowDone({ repo, number, sha, root, rowId, now, fs, run = run
     refreshBlueprint({ root, commit: sha.slice(0, 12), now, run, factTwiceBefore: before });
     return { state: 'broke', problems: checked.problems };
   }
-  return { state: 'done', changed: [file, ...pagePaths(root)], receipt, on, notes: checked.notes };
+  return { state: 'done', changed: [file, ...pagePaths(root), ...checked.refilled], receipt, on, notes: checked.notes };
 }
