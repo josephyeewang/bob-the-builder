@@ -739,7 +739,23 @@ function goalSourceNote() {
   const decided = read(pj("docs/blueprint/decided.yaml"));
   if (decided === null) return null;
   const goal = /^goal:\s*"?(.*?)"?\s*$/m.exec(decided)?.[1] ?? "";
-  if (!goal || /^<.*>$/.test(goal.trim()) || /^goal_source:\s*"?[^"<\s]/m.test(decided)) return null;
+  if (!goal || /^<.*>$/.test(goal.trim())) {
+    // A placeholder goal with real rows open fails the schema check (and new rows are refused): say so, and the step.
+    const dir = pj("docs/blueprint/rows");
+    const open = existsSync(dir) ? readdirSync(dir).filter((n) => n.endsWith(".yaml")).filter((n) => {
+      const t = read(join(dir, n)) ?? "";
+      return /^status:\s*"?(planned|building)\b/m.test(t) && !/^what:\s*"?</m.test(t);
+    }).map((n) => n.slice(0, -5)) : [];
+    if (!open.length) return null;
+    return [
+      "\n⚠ The Blueprint's goal is still the template's placeholder while rows are open (D-058)",
+      `      Open rows: ${open.join(", ")}. The Blueprint checks fail until the goal is written, and no new row can be added.`,
+      "      Next step for the owner: name the goal in your own words, one sentence on what the product achieves for the",
+      "      people it serves. Record it as a decision-log entry with an \"Owner's words\" line, then set goal: to that sentence",
+      "      and goal_source: \"<decision-log file>#D-<n>\" in docs/blueprint/decided.yaml.",
+    ].join("\n");
+  }
+  if (/^goal_source:\s*"?[^"<\s]/m.test(decided)) return null;
   const chapters = [...(read(pj("docs/blueprint/blueprint.yaml")) ?? "").matchAll(/^\s+path:\s*"?([^"\n]+?)"?\s*$/gm)].map((m) => m[1]);
   const files = [...new Set(chapters.flatMap((c) => {
     const abs = pj(c);
@@ -756,10 +772,11 @@ function goalSourceNote() {
     "\nThe Blueprint's goal cites no source in the owner's words (D-058)",
     `      Current goal (docs/blueprint/decided.yaml): ${goal}`,
     lines.length ? "      What the project's chapters say the mission or goal is:\n" + lines.join("\n") : "      No chapter line states a mission or goal; the product spec, if there is one, is the place to look.",
-    "      Ask the owner which sentence is the goal, in their words; never pick one for them. Then set goal: to it, add",
-    "      goal_source: \"<file>#<heading>\" naming where they said it, and, if the goal changed, a decision-log entry with an",
-    "      \"Owner's words\" line. node scripts/blueprint/schema-check.mjs . then checks the source holds the goal; strict_goal: true",
-    "      makes a missing source fail. Until then it only warns.",
+    "      Ask the owner which sentence is the goal, in their words; never pick one for them. Record their answer as a",
+    "      decision-log entry with an \"Owner's words\" line, set goal: to it, and set goal_source: \"<decision-log file>#D-<n>\"",
+    "      (or the spec's mission line, where the spec states one and the owner says it is the goal).",
+    "      node scripts/blueprint/schema-check.mjs . then checks the source holds the goal; strict_goal: true makes a missing",
+    "      source fail. Until then it only warns.",
   ].join("\n");
 }
 // The Bob section goes in AGENTS.md, the file every AI reads (D-025), when there is no CLAUDE.md (claude-import then

@@ -88,9 +88,28 @@ export const isEngineering = (o) => !!o && str(o.kind).trim() === 'engineering';
 export const strictGoal = (decided) => !!decided && String(decided.strict_goal ?? '').trim() === 'true';
 
 // Text compared for "the source holds the goal": markdown marks, blockquote markers and curly quotes dropped, every run
-// of whitespace one space, case ignored, a final full stop dropped. The goal may be one sentence of a longer source.
+// of whitespace one space, case ignored, a final full stop dropped.
 export const goalText = (s) => String(s ?? '').replace(/^[ \t]*>+[ \t]?/gm, '').replace(/[*_`~]/g, '')
   .replace(/[“”„]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase().replace(/[.;:!?]+$/, '');
+
+// Whether a text holds the goal as whole sentences: the goal (as goalText reads both) must start where a sentence starts
+// (the text's start, or after . ! ? : ; a quote mark, a bracket or a dash) and end where one ends (the text's end, or
+// a sentence mark, quote mark or bracket, then a space). A fragment ("plan its week") is not the goal.
+// Each paragraph (split at blank lines and headings, which end a sentence too) is read on its own.
+export function holdsGoal(text, goal) {
+  const g = goalText(goal);
+  if (!g) return false;
+  const paragraphs = String(text ?? '').split(/\r?\n(?:[ \t>]*\r?\n)+|^#{1,6}[ \t].*$/m);
+  return paragraphs.some((p) => {
+    const t = goalText(p);
+    for (let i = t.indexOf(g); i >= 0; i = t.indexOf(g, i + 1)) {
+      const before = t.slice(0, i).trimEnd();
+      const after = t.slice(i + g.length);
+      if ((before === '' || /[.!?:;"'(\[—–-]$/.test(before)) && (after === '' || /^[.!?;:"')\]]+(?:\s|$)/.test(after))) return true;
+    }
+    return false;
+  });
+}
 
 // goal_source is "path" or "path#anchor", relative to the product root. → { path, anchor } (anchor may be ''), or null
 // when it is absent or still the template's placeholder.
@@ -125,20 +144,25 @@ export function sectionOf(text, anchor) {
  */
 export const OWNER_QUOTE = /(?:\b(?:owner's|his) words\b[^\n"“]{0,60}:|\bthe owner (?:said|says|wrote|asked|chose)\b[^\n"“]{0,40}?:?|\bthe owner:|\bthe owner's (?:go|yes)\b)[^\n"“]{0,40}["“][^"”\n]{3,}["”]/i;
 
-/** The decision-log entries a diff adds that quote the owner. → [entry id, e.g. "D-055"] */
-export function ownerQuotesIn(diff) {
+/**
+ * The decision-log entries a diff adds (any file named decision-log.md): for each new "## D-<n>" heading, its id, its
+ * heading line, its added text and whether a line of it quotes the owner. → [{ id, heading, text, quoted }]
+ */
+export function addedEntries(diff) {
   const out = [];
   let inLog = false;
   let entry = null;
-  let quoted = false;
-  const close = () => { if (entry && quoted && !out.includes(entry)) out.push(entry); };
   for (const l of String(diff).split('\n')) {
-    if (l.startsWith('diff --git ')) { close(); entry = null; quoted = false; inLog = /\/decision-log\.md$/.test(l); continue; }
+    if (l.startsWith('diff --git ')) { entry = null; inLog = /\/decision-log\.md$/.test(l); continue; }
     if (!inLog || !l.startsWith('+') || l.startsWith('+++')) continue;
-    const h = /^\+#{2,4}\s+(D-\d+)\b/.exec(l);
-    if (h) { close(); entry = h[1]; quoted = false; continue; }
-    if (entry && OWNER_QUOTE.test(l)) quoted = true;
+    const h = /^\+#{2,4}\s+(D-\d+)\b(.*)$/.exec(l);
+    if (h) { entry = { id: h[1], heading: h[2], text: '', quoted: false }; out.push(entry); continue; }
+    if (!entry) continue;
+    entry.text += `${l.slice(1)}\n`;
+    if (OWNER_QUOTE.test(l)) entry.quoted = true;
   }
-  close();
   return out;
 }
+
+/** The decision-log entries a diff adds that quote the owner. → [entry id, e.g. "D-055"] */
+export const ownerQuotesIn = (diff) => [...new Set(addedEntries(diff).filter((e) => e.quoted).map((e) => e.id))];

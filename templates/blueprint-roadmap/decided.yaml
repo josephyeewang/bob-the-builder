@@ -4,11 +4,13 @@
 # Tier 1, protected. Chapters and other hand-written text must not re-type these facts:
 # scripts/blueprint/fact-twice-check.mjs fails a change that does.
 goal: "<one sentence: what the product is for, as the owner said it: an outcome for the people it serves, not how it is built>"
-# Where the owner said the goal: a file in the project and, after #, the heading of the part that holds it (the product
-# spec's mission line, or a decision-log entry quoting the owner's words, e.g. docs/decision-log.md#D-001). The schema
-# check fails when that part does not hold the goal sentence, and a change to the goal needs a new decision-log entry
-# with the owner's words in the same change (goal-change-check.mjs). strict_goal: true makes a missing goal_source fail.
-goal_source: "<path/to/spec.md#heading>"
+# Where the owner said the goal: a file in the project and, after #, the heading of the part that holds it. By default
+# a decision-log entry whose "Owner's words" line holds the goal sentence (e.g. docs/decision-log.md#D-001); where a
+# project's own spec states a mission in the owner's words, its heading works too (this template's product-spec chapter
+# has no mission of its own: the goal lives here). The schema check fails when that part does not hold the goal as whole
+# sentences, and a change to the goal needs a new decision-log entry with the owner's words about it in the same change
+# (goal-change-check.mjs). strict_goal: true makes a missing goal_source fail.
+goal_source: "<docs/decision-log.md#D-n: the entry with the owner's words>"
 strict_goal: true
 for_whom: "<one line: who it is for>"
 objectives:

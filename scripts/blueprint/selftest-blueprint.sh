@@ -327,6 +327,8 @@ product "$TMP/g6"; goalsrc "$TMP/g6" "docs/spec.md#nowhere"
 expect "planted goal_source anchor with no heading fails" 1 'has no heading "nowhere"' -- node "$SC" "$TMP/g6"
 product "$TMP/g7"; goalsrc "$TMP/g7" "docs/spec.md"
 expect "a goal_source with no anchor is searched whole" 0 'every fact file has its shape' -- node "$SC" "$TMP/g7"
+product "$TMP/g7b"; goalsrc "$TMP/g7b" "docs/spec.md#mission"; awk '/^goal: /{print "goal: \"plan its week\""; next} {print}' "$TMP/g7b/docs/blueprint/decided.yaml" > "$TMP/g7b.yaml" && mv "$TMP/g7b.yaml" "$TMP/g7b/docs/blueprint/decided.yaml"
+expect "planted goal that is only a fragment of the source's sentence fails" 1 'the goal is not in its source' -- node "$SC" "$TMP/g7b"
 product "$TMP/g8"; printf 'strict_goal: maybe\n' >> "$TMP/g8/docs/blueprint/decided.yaml"
 expect "planted strict_goal that is not true or false fails" 1 '"strict_goal" must be true or false' -- node "$SC" "$TMP/g8"
 echo "  no placeholder goal once work is open (D-058)"
@@ -681,20 +683,35 @@ GR="$TMP/goalrepo"; product "$GR"; printf '# Decision log\n' > "$GR/decision-log
 gq() { git -C "$1" -c user.name=t -c user.email=t@example.com "${@:2}" >/dev/null 2>&1; }
 setgoal() { awk -v g="$2" '/^goal: /{print "goal: \"" g "\""; next} {print}' "$1/docs/blueprint/decided.yaml" > "$1/decided.tmp" && mv "$1/decided.tmp" "$1/docs/blueprint/decided.yaml"; }
 gq "$GR" init -q -b main; gq "$GR" add -A; gq "$GR" commit -qm base
-expect "no change to the goal passes" 0 'the goal is unchanged' -- node "$GC" "$GR" --base HEAD
+expect "no change to the goal passes" 0 'the goal and its goal_source are unchanged' -- node "$GC" "$GR" --base HEAD
 gq "$GR" checkout -qb drift; setgoal "$GR" "A high-fidelity planning engine."; gq "$GR" commit -qam drift
 expect "planted goal change with no decision entry -> REFUSED" 1 "REFUSED: this change rewrites the Blueprint's goal" -- node "$GC" "$GR" --base main
-printf '\n### D-001: New goal\n\nWe chose a better goal ourselves.\n' >> "$GR/decision-log.md"; gq "$GR" commit -qam "entry, no quote"
+printf '\n### D-001: Rename the export button\n\nOwner'"'"'s words (2031-03-02): "call it Download."\n' >> "$GR/decision-log.md"; gq "$GR" commit -qam "unrelated owner quote"
+expect "planted goal change whose only owner quote is about something else -> REFUSED, naming it" 1 'D-001 quotes the owner, but neither names the goal nor holds the new goal sentence' -- node "$GC" "$GR" --base main
+printf '\n### D-002: Engine work\n\nWe chose a better direction ourselves.\n' >> "$GR/decision-log.md"; gq "$GR" commit -qam "entry, no quote"
 expect "planted goal change with an entry but no owner's words -> REFUSED" 1 'REFUSED' -- node "$GC" "$GR" --base main
-printf "\nOwner's words (2031-03-02): \"make it the engine.\"\n" >> "$GR/decision-log.md"; gq "$GR" commit -qam "owner's words"
-expect "the goal change with an Owner's words line passes" 0 'D-001 records the owner' -- node "$GC" "$GR" --base main
-expect "without --base it finds main and compares with it" 0 'D-001 records the owner' -- env -u GITHUB_BASE_REF node "$GC" "$GR"
+printf '\n### D-003: The new direction\n\nOwner'"'"'s words (2031-03-02): "the goal is now: A high-fidelity planning engine."\n' >> "$GR/decision-log.md"; gq "$GR" commit -qam "owner's words holding the goal"
+expect "an owner quote holding the new goal sentence passes" 0 'D-003 records the owner' -- node "$GC" "$GR" --base main
+expect "without --base it finds main and compares with it" 0 'D-003 records the owner' -- env -u GITHUB_BASE_REF node "$GC" "$GR"
 gq "$GR" checkout -q main
 expect "on main with nothing to compare -> cannot run (2), not a pass" 2 'no base to compare with' -- env -u GITHUB_BASE_REF node "$GC" "$GR"
-GF="$TMP/goalfirst"; product "$GF"; setgoal "$GF" "<one sentence>"
+gq "$GR" checkout -qb named; setgoal "$GR" "Plan the week together."; printf '\n### D-004: A new goal\n\nOwner'"'"'s words (2031-03-02): "plan it together, as a team."\n' >> "$GR/decision-log.md"; gq "$GR" commit -qam "goal named in heading"
+expect "an owner-quoting entry whose heading names the goal passes" 0 'D-004 records the owner' -- node "$GC" "$GR" --base main
+# A first fill: the goal written over the placeholder needs the owner's words or a goal_source older than the change.
+GF="$TMP/goalfirst"; product "$GF"; setgoal "$GF" "<one sentence>"; printf '# Decision log\n' > "$GF/decision-log.md"
 gq "$GF" init -q -b main; gq "$GF" add -A; gq "$GF" commit -qm base
-setgoal "$GF" "Help a small team plan its week in five minutes."; gq "$GF" commit -qam fill
-expect "writing the goal for the first time (from the placeholder) is not a change" 0 'written for the first time' -- node "$GC" "$GF" --base HEAD~1
+gq "$GF" checkout -qb bare; setgoal "$GF" "Help a small team plan its week in five minutes."; gq "$GF" commit -qam fill
+expect "planted first fill with no owner's words and no source -> REFUSED" 1 'writes the goal for the first time' -- node "$GC" "$GF" --base main
+gq "$GF" checkout -q main; gq "$GF" checkout -qb newsrc; setgoal "$GF" "Help a small team plan its week in five minutes."
+printf '# Mission\n\nHelp a small team plan its week in five minutes.\n' > "$GF/docs/mission.md"; printf 'goal_source: "docs/mission.md"\n' >> "$GF/docs/blueprint/decided.yaml"; gq "$GF" add -A; gq "$GF" commit -qm "fill, citing a file it adds"
+expect "planted first fill citing a source the same change adds -> REFUSED" 1 'goal_source "docs/mission.md" is new in this change' -- node "$GC" "$GF" --base main
+gq "$GF" checkout -q main; gq "$GF" checkout -qb oldsrc; setgoal "$GF" "Help a small team plan its week in five minutes."
+printf 'goal_source: "docs/product-spec.md"\n' >> "$GF/docs/blueprint/decided.yaml"; gq "$GF" commit -qam "fill, citing an older file"
+expect "a first fill citing a file that existed before the change passes" 0 'existed before the change' -- node "$GC" "$GF" --base main
+gq "$GF" checkout -q main; gq "$GF" checkout -qb logsrc; setgoal "$GF" "Help a small team plan its week in five minutes."
+printf '\n### D-001: The goal\n\nOwner'"'"'s words (2031-03-02): "Help a small team plan its week in five minutes."\n' >> "$GF/decision-log.md"; printf 'goal_source: "decision-log.md#D-001"\n' >> "$GF/docs/blueprint/decided.yaml"; gq "$GF" commit -qam "fill, citing the owner's words"
+expect "a first fill citing a new decision entry with the owner's words passes" 0 'D-001 records the owner' -- node "$GC" "$GF" --base main
+expect "... and the schema check finds the goal in that entry" 0 'every fact file has its shape' -- node "$SC" "$GF"
 
 echo "/bob UPGRADE: an existing goal with no goal_source is shown beside the spec's mission line; the owner picks (D-058)"
 UG="$TMP/upgoal"; product "$UG"; printf '\nOur mission: help teams stop planning in meetings.\n' >> "$UG/docs/product-spec.md"; git -C "$UG" init -q
@@ -703,6 +720,10 @@ expect "UPGRADE names the goal with no source and shows the current goal" 0 'Cur
 expect "... beside the chapter's mission line" 0 'docs/product-spec.md:[0-9]+: Our mission: help teams stop planning in meetings\.' -- printf '%s\n' "$UG_OUT"
 expect "... asks the owner and never picks" 0 'never pick one for them' -- printf '%s\n' "$UG_OUT"
 expect "... and leaves decided.yaml untouched" 0 '' -- bash -c '! grep -q goal_source "$1"' _ "$UG/docs/blueprint/decided.yaml"
+UP="$TMP/upplace"; product "$UP"; awk '/^goal: /{print "goal: \"<one sentence>\""; next} {print}' "$UP/docs/blueprint/decided.yaml" > "$UP/d.tmp" && mv "$UP/d.tmp" "$UP/docs/blueprint/decided.yaml"; git -C "$UP" init -q
+UP_OUT="$(cd "$UP" && node "$HERE/../bob-upgrade.mjs" --today 2031-01-01 2>&1)"
+expect "UPGRADE warns when a placeholder goal sits beside open rows, naming them" 0 "goal is still the template's placeholder while rows are open" -- printf '%s\n' "$UP_OUT"
+expect "... and gives the owner the next step" 0 'name the goal in your own words' -- printf '%s\n' "$UP_OUT"
 
 echo "run through a linked folder (macOS temp folders are links)"
 ln -s "$HERE" "$TMP/linked-scripts"

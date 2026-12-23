@@ -36,11 +36,14 @@ looks for the line. A check can tell that the line is there and well formed; it 
 invented one, so the owner reading the change is what catches that.
 
 **The goal is the owner's sentence (D-058).** `goal:` is what the product achieves for the people it serves, in the
-owner's words; `goal_source: "<file>#<heading>"` names where they said it (the product spec's mission line, or a
-decision-log entry with their words). The schema check fails when that place does not hold the goal sentence, and
+owner's words; `goal_source: "<file>#<heading>"` names where they said it: by default a decision-log entry whose
+"Owner's words" line holds the goal (`docs/decision-log.md#D-1`), or a project spec's own mission heading where it
+states one (the Product chapter template has none: the goal lives in `decided.yaml`). The schema check fails when that
+place does not hold the goal as whole sentences, and
 fails the template's placeholder goal once a real row is planned or building; with `strict_goal: true` (the template's
 setting) it also fails a goal with no source, and without it only warns. `goal-change-check.mjs` fails a pull request
-that changes the goal without a decision-log entry quoting the owner. Each objective may say `kind: engineering` for a
+that changes the goal without a decision-log entry quoting the owner about it, writes it for the first time with neither
+such an entry nor a source older than the change, or cites a source the same change adds. Each objective may say `kind: engineering` for a
 quality of how the product is built (fast, accurate, tested); those show under "How we get there", never as the goal,
 and at least one objective must be an outcome (no `kind` means outcome). A chapter that states its own "overall goal"
 is warned about: a module's goal for itself is fine, said as that module's.
