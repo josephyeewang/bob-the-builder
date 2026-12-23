@@ -1474,8 +1474,11 @@ printf '# Build manifest\n\nBuild notes only.\n\n## Current phase\nSee .bob/trut
   printf '# steps\n\n'
   printf 'This project uses the Bob the Builder protocol at `~/.claude/skills/bob/../build-protocol.md` (full reference) and `~/.claude/skills/bob/../build-protocol-core.md` (compact session reference). Read the core reference at session start; consult the full reference for templates, appendices, and architecture patterns. Resume from the Blueprint that `.bob/truth.json` names.\n\n'
   printf '## What this project is\n\nA small planner for teams.\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n\n'
-  printf '## Pointers\n\n- Read docs/domains/messaging.md before working on SMS features.\n- Read `docs/architecture.md` for tech stack and constraints.\n'
+  printf '## Pointers\n\n- Read docs/domains/messaging.md before working on SMS features.\n- Read `docs/architecture.md` for tech stack and constraints.\n\n'
+  # The pointer line under status-like headings, as a project keeps them: both checks must accept it (D-060).
+  printf '## Where we are\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n\n## Next steps\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n'
 } > "$BP/steps/AGENTS.md"
+printf '\n## Roadmap\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n' >> "$BP/steps/README.md"
 expect "Bob's own steps: the one-truth check passes" 0 "one truth — Blueprint docs/blueprint, page docs/blueprint/BLUEPRINT.md, spec docs/product-spec.md" -- bash -c "cd '$BP/steps' && node scripts/blueprint/truth-check.mjs ."
 expect "Bob's own steps: the status check passes, strict" 0 "no status section outside the Blueprint" -- bash -c "cd '$BP/steps' && node scripts/blueprint/status-twice-check.mjs . --strict"
 expect "Bob's own steps: the fact-twice check passes, strict (restated sections included)" 0 "no owned fact typed twice.*strict" -- bash -c "cd '$BP/steps' && node scripts/blueprint/fact-twice-check.mjs ."

@@ -48,7 +48,8 @@
 //   blueprint/BLUEPRINT.md), or carries <!-- fact-twice: ok <reason> --> as the first line under the heading (for a
 //   bold label or table, the line above), for true history. Code blocks and frozen text are skipped. FAILS when the
 //   project has .bob/truth.json (the Blueprint is its one truth); WARNS without it, or with --warn-shape.
-// Needs rules.mjs and yaml-lite.mjs beside it (the date, placeholder, pointer and block rules live in rules.mjs, once).
+// Needs rules.mjs and yaml-lite.mjs beside it (the date, placeholder, pointer and block rules live in rules.mjs, once),
+// and ../lib/truth.mjs (the pointer links .bob/truth.json allows).
 // LIMIT, said plainly: a paraphrase in plain prose under an unrelated heading is not caught; the review checks for it.
 //
 // Usage:  node scripts/blueprint/fact-twice-check.mjs [product-root] [--warn-shape]   (default: current folder)
@@ -57,6 +58,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
+import { pointerLinks } from '../lib/truth.mjs';
 import { ISO, isPlaceholder, escapeNote, findBlocks, blockBody, BLOCK_ROOT_FILES, pointerProblem, wordCount, POINTER_MAX_LINES, POINTER_MAX_WORDS } from './rules.mjs';
 
 const flags = { warnShape: false };
@@ -240,7 +242,8 @@ const LEAD = String.raw`^(?:[\dA-Za-z]{1,3}[.)]\s+)?(?:(?:the|our|product(?:'s)?
 // The label must END with the term (a note in brackets, a colon or a dash may follow), so a label that only starts with
 // it ("Goal of this script", "Success metric instrumentation map") is a topic, not the fact. A phase's own section
 // ("Phase 2: Messaging", build notes the protocol keeps in the manifest) is not a plan; a heading naming the plan is.
-const TAIL = String.raw`(?=\s*$|\s*[(:—–-])`;
+// A hyphen ends a label only with a space before it: "Roadmap - 2027" does, "Next-day delivery" and "Goal-setting" don't.
+const TAIL = String.raw`(?=\s*$|\s*[(:—–]|\s+-)`;
 const SHAPES = [
   { what: 'the goal or mission', re: new RegExp(`${LEAD}(?:goals?|mission(?:\\s+statement)?|north[- ]star)${TAIL}`, 'i') },
   { what: 'an objectives list', re: new RegExp(`${LEAD}(?:objectives|success\\s+metrics|metrics\\s+of\\s+success|okrs?|key\\s+results)${TAIL}`, 'i') },
@@ -269,6 +272,8 @@ const shapeOf = (label) => {
   const t = label.replace(/[*_`]/g, '').replace(/^[\s#>|-]+/, '').trim();
   return SHAPES.find((sh) => sh.re.test(t)) || null;
 };
+// The pointers status-twice-check.mjs accepts: also a link to .bob/truth.json or the page it names (truth.mjs pointerLinks).
+const LINKS = pointerLinks(root);
 const OPT_OUT = /^<!--\s*fact-twice:\s*ok\b\s*(.*?)\s*-->$/i;
 const HEAD = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const LIST = /^\s*(?:[-*+]|\d+[.)])\s/;
@@ -300,7 +305,7 @@ function shapeFindings(text, inside) {
       if (t && !(j === from && OPT_OUT.test(t))) body.push(t);
     }
     if (hasBlock && body.length <= POINTER_MAX_LINES && wordCount(body) <= POINTER_MAX_WORDS) return null;
-    return pointerProblem(body);
+    return pointerProblem(body, LINKS);
   };
   const found = [];
   const covered = []; // [start, end) of sections already judged, so a label inside one is not reported twice

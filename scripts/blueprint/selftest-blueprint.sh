@@ -803,7 +803,7 @@ expect "the rendered fixture still passes the fact-twice check" 0 "no owned fact
 
 echo "one home per fact: Blueprint blocks and restated sections (fact-twice-check.mjs, D-060)"
 # truth <product>: the project says the Blueprint is its one truth, which makes a restated section fail.
-truth() { mkdir -p "$1/.bob"; printf '{}\n' > "$1/.bob/truth.json"; }
+truth() { mkdir -p "$1/.bob"; printf '{"blueprint": "docs/blueprint", "page": "docs/blueprint/BLUEPRINT.md", "spec": null, "status": "blueprint"}\n' > "$1/.bob/truth.json"; }
 # The false alarm that pushed a real spec out of the checks: a label's number before "may" read as a date.
 expect "\"Product 2 may\" is not a date" 0 "no owned fact typed twice" -- node "$CHECK" "$(plant may1 docs/product-spec.md 'Product 2 may ship after the editor, and Phase 3 May work waits on it.')"
 expect "... while a real year-less date still fails" 1 'date "15 May" \(2031-05-15\)' -- node "$CHECK" "$(plant may2 docs/product-spec.md 'The editor lands 15 May.')"
@@ -873,6 +873,15 @@ expect "a bare \"## Objectives\" over its subsections fails" 1 'README.md:3: "Ob
 product "$TMP/h17"; truth "$TMP/h17"; mkdir -p "$TMP/h17/docs"; printf '# Build manifest\n\n## Phases\n\n### Now\n\nThe editor.\n\n### Q2 2027\n\nThe store.\n' > "$TMP/h17/docs/build-manifest.md"
 expect "a bare \"## Phases\" over plan slots (Now, a quarter) fails on the slots" 1 'build-manifest.md:5: "Now" states a roadmap or phase plan' -- node "$CHECK" "$TMP/h17"
 expect "... the quarter too" 1 'build-manifest.md:9: "Q2 2027" states a roadmap or phase plan' -- node "$CHECK" "$TMP/h17"
+# Both checks accept the same pointers (truth.mjs pointerLinks): the one pointer line naming .bob/truth.json passes.
+product "$TMP/h18"; truth "$TMP/h18"; printf '# Weekplan\n\n## Next steps\n\nThe one Blueprint, spec and status: see .bob/truth.json.\n' > "$TMP/h18/README.md"
+expect "a status-like heading whose body is the one pointer line to .bob/truth.json passes fact-twice, strict" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/h18"
+expect "... and status-twice, strict" 0 "no status section outside the Blueprint" -- node "$HERE/status-twice-check.mjs" "$TMP/h18" --strict
+# A hyphenated compound is not a label ending: "Next-day delivery" is a feature, not the next step.
+product "$TMP/h19"; truth "$TMP/h19"; printf '# Weekplan\n\n## Next-day delivery\n\nOrders placed by noon.\nShip the same day.\nArrive the next morning.\nTracked end to end.\n\n## Plan-level limits\n\nFree plans keep ten tasks.\nPaid plans keep all.\nLimits show in settings.\nUpgrades are instant.\n\n## Goal-setting\n\nEach team names one aim.\nIt shows on the board.\nIt resets each week.\nNobody else sees it.\n' > "$TMP/h19/README.md"
+expect "hyphenated compounds (Next-day, Plan-level, Goal-setting) are not plan or goal labels" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$TMP/h19"
+product "$TMP/h20"; truth "$TMP/h20"; printf '# Weekplan\n\n## Roadmap - 2027\n\nThe editor first.\nThen the store.\nThen sharing.\nThen launch.\n' > "$TMP/h20/README.md"
+expect "... while a spaced dash still ends a label (\"Roadmap - 2027\")" 1 'README.md:3: "Roadmap - 2027" states a roadmap or phase plan' -- node "$CHECK" "$TMP/h20"
 product "$TMP/h11"; truth "$TMP/h11"; printf '# Weekplan\n\n**Objectives:** see [the Blueprint](docs/blueprint/BLUEPRINT.md#s-2).\n- Plans in five minutes.\n- Every week saved.\n- Calm teams.\n' > "$TMP/h11/README.md"
 expect "a bold label's section takes the list under it: a pointer line over a reworded list fails" 1 'README.md:3: "Objectives" .*has 4 lines' -- node "$CHECK" "$TMP/h11"
 product "$TMP/h12"; printf '\n```\n<!-- blueprint:goal -->\nan example\n<!-- /blueprint:goal -->\n```\n' >> "$TMP/h12/docs/market.md"

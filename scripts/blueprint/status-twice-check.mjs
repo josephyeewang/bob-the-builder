@@ -47,7 +47,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
 import { escapeNote, POINTER_LINK, POINTER_MAX_LINES, POINTER_MAX_WORDS, plainText, wordCount, pointerProblem } from './rules.mjs';
-import { readTruth, resolveTruthPath, truthPaths } from '../lib/truth.mjs';
+import { pointerLinks, readTruth, truthPaths } from '../lib/truth.mjs';
 
 // "What's next" with a straight or curly apostrophe, or none.
 const STATUS_RE = /\b(where we are|current status|next steps|what['’]?s next|open items|current continuation)\b/i;
@@ -183,9 +183,7 @@ function main() {
   const truth = readTruth(root);
   if (truth.truth) {
     for (const p of truthPaths(root, truth.truth)) if (p.inRepo) NAMED.add(p.rel);
-    EXTRA_LINKS.push('.bob/truth.json');
-    const page = resolveTruthPath(root, truth.truth.page);
-    if (page.inRepo) EXTRA_LINKS.push(page.rel);
+    EXTRA_LINKS.push(...pointerLinks(root, truth));
   }
   let handwritten = [];
   const yamlFile = path.join(bpDir, 'blueprint.yaml');

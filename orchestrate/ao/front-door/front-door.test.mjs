@@ -156,7 +156,7 @@ test('go: only the read-back plan starts; wave 1 starts with explicit settings, 
   assert.equal(r2.done_when, 'A test compares each CSV cell with the table.');
   assert.equal(r2.trigger, 'started from the idea csv-export');
   assert.equal(r2.owner, 'Owner');
-  assert.deepEqual(runs.map((x) => x[0]), ['render-blueprint.mjs', 'fact-twice-check.mjs']);
+  assert.deepEqual(runs.map((x) => x[0]), ['fact-twice-check.mjs', 'render-blueprint.mjs', 'fact-twice-check.mjs'], 'the check before Go\'s rows, then the rebuild and the check after');
   const st = stateOf(fs);
   assert.equal(st.cards['C-1'].doc.state, 'started');
   assert.equal(st.cards['C-1'].doc.session, 'ao-1');
@@ -493,4 +493,14 @@ test('go: the files the page builder refilled land with the rows', async () => {
   const r = await goIdea({ planText: text, code: planCode(text), config: cfgOf(fs), fs, ao: fakeAo(), now: NOW, run, land });
   assert.equal(r.ok, true, r.text);
   assert.ok(r.changed.includes('docs/product-spec.md'), r.changed.join(', '));
+});
+
+// A fact-twice check that was failing before Go is reported as a note, not blamed on Go's rows (as the tick and add-row).
+test('go: a fact-twice check already failing before Go is a note, and the rows still land', async () => {
+  const fs = memFs(productFs());
+  const text = JSON.stringify(plan());
+  const run = (n) => ({ status: n === 'fact-twice-check.mjs' ? 1 : 0, stdout: n === 'fact-twice-check.mjs' ? 'fact-twice-check: 1 owned fact(s) typed twice' : '', stderr: '' });
+  const r = await goIdea({ planText: text, code: planCode(text), config: cfgOf(fs), fs, ao: fakeAo(), now: NOW, run, land: landHere() });
+  assert.equal(r.ok, true, r.text);
+  assert.match(r.text, /already failing before this change/);
 });

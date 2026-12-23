@@ -27,7 +27,8 @@
 // merge-pr.mjs names the squash commit's subject and body, so its own merges carry no marker from the branch.
 //
 // A product repo copies this file to .github/workflows/after-merge-check.mjs, beside after-merge-check.yml (the
-// pattern of ao/main-guard). Plain Node, no dependencies; gh is the runner's own, signed in with the job's token.
+// pattern of ao/main-guard), and blocks-judge.mjs with it: the one file this script imports, from beside itself (D-060;
+// /bob UPGRADE copies both). Plain Node, no other dependencies; gh is the runner's own, signed in with the job's token.
 //
 // Settings, from the workflow's environment:
 //   CHECK_BRANCH   the branch checked (default main); the workflow's `on.push.branches` must name the same one.

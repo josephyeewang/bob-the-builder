@@ -96,6 +96,19 @@ export function validateTruth(t) {
   return errs;
 }
 
+/**
+ * The links a pointer to the Blueprint may use besides blueprint/BLUEPRINT.md, read from .bob/truth.json: the truth file
+ * itself and the page it names, when that is in the repo (D-059, D-060). status-twice-check.mjs and fact-twice-check.mjs
+ * both pass these to rules.mjs pointerProblem, so the two checks accept the same pointers. → [] without a valid file.
+ */
+export function pointerLinks(root, read = readTruth(root)) {
+  if (!read.truth) return [];
+  const links = ['.bob/truth.json'];
+  const page = resolveTruthPath(root, read.truth.page);
+  if (page.inRepo) links.push(page.rel);
+  return links;
+}
+
 // → { exists, truth, errors, file }. truth is null when the file is missing or unreadable.
 export function readTruth(root) {
   const file = path.join(path.resolve(root), TRUTH_FILE);
