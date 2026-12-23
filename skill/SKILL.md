@@ -31,8 +31,9 @@ This check must never block the session: if the script errors or is missing, pro
 2. **Then follow the protocol's own instructions.** It tells you what to do next — including when to load the full reference at `~/.claude/skills/bob/../build-protocol.md` for templates, appendices, and architecture patterns.
 
 3. **Streamlined startup (v2.9) — ONLY ONE question at startup: which mode.** Do all of this in ONE turn — never as preliminary yes/no questions:
-   - Silently detect state (manifest exists? git status? what kind of project is this?)
-   - **Where are we (D-043):** if the project has `docs/blueprint/`, read `docs/blueprint/BLUEPRINT.md` as the "where are we" source (before its first build, `blueprint.yaml` and `rows/` in the same folder). If it has none, and it is a Bob project (it has `.bob/`) whose `.bob/differences.md` does not opt out of `blueprint`, add one line to the narration block saying that `/bob UPGRADE` adds Bob's Blueprint & Roadmap; a line, not a question. Say nothing about it in a project that is not Bob's or has opted out (D-046)
+   - Silently detect state (a returning project: `.bob/truth.json` with a filled Blueprint, or a build manifest; git status; what kind of project is this?)
+   - **One truth (D-059):** read `.bob/truth.json` first and open THE Blueprint it names. That file is "the blueprint" whenever the owner says the word, and its `spec` is THE spec; never generate or open another Blueprint. Status comes from that Blueprint, never from the build manifest or a handoff note.
+   - **Where are we (D-043):** the page `.bob/truth.json` names. Without the pointer, if the project has `docs/blueprint/`, read `docs/blueprint/BLUEPRINT.md` as the "where are we" source (before its first build, `blueprint.yaml` and `rows/` in the same folder) and add one line saying `/bob UPGRADE` writes `.bob/truth.json`. If it has neither, and it is a Bob project (it has `.bob/`) whose `.bob/differences.md` does not opt out of `blueprint`, add one line to the narration block saying that `/bob UPGRADE` adds Bob's Blueprint & Roadmap; a line, not a question. Say nothing about it in a project that is not Bob's or has opted out (D-046)
    - **Front door (Rule 35):** this tab coordinates the project. Read `.bob/grants.md` and `.bob/tabs.md` if they exist. Run `node BOB/orchestrate/native/next/ready.mjs <project>`, `node BOB/orchestrate/native/review/stuck.mjs` and `node BOB/orchestrate/native/next/restart.mjs <project>`, and put what they say in the narration block (a script that is missing or errors gets one line, never a stop). "What's next?" is answered from the Blueprint page's "Ready to build" list, not worked out in chat
    - Tentatively classify complexity (Light / Standard / Heavy) — propose, don't ask
    - Show ONE narration block with project sensing + tentative complexity + housekeeping flags
@@ -40,7 +41,7 @@ This check must never block the session: if the script errors or is missing, pro
 
 4. **Narrator Mode is silently ON.** Do NOT announce it. Do NOT ask the user to confirm. Do NOT ask "narrator on or terse?" Just be in narrator mode. User can opt out with "terse mode" any time.
 
-5. **Never ask "is this the first time?"** — it's a filesystem check (`docs/build-manifest.md` exists?). Silent.
+5. **Never ask "is this the first time?"** — it's a filesystem check (`.bob/truth.json` with a filled Blueprint, or `docs/build-manifest.md`). Silent.
 
 6. **Journey Map** is shown only AFTER mode selection, and only if mode is NEW for a first-time user. Not a gating confirmation.
 

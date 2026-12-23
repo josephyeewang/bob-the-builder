@@ -209,10 +209,11 @@ export const POINTER_MAX_WORDS = 60;
 // A section's text as read: its lines joined, link targets and *_` marks dropped. Both word limits count with it.
 export const plainText = (body) => body.join(' ').replace(/\]\([^)]*\)/g, ']').replace(/[*_`]/g, '');
 export const wordCount = (body) => plainText(body).split(/\s+/).filter(Boolean).length;
-// → null when `body` (a section's non-empty lines, trimmed) is a pointer, else why it is not.
-export function pointerProblem(body) {
+// → null when `body` (a section's non-empty lines, trimmed) is a pointer, else why it is not. `extraLinks`: other texts
+// a pointer may link to instead (the status check reads them from the project's truth file, D-059).
+export function pointerProblem(body, extraLinks = []) {
   const words = wordCount(body);
-  if (!body.some((l) => l.includes(POINTER_LINK))) return `it does not link to ${POINTER_LINK}`;
+  if (!body.some((l) => l.includes(POINTER_LINK) || extraLinks.some((x) => l.includes(x)))) return `it does not link to ${POINTER_LINK}`;
   if (body.length > POINTER_MAX_LINES) return `it links to ${POINTER_LINK} but has ${body.length} lines (a pointer has at most ${POINTER_MAX_LINES})`;
   if (words > POINTER_MAX_WORDS) return `it links to ${POINTER_LINK} but runs to ${words} words (a pointer has at most ${POINTER_MAX_WORDS})`;
   return null;
