@@ -855,9 +855,8 @@ echo "Bob's own Blueprint (Rule 33) — this repo's docs/blueprint/, read only"
 # is written: the render runs on a copy in the temp folder.
 BOB="$(cd "$HERE/../.." && pwd)"
 expect "Bob's fact files have their shape" 0 "every fact file has its shape" -- node "$SC" "$BOB"
-# Restated sections (D-060) only warn on Bob for this one version (--warn-shape), and are shown under the result; drop
-# --warn-shape at the next version so Bob is held to them as strictly as a project with .bob/truth.json.
-BOB_FACT_LOG="$(ANNOTATE=1 expect_shown "Bob's chapters type no owned fact twice (restated sections warn for now; its lines follow)" 0 "no owned fact typed twice" -- node "$CHECK" "$BOB" --warn-shape; echo "PASS=$PASS FAIL=$FAIL")"
+# Bob has .bob/truth.json, so restated sections (D-060) fail here as in any project with one; its lines are shown.
+BOB_FACT_LOG="$(ANNOTATE=1 expect_shown "Bob's chapters type no owned fact twice, restated sections included (strict; its lines follow)" 0 "no owned fact typed twice.*strict" -- node "$CHECK" "$BOB"; echo "PASS=$PASS FAIL=$FAIL")"
 eval "$(tail -1 <<<"$BOB_FACT_LOG")"
 sed '$d' <<<"$BOB_FACT_LOG"
 # Bob itself, in CI on a pull request: a change to Bob's own goal carries the owner's words (D-058). Run locally, there
