@@ -231,6 +231,12 @@ else
   for c in "$DOCS_DIR/build-manifest.md" "$DOCS_DIR/STATUS.md" "$DOCS_DIR/status.md"; do
     [ -f "$c" ] && { STATUS_FILE="$c"; break; }
   done
+  # With .bob/truth.json the Blueprint is the status page (D-059): the build manifest keeps build notes, so its date is
+  # not a status date; as-of-check.mjs holds the Blueprint's, and truth-check.mjs the root file's pointer.
+  if [ -f "$ROOT_DIR/.bob/truth.json" ] && [ "$STATUS_FILE" = "$DOCS_DIR/build-manifest.md" ]; then
+    echo "  .bob/truth.json names the Blueprint as the status page — the build manifest's date is not checked here (as-of-check.mjs checks the Blueprint's)"
+    STATUS_FILE=""
+  fi
   if [ -n "$STATUS_FILE" ] && [ -n "$LOG_FILE" ]; then
     PTR_ARGS+=(--status "$(cd "$(dirname "$STATUS_FILE")" && pwd)/$(basename "$STATUS_FILE")" --log "$(cd "$(dirname "$LOG_FILE")" && pwd)/$(basename "$LOG_FILE")")
     [ -f "$DOCS_DIR/PROJECT-STATE.md" ] && PTR_ARGS+=(--also "$(cd "$DOCS_DIR" && pwd)/PROJECT-STATE.md")

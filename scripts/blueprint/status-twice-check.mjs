@@ -25,12 +25,15 @@
 //   • an ESCAPE: <!-- status-twice: ok <reason> --> as the first non-empty line under the heading (for a bold lead-in,
 //     the line right above its paragraph), for a section that is not project status (a template's example, a how-to
 //     that only uses the words). The reason is required.
+// WITH .bob/truth.json (D-059): a pointer may also link to .bob/truth.json, or to the page truth.json names; and
+//   docs/build-manifest.md is held strictly: a status section there FAILS (exit 1) even without --strict, because the
+//   manifest keeps build notes only and its phase status lives on the Blueprint.
 // WHAT IT REPORTS: every other such section, as path:line and its heading.
 // ALSO WARNS (never fails, even with --strict) when a file it read links to docs/blueprint/BLUEPRINT.md and that page
 //   does not exist: the pointer would be a broken link.
 // WARNS BY DEFAULT (exit 0; on GitHub Actions also a warning note per section), so a project that just took the check
 //   is shown its copies without being blocked. --strict exits 1 on any finding, for a project that has cleaned up.
-// Needs yaml-lite.mjs (to read the handwritten: list) and rules.mjs (the note escape) beside it. With no blueprint.yaml it still reads
+// Needs yaml-lite.mjs (to read the handwritten: list) and rules.mjs (the note escape) beside it, and ../lib/truth.mjs. With no blueprint.yaml it still reads
 //   the fixed files above.
 // LIMIT, said plainly: it finds status sections by their labels. Status written under another heading, or in plain
 //   prose, is not caught; the review checks for that.
@@ -44,11 +47,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
 import { escapeNote } from './rules.mjs';
+import { readTruth, resolveTruthPath, truthPaths } from '../lib/truth.mjs';
 
 // "What's next" with a straight or curly apostrophe, or none.
 const STATUS_RE = /\b(where we are|current status|next steps|what['’]?s next|open items|current continuation)\b/i;
 const ESCAPE_RE = /^<!--\s*status-twice:\s*ok\b\s*(.*?)\s*-->$/i;
 const POINTER_LINK = 'blueprint/BLUEPRINT.md';
+// Set from .bob/truth.json when it exists: the other texts a pointer may link to (D-059).
+const EXTRA_LINKS = [];
+const STRICT_FILE = 'docs/build-manifest.md';
+const NAMED = new Set(); // repo paths .bob/truth.json names (spec, originals, page)
+// In the build manifest, the labels its old status sections used count too ("Current phase", "Progress", "Phase
+// status"), so the manifest's own copy of the phase status is caught.
+const MANIFEST_RE = /\b(current phase|progress(?: tracker)?|phase status)\b/i;
 const POINTER_MAX_LINES = 3;
 // One long line can restate as much as a page, so a pointer is also short: at most this many words.
 const POINTER_MAX_WORDS = 60;
@@ -75,7 +86,8 @@ function parseArgs(argv) {
 }
 
 // A status label holds one of the phrases.
-const isStatusLabel = (t) => STATUS_RE.test(t.replace(/[*_`]/g, ''));
+let extraLabel = null; // MANIFEST_RE while the build manifest is read
+const isStatusLabel = (t) => STATUS_RE.test(t.replace(/[*_`]/g, '')) || (extraLabel !== null && extraLabel.test(t.replace(/[*_`]/g, '')));
 // A label that starts with the bare word "Status" ("Status:", "Project status (…)"). Decision records and specs use it
 // for a short field ("Status: accepted"), which is not project status, so it counts only when its text runs past one:
 // more than FIELD_MAX_WORDS words, or more than one sentence.
@@ -96,7 +108,7 @@ function runsPastField(body) {
 function judgeSection(body, escapeLine) {
   const esc = escapeLine ? ESCAPE_RE.exec(escapeLine) : null;
   if (esc) return esc[1] ? null : 'its status-twice escape gives no reason; write one after "ok"';
-  const links = body.some((l) => l.includes(POINTER_LINK));
+  const links = body.some((l) => l.includes(POINTER_LINK) || EXTRA_LINKS.some((x) => l.includes(x)));
   const words = wordCount(body);
   if (!links) return `it does not link to ${POINTER_LINK}`;
   if (body.length > POINTER_MAX_LINES) return `it links to ${POINTER_LINK} but has ${body.length} lines (a pointer has at most ${POINTER_MAX_LINES})`;
@@ -111,7 +123,11 @@ const short = (s) => (s.length > 80 ? `${s.slice(0, 77).trimEnd()}...` : s);
 // a heading with its lines up to the next heading of the same or a higher level, or a paragraph that opens with a
 // bold status label (**Status:** …, **Next steps** …). The escape sits right under the heading, or right above the
 // paragraph.
-export function findStatusSections(text) {
+export function findStatusSections(text, { manifest = false } = {}) {
+  extraLabel = manifest ? MANIFEST_RE : null;
+  try { return findSections(text); } finally { extraLabel = null; }
+}
+function findSections(text) {
   const lines = text.split(/\r?\n/);
   const kind = []; // per line: 'code', 'frozen' or 'live'
   let fence = null;
@@ -174,6 +190,13 @@ function main() {
   const o = parseArgs(process.argv.slice(2));
   const root = o.root;
   const bpDir = path.join(root, 'docs', 'blueprint');
+  const truth = readTruth(root);
+  if (truth.truth) {
+    for (const p of truthPaths(root, truth.truth)) if (p.inRepo) NAMED.add(p.rel);
+    EXTRA_LINKS.push('.bob/truth.json');
+    const page = resolveTruthPath(root, truth.truth.page);
+    if (page.inRepo) EXTRA_LINKS.push(page.rel);
+  }
   let handwritten = [];
   const yamlFile = path.join(bpDir, 'blueprint.yaml');
   if (fs.existsSync(yamlFile)) {
@@ -217,7 +240,8 @@ function main() {
     const rel = path.relative(root, file);
     const text = fs.readFileSync(file, 'utf8');
     if (text.includes(POINTER_LINK)) linking.push(rel);
-    for (const s of findStatusSections(text)) findings.push({ rel, ...s });
+    const isManifest = truth.exists && rel.split(path.sep).join('/') === STRICT_FILE && !NAMED.has(STRICT_FILE);
+    for (const s of findStatusSections(text, { manifest: isManifest })) findings.push({ rel, ...s });
   }
 
   // A note property (file=…) also reads , and : as its own codes, so they are escaped there too.
@@ -248,6 +272,13 @@ function main() {
     if (onGitHub) console.log(`::warning file=${escapeProp(f.rel)},line=${f.line},title=Status written outside the Blueprint::${escapeNote(msg)}`);
   }
   if (o.strict) process.exit(1);
+  // With .bob/truth.json, the build manifest keeps build notes only: its status sections fail even without --strict.
+  // A manifest the pointer itself names (as the spec or an original) is not held strictly here: truth-check owns it.
+  const manifest = NAMED.has(STRICT_FILE) ? [] : findings.filter((f) => f.rel.split(path.sep).join('/') === STRICT_FILE);
+  if (truth.exists && manifest.length) {
+    console.log(`status-twice-check: FAILS — ${STRICT_FILE} keeps ${manifest.length} status section(s) in a project with .bob/truth.json. The build manifest keeps build notes only; phase status lives on the Blueprint (.bob/truth.json names it). Replace each with a pointer.`);
+    process.exit(1);
+  }
 }
 
 // Compared as real paths: run through a linked folder, the two differ otherwise, and the check would do nothing.

@@ -13,6 +13,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/bob-blueprint-selftest.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
+# Setup and UPGRADE also look for an original Blueprint in the shared notes folder (D-059): point that at an empty
+# folder, so a real one on this computer never changes a result.
+export BOB_NOTES_DIR="$TMP/no-shared-notes"
 PASS=0; FAIL=0
 
 # judge <name> <wanted-exit> <grep-pattern-or-empty> <exit> <output>: count and print one result. LAST_OUT keeps the
@@ -696,6 +699,16 @@ product "$TMP/q5"; render "$TMP/q5" >/dev/null
 expect "a product with no building row says nothing is ready, and folds nothing" 0 '^Nothing is ready to build\.$' -- cat "$TMP/q5/docs/blueprint/BLUEPRINT.md"
 expect "... and its footer says 0 collapsed" 0 '^_Page weight: [0-9]+ lines, 1 rows shown, 0 collapsed\._$' -- cat "$TMP/q5/docs/blueprint/BLUEPRINT.md"
 
+echo "schema-check.mjs — a done row carries its done date (D-059)"
+product "$TMP/dd1"; sed -i.bak -e 's/^status: .*/status: done/' -e 's/^date: .*/date:/' -e 's/^trigger:.*/trigger: "when B1 starts"/' "$TMP/dd1/docs/blueprint/rows/R-M1-1.yaml"
+expect "planted: a done row with no date -> a warning (does not fail)" 0 'warning: docs/blueprint/rows/R-M1-1\.yaml: a done row with no done date' -- node "$SC" "$TMP/dd1"
+sed -i.bak -e 's/^date:.*/date: "2031-03-02"/' "$TMP/dd1/docs/blueprint/rows/R-M1-1.yaml"
+expect "... and with its done date, no warning" 0 "" -- bash -c "! node '$SC' '$TMP/dd1' | grep -q 'no done date'"
+printf 'evolution: true\n' >> "$TMP/dd1/docs/blueprint/rows/R-M1-1.yaml"
+expect "the EVOLVE marker evolution: true is a known row field" 0 "every fact file has its shape" -- node "$SC" "$TMP/dd1"
+sed -i.bak 's/^evolution: true/evolution: maybe/' "$TMP/dd1/docs/blueprint/rows/R-M1-1.yaml"
+expect "planted: evolution: maybe -> FAILS (true or false only)" 1 '"evolution" must be true or false' -- node "$SC" "$TMP/dd1"
+
 echo "goal-change-check.mjs — a change to the goal carries the owner's words (D-058)"
 GC="$HERE/goal-change-check.mjs"
 GR="$TMP/goalrepo"; product "$GR"; printf '# Decision log\n' > "$GR/decision-log.md"
@@ -827,4 +840,6 @@ expect "the deck's self-test passes, Bob's saved deck included (selftest-deck.sh
 echo ""
 echo "selftest-blueprint: $PASS passed, $FAIL failed"
 [[ "$FAIL" == 0 ]]
-[[ "$FAIL" == 0 ]] && bash "$HERE/selftest-status.sh"  # the "one status home" checks; the guard is needed: macOS bash 3.2 does not stop on a failed [[ ]] under set -e
+# The "one status home" checks, then the one-truth checks (D-059, Bob's own .bob/truth.json included). One && list, so
+# its exit is the script's: the guard is needed because macOS bash 3.2 does not stop on a failed [[ ]] under set -e.
+[[ "$FAIL" == 0 ]] && bash "$HERE/selftest-status.sh" && bash "$HERE/selftest-truth.sh"

@@ -103,7 +103,7 @@ elif days_since_last_run < 14 and same_panel_recently:
 elif days_since_last_run > 60:
     default = "Same Curated (drift check)"
 
-elif preparing_for_milestone (detected via Build Manifest):
+elif preparing_for_milestone (detected from the Blueprint's milestones and rows, D-059):
     default = "Full Enchilada (milestone scrub)"
 
 else:

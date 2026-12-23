@@ -1,0 +1,7 @@
+{
+  "blueprint": "docs/blueprint",
+  "page": "docs/blueprint/BLUEPRINT.md",
+  "spec": null,
+  "status": "blueprint",
+  "notes": "Bob's one Blueprint is docs/blueprint/; it is also Bob's spec. ORCHESTRATE also has a private original design that lives outside this public repo; which of the two is ORCHESTRATE's one Blueprint is still to be settled, and until then this public Blueprint is the status page. No private path is named here."
+}

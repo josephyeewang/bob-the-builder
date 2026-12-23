@@ -38,11 +38,11 @@ The complementary failure mode: **spec drift in the other direction** — the sp
 
 - Start a **fresh Claude Code session.** Do not run in the same session that just built or remediated capabilities — the writer/reviewer pattern matters here. The writer rationalizes; the reviewer counts.
 - Inputs to load in this session:
-  - `docs/product-spec.md` (or equivalent — the spec is the anchor)
+  - the spec `.bob/truth.json` names (`docs/product-spec.md` by default) — the spec is the anchor
   - `docs/behavioral-core.md` (AI products only)
   - `docs/architecture-contract.md`
   - `docs/domain-specs/*.md`
-  - `docs/build-manifest.md` (for phase-status of each capability)
+  - the Blueprint's rows in `docs/blueprint/rows/` (for the phase status of each capability: planned, building, done; D-059)
   - `templates/capability-traceability-matrix.md` if a CTM exists
   - The actual code surfaces — read enough to verify each spec claim, not just the spec
 - No tooling install required. This lens is human-reasoning-driven, not tool-orchestrated.
@@ -81,7 +81,7 @@ The complementary failure mode: **spec drift in the other direction** — the sp
 2. Have you extracted ≥30 distinct capability claims? If fewer, you're under-extracting.
 3. For every capability, can you cite the *exact file path and line* where it's implemented (or confirm it's MISSING)?
 4. For PARTIAL capabilities, is there a TODO/known-issue marker in code, or is the partiality silent?
-5. For MISSING capabilities, is each one in the Build Manifest as a planned future phase, or is it forgotten?
+5. For MISSING capabilities, is each one a planned row in the Blueprint (a future phase), or is it forgotten?
 6. For DRIFT findings, is the spec wrong or is the code wrong? (Often the spec — but name which one is the source of truth.)
 7. Have you scanned for **unspecced silent behaviors**? Open the main pipeline files and ask "is every behavior here covered by spec?"
 8. Have you verified literal copy text for every user-visible string the spec quotes?
@@ -108,10 +108,10 @@ The complementary failure mode: **spec drift in the other direction** — the sp
 ## Capability matrix
 | # | Capability (one-line) | Source doc + section | Status | Evidence (path:line) | Notes |
 |---|---|---|---|---|---|
-| 1 | [claim] | product-spec.md §3.2 | BUILT | src/intake.ts:42 | matches spec |
+| 1 | [claim] | spec §3.2 | BUILT | src/intake.ts:42 | matches spec |
 | 2 | [claim] | behavioral-core.md §1 | PARTIAL | src/ai/route.ts:18 | only handles 2 of 3 tri-band routes |
-| 3 | [claim] | product-spec.md §2.1 | MISSING | — | scheduled Phase 4 per build-manifest |
-| 4 | [claim] | product-spec.md §4.3 | DRIFT | src/lang/detect.ts:12 | spec says NLP confidence; code uses regex script-ratio |
+| 3 | [claim] | spec §2.1 | MISSING | — | planned: Blueprint row R-M4-1 |
+| 4 | [claim] | spec §4.3 | DRIFT | src/lang/detect.ts:12 | spec says NLP confidence; code uses regex script-ratio |
 
 ## Copy claims
 | # | Spec text (literal) | Code text (literal) | Match? | Path |
@@ -121,7 +121,7 @@ The complementary failure mode: **spec drift in the other direction** — the sp
 ## Unspecced silent behaviors
 | # | Behavior | Code location | Intentional? | Recommendation |
 |---|---|---|---|---|
-| 1 | Duplicate task auto-collapse | src/intake.ts:67 | intentional | Add to product-spec.md §3.2 |
+| 1 | Duplicate task auto-collapse | src/intake.ts:67 | intentional | Add to the spec §3.2 |
 
 ## Top 3 highest-leverage findings
 1. **{Finding title}** — Severity: {Critical/Major/Minor}. {1-paragraph rationale + recommended action.}
@@ -188,7 +188,7 @@ The complementary failure mode: **spec drift in the other direction** — the sp
 1. **No Product Spec exists.** Write a single-paragraph report stating this is a foundational gap. Stop. Recommend writing the spec before any further audits.
 2. **Product Spec exists but contains <5 capability claims.** Under-developed spec. Write the finding, recommend a spec-stress-test pass (Bob NEW mode Step 1b), and stop.
 3. **Code is too large to fully verify in one session.** If the codebase has 1000+ files and a full pass would take >4 hours, split the audit by domain (one Spec Fidelity run per domain spec). Do not produce a partial census silently — name the scoping decision in the report header.
-4. **Capabilities cannot be located in code despite the spec claim, AND there's no Build Manifest entry indicating it's planned.** That's a MISSING finding, not a stop condition — but flag it for the user explicitly because it suggests the build is more divergent from the spec than the team realizes.
+4. **Capabilities cannot be located in code despite the spec claim, AND there's no Blueprint row indicating it's planned.** That's a MISSING finding, not a stop condition — but flag it for the user explicitly because it suggests the build is more divergent from the spec than the team realizes.
 
 ## Cross-lens handoff
 
