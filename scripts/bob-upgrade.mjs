@@ -202,7 +202,7 @@ const PIECES = [
     what: "the Blueprint's status check: warns when AGENTS.md, README.md or docs/ keep their own status section instead of a pointer to the Blueprint" },
   { id: "blueprint-goal-change-check", kind: "file", path: "scripts/blueprint/goal-change-check.mjs", source: "scripts/blueprint/goal-change-check.mjs", decisions: ["D-058"], with: "blueprint",
     needs: ["blueprint-rules", "blueprint-yaml-reader"],
-    what: "the Blueprint's goal check: a pull request that changes the goal must add a decision-log entry with the owner's words" },
+    what: "the Blueprint's goal check: a pull request that changes the goal must add a decision-log entry whose owner's words hold the new goal, or cite a section that already held it" },
   { id: "blueprint-yaml-reader", kind: "file", path: "scripts/blueprint/yaml-lite.mjs", source: "scripts/blueprint/yaml-lite.mjs", decisions: ["D-029"], with: "blueprint",
     what: "the small file reader the four Blueprint checks use" },
   // The shared date, placeholder, value and size rules. Its own piece, needed by each check that reads it, so a project

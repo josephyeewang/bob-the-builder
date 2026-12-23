@@ -41,9 +41,9 @@ owner's words; `goal_source: "<file>#<heading>"` names where they said it: by de
 states one (the Product chapter template has none: the goal lives in `decided.yaml`). The schema check fails when that
 place does not hold the goal as whole sentences, and
 fails the template's placeholder goal once a real row is planned or building; with `strict_goal: true` (the template's
-setting) it also fails a goal with no source, and without it only warns. `goal-change-check.mjs` fails a pull request
-that changes the goal without a decision-log entry quoting the owner about it, writes it for the first time with neither
-such an entry nor a source older than the change, or cites a source the same change adds. Each objective may say `kind: engineering` for a
+setting) it also fails a goal with no source, and without it only warns. `goal-change-check.mjs` passes a pull request
+that changes the goal, or writes it for the first time, only if it adds a decision-log entry whose "Owner's words" line
+holds the new goal sentence, or `goal_source` names a section that held that sentence before the change. Each objective may say `kind: engineering` for a
 quality of how the product is built (fast, accurate, tested); those show under "How we get there", never as the goal,
 and at least one objective must be an outcome (no `kind` means outcome). A chapter that states its own "overall goal"
 is warned about: a module's goal for itself is fine, said as that module's.

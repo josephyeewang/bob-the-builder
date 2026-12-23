@@ -7,16 +7,15 @@
 // is the owner's call, recorded where the next reader will look: a decision-log entry with an "Owner's words" line.
 //
 // WHAT. It compares the change with a base commit (committed history only, base...HEAD, as CI sees a pull request) and
-// reads docs/blueprint/decided.yaml's goal and goal_source at both ends.
-//   • The goal CHANGED (spacing aside): the change must add a decision-log entry (any file named decision-log.md) that
-//     quotes the owner AND is about the goal: its heading names the goal, or its text holds the new goal sentence. An
-//     entry quoting the owner about something else does not count. The owner's-words recogniser is rules.mjs's, shared
-//     with orchestrate's Learning measure.
-//   • The goal is FILLED for the first time (none before, or the template's placeholder): such an entry, or a
-//     goal_source that already existed before the change.
-//   • goal_source is NEW or CHANGED (with either of the above, or alone): it must name a file that existed before the
-//     change, or a decision-log entry that quotes the owner. A change can't write its own citation.
-// The schema check then holds the goal to the sentence its source says.
+// reads docs/blueprint/decided.yaml's goal and goal_source at both ends. When the goal changes (spacing aside), is
+// written for the first time (over none or the template's placeholder), or goal_source changes, ONE RULE: it passes
+// only if
+//   (a) the change adds a decision-log entry (any file named decision-log.md) whose owner's-words line itself holds the
+//       new goal sentence (as whole sentences), or
+//   (b) goal_source names a section that already held the goal sentence before this change (read at the base commit).
+// Anything else is refused: an owner quote about something else, the author's own prose restating the goal, or a
+// citation the same change writes (a new file, or a new section of an old one). The owner's-words recogniser is
+// rules.mjs's, shared with orchestrate's Learning measure; the schema check then holds the goal to its source.
 //
 // Usage: node scripts/blueprint/goal-change-check.mjs [DIR] [--base REF]
 //        Without --base: where this branch left origin/$GITHUB_BASE_REF, origin/main or main (git merge-base).
@@ -27,7 +26,7 @@
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { parseYaml } from './yaml-lite.mjs';
-import { OWNER_QUOTE, addedEntries, goalSourceOf, holdsGoal, isPlaceholder, sectionOf } from './rules.mjs';
+import { addedEntries, goalSourceOf, holdsGoal, isPlaceholder, sectionOf } from './rules.mjs';
 
 const FILE = 'docs/blueprint/decided.yaml';
 const args = process.argv.slice(2);
@@ -73,32 +72,28 @@ if (!goalChanged && !goalFilled && !sourceChanged) {
   stop(0, before.goal === null && after.goal === null ? 'no goal written yet — nothing to check' : `the goal and its goal_source are unchanged since ${base.slice(0, 12)}`);
 }
 
-// The entries this change adds that quote the owner about the goal: the heading names the goal, or the text holds it.
+// (a) the entries whose owner's-words line holds the new goal sentence; the other entries quoting the owner are named.
 const entries = addedEntries(git('diff', `${base}...HEAD`, '--', ':(glob)**/decision-log.md'));
-const aboutGoal = entries.filter((e) => e.quoted && (/\bgoal\b/i.test(e.heading) || (after.goal && holdsGoal(e.text, after.goal))));
-const quotedOther = entries.filter((e) => e.quoted && !aboutGoal.includes(e)).map((e) => e.id);
+const goal = after.goal;
+const inOwnerWords = goal ? entries.filter((e) => e.owner.some((l) => holdsGoal(l, goal))) : [];
+const quotedOther = entries.filter((e) => e.quoted && !inOwnerWords.includes(e)).map((e) => e.id);
+// (b) goal_source's section, as it stood at the base commit, already held the goal sentence.
+const sourceHeld = (() => {
+  if (!goal || !after.src) return false;
+  const old = tryGit('show', `${base}:${after.src.path}`);
+  const part = old === null ? null : sectionOf(old, after.src.anchor);
+  return part !== null && holdsGoal(part, goal);
+})();
 
-// The goal_source is trusted when its file existed before this change, or it names a decision-log entry quoting the owner.
-function sourceProblem() {
-  if (!after.src) return null;
-  if (tryGit('cat-file', '-e', `${base}:${after.src.path}`) !== null) return null;
-  const now = tryGit('show', `HEAD:${after.src.path}`);
-  const part = now === null ? null : sectionOf(now, after.src.anchor);
-  if (/decision-log\.md$/.test(after.src.path) && after.src.anchor && part && part.split('\n').some((l) => OWNER_QUOTE.test(l))) return null;
-  return `goal_source "${after.source.replace(/#$/, '')}" is new in this change: cite a file that existed before it, or a decision-log entry with the owner's words`;
+if (goal === null && before.goal === null) stop(0, 'no goal written yet — nothing to check');
+if (goal === null) {
+  stop(1, `REFUSED: this change removes the Blueprint's goal (or puts the placeholder back). The goal is the owner's: put it back, or write the new one from their words.\n  was: ${before.goal}`);
 }
-
-const problems = [];
-const srcProblem = sourceChanged || goalFilled ? sourceProblem() : null;
-if (srcProblem) problems.push(srcProblem);
-if (goalChanged && !aboutGoal.length) {
-  problems.push(`this change rewrites the Blueprint's goal but adds no decision-log entry with the owner's words about it${quotedOther.length ? ` (${quotedOther.join(', ')} quotes the owner, but neither names the goal nor holds the new goal sentence)` : ''}`);
+if (!inOwnerWords.length && !sourceHeld) {
+  const what = goalChanged ? 'rewrites the Blueprint\'s goal' : goalFilled ? 'writes the Blueprint\'s goal for the first time' : 'gives the goal a new goal_source';
+  const other = quotedOther.length ? ` (${quotedOther.join(', ')} quotes the owner, but no owner's-words line in it holds the goal sentence)` : '';
+  const src = after.src ? `; goal_source ${after.source.replace(/#$/, '')} did not hold the goal sentence before this change` : '';
+  stop(1, `REFUSED: this change ${what}, but no owner's-words line it adds holds the goal sentence${other}${src}. Add a "### D-<next>" entry with a line like Owner's words (date): "<their exact words, holding the goal>", or cite a section that already stated it.\n  was: ${before.goal ?? '(none yet)'}\n  now: ${goal}`);
 }
-if (goalFilled && !aboutGoal.length && (!after.src || srcProblem)) {
-  problems.push(`this change writes the goal for the first time with neither a decision-log entry of the owner's words about it nor a goal_source that existed before the change`);
-}
-if (problems.length) {
-  stop(1, `REFUSED: ${problems.join('; ')}. The goal is the owner's: add a "### D-<next>" entry about the goal with a line like Owner's words (date): "<their exact words>", or put the goal back.\n  was: ${before.goal ?? '(none yet)'}\n  now: ${after.goal ?? '(removed or placeholder)'}`);
-}
-const why = aboutGoal.length ? `${aboutGoal.map((e) => e.id).join(', ')} records the owner's words about it` : `its goal_source ${after.source.replace(/#$/, '')} existed before the change or quotes the owner`;
+const why = inOwnerWords.length ? `${inOwnerWords.map((e) => e.id).join(', ')} holds it in the owner's words` : `its goal_source ${after.source.replace(/#$/, '')} already held it before this change`;
 stop(0, `the goal ${goalChanged ? 'changed' : goalFilled ? 'is written for the first time' : 'cites a new goal_source'} and ${why} — OK`);

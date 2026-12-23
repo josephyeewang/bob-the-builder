@@ -146,7 +146,7 @@ export const OWNER_QUOTE = /(?:\b(?:owner's|his) words\b[^\n"“]{0,60}:|\bthe o
 
 /**
  * The decision-log entries a diff adds (any file named decision-log.md): for each new "## D-<n>" heading, its id, its
- * heading line, its added text and whether a line of it quotes the owner. → [{ id, heading, text, quoted }]
+ * heading line, its added text, and the lines of it that quote the owner (owner). → [{ id, heading, text, quoted, owner }]
  */
 export function addedEntries(diff) {
   const out = [];
@@ -156,10 +156,10 @@ export function addedEntries(diff) {
     if (l.startsWith('diff --git ')) { entry = null; inLog = /\/decision-log\.md$/.test(l); continue; }
     if (!inLog || !l.startsWith('+') || l.startsWith('+++')) continue;
     const h = /^\+#{2,4}\s+(D-\d+)\b(.*)$/.exec(l);
-    if (h) { entry = { id: h[1], heading: h[2], text: '', quoted: false }; out.push(entry); continue; }
+    if (h) { entry = { id: h[1], heading: h[2], text: '', quoted: false, owner: [] }; out.push(entry); continue; }
     if (!entry) continue;
     entry.text += `${l.slice(1)}\n`;
-    if (OWNER_QUOTE.test(l)) entry.quoted = true;
+    if (OWNER_QUOTE.test(l)) { entry.quoted = true; entry.owner.push(l.slice(1)); }
   }
   return out;
 }

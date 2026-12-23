@@ -687,30 +687,34 @@ expect "no change to the goal passes" 0 'the goal and its goal_source are unchan
 gq "$GR" checkout -qb drift; setgoal "$GR" "A high-fidelity planning engine."; gq "$GR" commit -qam drift
 expect "planted goal change with no decision entry -> REFUSED" 1 "REFUSED: this change rewrites the Blueprint's goal" -- node "$GC" "$GR" --base main
 printf '\n### D-001: Rename the export button\n\nOwner'"'"'s words (2031-03-02): "call it Download."\n' >> "$GR/decision-log.md"; gq "$GR" commit -qam "unrelated owner quote"
-expect "planted goal change whose only owner quote is about something else -> REFUSED, naming it" 1 'D-001 quotes the owner, but neither names the goal nor holds the new goal sentence' -- node "$GC" "$GR" --base main
-printf '\n### D-002: Engine work\n\nWe chose a better direction ourselves.\n' >> "$GR/decision-log.md"; gq "$GR" commit -qam "entry, no quote"
-expect "planted goal change with an entry but no owner's words -> REFUSED" 1 'REFUSED' -- node "$GC" "$GR" --base main
+expect "planted goal change whose only owner quote is about something else -> REFUSED, naming it" 1 "D-001 quotes the owner, but no owner's-words line in it holds the goal sentence" -- node "$GC" "$GR" --base main
+printf '\n### D-002: A new goal\n\nThe goal is now: A high-fidelity planning engine.\n\nOwner'"'"'s words (2031-03-02): "rewrite the page."\n' >> "$GR/decision-log.md"; gq "$GR" commit -qam "goal in the author's prose, owner quote about the page"
+expect "planted entry whose heading names the goal and whose author prose holds it, but whose owner's line does not -> REFUSED" 1 "D-001, D-002 quotes the owner, but no owner's-words line" -- node "$GC" "$GR" --base main
 printf '\n### D-003: The new direction\n\nOwner'"'"'s words (2031-03-02): "the goal is now: A high-fidelity planning engine."\n' >> "$GR/decision-log.md"; gq "$GR" commit -qam "owner's words holding the goal"
-expect "an owner quote holding the new goal sentence passes" 0 'D-003 records the owner' -- node "$GC" "$GR" --base main
-expect "without --base it finds main and compares with it" 0 'D-003 records the owner' -- env -u GITHUB_BASE_REF node "$GC" "$GR"
+expect "an owner's-words line holding the new goal sentence passes" 0 "D-003 holds it in the owner's words" -- node "$GC" "$GR" --base main
+expect "without --base it finds main and compares with it" 0 "D-003 holds it in the owner's words" -- env -u GITHUB_BASE_REF node "$GC" "$GR"
 gq "$GR" checkout -q main
 expect "on main with nothing to compare -> cannot run (2), not a pass" 2 'no base to compare with' -- env -u GITHUB_BASE_REF node "$GC" "$GR"
-gq "$GR" checkout -qb named; setgoal "$GR" "Plan the week together."; printf '\n### D-004: A new goal\n\nOwner'"'"'s words (2031-03-02): "plan it together, as a team."\n' >> "$GR/decision-log.md"; gq "$GR" commit -qam "goal named in heading"
-expect "an owner-quoting entry whose heading names the goal passes" 0 'D-004 records the owner' -- node "$GC" "$GR" --base main
-# A first fill: the goal written over the placeholder needs the owner's words or a goal_source older than the change.
+# A first fill: the goal written over the placeholder passes only with (a) the owner's words holding it, added in the
+# change, or (b) a goal_source section that held it before the change. docs/vision.md holds it from the base commit on.
 GF="$TMP/goalfirst"; product "$GF"; setgoal "$GF" "<one sentence>"; printf '# Decision log\n' > "$GF/decision-log.md"
+printf '# Vision\n\n## Mission\n\nHelp a small team plan its week in five minutes.\n' > "$GF/docs/vision.md"
 gq "$GF" init -q -b main; gq "$GF" add -A; gq "$GF" commit -qm base
 gq "$GF" checkout -qb bare; setgoal "$GF" "Help a small team plan its week in five minutes."; gq "$GF" commit -qam fill
-expect "planted first fill with no owner's words and no source -> REFUSED" 1 'writes the goal for the first time' -- node "$GC" "$GF" --base main
+expect "planted first fill with no owner's words and no source -> REFUSED" 1 "writes the Blueprint's goal for the first time" -- node "$GC" "$GF" --base main
 gq "$GF" checkout -q main; gq "$GF" checkout -qb newsrc; setgoal "$GF" "Help a small team plan its week in five minutes."
 printf '# Mission\n\nHelp a small team plan its week in five minutes.\n' > "$GF/docs/mission.md"; printf 'goal_source: "docs/mission.md"\n' >> "$GF/docs/blueprint/decided.yaml"; gq "$GF" add -A; gq "$GF" commit -qm "fill, citing a file it adds"
-expect "planted first fill citing a source the same change adds -> REFUSED" 1 'goal_source "docs/mission.md" is new in this change' -- node "$GC" "$GF" --base main
+expect "planted first fill citing a file the same change adds -> REFUSED" 1 'goal_source docs/mission.md did not hold the goal sentence before this change' -- node "$GC" "$GF" --base main
+gq "$GF" checkout -q main; gq "$GF" checkout -qb newsec; setgoal "$GF" "Help a small team plan its week in five minutes."
+printf '\n### D-001: The goal\n\nThe goal: Help a small team plan its week in five minutes.\n' >> "$GF/decision-log.md"; printf 'goal_source: "decision-log.md#D-001"\n' >> "$GF/docs/blueprint/decided.yaml"; gq "$GF" commit -qam "fill, citing a new section of an old file, no owner's words"
+expect "planted new section in an existing file stating the goal with no owner's words, cited -> REFUSED" 1 'goal_source decision-log.md#D-001 did not hold the goal sentence before this change' -- node "$GC" "$GF" --base main
+expect "... though the schema check alone would find the goal there" 0 'every fact file has its shape' -- node "$SC" "$GF"
 gq "$GF" checkout -q main; gq "$GF" checkout -qb oldsrc; setgoal "$GF" "Help a small team plan its week in five minutes."
-printf 'goal_source: "docs/product-spec.md"\n' >> "$GF/docs/blueprint/decided.yaml"; gq "$GF" commit -qam "fill, citing an older file"
-expect "a first fill citing a file that existed before the change passes" 0 'existed before the change' -- node "$GC" "$GF" --base main
+printf 'goal_source: "docs/vision.md#mission"\n' >> "$GF/docs/blueprint/decided.yaml"; gq "$GF" commit -qam "fill, citing a section that already held it"
+expect "a first fill citing a section that held the goal before the change passes" 0 'already held it before this change' -- node "$GC" "$GF" --base main
 gq "$GF" checkout -q main; gq "$GF" checkout -qb logsrc; setgoal "$GF" "Help a small team plan its week in five minutes."
 printf '\n### D-001: The goal\n\nOwner'"'"'s words (2031-03-02): "Help a small team plan its week in five minutes."\n' >> "$GF/decision-log.md"; printf 'goal_source: "decision-log.md#D-001"\n' >> "$GF/docs/blueprint/decided.yaml"; gq "$GF" commit -qam "fill, citing the owner's words"
-expect "a first fill citing a new decision entry with the owner's words passes" 0 'D-001 records the owner' -- node "$GC" "$GF" --base main
+expect "a first fill whose new entry's owner's-words line holds the goal passes" 0 "D-001 holds it in the owner's words" -- node "$GC" "$GF" --base main
 expect "... and the schema check finds the goal in that entry" 0 'every fact file has its shape' -- node "$SC" "$GF"
 
 echo "/bob UPGRADE: an existing goal with no goal_source is shown beside the spec's mission line; the owner picks (D-058)"
