@@ -111,6 +111,6 @@ NEW mode has explicit hardening after all build phases. EVOLVE mode accumulates 
 1. **Security audit** — scoped to areas changed since last hardening
 2. **Integration seam audit** — scoped to boundaries between changed and unchanged subsystems
 3. **Spec-code consistency** — full walk of changed domain specs only
-4. Fix findings; the hardening pass is itself a Blueprint row, ticked done with its scope in `done_when` and its receipts, so its date lives in the row.
+4. Fix findings; the hardening pass is itself a Blueprint row, filed under the build's Hardening milestone (its `milestone:` field; or a new dated hardening milestone for this evolution, added to `blueprint.yaml`), so the progress count includes it. Tick it done with its scope in `done_when` and its receipts, so its date lives in the row.
 
 Claude counts the evolutions from the Blueprint's rows (Medium+ rows done since the last hardening row). When the threshold is approaching (evolution 4 of 5), Claude proactively flags: "This is evolution 4 since the last hardening pass. One more Medium+ evolution will trigger a targeted hardening. Consider scheduling it."
