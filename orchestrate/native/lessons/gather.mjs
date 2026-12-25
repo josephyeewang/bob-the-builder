@@ -115,16 +115,18 @@ function readMemory({ home, since }, fs, add) {
     if (basename(f) === 'MEMORY.md') continue;
     try {
       const st = fs.stat(f);
-      read += 1;
       if (!inWindow(st, since)) continue;
-      const { meta, body } = frontmatter(fs.readFile(f));
+      const text = fs.readFile(f);
+      read += 1; // counted only once a note in the window was actually read
+      const { meta, body } = frontmatter(text);
       if (!isFeedbackNote(f, meta)) continue;
       const head = [meta.name, meta.description].filter(Boolean).join(': ');
       add({ source: 'memory', date: day(st.mtimeMs), project: basename(dirname(dirname(f))), text: clip(`${head ? `${head}\n` : ''}${body}`), pointer: f, occasion: f });
     } catch (e) { problems.push(`${f}: ${why(e)}`); }
   }
   // One note that cannot be read (a cloud-synced file not downloaded, say) leaves the source read in part, as long as
-  // any other note was reached; only a source where nothing could be reached has failed.
+  // another note in the window was read; when no note in the window could be read, the week's input was lost and the
+  // source has failed (notes outside the window do not count: they add nothing this week).
   return problems.length ? { status: read ? 'partial' : 'failed', detail: problems.join('; ') } : { status: 'read' };
 }
 

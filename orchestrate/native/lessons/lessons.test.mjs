@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { findingsComment } from '../../ao/review/review.mjs';
@@ -408,13 +408,14 @@ test('one memory note that cannot be read leaves the source read in part and the
     assert.match(md, /^- feedback memory notes: read in part, 1 item \(.*notes\.md: Unknown system error -11/m, 'the unreadable note stays named in the Sources section');
     assert.ok(warned.some((l) => /feedback memory notes read in part: .*notes\.md/.test(l)), 'and in the log');
 
-    // The usual week: the one bad note, and no other feedback note in the window. The other notes were reached, so the
-    // source is still read in part, not failed, though it found nothing.
+    // The bad note is the only note in the window: other notes exist but are older, so nothing this week was read.
+    // The read fails while the file's details still load (as the real cloud-sync error does), and the run fails.
     const old = new Date(NOW.getTime() - 30 * 86_400_000);
-    utimesSync(join(w.home, '.claude', 'projects', 'proj-a', 'memory', 'feedback_read_errors.md'), old, old);
-    assert.equal(await run({ argv, home: w.home, io: w.io, fs: oneBad, now: NOW, propose: noPropose, print: () => {}, warn: () => {} }), 0, 'one bad note and nothing else in the window: still only read in part');
-    assert.match(readFileSync(join(w.home, '.bob', 'lessons', `${localDay(NOW)}.md`), 'utf8'), /^- feedback memory notes: read in part, 0 items/m);
-    // No note reached at all: the source was not read, and the run fails.
+    const memDir = join(w.home, '.claude', 'projects', 'proj-a', 'memory');
+    for (const f of readdirSync(memDir)) if (!f.endsWith('notes.md')) utimesSync(join(memDir, f), old, old);
+    assert.equal(await run({ argv, home: w.home, io: w.io, fs: oneBad, now: NOW, propose: noPropose, print: () => {}, warn: () => {} }), 1, 'every note in the window unreadable: the source failed, though older notes were reached');
+    assert.match(readFileSync(join(w.home, '.bob', 'lessons', `${localDay(NOW)}.md`), 'utf8'), /^- feedback memory notes: FAILED, 0 items/m);
+    // No note's details load at all: also failed.
     const bad = { ...nodeFs, stat: (p) => (/\/memory\/[^/]+\.md$/.test(p) && !p.endsWith('MEMORY.md') ? (() => { throw syncErr(); })() : nodeFs.stat(p)) };
     assert.equal(await run({ argv, home: w.home, io: w.io, fs: bad, now: NOW, propose: noPropose, print: () => {}, warn: () => {} }), 1, 'a source that cannot be read at all still fails the run');
     assert.match(readFileSync(join(w.home, '.bob', 'lessons', `${localDay(NOW)}.md`), 'utf8'), /^- feedback memory notes: FAILED, 0 items/m);
