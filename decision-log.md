@@ -1016,3 +1016,19 @@ Owner's words (2026-12-23): "Okay, fix all those things, please." (Given in the 
 **Why:** the owner asked that the front door set itself up to run the work in the best way, and that the Maximizer hold it to that. The design already says what "best" is; writing it into the rule, showing it in the list the front door reads at every start and after every merge, and counting the misses closes the loop without new machinery.
 
 **What would change it:** a different cap from the owner; a project that needs another kind of long-lived tab; or the idle measure proving noisy because rows rarely list their files (then the row-adding step should ask for them).
+
+### D-062: Handoff notes point to the Blueprint for status, and one unreadable note no longer fails the weekly lessons job
+
+**Date:** 2026-12-23 (one-truth follow-ups to D-059 and D-060)
+
+Owner's words (2026-12-23): "Okay, fix all those things, please." This was about the one-truth plan's open items.
+
+**What happened.** Two items were still open after D-059 (one pointer per project) and D-060 (one home per fact). First, the public wrap-up skill (`skills/pushall/SKILL.md`) still had each session write the project's status into its handoff note, so a project kept a second status record beside the Blueprint, and it fell behind. Second, the weekly lessons job (`orchestrate/native/lessons/`) exited 1 whenever any source was only read in part, so one memory note it could not open (a cloud-synced file not downloaded, "Unknown system error -11") made the scheduler show a failure every week, though the list was written and named the note.
+
+**Decision:**
+- **A handoff points to the status page; it does not restate status.** When the project names one status page (in a Bob project, the `page` in `.bob/truth.json`), the handoff's "Where we are" is one line, `Where we are: see <that page> (as of <its as-of date, or today if it shows none>)`, followed only by session state the page cannot hold: uncommitted work, the branch, what the session was mid-way through, and open questions. "Next step" is `Next step: the Ready list on <that page>`, followed by the session's own next action. A project without such a pointer keeps status in the handoff as before. The module stays standalone: the pointer is one example of a status page, not a requirement.
+- **A source read in part does not fail the lessons run.** The run exits 0 when every source was read at least in part; a part-read source is still named in the list's Sources section and in the log. A source that could not be read at all still exits 1, as do a failed grouping and a failed proposal. The memory source counts as read in part when at least one note changed in the window was read, feedback or not; when no note in the window could be read, the week's input was lost, so the source failed and the run exits 1. A note counts only once its text was read, not when its file details load: the cloud-sync error fails on the read.
+
+**Why:** status kept in a handoff is a second copy of the Blueprint's status (D-060's complaint, one layer down). A job that reports failure every week for a known, named gap teaches the owner to ignore its failures, which hides the real ones.
+
+**What would change it:** a handoff reader that cannot reach the status page (for example, offline), or a part-read source hiding a real loss often enough that it should fail the run again.

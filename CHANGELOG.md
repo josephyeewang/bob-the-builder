@@ -6,6 +6,10 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.100 — 2026-12-23 — Handoff notes point to the Blueprint for status, and one unreadable note no longer fails the weekly lessons job (D-062):
+- **PushAll keeps no status of its own:** when the project names one status page (in Bob, the `page` in `.bob/truth.json`), the handoff's "Where we are" is one line, `Where we are: see <that page> (as of <date>)`, plus only session state the page cannot hold (uncommitted work, the branch, what the session was mid-way through, open questions); "Next step" points to the page's Ready list, plus the session's own next action. Projects without the pointer keep the old behaviour.
+- **The lessons job exits 0 for a source read in part:** the source is still named in the list's Sources section and the log; a source not read at all, a failed grouping or a failed proposal still exit 1. The memory source counts as read in part when at least one other note from the week was read; if no note from the week could be read, the source failed and the run exits 1.
+
 v2.99 — 2026-12-23 — The front door picks the best way to run the work, and the Maximizer checks it (D-061, R-BP-11):
 - **Rule 35, "Shape the work":** six cases asked in order (this tab; a long-lived tab only for work the owner steers over days; read-only helpers; build helpers in worktrees; one scripted fan-out; no agent teams) and the caps (3 editing helpers per project, 5 per machine). `.bob/tabs.md` records why each long-lived tab has its own tab.
 - **`ready.mjs` says how to run the ready rows:** which can run side by side (rows may list `files:`), how many helpers are running against the cap, and what to start.

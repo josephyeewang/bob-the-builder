@@ -3,14 +3,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { findingsComment } from '../../ao/review/review.mjs';
 import { runCmd } from '../../ao/review/io.mjs';
 import { fixCommits, logArgs } from './fix-commits.mjs';
 import { localDay, parseSince, settings } from './config.mjs';
-import { entries, entryDate, expandGlob, frontmatter, gather } from './gather.mjs';
+import { entries, entryDate, expandGlob, frontmatter, gather, nodeFs } from './gather.mjs';
 import { bobFolder, claudeArgs, knownChecks, promptFor, readReply, validate } from './group.mjs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -390,6 +390,35 @@ test('the footer tells a missing skill link, a link to nothing and a Bob folder 
     await once();
     assert.match(md(), /No checks were found in the Bob folder/);
     assert.ok(!/skill link .* is missing/.test(md()));
+  } finally { w.done(); }
+});
+
+test('one memory note that cannot be read leaves the source read in part and the run exits 0; nothing readable still fails', async () => {
+  const w = world();
+  try {
+    // A cloud-synced note not downloaded: the folder lists it, but opening it fails.
+    const syncErr = () => Object.assign(new Error('Unknown system error -11: Unknown system error -11, read'), { errno: -11 });
+    const oneBad = { ...nodeFs, readFile: (p) => (p.endsWith('notes.md') ? (() => { throw syncErr(); })() : nodeFs.readFile(p)) };
+    const argv = ['--skip', 'github', '--skip', 'commits', '--skip', 'extra'];
+    const noPropose = async () => ({ code: 0, lines: [] });
+    const warned = [];
+    const code = await run({ argv, home: w.home, io: w.io, fs: oneBad, now: NOW, propose: noPropose, print: () => {}, warn: (l) => warned.push(l) });
+    assert.equal(code, 0, 'a source read in part is not a failed run');
+    const md = readFileSync(join(w.home, '.bob', 'lessons', `${localDay(NOW)}.md`), 'utf8');
+    assert.match(md, /^- feedback memory notes: read in part, 1 item \(.*notes\.md: Unknown system error -11/m, 'the unreadable note stays named in the Sources section');
+    assert.ok(warned.some((l) => /feedback memory notes read in part: .*notes\.md/.test(l)), 'and in the log');
+
+    // The bad note is the only note in the window: other notes exist but are older, so nothing this week was read.
+    // The read fails while the file's details still load (as the real cloud-sync error does), and the run fails.
+    const old = new Date(NOW.getTime() - 30 * 86_400_000);
+    const memDir = join(w.home, '.claude', 'projects', 'proj-a', 'memory');
+    for (const f of readdirSync(memDir)) if (!f.endsWith('notes.md')) utimesSync(join(memDir, f), old, old);
+    assert.equal(await run({ argv, home: w.home, io: w.io, fs: oneBad, now: NOW, propose: noPropose, print: () => {}, warn: () => {} }), 1, 'every note in the window unreadable: the source failed, though older notes were reached');
+    assert.match(readFileSync(join(w.home, '.bob', 'lessons', `${localDay(NOW)}.md`), 'utf8'), /^- feedback memory notes: FAILED, 0 items/m);
+    // No note's details load at all: also failed.
+    const bad = { ...nodeFs, stat: (p) => (/\/memory\/[^/]+\.md$/.test(p) && !p.endsWith('MEMORY.md') ? (() => { throw syncErr(); })() : nodeFs.stat(p)) };
+    assert.equal(await run({ argv, home: w.home, io: w.io, fs: bad, now: NOW, propose: noPropose, print: () => {}, warn: () => {} }), 1, 'a source that cannot be read at all still fails the run');
+    assert.match(readFileSync(join(w.home, '.bob', 'lessons', `${localDay(NOW)}.md`), 'utf8'), /^- feedback memory notes: FAILED, 0 items/m);
   } finally { w.done(); }
 });
 
