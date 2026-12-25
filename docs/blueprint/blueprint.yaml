@@ -181,8 +181,8 @@ modules:
         light: green
         line: "gathers, groups and proposes; changes no rule itself"
       - name: Scheduled job
-        light: green
-        line: "installed: runs on its timer on the owner's Mac"
+        light: amber
+        line: "installed: runs weekly on the owner's Mac; green after its first clean run since #789"
     stage:
       usable_on:
       green_on:
