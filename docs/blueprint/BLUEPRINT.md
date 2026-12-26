@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-23, built from `7784bb96e7f7`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-23, built from `ab346a0a094e`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -13,7 +13,7 @@
 ## 1 · Executive summary
 
 - **One-line purpose:** Let a product leader who does not write code build, audit and evolve real products with an AI coding assistant, to a standard that holds up.
-- **Overall health (counts per light):** ● Green 3 · ◐ Amber 6 · ○ Red 0 · ◌ Not scored 1
+- **Overall health (counts per light):** ● Green 4 · ◐ Amber 5 · ○ Red 0 · ◌ Not scored 1
 - **Target dates for "done":** no milestones yet
 - **Recently shipped:** One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9` · A Blueprint's goal can't drift from the owner's words `R-BP-8` · One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails `R-BP-10`
 - **Late:** The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, due Tue 22 Dec 2026 · Make M8 real: the Blueprint wired into every project `R-OR-09`, due Mon 7 Dec 2026
@@ -103,7 +103,7 @@ flowchart TB
   subgraph z1["ORCHESTRATE"]
     n4["<code>BP</code> · <b>Blueprint and Roadmap (M8)</b><br/>One home for each short fact and the one status page, built from fact files<br/>◐ Amber"]
     n5["<code>RG</code> · <b>Review and merge gate</b><br/>A fresh review of a pull request's exact head, and a merge only of what passed<br/>◐ Amber"]
-    n6["<code>RT</code> · <b>Review timer</b><br/>Reviews open pull requests from other tabs on a timer<br/>◐ Amber"]
+    n6["<code>RT</code> · <b>Review timer</b><br/>Reviews open pull requests from other tabs on a timer<br/>● Green"]
     n7["<code>AM</code> · <b>After-merge alarm</b><br/>Opens an issue when a merge into main skipped the review<br/>◐ Amber"]
     n8["<code>LS</code> · <b>Lessons list</b><br/>A weekly list of repeated problems, each with a proposed check<br/>◐ Amber"]
     n9["<code>LC</code> · <b>Live re-check</b><br/>Re-checks a product's shown numbers against their live source<br/>◌ Not scored"]
@@ -366,7 +366,7 @@ flowchart TB
 
 <a id="card-RT"></a>
 
-### `RT` · **Review timer** · ORCHESTRATE · ◐ Amber · shared: no step of its own
+### `RT` · **Review timer** · ORCHESTRATE · ● Green · shared: no step of its own
 
 **Role:** Reviews open pull requests from other tabs on a timer
 
@@ -377,12 +377,12 @@ flowchart TB
 - **(c) Hands on:** nothing to another module
 - **(d) Checkpoints held** and **(e) where you touch it:** not in the fact files yet
 
-**5 · Health:** ◐ Amber · 1 green, 1 amber, 0 red
+**5 · Health:** ● Green · 2 green, 0 amber, 0 red
 
 | Part | Light | In one line |
 |---|---|---|
 | Timer mode | ● Green | review-pr --open reviews green, unreviewed heads |
-| Scheduled job | ◐ Amber | printed, not installed: switched on by hand |
+| Scheduled job | ● Green | installed: runs on its timer on the owner's Mac |
 
 <a id="card-RT-next"></a>
 
@@ -452,7 +452,7 @@ flowchart TB
 | Part | Light | In one line |
 |---|---|---|
 | Weekly list | ● Green | gathers, groups and proposes; changes no rule itself |
-| Scheduled job | ◐ Amber | printed, not installed: switched on by hand |
+| Scheduled job | ◐ Amber | installed: runs weekly on the owner's Mac; green after its first clean run since #789 |
 
 <a id="card-LS-next"></a>
 
@@ -518,7 +518,7 @@ No capabilities listed yet.
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
 | `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-11` `R-BP-4` `R-BP-7` `R-OR-09` | Wired into every project |
 | `RG` Review and merge gate | — | — | nothing | yes | none | Last-second window |
-| `RT` Review timer | — | — | `RG` | yes | none | Scheduled job |
+| `RT` Review timer | — | — | `RG` | yes | none | none |
 | `AM` After-merge alarm | — | — | `RG` | yes | none | Advisory only |
 | `LS` Lessons list | — | — | `RG` | yes | none | Scheduled job |
 | `LC` Live re-check | — | — | nothing | no | `R-OR-08` | — |
@@ -641,6 +641,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-23, built from `7784bb96e7f7`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-23, built from `ab346a0a094e`. Never deleted: the research library and history keep every entry._
 
 _Page weight: 646 lines, 35 rows shown, 0 collapsed._
