@@ -8,7 +8,7 @@ user-invocable: true
 
 ## What Bob covers
 
-The full capability summary is in `~/.claude/skills/bob/../reference/what-bob-covers.md`. The core's "Templates & References" section indexes every template and script.
+The lens and coverage-checklist summary is in `~/.claude/skills/bob/../reference/what-bob-covers.md`. The core's "Templates & References" section indexes every template and script.
 
 ## What to do when this skill is invoked
 

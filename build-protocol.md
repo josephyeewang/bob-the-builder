@@ -1786,7 +1786,7 @@ You started with [the original problem from Step 1]. You now have [the artifact 
 3. **Next project:** invoke `/bob` again in a new folder. The protocol will recognize you as a returning user.
 ```
 
-This template fires as the final action of Step [N+2]. Narrator Mode (v2.3) is on by default and the closing summary respects the same "💎 Why this matters" pattern as §11.8.
+This template fires as the final action of Step [N+2]. Narrator Mode is on by default and the closing summary respects the same "💎 Why this matters" pattern as §11.8.
 
 ---
 
