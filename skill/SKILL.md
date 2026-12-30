@@ -62,7 +62,7 @@ Different from "update bob" below: that updates **Bob itself**; UPGRADE updates 
 
 ## Updating Bob
 
-If the user says **"update bob"**, **"/bob update"**, or any equivalent phrasing requesting an update of the Bob protocol itself, run this **divergence-aware** sequence, which reports local commits or uncommitted edits instead of pulling over them:
+If the user says **"update bob"**, **"/bob update"**, or any equivalent phrasing requesting an update of the Bob protocol itself, run this **divergence-aware** sequence, which reports a diverged copy or uncommitted edits instead of pulling over them:
 
 ```bash
 if [ ! -L ~/.claude/skills/bob ]; then \

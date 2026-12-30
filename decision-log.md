@@ -1039,11 +1039,11 @@ Owner's words (2026-12-23): "Okay, fix all those things, please." This was about
 
 Owner's words (2026-12-30): "fix / proceed with any items you can". This was about the open items read back to him, which included the four wording cleanups he approved sending to Bob upkeep as a proposal on 22 Dec 2026.
 
-**What happened.** An instruction audit of the files every session loads found three kinds of noise in Bob's startup text. The skill's trigger description still carried the capability list that its own body says moved to `reference/what-bob-covers.md`, and that description is sent with every request. The narrator-mode rule was written as four "do NOT" lines where one sentence says it. Version tags and "moved there on…" notes sat inside rules, though this log and the changelog already keep that history.
+**What happened.** An instruction audit of the files every session loads found three kinds of noise in Bob's startup text. The skill's trigger description still carried a capability list that the core's steps and index already cover (the lens and coverage-checklist summary is in `reference/what-bob-covers.md`), and that description is sent with every request. The narrator-mode rule was written as four "do NOT" lines where one sentence says it. Version tags and "moved there on…" notes sat inside rules, though this log and the changelog already keep that history.
 
 **Decision:**
 - **The trigger description ends at Rule 35.** Every trigger phrase stays; only the capability list goes.
-- **Narrator mode and streamlined startup are stated once, plainly,** in `skill/SKILL.md`, `AGENTS.md` and the three places `build-protocol.md` repeats the narrator line. The behaviour is the same: narrate by default, never announce it or ask about it, "terse mode" switches it off, and the only startup question is which mode.
+- **Narrator mode and streamlined startup are stated once, plainly,** in `skill/SKILL.md`, `AGENTS.md`, `build-protocol-core.md` and the places `build-protocol.md` repeats them. The behaviour is the same: narrate by default, never announce it or ask about it, "terse mode" switches it off, and the only startup question is which mode.
 - **History notes leave the instruction files.** The Current Version section of `AGENTS.md` keeps the rule (the version is the one line in `VERSION`; don't restate it) and points to the changelog and this log for the rest.
 
 **Why:** text every session reads should carry the rule, not how the rule came to be. A shorter description costs less on every request and leaves less to drift from the reference file.
