@@ -1,6 +1,6 @@
 ---
 name: bob
-description: "Build, audit, or evolve a product with the Bob the Builder protocol — a spec→build→audit discipline for a non-engineer product leader directing Claude Code. Use on any mention of 'bob', 'bob the builder', 'build protocol', 'NEW mode', 'AUDIT mode', 'EVOLVE mode', 'UPGRADE mode', or when the user wants to scope/spec/build a new product systematically, assess a partially-built product against a discipline, extend an existing product the same way, or bring a project Bob set up earlier up to date with the current Bob. Also use, without being named, whenever the user asks to build, fix, change or ship something in a project: Bob sizes the ask, reads back a plan for anything medium or larger, splits independent parts across helpers, and merges only reviewed versions (Rule 34). Also use when the user asks what's next, what's waiting on them, or about another tab: the tab the user talks to is the project's one front door and coordinates the rest (Rule 35)."
+description: "Build, audit, or evolve a product with the Bob the Builder protocol — a spec→build→audit discipline for a non-engineer product leader directing Claude Code. Use on any mention of 'bob', 'bob the builder', 'build protocol', 'NEW mode', 'AUDIT mode', 'EVOLVE mode', 'UPGRADE mode', or when the user wants to scope/spec/build a new product systematically, assess or audit a product against a discipline (an engineering, UX, AI, performance, SEO or strategy audit), extend an existing product the same way, or bring a project Bob set up earlier up to date with the current Bob. Also use, without being named, whenever the user asks to build, fix, change or ship something in a project: Bob sizes the ask, reads back a plan for anything medium or larger, splits independent parts across helpers, and merges only reviewed versions (Rule 34). Also use when the user asks what's next, what's waiting on them, or about another tab: the tab the user talks to is the project's one front door and coordinates the rest (Rule 35)."
 user-invocable: true
 ---
 
@@ -8,7 +8,7 @@ user-invocable: true
 
 ## What Bob covers
 
-The lens and coverage-checklist summary is in `~/.claude/skills/bob/../reference/what-bob-covers.md`. The core's "Templates & References" section indexes every template and script.
+A capability summary (audit lenses, the coverage checklist, guard hooks, checkers, UPGRADE) is in `~/.claude/skills/bob/../reference/what-bob-covers.md`. The core's "Templates & References" section indexes every template and script.
 
 ## What to do when this skill is invoked
 

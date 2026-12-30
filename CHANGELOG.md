@@ -7,8 +7,8 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
 v2.101 — 2026-12-30 — Startup wording says the rule once, without its history (D-063):
-- **The skill's trigger description ends at Rule 35.** The capability list after it is gone; the core's steps and index cover each item, and `reference/what-bob-covers.md` holds the lens and coverage-checklist summary. Every trigger phrase is kept.
-- **Narrator mode and streamlined startup** are stated once, plainly, in `skill/SKILL.md`, `AGENTS.md`, `build-protocol-core.md` and `build-protocol.md`, without version tags or repeated "do NOT" lines. The behaviour is unchanged.
+- **The skill's trigger description ends at Rule 35.** The capability list after it is gone; the core's steps and index cover each item, and `reference/what-bob-covers.md` summarises the rest. Every trigger phrase is kept, and audit requests are named in a few words.
+- **Narrator mode and streamlined startup** are stated plainly in the startup steps of `skill/SKILL.md`, `AGENTS.md`, `build-protocol-core.md` and `build-protocol.md`, without version tags or repeated "do NOT" lines. The narration chapter (section 11 of `build-protocol.md`) and the core's narration summary are not touched. The behaviour is unchanged.
 - **History notes removed** from `skill/SKILL.md` and the Current Version section of `AGENTS.md`; the decision log keeps them.
 
 v2.100 — 2026-12-23 — Handoff notes point to the Blueprint for status, and one unreadable note no longer fails the weekly lessons job (D-062):
