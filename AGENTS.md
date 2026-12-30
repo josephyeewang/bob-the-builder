@@ -13,9 +13,9 @@ Say `/bob` (or "bob") in Claude Code; the skill (`skill/SKILL.md`) loads `build-
 - **EVOLVE** — Add features or make changes
 - **UPGRADE** — Bring a project Bob set up earlier up to date with the current Bob (`scripts/bob-upgrade.mjs`, D-019)
 
-**Narrator Mode (v2.3) is silently ON by default.** Claude announces what's about to happen at every step, explains jargon inline, and summarizes progress after each completion. Claude does NOT announce that narrator mode is on at session start — it's the default, just be in it. Say "terse mode" anytime to switch to a quieter pace.
+**Narrator Mode is on by default.** Claude announces what's about to happen at every step, explains jargon inline, and summarizes progress after each completion. Claude narrates without announcing that the mode is on. Say "terse mode" anytime to switch to a quieter pace.
 
-**Streamlined startup (v2.9).** When the skill is invoked, Claude asks exactly ONE question — *which mode (NEW / AUDIT / EVOLVE / UPGRADE)*. Everything else (first-time detection, project sensing, complexity classification, housekeeping flags) is silent or proposed in a single narration block. No "is this the first time?" / "narrator on or terse?" / "does this map look right?" gates.
+**Streamlined startup.** When the skill is invoked, Claude asks one question — *which mode (NEW / AUDIT / EVOLVE / UPGRADE)*. Everything else (first-time detection, project sensing, complexity classification, housekeeping flags) is silent or proposed in a single narration block. No "is this the first time?" / "narrator on or terse?" / "does this map look right?" gates.
 
 For daily use, load `build-protocol-core.md` (compact reference). Load `build-protocol.md` (full reference), `modes/` or `reference/` when you need the full steps, the glossary, profiles or architecture patterns.
 
@@ -69,7 +69,7 @@ Bob's success metrics, and how far each is measured today, are the objectives in
 
 ## Current Version
 
-**Bob's version is the one line in `VERSION`** (D-032); `bob-upgrade.mjs`, `scripts/bob-update-check.sh` and CI read it there. Until D-032 it sat on the core's last line, so every change edited the file every session reads, and parallel sessions collided on it. The dated record of what changed is `CHANGELOG.md`; the reasons are in `decision-log.md`. (This section used to restate the version and fell behind, so it only points; D-020.)
+**Bob's version is the one line in `VERSION`**; `bob-upgrade.mjs`, `scripts/bob-update-check.sh` and CI read it there. Don't restate it elsewhere. What changed is in `CHANGELOG.md`; why is in `decision-log.md`.
 
 ## Release notes
 

@@ -6,6 +6,11 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.101 — 2026-12-30 — Startup wording says the rule once, without its history (D-063):
+- **The skill's trigger description ends at Rule 35.** The capability list after it is gone; it lives in `reference/what-bob-covers.md`, where the skill's body already points. Every trigger phrase is kept.
+- **Narrator mode and streamlined startup** are stated once, plainly, in `skill/SKILL.md`, `AGENTS.md` and `build-protocol.md`, without version tags or repeated "do NOT" lines. The behaviour is unchanged.
+- **History notes removed** from `skill/SKILL.md` and the Current Version section of `AGENTS.md`; the decision log keeps them.
+
 v2.100 — 2026-12-23 — Handoff notes point to the Blueprint for status, and one unreadable note no longer fails the weekly lessons job (D-062):
 - **PushAll keeps no status of its own:** when the project names one status page (in Bob, the `page` in `.bob/truth.json`), the handoff's "Where we are" is one line, `Where we are: see <that page> (as of <date>)`, plus only session state the page cannot hold (uncommitted work, the branch, what the session was mid-way through, open questions); "Next step" points to the page's Ready list, plus the session's own next action. Projects without the pointer keep the old behaviour.
 - **The lessons job exits 0 for a source read in part:** the source is still named in the list's Sources section and the log; a source not read at all, a failed grouping or a failed proposal still exit 1. The memory source counts as read in part when at least one other note from the week was read; if no note from the week could be read, the source failed and the run exits 1.

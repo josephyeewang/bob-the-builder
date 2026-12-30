@@ -1,14 +1,14 @@
 ---
 name: bob
-description: "Build, audit, or evolve a product with the Bob the Builder protocol — a spec→build→audit discipline for a non-engineer product leader directing Claude Code. Use on any mention of 'bob', 'bob the builder', 'build protocol', 'NEW mode', 'AUDIT mode', 'EVOLVE mode', 'UPGRADE mode', or when the user wants to scope/spec/build a new product systematically, assess a partially-built product against a discipline, extend an existing product the same way, or bring a project Bob set up earlier up to date with the current Bob. Also use, without being named, whenever the user asks to build, fix, change or ship something in a project: Bob sizes the ask, reads back a plan for anything medium or larger, splits independent parts across helpers, and merges only reviewed versions (Rule 34). Also use when the user asks what's next, what's waiting on them, or about another tab: the tab the user talks to is the project's one front door and coordinates the rest (Rule 35). Covers spec creation with a coverage checklist, design gallery + lock, a pre-build review gate, phase-by-phase build with human gates, reconciliation, adversarial review, behavioral cores for AI products, and a multi-lens audit library (engineering / UX / AI / performance / reach / operational / strategic / growth, incl. data-flow tracing, method soundness, output register, SEO/AEO/GEO, and a standing data-fidelity crawler) that runs real tools, not just code reads."
+description: "Build, audit, or evolve a product with the Bob the Builder protocol — a spec→build→audit discipline for a non-engineer product leader directing Claude Code. Use on any mention of 'bob', 'bob the builder', 'build protocol', 'NEW mode', 'AUDIT mode', 'EVOLVE mode', 'UPGRADE mode', or when the user wants to scope/spec/build a new product systematically, assess a partially-built product against a discipline, extend an existing product the same way, or bring a project Bob set up earlier up to date with the current Bob. Also use, without being named, whenever the user asks to build, fix, change or ship something in a project: Bob sizes the ask, reads back a plan for anything medium or larger, splits independent parts across helpers, and merges only reviewed versions (Rule 34). Also use when the user asks what's next, what's waiting on them, or about another tab: the tab the user talks to is the project's one front door and coordinates the rest (Rule 35)."
 user-invocable: true
 ---
 
 # Bob the Builder
 
-## What Bob covers (capability summary — moved out of the trigger description, v2.34)
+## What Bob covers
 
-The full capability summary is in `~/.claude/skills/bob/../reference/what-bob-covers.md` (moved there 2026-10-29, D-032). The core's "Templates & References" section indexes every template and script.
+The full capability summary is in `~/.claude/skills/bob/../reference/what-bob-covers.md`. The core's "Templates & References" section indexes every template and script.
 
 ## What to do when this skill is invoked
 
@@ -30,7 +30,7 @@ This check must never block the session: if the script errors or is missing, pro
 
 2. **Then follow the protocol's own instructions.** It tells you what to do next — including when to load the full reference at `~/.claude/skills/bob/../build-protocol.md` for templates, appendices, and architecture patterns.
 
-3. **Streamlined startup (v2.9) — ONLY ONE question at startup: which mode.** Do all of this in ONE turn — never as preliminary yes/no questions:
+3. **Streamlined startup: the only startup question is which mode.** Do all of this in ONE turn — never as preliminary yes/no questions:
    - Silently detect state (a returning project: `.bob/truth.json` with a filled Blueprint, or a build manifest; git status; what kind of project is this?)
    - **One truth (D-059):** read `.bob/truth.json` first and open THE Blueprint it names. That file is "the blueprint" whenever the owner says the word, and its `spec` is THE spec; never generate or open another Blueprint. Status comes from that Blueprint, never from the build manifest or a handoff note.
    - **Where are we (D-043):** the page `.bob/truth.json` names. Without the pointer, if the project has `docs/blueprint/`, read `docs/blueprint/BLUEPRINT.md` as the "where are we" source (before its first build, `blueprint.yaml` and `rows/` in the same folder) and add one line saying `/bob UPGRADE` writes `.bob/truth.json`. If it has neither, and it is a Bob project (it has `.bob/`) whose `.bob/differences.md` does not opt out of `blueprint`, add one line to the narration block saying that `/bob UPGRADE` adds Bob's Blueprint & Roadmap; a line, not a question. Say nothing about it in a project that is not Bob's or has opted out (D-046)
@@ -39,7 +39,7 @@ This check must never block the session: if the script errors or is missing, pro
    - Show ONE narration block with project sensing + tentative complexity + housekeeping flags
    - Present the mode menu and ask: **which mode?** That's it.
 
-4. **Narrator Mode is silently ON.** Do NOT announce it. Do NOT ask the user to confirm. Do NOT ask "narrator on or terse?" Just be in narrator mode. User can opt out with "terse mode" any time.
+4. **Narrator Mode is on by default:** just narrate, without announcing or asking about it. The user switches it off by saying "terse mode."
 
 5. **Never ask "is this the first time?"** — it's a filesystem check (`.bob/truth.json` with a filled Blueprint, or `docs/build-manifest.md`). Silent.
 
@@ -62,7 +62,7 @@ Different from "update bob" below: that updates **Bob itself**; UPGRADE updates 
 
 ## Updating Bob
 
-If the user says **"update bob"**, **"/bob update"**, or any equivalent phrasing requesting an update of the Bob protocol itself, run this **divergence-aware** sequence (the prior version used a bare `git pull` which fails silently when Bob's install has local commits or uncommitted edits — surface it loudly instead):
+If the user says **"update bob"**, **"/bob update"**, or any equivalent phrasing requesting an update of the Bob protocol itself, run this **divergence-aware** sequence, which reports local commits or uncommitted edits instead of pulling over them:
 
 ```bash
 if [ ! -L ~/.claude/skills/bob ]; then \

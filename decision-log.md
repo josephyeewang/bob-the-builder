@@ -1032,3 +1032,24 @@ Owner's words (2026-12-23): "Okay, fix all those things, please." This was about
 **Why:** status kept in a handoff is a second copy of the Blueprint's status (D-060's complaint, one layer down). A job that reports failure every week for a known, named gap teaches the owner to ignore its failures, which hides the real ones.
 
 **What would change it:** a handoff reader that cannot reach the status page (for example, offline), or a part-read source hiding a real loss often enough that it should fail the run again.
+
+### D-063: Startup wording says the rule once, without its history
+
+**Date:** 2026-12-30 (a proposal from the owner's weekly AI scan of 22 Dec 2026)
+
+Owner's words (2026-12-30): "fix / proceed with any items you can". This was about the open items read back to him, which included the four wording cleanups he approved sending to Bob upkeep as a proposal on 22 Dec 2026.
+
+**What happened.** An instruction audit of the files every session loads found three kinds of noise in Bob's startup text. The skill's trigger description still carried the capability list that its own body says moved to `reference/what-bob-covers.md`, and that description is sent with every request. The narrator-mode rule was written as four "do NOT" lines where one sentence says it. Version tags and "moved there on…" notes sat inside rules, though this log and the changelog already keep that history.
+
+**Decision:**
+- **The trigger description ends at Rule 35.** Every trigger phrase stays; only the capability list goes.
+- **Narrator mode and streamlined startup are stated once, plainly,** in `skill/SKILL.md`, `AGENTS.md` and the three places `build-protocol.md` repeats the narrator line. The behaviour is the same: narrate by default, never announce it or ask about it, "terse mode" switches it off, and the only startup question is which mode.
+- **History notes leave the instruction files.** The Current Version section of `AGENTS.md` keeps the rule (the version is the one line in `VERSION`; don't restate it) and points to the changelog and this log for the rest.
+
+**Why:** text every session reads should carry the rule, not how the rule came to be. A shorter description costs less on every request and leaves less to drift from the reference file.
+
+**Checked:** `scripts/skill-review-check.mjs` passes on the shorter description. How often the skill is picked up in live sessions was not measured before or after; the trigger phrases are unchanged.
+
+**Not decided here:** whether Rule 34's "a fresh review before every merge" should loosen for small work done in the main tab, as the owner's global rule now reads. That is the owner's call.
+
+**What would change it:** the skill being picked up less often after the shorter description, which would bring back the part of the list that carried the trigger.
