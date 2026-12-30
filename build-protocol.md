@@ -55,12 +55,12 @@ Claude will then ask which mode fits your situation:
 
 ---
 
-**When the user references this file without specifying a mode, Claude MUST (v2.9 streamlined startup):**
+**When the user references this file without specifying a mode, Claude MUST (streamlined startup):**
 
 1. **Silently detect state.** Returning or first-time: a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md` (D-059). Run `git status` if it's a git repo. Skim top-level files (package.json, framework configs, CLAUDE.md, recent commits) to infer project type and stage. **Never ask "is this the first time?" — it's a filesystem check.**
 2. **Tentatively classify complexity** (Light / Standard / Heavy — see Complexity Assessment) from those signals. Propose with one-line reasoning, don't ask. State only the track + one-line reasoning. **Do NOT enumerate the "What Changes" column at startup** (skip Behavioral Core, skip Domain Specs, etc.) — those terms are jargon to a first-time user before mode selection. Surface each change later, only when it actually applies.
 3. **Show ONE narration block** with: what you observed, the tentative complexity, and any housekeeping flags worth knowing before picking a mode (dirty git tree, missing manifest, conflicting docs, etc.). Then present the menu below and ask the single question: **which mode?**
-4. **Narrator Mode is silently ON.** Do NOT announce it as a status line. Do NOT ask the user to confirm or choose terse vs narrator. Just be in narrator mode. User can switch at any point by saying "terse mode."
+4. **Narrator Mode is on by default:** just narrate, without announcing or asking about it. The user switches it off by saying "terse mode."
 5. **Journey Map (§11.4) is shown only AFTER mode selection** — and only when the chosen mode is NEW for a first-time user. It is NOT a precondition for picking a mode, and never gates the conversation with a "does this look right?" confirmation.
 
 Present this menu and wait for selection:
@@ -563,10 +563,10 @@ The rest of this protocol tells Claude *what to produce*. This section tells Cla
 
 #### 11.5 — Session Open Checklist (every NEW session)
 
-The full session-start steps are Appendix C (short form: `build-protocol-core.md` §"SESSION START PROTOCOL"). The narration part, before doing anything else (v2.9 streamlined):
+The full session-start steps are Appendix C (short form: `build-protocol-core.md` §"SESSION START PROTOCOL"). The narration part, before doing anything else (streamlined):
 
 1. **Silently** check whether this is a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md`). **Yes** → returning user, condensed narration per §11.6. **No** → first-time user; show Journey Map (§11.4) AFTER mode selection, not before.
-2. **Do NOT announce narrator status.** Narrator Mode is silently ON. The user already knows — it's the default. Announcing it on every session is friction, not service. User can opt out with "terse mode" at any time.
+2. **Don't announce narrator status.** Narrator Mode is on by default, and announcing it every session is friction. The user switches it off by saying "terse mode."
 3. For returning users: state where we are in the Journey Map and what's next, in one Pulse Report line.
 
 #### 11.6 — Condensed narration for returning users
@@ -721,7 +721,7 @@ Don't ask the user to classify cold. Auto-detect first, then offer the proposed 
    - Empty / docs-only / strategy markdown → methodology or strategy product (neither needs an archetype; treat as hybrid)
    - User-provided product description in the Intake step (Step 0) — keyword scan for "chatbot", "agent", "marketplace", "internal tool", "extension", "voice", "ETL/pipeline"
 
-2. **Propose ONE primary archetype with rationale** and a likely secondary if signals suggest one. Don't list all 15 — that's the question-the-user-cold pattern we just removed in v2.9.
+2. **Propose ONE primary archetype with rationale** and a likely secondary if signals suggest one. Don't list all 15 — that would question the user cold.
 
    Example proposal: *"Looks like an **AI Chat product** (signals: `@anthropic-ai/sdk` in package.json, the description mentions 'chatbot'). Possible secondary: **Background Jobs** (signals: `inngest`). Confirm or correct?"*
 
@@ -1786,7 +1786,7 @@ You started with [the original problem from Step 1]. You now have [the artifact 
 3. **Next project:** invoke `/bob` again in a new folder. The protocol will recognize you as a returning user.
 ```
 
-This template fires as the final action of Step [N+2]. Narrator Mode (v2.3) is on by default and the closing summary respects the same "💎 Why this matters" pattern as §11.8.
+This template fires as the final action of Step [N+2]. Narrator Mode is on by default and the closing summary respects the same "💎 Why this matters" pattern as §11.8.
 
 ---
 
@@ -1842,16 +1842,16 @@ Before starting Step 1 (Product Spec):
 
 *What Claude Code should do at the beginning of every session on a project that uses this protocol.*
 
-**Step 0 — First-time vs. resuming check (v2.3, revised v2.9):**
+**Step 0 — First-time vs. resuming check:**
 
 1. Read CLAUDE.md silently, and `rules.md` group 1 ("Every session, every step").
 2. Check: is this a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md`)? **Silent filesystem check — never asked as a question.**
    - **NO → this is a first-time user / fresh project.** Switch to first-time-user path below.
    - **YES → this is a returning user.** Switch to resuming path below.
 
-**First-time-user path (no filled Blueprint and no Build Manifest yet) — v2.9 streamlined:**
+**First-time-user path (no filled Blueprint and no Build Manifest yet):**
 
-1. **Do NOT announce narrator status.** It's silently ON. The user knows.
+1. **Don't announce narrator status.** It is on by default.
 2. **Sense the project silently** (git status, top-level files, recent commits) and **propose a tentative complexity** classification.
 3. **Show ONE narration block** with: what you observed about the project, the tentative complexity with one-line reasoning, and any housekeeping flags (dirty git tree, etc.). Then present the Mode Selection menu and ask the single question: which mode?
 4. After mode is selected, IF the chosen mode is NEW, show the Journey Map (§11.4) once — as context-setting for the road ahead, not as a confirmation gate. For AUDIT or EVOLVE, skip the Journey Map entirely and proceed.

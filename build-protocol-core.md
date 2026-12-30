@@ -8,7 +8,7 @@
 
 ## MODES
 
-**Streamlined startup (v2.9).** When the user invokes this protocol without specifying a mode, do all of this in ONE turn — never ask preliminary yes/no questions:
+**Streamlined startup.** When the user invokes this protocol without specifying a mode, do all of this in ONE turn — never ask preliminary yes/no questions:
 
 1. **Silently detect state.** Returning user vs first-time: a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md` (D-059). Run `git status` if it's a git repo. Skim top-level files (package.json, framework configs, CLAUDE.md, recent commits) to infer what this project is. If `.bob/installed.json` exists and its `bob_commit` differs from Bob's current commit, or a Bob project has no such file, add one line to the narration block: *"Bob has improved since this project was set up — UPGRADE (D) shows what changed."* Don't run the upgrade check at startup.
 2. **Tentatively classify complexity** (Light / Standard / Heavy) from those signals — propose, don't ask. State only the track + one-line reasoning. **Do NOT enumerate the "What Changes" column at startup** (skip Behavioral Core, skip Domain Specs, etc.) — those terms are jargon to a first-time user before mode selection. Surface each change later, only when it actually applies.
@@ -18,7 +18,7 @@
 **Announce up front (NEW mode):** when NEW mode is selected, tell the user in one plain line that **there is a deliberate Pre-Build Review Gate (Step 6.5) before any code is written** — a machine audit of the whole plan plus a human review-and-tweak checkpoint — so they know a real stop-and-review is coming and won't feel rushed from spec into build (Rule 22).
 
 **Defaults that are NEVER asked about:**
-- **Narrator Mode is ON.** Don't announce it as a status line, don't ask to confirm. Just be in it. User can disable at any point with "terse mode."
+- **Narrator Mode is on by default:** just narrate, without announcing or asking about it. The user switches it off by saying "terse mode."
 - **Journey Map** (§11.4 of full protocol) is shown only AFTER mode selection — and only when the chosen mode is NEW for a first-time user. It's not a precondition for picking a mode.
 - **First-time vs. returning detection** is silent (filesystem check), never a question.
 
@@ -284,7 +284,7 @@ If anything in the last two columns was skipped during build → MUST run at har
 1. Read CLAUDE.md silently, and `rules.md` group 1 ("Every session, every step"), as the RULES section above requires.
 2. Check whether this is a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md`):
    - **NO → first-time user / fresh project.** Follow the Streamlined Startup in the MODES section above (silent detection → one narration block → single mode question). Show the Journey Map only AFTER NEW mode is selected.
-   - **YES → returning user.** Take the current phase and status from the Blueprint (step 3), never from the manifest, which keeps build notes only. Read relevant project memory. State a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." The bar is the line `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, counted from the Blueprint's rows. Narrator Mode is silently ON — do not announce it.
+   - **YES → returning user.** Take the current phase and status from the Blueprint (step 3), never from the manifest, which keeps build notes only. Read relevant project memory. State a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." The bar is the line `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, counted from the Blueprint's rows.
 3. **One truth (D-059):** read `.bob/truth.json` first and open THE Blueprint it names (its `page`). That file is "the blueprint" whenever anyone says the word, and its `spec` is THE spec; never generate or open another Blueprint. With no `.bob/truth.json` but a `docs/blueprint/`, read `docs/blueprint/BLUEPRINT.md` and say in one line that `/bob UPGRADE` writes the pointer. Status, milestones, roadmap rows and capabilities come from the Blueprint (D-043), never from the build manifest or a handoff note, as in Appendix C.
 4. If resuming a build phase: re-read the relevant domain spec.
 5. If you keep handoff notes across sessions/machines (e.g., a synced folder pattern), check for one and surface any open questions first. A handoff note carries open questions, never status: where it disagrees with the Blueprint, the Blueprint wins.
