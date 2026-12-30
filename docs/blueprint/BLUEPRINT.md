@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2026-12-23, built from `ab346a0a094e`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2026-12-23, built from `4fc8bc84598c`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -15,7 +15,7 @@
 - **One-line purpose:** Let a product leader who does not write code build, audit and evolve real products with an AI coding assistant, to a standard that holds up.
 - **Overall health (counts per light):** ● Green 4 · ◐ Amber 5 · ○ Red 0 · ◌ Not scored 1
 - **Target dates for "done":** no milestones yet
-- **Recently shipped:** One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9` · A Blueprint's goal can't drift from the owner's words `R-BP-8` · One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails `R-BP-10`
+- **Recently shipped:** One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9` · A Blueprint's goal can't drift from the owner's words `R-BP-8` · The front door picks the best way to run the work, and the Maximizer checks it `R-BP-11`
 - **Late:** The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, due Tue 22 Dec 2026 · Make M8 real: the Blueprint wired into every project `R-OR-09`, due Mon 7 Dec 2026
 - **Waiting on you:** 1, listed in [5d](#s-5d); live list: kept privately by the owner, outside this public repo
 - **As of 2026-12-23;** newer changes are written down in the row files and the changelog
@@ -312,7 +312,7 @@ flowchart TB
 - `Done Thu 17 Dec 2026:` Every open roadmap row names which of the five promises it serves, so side quests show and are refused `R-BP-6`
 - `Tue 22 Dec 2026:` The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`
 - `Done Wed 23 Dec 2026:` One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails `R-BP-10`
-- `Wed 23 Dec 2026:` The front door picks the best way to run the work, and the Maximizer checks it `R-BP-11`
+- `Done Wed 23 Dec 2026:` The front door picks the best way to run the work, and the Maximizer checks it `R-BP-11`
 - `Done Wed 23 Dec 2026:` A Blueprint's goal can't drift from the owner's words `R-BP-8`
 - `Done Wed 23 Dec 2026:` One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9`
 - `Building · No date:` Every project's Blueprint is filled and is its only status home (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-4`
@@ -516,7 +516,7 @@ No capabilities listed yet.
 | `MT` Protocol and rules | — | — | nothing | yes | none | Effect on other projects |
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
-| `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-11` `R-BP-4` `R-BP-7` `R-OR-09` | Wired into every project |
+| `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-BP-7` `R-OR-09` | Wired into every project |
 | `RG` Review and merge gate | — | — | nothing | yes | none | Last-second window |
 | `RT` Review timer | — | — | `RG` | yes | none | none |
 | `AM` After-merge alarm | — | — | `RG` | yes | none | Advisory only |
@@ -528,7 +528,7 @@ No capabilities listed yet.
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** The front door picks the best way to run the work, and the Maximizer checks it `R-BP-11`, Every project's Blueprint is filled and is its only status home `R-BP-4`, The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
+**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Live re-check of shown numbers, per product `R-OR-08` (trigger: a product shows numbers people act on)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -540,8 +540,7 @@ Approved rows (status `building`) with every row in their `after:` list done and
 
 1. **Late** · The Blueprint carries every nuance of the owner's eight pillars `R-BP-7` · serves O8 · value 5, size M · Tue 22 Dec 2026
 2. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · serves O8 · value 5, size L · Mon 7 Dec 2026
-3. The front door picks the best way to run the work, and the Maximizer checks it `R-BP-11` · serves O7, O9 · value 4, size M · Wed 23 Dec 2026
-4. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
+3. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
 
 <a id="s-5c-go"></a>
 #### Needs your go
@@ -560,7 +559,7 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 |---|---|---|---|---|---|---|---|---|
 | `R-BP-1` | One status home: the page alone answers what's next and what waits on the owner | `BP` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | Next splits ready-to-build from needs-your-go; rows waiting on the owner fill Waiting on you; late rows show as late and rank first; the plan doc and handoff point here | done | merged josephyeewang/bob-the-builder#745 at 2bd036d283d7 |
 | `R-BP-10` | One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails | `BP` | — | ORCHESTRATE lead | Wed 23 Dec 2026 | a spec shows the goal, objectives, not-doing, modules and roadmap through blocks the page builder fills, and a stale block fails; a reworded goal, objectives, modules, roadmap or phase section outside the Blueprint fails where the project has .bob/truth.json and warns elsewhere; "Product 2 may" is not read as a date; EVOLVE updates the fact files and rows in the same change | done | merged josephyeewang/bob-the-builder#784 at cb26826732e7 |
-| `R-BP-11` | The front door picks the best way to run the work, and the Maximizer checks it | `BP` | — | ORCHESTRATE lead | Wed 23 Dec 2026 | Rule 35 asks the six cases in order with the caps; a long-lived tab is only for work the owner steers over days and its reason is written in .bob/tabs.md; ready.mjs says which ready rows can run side by side, how many helpers run against the cap and what to start; the scorecard counts free slots left idle and days over the cap, each saying how it is counted and what it can't see (O9) | building | — |
+| `R-BP-11` | The front door picks the best way to run the work, and the Maximizer checks it | `BP` | — | ORCHESTRATE lead | Wed 23 Dec 2026 | Rule 35 asks the six cases in order with the caps; a long-lived tab is only for work the owner steers over days and its reason is written in .bob/tabs.md; ready.mjs says which ready rows can run side by side, how many helpers run against the cap and what to start; the scorecard counts free slots left idle and days over the cap, each saying how it is counted and what it can't see (O9) | done | merged josephyeewang/bob-the-builder#786 at 4fc8bc84598c |
 | `R-BP-2` | The page stays short as the project ages | `BP` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | done and dropped rows older than 30 days collapse to a count linked to history; the page shows its own weight | done | merged josephyeewang/bob-the-builder#745 at 2bd036d283d7 |
 | `R-BP-3` | Blueprint checks catch an unfilled template and status kept in a second place | `BP` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a still-placeholder Blueprint warns instead of passing; a where-we-are or next-steps block outside the page is flagged | done | merged josephyeewang/bob-the-builder#743 at 6f3cb1e24b23 |
 | `R-BP-4` | Every project's Blueprint is filled and is its only status home | `BP` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | each of the owner's other Bob projects has a filled Blueprint, and the status files it replaces become pointers | building | — |
@@ -604,7 +603,6 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 |---|---|
 | Mon 7 Dec 2026 | `R-OR-09` Make M8 real: the Blueprint wired into every project |
 | Tue 22 Dec 2026 | `R-BP-7` The Blueprint carries every nuance of the owner's eight pillars |
-| Wed 23 Dec 2026 | `R-BP-11` The front door picks the best way to run the work, and the Maximizer checks it |
 |  | **What's queued next:** nothing |
 |  | **What's not starting, by your ruling:** Zero-touch · The most agents at once · The cheapest possible run · A team or multi-customer product · An AI that edits its own instructions · Claude's experimental agent teams · A research role with web access inside the coordination loop · Word caps on the Blueprint · Outside model routers · Telemetry from projects that use Bob · Letting usage limits pace or hold work · Phone and email alerts · A second AI's card runner (Codex helpers) · The heavy runner setup (the earlier engine and the AO layer) |
 |  | **Dates are estimates.** |
@@ -641,6 +639,6 @@ Older rows: none yet.
 
 ---
 
-_Generated from the fact files as of 2026-12-23, built from `ab346a0a094e`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2026-12-23, built from `4fc8bc84598c`. Never deleted: the research library and history keep every entry._
 
-_Page weight: 646 lines, 35 rows shown, 0 collapsed._
+_Page weight: 644 lines, 35 rows shown, 0 collapsed._
