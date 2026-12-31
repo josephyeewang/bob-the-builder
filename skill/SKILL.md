@@ -47,7 +47,7 @@ This check must never block the session: if the script errors or is missing, pro
 
 ## Argument handling
 
-If the user invokes the skill with an argument (e.g., `/bob NEW`, `/bob AUDIT`, `/bob EVOLVE`, `/bob UPGRADE`), skip the mode menu and jump straight to that mode. If no argument, follow the protocol's default flow (Journey Map for first-time users, mode menu otherwise).
+If the user invokes the skill with an argument (e.g., `/bob NEW`, `/bob AUDIT`, `/bob EVOLVE`, `/bob UPGRADE`), skip the mode menu and jump straight to that mode. If no argument, follow the startup steps above: the mode menu, then the Journey Map only for a first-time user who picks NEW.
 
 ## /bob UPGRADE — bring this project up to date with Bob
 

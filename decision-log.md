@@ -1043,15 +1043,45 @@ Owner's words (2026-12-30): "fix / proceed with any items you can". This was abo
 
 **Decision:**
 - **The trigger description ends at Rule 35.** Every trigger phrase stays; only the capability list goes. Because that list was also text an unnamed audit request could match, the description now names audits in a few words (engineering, UX, AI, performance, SEO or strategy).
-- **Narrator mode and streamlined startup are stated plainly in the startup steps** of `skill/SKILL.md`, `AGENTS.md`, `build-protocol-core.md` and `build-protocol.md`. The narration chapter (section 11 of `build-protocol.md`) and the core's narration summary are not touched. The behaviour is the same: narrate by default, never announce it or ask about it, "terse mode" switches it off, and the only startup question is which mode.
+- **Narrator mode and streamlined startup are stated plainly in the startup steps** of `skill/SKILL.md`, `AGENTS.md`, `build-protocol-core.md` and `build-protocol.md`. In the narration chapter (section 11 of `build-protocol.md`) only 11.5 was edited; the rest of it and the core's narration summary are not touched. The behaviour is the same: narrate by default, never announce it or ask about it, "terse mode" switches it off, and the only startup question is which mode.
 - **History notes leave the instruction files.** The Current Version section of `AGENTS.md` keeps the rule (the version is the one line in `VERSION`; don't restate it) and points to the changelog and this log for the rest.
 
 **Why:** text every session reads should carry the rule, not how the rule came to be. A shorter description costs less on every request and leaves less to drift from the reference file.
 
-**Checked:** `scripts/skill-review-check.mjs` passes on the shorter description. How often the skill is picked up in live sessions was not measured before or after; the trigger phrases are unchanged.
+**Checked:** `scripts/skill-review-check.mjs` passes on the shorter description. How often the skill is picked up in live sessions was not measured before or after. The quoted trigger phrases ('bob', the mode names) are unchanged; the audit phrase was reworded and widened, from "assess a partially-built product against a discipline" to "assess or audit a product against a discipline (an engineering, UX, AI, performance, SEO or strategy audit)".
 
 **Left open (found by this change's review, there before it):** section 11 of `build-protocol.md` (narration rule 1 and the 11.4 heading) still says to show the Journey Map before mode selection and ask for confirmation, while the startup steps, the core and the skill all say it is shown only after NEW is chosen and is never a gate. Section 11 should be brought into line.
 
 **Not decided here:** whether Rule 34's "a fresh review before every merge" should loosen for small work done in the main tab, as the owner's global rule now reads. That is the owner's call.
 
 **What would change it:** the skill being picked up less often after the shorter description, which would bring back the part of the list that carried the trigger.
+
+*Corrected 2026-12-30 (v2.102): the record now says 11.5 was edited and the audit phrase reworded; the item left open above, and the same conflict in the skill's argument section, were brought into line; the question not decided here is settled in D-064.*
+
+### D-064: Bob keeps a fresh review before every merge
+
+**Date:** 2026-12-30 (item H of the 22 Dec 2026 wording proposal)
+
+Owner's words (2026-12-30): "proceed on 2/3/4 with your best recommendation". Item 3, as read back to him: "I recommend keeping Bob's stricter rule and having the global file point to it, since 'a review before every merge' is in your own safety line on the Blueprint."
+
+**What happened.** The owner's private instructions for all projects had come to say that only work built by helpers needs a fresh review before it merges. Rule 34 says every merge does, `merge-pr.mjs` refuses any head without one, and the Blueprint's safety line (D-051) reads "a review before every merge". Two statements of one rule had drifted apart.
+
+**Decision:** Rule 34 is unchanged: every merge needs green checks and a fresh reviewer's 0 Material on the exact version, whoever built it. The only exception stays the roadmap tick, which changes nothing but the tick's own files. The owner's private instructions point to Rule 34 instead of restating when a review is needed.
+
+**Why:** the rule is held by a tool, so a looser sentence elsewhere changes nothing except what a session believes. The review is cheap next to what it has caught on small changes written in the main tab; this log's own D-063 took three rounds of findings. One home per rule: the project file points, it does not copy.
+
+**What would change it:** the owner asking for small main-tab work to merge on green checks alone, which would mean changing `merge-pr.mjs` and the Blueprint's safety line together, not the wording alone.
+
+### D-065: The live re-check of shown numbers is parked, not built inside ORCHESTRATE
+
+**Date:** 2026-12-30 (roadmap row R-OR-08)
+
+Owner's words (2026-12-30): "proceed on 2/3/4 with your best recommendation". Item 2 was the go or no-go on R-OR-08.
+
+**What happened.** R-OR-08 had waited for the owner's go since 7 Dec 2026: a tool in ORCHESTRATE that re-checks each product's shown numbers against their live source. Its trigger, "a product shows numbers people act on", is already true of several of the owner's products.
+
+**Decision:** no go for now. The row is parked, with a new trigger. A product whose numbers people act on runs audit lens L37, the standing data check, in the product itself, where its data, its queries and its login already are.
+
+**Why:** L37 is this check: a scheduled job that tests shown and derived values against an independent source. Building it again inside ORCHESTRATE would put one check in two places, and the second copy would need each product's database access from outside the product. The row also serves quality rather than one of the owner's promises (D-051), and the promises' own rows are late.
+
+**What would change it:** a wrong shown number reaching a user after the product's L37 run and its number audits both missed it, or a product that cannot run L37 itself.

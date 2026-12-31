@@ -6,6 +6,12 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.102 — 2026-12-30 — Two open questions settled, and the Journey Map says one thing (D-064, D-065):
+- **A fresh review before every merge stays** (D-064). Rule 34 and `merge-pr.mjs` are unchanged; the decision is recorded so a looser restatement elsewhere points here.
+- **R-OR-08, the live re-check of shown numbers, is parked** (D-065): audit lens L37, run in each product, is that check. The row has a new trigger.
+- **The Journey Map is shown once, after a first-time user picks NEW,** everywhere: narration rule 1 and the 11.4 heading in `build-protocol.md` and the skill's argument section no longer say "before mode selection".
+- **D-063's record corrected:** section 11.5 was edited, and the audit trigger phrase was reworded.
+
 v2.101 — 2026-12-30 — Startup wording says the rule once, without its history (D-063):
 - **The skill's trigger description ends at Rule 35.** The capability list after it is gone; the core's steps and index cover each item, and `reference/what-bob-covers.md` summarises the rest. Every trigger phrase is kept, and audit requests are named in a few words.
 - **Narrator mode and streamlined startup** are stated plainly in the startup steps of `skill/SKILL.md`, `AGENTS.md`, `build-protocol-core.md` and `build-protocol.md`, without version tags or repeated "do NOT" lines. The narration chapter (section 11 of `build-protocol.md`) and the core's narration summary are not touched. The behaviour is unchanged.
