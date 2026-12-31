@@ -11,5 +11,6 @@ done_when: "decided.yaml holds the ladder and the conflicts that still apply, th
 value: "5"
 size: "M"
 serves: ["O8"]
+waiting_on_owner: "the owner's review of the ORCHESTRATE Blueprint, open for him since 25 Dec 2026; the rest of this row is built"
 status: "building"
 receipts: []

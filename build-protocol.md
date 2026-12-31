@@ -486,7 +486,7 @@ The rest of this protocol tells Claude *what to produce*. This section tells Cla
 
 #### 11.1 — The Ten Narration Rules
 
-1. **Open with orientation.** On the first turn of a NEW mode session, before mode selection, show the Journey Map (§11.4). Confirm: "Does this look like what you're trying to do?" Don't proceed until the user has the shape of the thing in their head.
+1. **Open with orientation.** Once a first-time user has picked NEW, show the Journey Map (§11.4) once, so they have the shape of the road ahead. It sets context; it is not a confirmation gate and asks no question.
 
 2. **Use the Preamble Template at every step entry.** Before drafting Step 1a, Step 2a, Step 3a, etc., narrate per §11.2. Never just start producing the artifact without context.
 
@@ -527,7 +527,7 @@ The rest of this protocol tells Claude *what to produce*. This section tells Cla
 > **⚠️ Risks if we skip something later:** [Optional — only if a future step might be tempting to skip. E.g., "If we skip the eval set in Step 2d, we won't catch behavioral regressions during build."]
 > **Progress:** [Updated progress bar.]
 
-#### 11.4 — Journey Map (show on first contact, before mode selection)
+#### 11.4 — Journey Map (shown once, after a first-time user picks NEW)
 
 > Here's the full journey for building a new product with this protocol:
 >
@@ -563,7 +563,7 @@ The rest of this protocol tells Claude *what to produce*. This section tells Cla
 
 #### 11.5 — Session Open Checklist (every NEW session)
 
-The full session-start steps are Appendix C (short form: `build-protocol-core.md` §"SESSION START PROTOCOL"). The narration part, before doing anything else (streamlined):
+The full session-start steps are Appendix C (short form: `build-protocol-core.md` §"SESSION START PROTOCOL"). The narration part, before doing anything else:
 
 1. **Silently** check whether this is a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md`). **Yes** → returning user, condensed narration per §11.6. **No** → first-time user; show Journey Map (§11.4) AFTER mode selection, not before.
 2. **Don't announce narrator status.** Narrator Mode is on by default, and announcing it every session is friction. The user switches it off by saying "terse mode."
