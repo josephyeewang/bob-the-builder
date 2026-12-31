@@ -7,11 +7,10 @@ milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date:
-trigger: "a wrong shown number reaches a user after the product's own standing data check (lens L37) and its number audits missed it"
+trigger: "the owner, 30 Dec 2026: proceed with your best recommendation (D-065: go)"
 done_when: "a product's shown numbers are re-checked against their live source"
 value: "4"
 size: M
 serves: [quality]
-status: parked
-why: "each product already has a standing check for this (audit lens L37, run in the product), so a second one inside ORCHESTRATE would be the same check built twice (D-065)"
+status: building
 receipts: []

@@ -8,8 +8,8 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 v2.102 — 2026-12-30 — Two open questions settled, and the Journey Map says one thing (D-064, D-065):
 - **A fresh review before every merge stays** (D-064). Rule 34 and `merge-pr.mjs` are unchanged; the decision is recorded so a looser restatement elsewhere points here.
-- **R-OR-08, the live re-check of shown numbers, is parked** (D-065): audit lens L37, run in each product, is that check. The row has a new trigger.
-- **The Journey Map is shown once, after a first-time user picks NEW,** everywhere: narration rule 1 and the 11.4 heading in `build-protocol.md` and the skill's argument section no longer say "before mode selection".
+- **R-OR-08, the live re-check of shown numbers, has its go** (D-065): planned becomes building. The check stays audit lens L37, run in each product; the row adds a way to tell whether a product's standing check exists and when it last ran. Nothing is built by this change.
+- **The Journey Map is shown once, after a first-time user picks NEW:** narration rule 1 and the 11.4 heading in `build-protocol.md`, the skill's argument section and the glossary no longer say "before mode selection".
 - **D-063's record corrected:** section 11.5 was edited, and the audit trigger phrase was reworded.
 
 v2.101 — 2026-12-30 — Startup wording says the rule once, without its history (D-063):

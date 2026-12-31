@@ -52,5 +52,5 @@
 
 - **Narrator Mode** — Default-on for NEW mode. Claude announces what's about to happen, why now, what the user will be asked, and what "done" looks like. Show progress at every step entry. Summarize at every step completion. Catch confusion signals.
 - **Preamble Template / Checkpoint Summary** — The two standardized blocks Claude uses at the start and end of each step (see Section 11).
-- **Journey Map** — The ASCII overview of the full build path shown to first-time users before mode selection.
+- **Journey Map** — The ASCII overview of the full build path shown once to a first-time user after they pick NEW.
 - **Pulse Report** — Short session-end narration: where we are, what got produced, what's next, any open questions.

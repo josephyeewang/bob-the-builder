@@ -1072,7 +1072,7 @@ Owner's words (2026-12-30): "proceed on 2/3/4 with your best recommendation". It
 
 **What would change it:** the owner asking for small main-tab work to merge on green checks alone, which would mean changing `merge-pr.mjs` and the Blueprint's safety line together, not the wording alone.
 
-### D-065: The live re-check of shown numbers is parked, not built inside ORCHESTRATE
+### D-065: The live re-check of shown numbers gets its go, built on lens L37 rather than as a second engine
 
 **Date:** 2026-12-30 (roadmap row R-OR-08)
 
@@ -1080,8 +1080,10 @@ Owner's words (2026-12-30): "proceed on 2/3/4 with your best recommendation". It
 
 **What happened.** R-OR-08 had waited for the owner's go since 7 Dec 2026: a tool in ORCHESTRATE that re-checks each product's shown numbers against their live source. Its trigger, "a product shows numbers people act on", is already true of several of the owner's products.
 
-**Decision:** no go for now. The row is parked, with a new trigger. A product whose numbers people act on runs audit lens L37, the standing data check, in the product itself, where its data, its queries and its login already are.
+**Decision:** go. R-OR-08 moves from planned to building. The first recommendation was to park it, on the grounds that audit lens L37 (the standing data check a product schedules for itself) already does this. A fresh review of that change found the grounds unproven: L37 is a lens document, and nothing in Bob installs, schedules or counts such a job, so no record shows that any product runs one. The recommendation was reversed before it merged.
 
-**Why:** L37 is this check: a scheduled job that tests shown and derived values against an independent source. Building it again inside ORCHESTRATE would put one check in two places, and the second copy would need each product's database access from outside the product. The row also serves quality rather than one of the owner's promises (D-051), and the promises' own rows are late.
+**Shape, to be planned before it is built:** the check itself stays L37, run inside the product, where its data, its queries and its login already are; it is not built a second time inside ORCHESTRATE. What R-OR-08 adds is what is missing today: a way to tell, per product that shows numbers people act on, whether its standing check exists, when it last ran and what it found, shown on that product's Blueprint.
 
-**What would change it:** a wrong shown number reaching a user after the product's L37 run and its number audits both missed it, or a product that cannot run L37 itself.
+**Why:** D-051 names "a live re-check of shown numbers" among the light safety and quality checks the owner kept, and the row's own trigger ("a product shows numbers people act on") is already true of several of the owner's products. A check that is described but not known to run anywhere is the gap.
+
+**What would change it:** the plan showing that every such product already runs a standing check with a readable result, in which case the row closes with pointers and no new tool.
