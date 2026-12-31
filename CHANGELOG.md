@@ -6,6 +6,12 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.103 — 2026-12-31 — Each product's Blueprint says whether its live re-check of shown numbers exists, when it last ran and what it found (D-066, R-OR-08):
+- **One new summary line on every Blueprint, "Live re-check of shown numbers".** A product sets `numbers_check` in `docs/blueprint/blueprint.yaml` (`applies: "yes"`, or `"no"` with a `why`). With "yes", the line is read from the newest report the product's own check (audit lens L37) saved in the repo. Until a product fills the block in, its page reads "not declared yet". `scripts/blueprint/numbers-check.mjs` is the reader; the block's rules are in `rules.mjs` and `schema-check.mjs` enforces them.
+- **Bob runs no check itself.** The check stays in each product (D-065). A run that did not reach the live source is said not to be a re-check; a last run more than 14 days before the as-of day is marked overdue.
+- **R-OR-08 is no longer held** (the owner's yes to the plan, 31 Dec 2026) and stays open: its exit test is unchanged and is met when a product's page shows a run that reached the live source. v2.102 below recorded the go while the row was still held for that yes.
+- The template (`templates/blueprint-roadmap/`) and lens L37 say how to switch the line on. Bob's own Blueprint declares "no".
+
 v2.102 — 2026-12-30 — Two open questions settled, and the Journey Map says one thing (D-064, D-065):
 - **A fresh review before every merge stays** (D-064). Rule 34 and `merge-pr.mjs` are unchanged; the decision is recorded so a looser restatement elsewhere points here.
 - **R-OR-08, the live re-check of shown numbers, has its go** (D-065): planned becomes building. The check stays audit lens L37, run in each product; the row adds a way to tell whether a product's standing check exists and when it last ran. Nothing is built by this change.

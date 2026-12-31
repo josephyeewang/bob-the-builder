@@ -460,6 +460,43 @@ expect "an open row with no serves is listed as a side quest under Needs your go
 expect "... and is named only there, so the page stays short" 0 '' -- bash -c '! grep -q "R-M1-1\` (serves" "$1"' _ "$PV"
 expect "... on the rich page too" 0 '<b>Side quests: need your yes:</b> Drag a task to another day' -- cat "$TMP/r1/pages/index.html"
 expect "... and on the deck" 0 'Side quests: need your yes' -- cat "$TMP/r1/docs/blueprint/BLUEPRINT-deck.html"
+# The live re-check of shown numbers (D-066): one summary line, read from blueprint.yaml's numbers_check and the newest
+# report the product's own check saved. The Blueprint runs no check; it says what the product's check last reported.
+NCL='^- \*\*Live re-check of shown numbers:\*\*'
+expect "no numbers_check: the summary says it is not declared yet" 0 "$NCL not declared yet\." -- cat "$PV"
+expect "... and the deck's cover stays quiet about it" 0 '' -- bash -c '! grep -q "Live re-check of shown numbers" "$1"' _ "$TMP/r1/docs/blueprint/BLUEPRINT-deck.html"
+# numbers <dir> <applies> [extra line]: a clean product with a numbers_check block.
+numbers() { product "$1"; printf 'numbers_check:\n  applies: "%s"\n%s' "$2" "${3:-}" >> "$1/docs/blueprint/blueprint.yaml"; }
+# report <dir> <day> <json>: one saved report of the product's check, in the default folder.
+report() { mkdir -p "$1/audit-artifacts"; printf '%s\n' "$3" > "$1/audit-artifacts/L37-perpetual-data-fidelity-crawler-$2.json"; }
+numbers "$TMP/n-no" no $'  why: "It shows no numbers."\n'; render "$TMP/n-no" >/dev/null
+expect "applies no: the summary gives the why" 0 "$NCL not needed: It shows no numbers\\.$" -- cat "$TMP/n-no/docs/blueprint/BLUEPRINT.md"
+numbers "$TMP/n-nowhy" no
+expect "applies no with no why fails the schema check" 1 'numbers_check with applies: "no" needs a "why"' -- node "$SC" "$TMP/n-nowhy"
+numbers "$TMP/n-maybe" maybe
+expect "applies must be yes or no" 1 'numbers_check "applies" must be "yes" or "no", not "maybe"' -- node "$SC" "$TMP/n-maybe"
+numbers "$TMP/n-out" yes $'  reports: "../elsewhere"\n'
+expect "a reports folder outside the product fails the schema check" 1 'numbers_check "reports" must be a folder inside the product' -- node "$SC" "$TMP/n-out"
+product "$TMP/n-ph"; printf 'numbers_check:\n  applies: "<yes or no: does this product show numbers people act on>"\n  why: "<when no: why not, in one line>"\n' >> "$TMP/n-ph/docs/blueprint/blueprint.yaml"; render "$TMP/n-ph" >/dev/null
+expect "the template's placeholders pass, and read as not declared" 0 "$NCL not declared yet\." -- cat "$TMP/n-ph/docs/blueprint/BLUEPRINT.md"
+numbers "$TMP/n-none" yes; render "$TMP/n-none" >/dev/null
+expect "applies yes and no saved report: no check has run" 0 "$NCL no check has run: no report in audit-artifacts/" -- cat "$TMP/n-none/docs/blueprint/BLUEPRINT.md"
+expect "... which the deck's cover says too" 0 'Live re-check of shown numbers</[a-z0-9]+><p>no check has run' -- cat "$TMP/n-none/docs/blueprint/BLUEPRINT-deck.html"
+numbers "$TMP/n-ran" yes
+report "$TMP/n-ran" 2031-02-20 '{"executed_against_live_data": true, "confirmed_defects": 3, "hypotheses_tested": 9}'
+report "$TMP/n-ran" 2031-03-01 '{"executed_against_live_data": true, "confirmed_defects": 1, "hypotheses_tested": 6, "could_not_verify_live": 2}'
+printf 'not a report\n' > "$TMP/n-ran/audit-artifacts/L37-coverage-ledger.json"
+render "$TMP/n-ran" >/dev/null
+expect "a saved report: when it last ran and what it found, from the newest one" 0 "$NCL last ran Sat 1 Mar 2031 · checked against the live source · 1 confirmed defect · 6 checks run · 2 could not be verified live$" -- cat "$TMP/n-ran/docs/blueprint/BLUEPRINT.md"
+expect "... on the rich page too" 0 '<b>Live re-check of shown numbers:</b> last ran Sat 1 Mar 2031 · checked against the live source' -- cat "$TMP/n-ran/pages/index.html"
+numbers "$TMP/n-dry" yes; report "$TMP/n-dry" 2031-03-01 '{"executed_against_live_data": false, "hypotheses_tested": 4}'; render "$TMP/n-dry" >/dev/null
+expect "a run that never reached the live source is not passed off as a re-check" 0 "$NCL last ran Sat 1 Mar 2031 · NOT checked against the live source, so nothing was re-checked · confirmed defects: not stated in the report · 4 checks run$" -- cat "$TMP/n-dry/docs/blueprint/BLUEPRINT.md"
+numbers "$TMP/n-old" yes; report "$TMP/n-old" 2031-02-01 '{"executed_against_live_data": true, "confirmed_defects": 0}'; render "$TMP/n-old" >/dev/null
+expect "a last run over 14 days before the as-of day is marked overdue" 0 "$NCL last ran Sat 1 Feb 2031 \(overdue: 29 days before this page's as-of day; over 14 is overdue\) · checked against the live source · 0 confirmed defects$" -- cat "$TMP/n-old/docs/blueprint/BLUEPRINT.md"
+numbers "$TMP/n-bad" yes; report "$TMP/n-bad" 2031-03-01 '{"confirmed_defects": 0'; render "$TMP/n-bad" >/dev/null
+expect "an unreadable newest report is said, never read as a clean run" 0 "$NCL the newest report, audit-artifacts/L37-perpetual-data-fidelity-crawler-2031-03-01\\.json, could not be read" -- cat "$TMP/n-bad/docs/blueprint/BLUEPRINT.md"
+numbers "$TMP/n-dir" yes $'  reports: "ops/checks/"\n'; mkdir -p "$TMP/n-dir/ops/checks"; printf '{"executed_against_live_data": true, "confirmed_defects": 0}\n' > "$TMP/n-dir/ops/checks/L37-perpetual-data-fidelity-crawler-2031-03-02.json"; render "$TMP/n-dir" >/dev/null
+expect "reports: names another folder inside the product" 0 "$NCL last ran Sun 2 Mar 2031 · checked against the live source · 0 confirmed defects$" -- cat "$TMP/n-dir/docs/blueprint/BLUEPRINT.md"
 product "$TMP/rs"; printf 'serves: [O1, safety]\n' >> "$TMP/rs/docs/blueprint/rows/R-M1-1.yaml"; render "$TMP/rs" >/dev/null
 expect "an open row's serves ids show on its line" 0 '^\*\*Not yet sized:\*\* Drag a task to another day `R-M1-1` \(serves O1, safety\)$' -- cat "$TMP/rs/docs/blueprint/BLUEPRINT.md"
 expect "... on the rich page too" 0 'R-M1-1</code> \(serves O1, safety\)' -- cat "$TMP/rs/pages/index.html"

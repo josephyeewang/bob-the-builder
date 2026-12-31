@@ -30,6 +30,7 @@ import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
 import { OLDER_THAN_DAYS, isFilledItem, isPlaceholder } from './rules.mjs';
 import { MARK, stampDeck } from './deck-check.mjs';
 import { scopingItemProblems } from './schema-check.mjs';
+import { NUMBERS_LABEL } from './numbers-check.mjs';
 import {
   loadData, buildModel, esc, str, list, isDay, fmtDay, LIGHTS, healthCounts, researchFields, rowWhen,
   statusText, partCounts, heldText, filled, sizeOrNot, ownerAskText, servesText, SIDE_QUESTS, LADDER_LEAD, LADDER_NOTE,
@@ -274,7 +275,7 @@ function sheets(m, data, scoping) {
       B.push('<div class="cols c2">');
       const said = (label, v) => (filled(v) ? `${lab(label)}<p>${esc(filled(v))}</p>` : '');
       B.push(`<div>${said('Goal', m.goal)}${said('For whom', m.forWhom)}</div>`);
-      B.push(`<div>${said('Biggest risk', m.risk)}${lab('Sheets')}${ul(all.slice(1).map((s) => `<a href="#p-${pad(s.n)}">${pad(s.n)}</a> ${esc(s.name)}`))}</div>`);
+      B.push(`<div>${said('Biggest risk', m.risk)}${['none', 'unreadable', 'ran'].includes(m.numbers?.state) ? said(NUMBERS_LABEL, m.numbers.text) : ''}${lab('Sheets')}${ul(all.slice(1).map((s) => `<a href="#p-${pad(s.n)}">${pad(s.n)}</a> ${esc(s.name)}`))}</div>`);
       B.push('</div>');
       return B.join('');
     },

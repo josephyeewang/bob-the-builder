@@ -7,9 +7,8 @@ milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date:
-trigger: "the owner's go of 30 Dec 2026, recorded in D-065"
+trigger: "the owner's go of 30 Dec 2026 (D-065) and his yes to the plan on 31 Dec 2026 (D-066)"
 done_when: "a product's shown numbers are re-checked against their live source"
-waiting_on_owner: "his yes to the plan read-back: D-065's shape (the check runs in each product as audit lens L37; Bob shows whether it exists, when it last ran and what it found), and whether the exit test changes to match"
 value: "4"
 size: M
 serves: [quality]

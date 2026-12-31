@@ -39,7 +39,9 @@
 // and on the history page; nothing is deleted from the fact files. The footer gives the page's weight. PARKED rows show
 // "Parked: <why>" and never sit in the plan as if they were due. A milestone with no date (estimate: none, or the
 // template's placeholder still unfilled) shows "no date yet: <condition>". Not yet in the data, said plainly:
-// checkpoints held and "where you touch it" (those card lines say so).
+// checkpoints held and "where you touch it" (those card lines say so). LIVE RE-CHECK OF SHOWN NUMBERS (D-066): one
+// summary line, worded by numbers-check.mjs from blueprint.yaml's numbers_check and the newest report the product's
+// own check (audit lens L37) saved: whether that check exists, when it last ran and what it found.
 //
 // Writes docs/blueprint/BLUEPRINT.md and the slide deck docs/blueprint/BLUEPRINT-deck.html (render-deck.mjs's
 // buildDeck), both saved in the repo, and the rich page under --out.
@@ -63,6 +65,7 @@ import { truthSpecFile } from '../lib/truth.mjs';
 // The two import each other: the deck draws this file's model, and this file writes the deck. Neither uses the other's
 // names until main() runs, after both have loaded.
 import { buildDeck, deckPath } from './render-deck.mjs';
+import { NUMBERS_LABEL, numbersCheck } from './numbers-check.mjs';
 import { CLOSED, NO_DATE, OLDER_THAN_DAYS, afterOf, isEngineering, isSideQuest, servesOf, isPlaceholder, isDay, byDateThenId, byDateUndatedLast, sizeOf, valueOf, scoreOf, byValueForSize, fillBlocks, BLOCK_ROOT_FILES } from './rules.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -126,14 +129,16 @@ function loadData(root) {
   };
   const rowsDir = path.join(bp, 'rows');
   const rowFiles = fs.existsSync(rowsDir) ? fs.readdirSync(rowsDir).filter((n) => n.endsWith('.yaml')).sort() : [];
+  const blueprint = read('blueprint.yaml');
   return {
     decided: read('decided.yaml'),
     exitTests: read('exit-tests.yaml'),
-    blueprint: read('blueprint.yaml'),
+    blueprint,
     rows: rowFiles.map((n) => read(path.join('rows', n))), // one file per row, read one at a time
     cards: listMd(path.join(bp, 'cards')),
     history: listMd(path.join(bp, 'history')),
     exists: (rel) => fs.existsSync(path.join(root, rel)),
+    numbers: numbersCheck(root, blueprint), // the product's own live re-check of its shown numbers, as it last reported
   };
 }
 
@@ -316,6 +321,7 @@ function buildModel(data, opts) {
     risk: str(blueprint.summary?.risk),
     read: str(blueprint.summary?.read),
     waiting: filled(blueprint.summary?.waiting),
+    numbers: data.numbers,
     rowsUnder: (ms) => shown.filter((r) => str(r.milestone) === str(ms.id)),
     olderUnder: (ms) => older.filter((r) => str(r.milestone) === str(ms.id)).length,
     rowsUnplaced: shown.filter((r) => !milestones.some((ms) => str(ms.id) === str(r.milestone))),
@@ -434,6 +440,7 @@ function renderPhone(m) {
   L.push(`- **Late:** ${m.late.length ? m.late.map((r) => `${md(r.what)} ${code(r.id)}, due ${md(fmtDay(r.date))}`).join(' · ') : 'nothing past its date'}`);
   L.push(`- **Waiting on you:** ${m.waitingRows.length ? `${m.waitingRows.length}, listed in [5d](#s-5d)` : 'nothing'}${m.waiting ? `; live list: ${md(m.waiting)}` : ''}`);
   L.push(`- **As of ${md(m.asOf)};** newer changes are written down in the row files and the changelog`);
+  L.push(`- **${NUMBERS_LABEL}:** ${md(m.numbers.text)}`);
   L.push(`- **Biggest risk:** ${md(m.risk)}`);
   L.push(`- **The one-line read:** ${md(m.read)}`, '');
 
@@ -710,6 +717,7 @@ function renderIndex(m, tokens) {
   B.push(`<li><b>Recently shipped:</b> ${m.recentlyShipped.length ? m.recentlyShipped.map((r) => `${esc(r.what)} ${rid(r.id)}`).join(' · ') : 'no row marked done yet'}</li>`);
   B.push(`<li><b>Late:</b> ${m.late.length ? m.late.map((r) => `${esc(r.what)} ${rid(r.id)}, due ${esc(fmtDay(r.date))}`).join(' · ') : 'nothing past its date'}</li>`);
   B.push(`<li><b>Waiting on you:</b> ${m.waitingRows.length ? `${m.waitingRows.length}, listed in <a href="#s-5d">5d</a>` : 'nothing'}${m.waiting ? `; live list: ${esc(m.waiting)}` : ''}</li>`);
+  B.push(`<li><b>${NUMBERS_LABEL}:</b> ${esc(m.numbers.text)}</li>`);
   B.push(`<li><b>Biggest risk:</b> ${esc(m.risk)}</li>`);
   B.push(`<li><b>The one-line read:</b> ${esc(m.read)}</li></ul>`);
 

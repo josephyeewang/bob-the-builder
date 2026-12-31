@@ -118,6 +118,7 @@ L37 is designed to be a **scheduled standing job**, not only a manual pass. Cade
 - **It pages on confirmed defects** (Sentry / Slack / the project's alert lane) — a confirmed fidelity defect is an incident, not a warning.
 - **It auto-opens the (a)/(b) emit** as a draft PR / ticket for the new reactive invariant + the retro fragment (human merges — D-005).
 - **Degrade gracefully:** if the DB/source is unreachable, log "could not verify live" for that cell (do NOT mark it clean — an un-run oracle is not a passed oracle), and retry next cycle.
+- **Save each run's JSON sidecar in the repo** (the `output_json` path above). The product's Blueprint reads the newest one and says, in its summary, whether this check exists, when it last ran and what it found (`scripts/blueprint/numbers-check.mjs`; the product says it shows numbers people act on with `numbers_check: applies: "yes"` in `docs/blueprint/blueprint.yaml`). A run whose report is not saved shows on the Blueprint as no run.
 - **Flush incrementally** (A7.1 resilience): write each confirmed cell to the ledger as it resolves, so a mid-run drop loses at most one cell.
 
 ## Check questions

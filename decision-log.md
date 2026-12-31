@@ -1089,3 +1089,23 @@ Owner's words (2026-12-30): "proceed on 2/3/4 with your best recommendation". It
 **Why:** D-051 names "a live re-check of shown numbers" among the light safety and quality checks the owner kept, and the row's trigger until now ("a product shows numbers people act on") is already true of several of the owner's products. A check that is described but not known to run anywhere is the gap.
 
 **What would change it:** the plan showing that every such product already runs a standing check with a readable result, in which case the row closes with pointers and no new tool.
+
+### D-066: Each product's Blueprint says whether its live re-check of shown numbers exists, when it last ran and what it found
+
+**Date:** 2026-12-31 (roadmap row R-OR-08)
+
+Owner's words (2026-12-31): "sure do what you htink is best". This answered the question put to him in the same conversation: "Do you approve this plan for the live re-check, with the original finish line kept?" The plan as read to him: "the check that compares shown numbers with their live source runs inside each product, where its data and logins already are. Bob adds only what's missing: each product's Blueprint shows whether that check is switched on, when it last ran and what it found." The recommendation with it was to keep the row's exit test as written.
+
+**Decision:** D-065's shape is built as planned, and R-OR-08's exit test stays "a product's shown numbers are re-checked against their live source".
+
+- A product says in `docs/blueprint/blueprint.yaml` whether it shows numbers people act on (`numbers_check`: `applies: "yes"`, or `"no"` with a `why`).
+- The Blueprint's summary gains one line, "Live re-check of shown numbers". With "yes" it is read from the newest report the product's own check (audit lens L37) saved in the repo: the day it last ran, whether it reached the live source, how many defects it confirmed, how many checks it ran and how many it could not verify. No saved report reads "no check has run"; a block not filled in reads "not declared yet"; a last run more than 14 days before the as-of day is marked overdue; a run that did not reach the live source is said not to be a re-check.
+- Bob runs no check and holds no product's access. The line repeats what the product's report states and nothing more.
+
+**The row stays open.** This change builds the reader. R-OR-08 closes when one product's Blueprint shows a run that reached the live source, which is the exit test; no product has declared the block yet, so every product's page reads "not declared yet" until its own lead fills it in.
+
+**Why:** the gap D-065 named was that a check described in a lens could pass for a check that runs. One generated line per product closes that gap without building a second checker or giving Bob access to product data. Reading the saved report keeps the page the same for the same files, so the existing "generated means generated" rebuild still holds.
+
+**What it does not do.** It does not judge whether a report is honest: a product that saves a report claiming a live run it never made will show as run. It reads only reports saved in the repo, so a check that runs on a server and saves nothing to the repo shows as no run until it does.
+
+**What would change it:** products whose checks cannot save a report to the repo, which would call for a second source for the line; or the owner changing the exit test.
