@@ -1050,7 +1050,7 @@ Owner's words (2026-12-30): "fix / proceed with any items you can". This was abo
 
 **Checked:** `scripts/skill-review-check.mjs` passes on the shorter description. How often the skill is picked up in live sessions was not measured before or after. The quoted trigger phrases ('bob', the mode names) are unchanged; the audit phrase was reworded and widened, from "assess a partially-built product against a discipline" to "assess or audit a product against a discipline (an engineering, UX, AI, performance, SEO or strategy audit)".
 
-**Left open (found by this change's review, there before it):** section 11 of `build-protocol.md` (narration rule 1 and the 11.4 heading) still says to show the Journey Map before mode selection and ask for confirmation, while the startup steps, the core and the skill all say it is shown only after NEW is chosen and is never a gate. Section 11 should be brought into line.
+**Left open (found by this change's review, there before it; closed in v2.102):** section 11 of `build-protocol.md` (narration rule 1 and the 11.4 heading) still says to show the Journey Map before mode selection and ask for confirmation, while the startup steps, the core and the skill all say it is shown only after NEW is chosen and is never a gate. Section 11 should be brought into line.
 
 **Not decided here:** whether Rule 34's "a fresh review before every merge" should loosen for small work done in the main tab, as the owner's global rule now reads. That is the owner's call.
 
@@ -1083,6 +1083,8 @@ Owner's words (2026-12-30): "proceed on 2/3/4 with your best recommendation". It
 **Decision:** go. R-OR-08 moves from planned to building. The first recommendation was to park it, on the grounds that audit lens L37 (the standing data check a product schedules for itself) already does this. A fresh review of that change found the grounds unproven: L37 is a lens document, and nothing in Bob installs, schedules or counts such a job, so no record shows that any product runs one. The recommendation was reversed before it merged.
 
 **Shape, to be planned before it is built:** the check itself stays L37, run inside the product, where its data, its queries and its login already are; it is not built a second time inside ORCHESTRATE. What R-OR-08 adds is what is missing today: a way to tell, per product that shows numbers people act on, whether its standing check exists, when it last ran and what it found, shown on that product's Blueprint.
+
+**The exit test is not changed here.** The row keeps "a product's shown numbers are re-checked against their live source". Whether the shape above meets it, or the test should change, is the owner's call at the plan read-back; until then the row shows as waiting on him and is not started.
 
 **Why:** D-051 names "a live re-check of shown numbers" among the light safety and quality checks the owner kept, and the row's trigger until now ("a product shows numbers people act on") is already true of several of the owner's products. A check that is described but not known to run anywhere is the gap.
 
