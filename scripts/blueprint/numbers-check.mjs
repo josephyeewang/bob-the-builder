@@ -51,7 +51,7 @@ export function numbersCheck(root, blueprint) {
     ? fs.readdirSync(abs).filter((n) => REPORT.test(n) && realDay(n.match(REPORT)[1])).sort()
     : [];
   if (!names.length) {
-    return { state: 'none', text: `no check has run: no report in ${dir ?? 'the reports folder'}/ (audit lens L37 saves one per run)` };
+    return { state: 'none', text: `no run is known: no report saved in ${dir ?? 'the reports folder'}/ (audit lens L37 saves one per run)` };
   }
   const name = names[names.length - 1];
   const ranOn = name.match(REPORT)[1];
@@ -65,14 +65,18 @@ export function numbersCheck(root, blueprint) {
   const age = realDay(asOf) ? dayNum(asOf) - dayNum(ranOn) : null;
   const overdue = age !== null && age > NUMBERS_OVERDUE_DAYS;
   const parts = [`last ran ${sayDay(ranOn)}${overdue ? ` (overdue: ${age} days before this page's as-of day; over ${NUMBERS_OVERDUE_DAYS} is overdue)` : ''}`];
-  const live = report.executed_against_live_data === true;
-  parts.push(live ? 'checked against the live source' : 'did NOT reach the live source, so nothing was re-checked');
+  // Three answers, never two: yes, no, or the report does not say (a missing flag is not read as "no").
+  const flag = report.executed_against_live_data;
+  const live = flag === true;
+  parts.push(live ? 'checked against the live source'
+    : flag === false ? 'did NOT reach the live source, so nothing was re-checked'
+      : 'whether it reached the live source: not stated in the report, so no re-check is shown');
   const defects = count(report.confirmed_defects);
   const tested = count(report.hypotheses_tested);
   const unverified = count(report.could_not_verify_live);
   const NOT_STATED = 'not stated in the report';
   parts.push(defects === null ? `confirmed defects: ${NOT_STATED}` : plural(defects, 'confirmed defect', 'confirmed defects'));
-  parts.push(tested === null ? `checks run: ${NOT_STATED}` : `${plural(tested, 'check', 'checks')} run${live ? '' : ', none against the live source'}`);
+  parts.push(tested === null ? `checks run: ${NOT_STATED}` : `${plural(tested, 'check', 'checks')} run${flag === false ? ', none against the live source' : ''}`);
   // Zero unverified is the quiet case; a count left out is said, never read as zero.
   if (unverified === null) parts.push(`could not be verified live: ${NOT_STATED}`);
   else if (unverified > 0) parts.push(`${unverified} could not be verified live`);
