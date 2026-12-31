@@ -65,14 +65,16 @@ export function numbersCheck(root, blueprint) {
   const age = realDay(asOf) ? dayNum(asOf) - dayNum(ranOn) : null;
   const overdue = age !== null && age > NUMBERS_OVERDUE_DAYS;
   const parts = [`last ran ${sayDay(ranOn)}${overdue ? ` (overdue: ${age} days before this page's as-of day; over ${NUMBERS_OVERDUE_DAYS} is overdue)` : ''}`];
-  parts.push(report.executed_against_live_data === true
-    ? 'checked against the live source'
-    : 'NOT checked against the live source, so nothing was re-checked');
+  const live = report.executed_against_live_data === true;
+  parts.push(live ? 'checked against the live source' : 'did NOT reach the live source, so nothing was re-checked');
   const defects = count(report.confirmed_defects);
   const tested = count(report.hypotheses_tested);
   const unverified = count(report.could_not_verify_live);
-  parts.push(defects === null ? 'confirmed defects: not stated in the report' : plural(defects, 'confirmed defect', 'confirmed defects'));
-  if (tested !== null) parts.push(`${plural(tested, 'check', 'checks')} run`);
-  if (unverified) parts.push(`${unverified} could not be verified live`);
-  return { state: 'ran', text: parts.join(' · '), ranOn, overdue, live: report.executed_against_live_data === true, defects };
+  const NOT_STATED = 'not stated in the report';
+  parts.push(defects === null ? `confirmed defects: ${NOT_STATED}` : plural(defects, 'confirmed defect', 'confirmed defects'));
+  parts.push(tested === null ? `checks run: ${NOT_STATED}` : `${plural(tested, 'check', 'checks')} run${live ? '' : ', none against the live source'}`);
+  // Zero unverified is the quiet case; a count left out is said, never read as zero.
+  if (unverified === null) parts.push(`could not be verified live: ${NOT_STATED}`);
+  else if (unverified > 0) parts.push(`${unverified} could not be verified live`);
+  return { state: 'ran', text: parts.join(' · ') };
 }
