@@ -1076,7 +1076,7 @@ Owner's words (2026-12-30): "proceed on 2/3/4 with your best recommendation". It
 
 **Date:** 2026-12-30 (roadmap row R-OR-08)
 
-Owner's words (2026-12-30): "proceed on 2/3/4 with your best recommendation". Item 2 was the go or no-go on R-OR-08.
+Owner's words (2026-12-30): "proceed on 2/3/4 with your best recommendation". Item 2 was the go or no-go on R-OR-08; no recommendation on it had been read to him when he answered. The front door first chose to park the row, then reversed to go after the review described below, and told him of the reversal and its reason in the same conversation, before this change merged.
 
 **What happened.** R-OR-08 had waited for the owner's go since 7 Dec 2026: a tool in ORCHESTRATE that re-checks each product's shown numbers against their live source. Its trigger, "a product shows numbers people act on", is already true of several of the owner's products.
 
@@ -1084,6 +1084,6 @@ Owner's words (2026-12-30): "proceed on 2/3/4 with your best recommendation". It
 
 **Shape, to be planned before it is built:** the check itself stays L37, run inside the product, where its data, its queries and its login already are; it is not built a second time inside ORCHESTRATE. What R-OR-08 adds is what is missing today: a way to tell, per product that shows numbers people act on, whether its standing check exists, when it last ran and what it found, shown on that product's Blueprint.
 
-**Why:** D-051 names "a live re-check of shown numbers" among the light safety and quality checks the owner kept, and the row's own trigger ("a product shows numbers people act on") is already true of several of the owner's products. A check that is described but not known to run anywhere is the gap.
+**Why:** D-051 names "a live re-check of shown numbers" among the light safety and quality checks the owner kept, and the row's trigger until now ("a product shows numbers people act on") is already true of several of the owner's products. A check that is described but not known to run anywhere is the gap.
 
 **What would change it:** the plan showing that every such product already runs a standing check with a readable result, in which case the row closes with pointers and no new tool.

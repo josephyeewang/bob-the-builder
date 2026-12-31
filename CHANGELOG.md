@@ -14,7 +14,7 @@ v2.102 — 2026-12-30 — Two open questions settled, and the Journey Map says o
 
 v2.101 — 2026-12-30 — Startup wording says the rule once, without its history (D-063):
 - **The skill's trigger description ends at Rule 35.** The capability list after it is gone; the core's steps and index cover each item, and `reference/what-bob-covers.md` summarises the rest. Every trigger phrase is kept, and audit requests are named in a few words.
-- **Narrator mode and streamlined startup** are stated plainly in the startup steps of `skill/SKILL.md`, `AGENTS.md`, `build-protocol-core.md` and `build-protocol.md`, without version tags or repeated "do NOT" lines. The narration chapter (section 11 of `build-protocol.md`) and the core's narration summary are not touched. The behaviour is unchanged.
+- **Narrator mode and streamlined startup** are stated plainly in the startup steps of `skill/SKILL.md`, `AGENTS.md`, `build-protocol-core.md` and `build-protocol.md`, without version tags or repeated "do NOT" lines. In the narration chapter (section 11 of `build-protocol.md`) only 11.5 was edited; the core's narration summary is not touched. The behaviour is unchanged.
 - **History notes removed** from `skill/SKILL.md` and the Current Version section of `AGENTS.md`; the decision log keeps them.
 
 v2.100 — 2026-12-23 — Handoff notes point to the Blueprint for status, and one unreadable note no longer fails the weekly lessons job (D-062):

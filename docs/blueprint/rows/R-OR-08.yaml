@@ -7,8 +7,8 @@ milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date:
-trigger: "the owner, 30 Dec 2026: proceed with your best recommendation (D-065: go)"
-done_when: "a product's shown numbers are re-checked against their live source"
+trigger: "the owner's go of 30 Dec 2026, recorded in D-065; the plan is read back to him before anything is built"
+done_when: "for each product that shows numbers people act on, its Blueprint says whether its standing re-check of shown numbers against their live source (audit lens L37, run in the product) exists, when it last ran and what it found; the check is not built a second time inside ORCHESTRATE (D-065)"
 value: "4"
 size: M
 serves: [quality]
