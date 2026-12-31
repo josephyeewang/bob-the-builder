@@ -322,3 +322,31 @@ export function fillBlocks(text, facts) {
   for (const b of [...blocks].reverse()) lines.splice(b.open + 1, b.close - b.open - 1, ...blockBody(b.kind, facts).split('\n'));
   return lines.join(nl);
 }
+
+// ── the live re-check of shown numbers (D-066) ─────────────────────────────────────────────────────────────────────
+// blueprint.yaml's optional numbers_check block says whether the product shows numbers people act on (applies: "yes"
+// or "no", with a why for "no") and, optionally, the folder its own check saves a report in per run. schema-check.mjs
+// judges the block with these; numbers-check.mjs reads the reports and words the page's line.
+export const NUMBERS_DEFAULT_DIR = 'audit-artifacts';
+export const NUMBERS_OVERDUE_DAYS = 14; // a last run more than this many days before the as-of day is marked overdue
+// A field's text; a template placeholder ("<yes or no>") counts as not written yet.
+export const numbersText = (v) => (typeof v === 'string' && !isPlaceholder(v) ? v.trim() : '');
+// The reports folder as written, or the default. Null when it is not a plain folder inside the product (an absolute
+// path, or one that climbs out with ".."): the reader then looks nowhere, and the schema check fails the fact file.
+export function reportsDirOf(numbersCheck) {
+  const raw = numbersText(numbersCheck?.reports) || NUMBERS_DEFAULT_DIR;
+  const clean = raw.replace(/\/+$/, '');
+  if (!clean || /^([\\/~]|[A-Za-z]:)/.test(clean) || clean.split(/[\\/]/).some((p) => p === '..' || p === '')) return null;
+  return clean;
+}
+// What is wrong with a numbers_check block, as schema-check findings (none when it is fine, absent or still the
+// template's placeholders).
+export function numbersCheckFindings(numbersCheck, where) {
+  const out = [];
+  if (numbersCheck === undefined || numbersCheck === null || typeof numbersCheck !== 'object' || Array.isArray(numbersCheck)) return out; // absent, or the shape check says so
+  const applies = numbersText(numbersCheck.applies);
+  if (applies && !['yes', 'no'].includes(applies)) out.push(`${where}: numbers_check "applies" must be "yes" or "no", not "${applies}"`);
+  if (applies === 'no' && !numbersText(numbersCheck.why)) out.push(`${where}: numbers_check with applies: "no" needs a "why" (the page shows it)`);
+  if (reportsDirOf(numbersCheck) === null) out.push(`${where}: numbers_check "reports" must be a folder inside the product, like ${NUMBERS_DEFAULT_DIR}, not "${numbersText(numbersCheck.reports)}"`);
+  return out;
+}

@@ -2,7 +2,7 @@
 # capabilities, competitors, research, chapter paths and the as-of date. Changed by the daily roadmap change.
 # Dates are written once, here or in a row file; hand-written text links to them instead of re-typing them.
 product: Bob
-as_of: "2026-12-30"
+as_of: "2026-12-31"
 summary:
   risk: "Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user."
   read: "ORCHESTRATE runs as Bob always on, with a review before every merge; each of the owner's promises (any AI, one front door, one live Blueprint, keeps going, learning, minimizer) now has a weekly measure, and the first readings show where to work next: too many very long conversations, and tabs still asking the owner to run things."
@@ -191,7 +191,7 @@ modules:
   - id: LC
     name: Live re-check
     plane: ORCHESTRATE
-    role: "Re-checks a product's shown numbers against their live source"
+    role: "Shows on each product's Blueprint whether its own re-check of shown numbers against their live source exists, when it last ran and what it found"
     parts: []
     stage:
       usable_on:
@@ -201,4 +201,8 @@ modules:
 capabilities: []
 competitors: []
 research: []
+# Bob takes in no outside data source, so it has nothing to re-check against one (D-066).
+numbers_check:
+  applies: "no"
+  why: "Bob takes in no outside data; the counts on this page are built from the fact files beside it"
 handwritten: []

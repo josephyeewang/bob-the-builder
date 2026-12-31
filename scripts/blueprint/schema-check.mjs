@@ -15,11 +15,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseYaml, YamlLiteError } from './yaml-lite.mjs';
-import { ISO, NO_DATE, OBJECTIVE_KINDS, OPEN_STATUS, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, filesOf, goalSourceOf, isDay, isEngineering, isFilledItem, isPlaceholder, isSideQuest, mustServe, ownerLinesHoldingGoal, sectionOf, servesOf, strictGoal } from './rules.mjs';
+import { ISO, NO_DATE, OBJECTIVE_KINDS, OPEN_STATUS, SERVES_WORDS, SIZE_WEIGHT, VALUE, afterOf, filesOf, goalSourceOf, isDay, isEngineering, isFilledItem, isPlaceholder, isSideQuest, mustServe, numbersCheckFindings, ownerLinesHoldingGoal, sectionOf, servesOf, strictGoal } from './rules.mjs';
 
 // field: 'r' required (may not be empty) · 'o' optional (key may be absent or empty) · 'k' key required, may be empty
 // a nested object describes each item of a list; map({...}) describes a nested map (the key is required);
-// optional({...}) describes a list whose key may be absent.
+// optional({...}) describes a list whose key may be absent; optional(map({...})) a nested map whose key may be absent.
 const IS_MAP = Symbol('map');
 const IS_OPTIONAL = Symbol('optional');
 const map = (shape) => ({ ...shape, [IS_MAP]: true });
@@ -64,6 +64,9 @@ export const SCHEMA = {
     competitors: { id: 'r', name: 'r', group: 'r', one_liner: 'r', last_checked: 'r', recheck_by: 'r', does: 'o', partly: 'o' },
     research: 'k',
     handwritten: 'o',
+    // Optional (D-066): whether the product shows numbers people act on, and where its live re-check (audit lens L37)
+    // saves its reports; the page's summary says whether that check exists, when it last ran and what it found.
+    numbers_check: optional(map({ applies: 'r', why: 'o', reports: 'o' })),
   },
   // Optional: a project's scoping, drawn as sheets by render-deck.mjs. Checked only when the file is there.
   'scoping.yaml': {
@@ -100,7 +103,7 @@ function checkShape(value, shape, where, out) {
     const has = Object.prototype.hasOwnProperty.call(value, key);
     const v = value[key];
     if (typeof rule === 'object' && rule[IS_MAP]) {
-      if (!has) { out.push(`${where}: missing "${key}" (a map of fields)`); continue; }
+      if (!has) { if (!rule[IS_OPTIONAL]) out.push(`${where}: missing "${key}" (a map of fields)`); continue; }
       checkShape(v, rule, `${where} ${key}`, out);
       continue;
     }
@@ -157,6 +160,7 @@ function main() {
     const data = read(path.join(bp, name));
     if (name === 'decided.yaml') decided = data;
     checkShape(data, SCHEMA[name], `docs/blueprint/${name}`, out);
+    if (name === 'blueprint.yaml' && data) out.push(...numbersCheckFindings(data.numbers_check, 'docs/blueprint/blueprint.yaml'));
     if (name === 'blueprint.yaml' && data && Array.isArray(data.milestones)) {
       data.milestones.forEach((ms, i) => {
         if (ms && typeof ms.estimate === 'string' && ms.estimate.trim() === NO_DATE && empty(ms.condition)) {

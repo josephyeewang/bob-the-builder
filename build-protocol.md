@@ -1708,7 +1708,7 @@ In addition to the markdown verdict table, Claude writes findings to `audit-arti
 }
 ```
 
-`audit-artifacts/` should be in `.gitignore` by default unless the user opts in to history tracking. Multiple runs of A7j append new dated files (`liveness-report-2026-05-20T19-33Z.json`) rather than overwrite, so diff-across-time is possible.
+`audit-artifacts/` should be in `.gitignore` by default unless the user opts in to history tracking. The small L37 report the Blueprint reads for its "Live re-check of shown numbers" line is saved in a folder the repo tracks instead (lens L37 says where, and what it holds). Multiple runs of A7j append new dated files (`liveness-report-2026-05-20T19-33Z.json`) rather than overwrite, so diff-across-time is possible.
 
 - `→ HG:` Present findings, fix critical items
 

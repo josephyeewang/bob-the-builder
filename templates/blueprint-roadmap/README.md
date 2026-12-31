@@ -118,6 +118,16 @@ Two checks keep it true. They are copied into the project too; run them from the
   `docs/blueprint/cards/`, it reads only the files `blueprint.yaml` lists under `chapters` and `handwritten`, so list the
   project's real documents there. It warns about a listed path that gives it nothing to read.
 
+**Live re-check of shown numbers.** The summary has one line saying whether the product's own check of its shown
+numbers against their live source exists, when it last ran and what it found. Set `numbers_check` in
+`blueprint.yaml`: `applies: "yes"` when the product shows numbers people act on, or `"no"` with a `why`. With
+"yes", the line is read from the newest report the product's check saved in the repo (audit lens L37 writes
+`audit-artifacts/L37-perpetual-data-fidelity-crawler-<day>.json` per run); a last run more than 14 days before
+the as-of day is marked overdue. The Blueprint runs no check itself. The report must be saved in the repo. When
+`audit-artifacts/` is ignored by git, or the full report should stay private, save a file with only the four
+fields the line reads in a tracked folder and name it in `reports:`. Rebuild the page after each new report.
+Lens L37 gives the detail.
+
 Three more only warn, so they never hold back an urgent fix:
 
 - `node scripts/blueprint/as-of-check.mjs .`: keeps it fresh. It warns when `blueprint.yaml`'s `as_of` is more than

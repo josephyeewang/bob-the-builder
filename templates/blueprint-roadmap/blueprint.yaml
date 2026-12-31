@@ -60,4 +60,8 @@ competitors:
     does: []             # optional: capability IDs it covers fully; the deck's gap matrix reads them
     partly: []           # optional: capability IDs it covers in part
 research: []
+numbers_check:           # the page's summary line "Live re-check of shown numbers"; left unfilled, it says "not declared yet"
+  applies: "<yes or no: does this product show numbers people act on>"
+  why: "<when no: why not, in one line>"
+  # reports: audit-artifacts   optional: the folder, saved in the repo, where the product's own check (audit lens L37) saves a report per run
 handwritten: []   # extra hand-written files the fact-twice check scans, beyond the chapters and cards
