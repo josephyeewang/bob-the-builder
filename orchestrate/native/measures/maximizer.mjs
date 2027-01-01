@@ -1,18 +1,19 @@
-// O9 "Keeps going" (design v4 pillar P6, the Maximizer): the six measures the monthly scorecard counts for it. Pure
+// O9 "Keeps going" (design v4 pillar P6, the Maximizer): the four measures the monthly scorecard counts for it. Pure
 // functions over what scorecard.mjs reads (merged, opened and open pull requests, the roadmap rows and the top-card
-// record ready.mjs writes); nothing here reads GitHub or writes anything.
+// record ready.mjs writes); nothing here reads GitHub or writes anything. More work running at once is never counted
+// as a fault here (the owner, 1 Jan 2027): there is no fixed count of helpers, so there is no "over the cap" measure.
 //
-//   mergeWaitFromReady(prs, { from, to, rows, doneAt })  each merge in the window: from ready to merged; over 4 hours
-//                    counts unless a named reason excuses it (the owner's yes, a held row, an after: row not done yet)
+//   mergeWaitFromReady(prs, { from, to, rows, doneAt })  each merge in the window: from ready to merged; over 30
+//                    minutes counts unless a named reason excuses it (the owner's yes, a held row, an after: row not
+//                    done yet)
 //   duplicateBuilds(prs, { from, to })                   rows named by two or more open or merged pull requests
 //   goToLive(rows, merged, { repo, from, to })           rows done in the window: from the go date in the trigger to
 //                    the merge that ticked the row
-//   topCardTaken(records, prs, { repo, from, to })       each day's first top card against the next card started
 //   readTopRecords(text)                                 the record file's lines (ready.mjs topRecordLine writes them)
 //   openSpans(prs, { to })                               when each pull request but a roadmap tick was open
-//   idleSlots(records, prs, { repo, from, to, doneAt })  free helper slots left idle: rows ready.mjs said to start
-//                    now (its recorded `start` list) that nothing started by the day's end
-//   overCap(prs, { from, to })                           days when more editing work was open at once than the cap
+//   idleReady(records, prs, { repo, from, to, doneAt })  ready work left idle: every row ready.mjs said to start now
+//                    (its recorded `start` list) that had no pull request that day and was not seen in progress in a
+//                    worktree, with no ceiling, in rank order with the top-ranked row marked
 
 import { isStampStatus, checkState } from '../../ao/gate/github.mjs';
 import { approvalComment, rowsNamed } from '../review/merge-pr.mjs';
@@ -20,10 +21,13 @@ import { TICK_BRANCH_PREFIX } from '../review/after-merge-check.mjs';
 import { afterOf, isDay, isPlaceholder } from '../../../scripts/blueprint/rules.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 import { DAY_MS, addDays, dayStart, localDay, median } from './common.mjs';
-import { CAPS, isBuildingPr } from '../next/common.mjs';
+import { isBuildingPr } from '../next/common.mjs';
 
-/** A merge that waited longer than this after it was ready counts against O9, unless a named reason excuses it. */
-export const OVER_MS = 4 * 3_600_000;
+/**
+ * A merge that waited longer than this after it was ready counts against O9, unless a named reason excuses it. 30
+ * minutes is the owner's number (1 Jan 2027, down from 4 hours), not a measurement.
+ */
+export const OVER_MS = 30 * 60_000;
 /** The first words of the comment merge-pr.mjs posts when the owner's yes let an ask-first change merge (one source). */
 export const APPROVAL_MARK = approvalComment({ words: '', head: '', date: '', reason: '' }).split(' on `')[0];
 
@@ -91,7 +95,7 @@ export function missingAfter(pr, rows) {
 /**
  * prs: merged pull requests ({ number, body, mergedAt, headRefName, statusCheckRollup, comments }).
  * → { measured, median (ms) | null, longest: { number, ms } | null, over: [{ number, ms }], excused: [{ number, ms, why }],
- *     left: [{ number, why }], readyAfterMerge: [number], missingAfter: [{ number, row, after }] (over 4 hours, not
+ *     left: [{ number, why }], readyAfterMerge: [number], missingAfter: [{ number, row, after }] (over OVER_MS, not
  *     excused by an after: id that names no row) }
  */
 export function mergeWaitFromReady(prs, { from, to, rows = new Map(), doneAt = new Map() }) {
@@ -207,8 +211,10 @@ export function goToLive(rows, merged, { repo, from, to }) {
 }
 
 /**
- * The top-card record's lines → [{ at (ms), repo, top, ready, prsKnown }]; a line that can't be read is counted in
- * `bad`. prsKnown: the open pull requests were read when the line was made; a line without the field counts as not read.
+ * The top-card record's lines → [{ at (ms), repo, top, start, inProgress, prsKnown }]; a line that can't be
+ * read is counted in `bad`. prsKnown: the open pull requests were read when the line was made; a line without the
+ * field counts as not read. inProgress: the rows a helper worktree was building at that look, with no pull request yet
+ * (null on a line written before ready.mjs recorded it).
  */
 export function readTopRecords(text, now = new Date()) {
   const records = [];
@@ -219,61 +225,17 @@ export function readTopRecords(text, now = new Date()) {
       const x = JSON.parse(line);
       const at = pastTime(x.at, now.getTime());
       if (at === null || !str(x.repo)) throw new Error('no time or repository');
-      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, ready: Array.isArray(x.ready) ? x.ready.map(str) : [], start: Array.isArray(x.start) ? x.start.map(str) : null, prsKnown: x.prsKnown === true });
+      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, start: Array.isArray(x.start) ? x.start.map(str) : null, inProgress: Array.isArray(x.inProgress) ? x.inProgress.map(str) : null, prsKnown: x.prsKnown === true });
     } catch { bad += 1; }
   }
   return { records, bad };
-}
-
-/**
- * For each local day of the window: the first record of the day for `repo` (what topped READY TO START), and the next
- * card started after it: the earliest pull request opened after the record that starts a card the record offered, a
- * row on its `ready` list, not done by then, that no earlier pull request named (a follow-up for a done row, or a
- * replacement for a row already being built, is not a start). Taken: that row was the top. A day with no record is "not recorded"; a day whose top was nothing, or after which nothing has started yet, is
- * not compared; nor is a day whose first record was made without reading GitHub (a row already in a pull request could
- * then sit on top), or whose top row, not named by the next card started, was already finished when the record was
- * made: its ticking merge (doneAt: Map id → ms) came at or before the record (a list printed on a checkout that had
- * not pulled the tick). A top merged any time after the record was still a card to take, so a later start counts as
- * not taken. Both skips are marked unjudged, with why ('no-github' | 'top-done').
- * → { days: [{ day, top, started: { row, number } | null, taken: bool | null, unjudged: false | why }], recorded,
- *     compared, taken, unjudged }
- */
-export function topCardTaken(records, prs, { repo, from, to, doneAt = new Map() }) {
-  const mine = records.filter((r) => r.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(r.at, { from, to })).sort((a, b) => a.at - b.at);
-  const firstOfDay = new Map();
-  for (const r of mine) { const d = localDay(new Date(r.at)); if (!firstOfDay.has(d)) firstOfDay.set(d, r); }
-  const started = prs.map((p) => ({ number: p.number, at: readTime(p.createdAt, to), rows: rowsNamed(p.body) }))
-    .filter((p) => p.at !== null && p.rows.length).sort((a, b) => a.at - b.at || a.number - b.number);
-  // The first pull request to name each row: a later one naming it (a replacement, a follow-up) did not start it.
-  const firstPr = new Map();
-  for (const p of started) for (const id of p.rows) if (!firstPr.has(id)) firstPr.set(id, p.number);
-  // The rows a pull request started that this record offered: on its ready list, not done when the pull request
-  // opened, and named by no earlier pull request.
-  const startable = (p, rec) => p.rows.filter((id) => rec.ready.includes(id) && firstPr.get(id) === p.number
-    && !(doneAt.has(id) && doneAt.get(id) <= p.at));
-  const days = [];
-  for (const [day, r] of firstOfDay) {
-    if (!r.prsKnown) { days.push({ day, top: r.top, started: null, taken: null, unjudged: 'no-github' }); continue; }
-    let next = null;
-    if (r.top) for (const p of started) { if (p.at < r.at) continue; const ids = startable(p, r); if (ids.length) { next = { ...p, rows: ids }; break; } }
-    const s = next ? { row: next.rows[0], number: next.number, rows: next.rows } : null;
-    const done = r.top ? doneAt.get(r.top) : undefined;
-    // Stale only when the top was merged by the time of the record; a top the next card named is taken either way.
-    if (!(s && s.rows.includes(r.top)) && done !== undefined && done <= r.at) {
-      days.push({ day, top: r.top, started: s, taken: null, unjudged: 'top-done' });
-      continue;
-    }
-    days.push({ day, top: r.top, started: s, taken: r.top && s ? s.rows.includes(r.top) : null, unjudged: false });
-  }
-  const compared = days.filter((d) => d.taken !== null);
-  return { days, recorded: days.length, compared: compared.length, taken: compared.filter((d) => d.taken).length, unjudged: days.filter((d) => d.unjudged).length };
 }
 
 // An end time is read as given: a merge or close after the window still ends a span that began inside it.
 const endTime = (v) => pastTime(v, Infinity);
 
 /**
- * When each pull request but a roadmap tick (next/common.mjs isBuildingPr: what counts against Rule 35's caps) was
+ * When each pull request but a roadmap tick (next/common.mjs isBuildingPr: what counts as editing work) was
  * open: from createdAt to mergedAt, or to closedAt for one closed unmerged; end null while it is still open. One with
  * no readable opening, or closed with no readable close time, can't be placed and is named in `unplaced`.
  * → { spans: [{ number, start, end, rows }], unplaced: [number] }
@@ -296,64 +258,42 @@ export function openSpans(prs, { to }) {
   return { spans, unplaced: unplaced.sort((a, b) => a - b) };
 }
 
-const openAt = (spans, t) => spans.filter((s) => s.start <= t && (s.end === null || t < s.end));
-
 /**
- * Free slots left idle (O9, Rule 35's caps): the front door judged against what ready.mjs itself told it to start. For
- * each local day with a ready.mjs record for `repo`, the day's last record is the day's final look; its `start` list is
- * what the "how to run" line said to start now, already sized by the cap and by Rule 35's file rules (a row it said to
- * wait on is never on it). A row on that list is unstarted when no pull request opened from the look to the day's end
- * names it and it was not already done by then (doneAt: Map id → ms of its ticking merge, as topCardTaken reads it).
- * Every pull request opened after the look takes a slot, for a listed row, another row or none, so idle row-days =
- * min(unstarted rows, cap − pull requests open at the look − pull requests opened after it that day), never below 0
- * (a close later that day is not counted as freeing a slot). Not judged, never guessed: a day whose last record has no `start` (written before ready.mjs
- * recorded it), one made without reading GitHub, and a day not over yet.
- * → { days: [{ day, start: [id], idle: [id], unjudged: false | 'no-start' | 'no-github' | 'not-over' }], recorded,
- *     judged, idleRowDays, daysWithIdle }
+ * Ready work left idle (O9): the front door judged against what ready.mjs itself told it to start. For each local day
+ * with a ready.mjs record for `repo`, the day's last record is the day's final look; its `start` list is what the "how
+ * to run" line said to start now: every ready row shown to share no file with running work or with the others, with
+ * no fixed count (a row it said to wait on is never on it). Every row on
+ * that list counts as idle unless a pull request naming it was opened that day, some look that day recorded it as in
+ * progress in a helper worktree (`inProgress`: a row being built with no pull request yet is started, not idle), or
+ * it was already done by the day's end (doneAt: Map id → ms of its ticking merge). There is no ceiling: six rows
+ * listed and none started is six idle row-days. `idle` keeps the start list's rank order and `top` is the look's
+ * top-ranked row, so the page can mark a top row left idle. Not judged, never guessed: a day whose last record has no `start`
+ * (written before ready.mjs recorded it), one made without reading GitHub, and a day not over yet.
+ * → { days: [{ day, top, start: [id], idle: [id], unjudged: false | 'no-start' | 'no-github' | 'not-over' }], recorded,
+ *     judged, idleRowDays, daysWithIdle, unplaced: [number] (no readable opening or closing time: not seen as a start) }
  */
-export function idleSlots(records, prs, { repo, from, to, doneAt = new Map(), cap = CAPS.editingPerProject }) {
-  const { spans } = openSpans(prs, { to });
+export function idleReady(records, prs, { repo, from, to, doneAt = new Map() }) {
+  const { spans, unplaced } = openSpans(prs, { to });
   const lastOfDay = new Map();
-  for (const r of records.filter((x) => x.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(x.at, { from, to })).sort((a, b) => a.at - b.at)) lastOfDay.set(localDay(new Date(r.at)), r);
+  // Every row any look of the day saw in progress in a worktree.
+  const building = new Map();
+  for (const r of records.filter((x) => x.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(x.at, { from, to })).sort((a, b) => a.at - b.at)) {
+    const d = localDay(new Date(r.at));
+    lastOfDay.set(d, r);
+    if (!building.has(d)) building.set(d, new Set());
+    for (const id of r.inProgress ?? []) building.get(d).add(id);
+  }
   const days = [];
   for (const [day, r] of lastOfDay) {
     const dayEnd = addDays(dayStart(day), 1).getTime();
     const skip = !Array.isArray(r.start) ? 'no-start' : !r.prsKnown ? 'no-github' : dayEnd > to.getTime() ? 'not-over' : false;
-    if (skip) { days.push({ day, start: r.start ?? [], idle: [], unjudged: skip }); continue; }
-    // Every pull request opened after the look takes a slot, for a listed row, another row or none; the open ones at
-    // the look already hold theirs. Idle is the unstarted listed rows, up to the slots still free.
-    const later = spans.filter((s) => s.start >= r.at && s.start < dayEnd);
-    const taken = new Set(later.flatMap((s) => s.rows));
-    const running = openAt(spans, r.at).length;
-    const free = Math.max(0, cap - running - later.length);
-    const unstarted = r.start.filter((id) => !taken.has(id) && !(doneAt.has(id) && doneAt.get(id) < dayEnd));
-    days.push({ day, start: r.start, running, started: later.length, free, idle: unstarted.slice(0, free), unjudged: false });
+    if (skip) { days.push({ day, top: r.top, start: r.start ?? [], idle: [], unjudged: skip }); continue; }
+    const dayBegin = dayStart(day).getTime();
+    const taken = new Set(spans.filter((s) => s.start >= dayBegin && s.start < dayEnd).flatMap((s) => s.rows));
+    const idle = r.start.filter((id) => !taken.has(id) && !building.get(day).has(id) && !(doneAt.has(id) && doneAt.get(id) < dayEnd));
+    days.push({ day, top: r.top, start: r.start, idle, unjudged: false });
   }
   const judged = days.filter((d) => !d.unjudged);
-  return { days, recorded: days.length, judged: judged.length, idleRowDays: judged.reduce((n, d) => n + d.idle.length, 0), daysWithIdle: judged.filter((d) => d.idle.length).length };
+  return { days, recorded: days.length, judged: judged.length, idleRowDays: judged.reduce((n, d) => n + d.idle.length, 0), daysWithIdle: judged.filter((d) => d.idle.length).length, unplaced };
 }
 
-/**
- * Over the cap (O9, Rule 35's caps): each local day of the window on which more pull requests that count as editing
- * work (openSpans) were open at the same moment than the cap of 3 per project. The peak is read at the day's start and
- * at each opening during the day, the only moments the count can rise.
- * → { days: [{ day, peak, prs: [number] }], peak: the window's highest count, considered, unplaced }
- */
-export function overCap(prs, { from, to, cap = CAPS.editingPerProject }) {
-  const { spans, unplaced } = openSpans(prs, { to });
-  const days = [];
-  let top = 0;
-  for (let d = dayStart(localDay(from)); d.getTime() < to.getTime(); d = addDays(d, 1)) {
-    const s = d.getTime();
-    const e = Math.min(addDays(d, 1).getTime(), to.getTime());
-    const live = spans.filter((x) => x.start < e && (x.end === null || x.end > s));
-    let peak = [];
-    for (const t of [s, ...live.map((x) => x.start).filter((t) => t >= s && t < e)]) {
-      const now = openAt(live, t);
-      if (now.length > peak.length) peak = now;
-    }
-    top = Math.max(top, peak.length);
-    if (peak.length > cap) days.push({ day: localDay(d), peak: peak.length, prs: peak.map((x) => x.number).sort((a, b) => a - b) });
-  }
-  return { days, peak: top, considered: spans.length, unplaced };
-}

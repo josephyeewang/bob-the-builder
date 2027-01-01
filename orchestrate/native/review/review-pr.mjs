@@ -13,7 +13,7 @@
 //     prints a job that runs it. --repos-file reads the repositories from that file (~/.bob/review/repos.txt: one
 //     owner/repo per line, # comments) on every run. It also records stuck work instead of skipping it silently: a pull
 //     request open over an hour with no bob/review result, one with no checks at all, a green and passed one not merged
-//     within 4 hours (~/.bob/review/stuck.json; stuck.mjs prints it).
+//     within 30 minutes (~/.bob/review/stuck.json; stuck.mjs prints it).
 //     Every pull request due a review is started at once, with no fixed number at once and nothing holding one back: a
 //     review is mostly waiting on the reviewer, and it is the step that lets finished work merge. Each is started as
 //     its own process (`--due`, below) that outlives this run, so the run ends in seconds and the next one, a minute
