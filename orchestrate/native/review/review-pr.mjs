@@ -13,12 +13,16 @@
 //     prints a job that runs it. --repos-file reads the repositories from that file (~/.bob/review/repos.txt: one
 //     owner/repo per line, # comments) on every run. It also records stuck work instead of skipping it silently: a pull
 //     request open over an hour with no bob/review result, one with no checks at all, a green and passed one not merged
-//     within 4 hours (~/.bob/review/stuck.json; stuck.mjs prints it).
-//     The pull requests due a review in one run are reviewed side by side, with no fixed number at once: a review is
-//     mostly waiting on the reviewer. Each keeps its own claim, timeout and attempt count, and one that fails does not
-//     stop the others; each result is printed whole, under its pull request's name. The one hold: when this Mac is
-//     overloaded (its 1-minute load average is above its number of cores), the first due review still starts and the
-//     rest wait for the next run, which the log says with the numbers.
+//     within 30 minutes (~/.bob/review/stuck.json; stuck.mjs prints it).
+//     Every pull request due a review is started at once, with no fixed number at once and nothing holding one back: a
+//     review is mostly waiting on the reviewer, and it is the step that lets finished work merge. Each is started as
+//     its own process (`--due`, below) that outlives this run, so the run ends in seconds and the next one, a minute
+//     later, starts whatever became due meanwhile. A pull request whose review is still going (its claim is held) is
+//     left alone. Each review keeps its own claim, timeout and attempt count, and one that fails does not touch the
+//     others.
+//   node orchestrate/native/review/review-pr.mjs --due <owner/repo> <pr-number> <head> [--allow-no-checks]
+//     What the timer mode starts for each due pull request, not a hand command: one review, printed whole under its
+//     pull request's name when it ends (into the timer's log), a refusal or error once per head.
 //   Exit: 0 reviewed with 0 Material (or nothing to do) · 1 anything else.
 //
 // A Material verdict is final for its commit, as in the AO reviewer: a head with a Material bob/review failure, or with
@@ -55,10 +59,10 @@
 // The timer prints a refusal or error for a head once, not on every run, until what it says changes. A head the owner
 // passed is final for the timer, unless the base was rewritten under the pass (pr.mjs baseDrift): that is reviewed again.
 
-import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
-import { loadavg, cpus } from 'node:os';
+import { spawn } from 'node:child_process';
+import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { reviewPr, findingsComment, failedDescription, recordFindings, reviewerLabel } from '../../ao/review/review.mjs';
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { writeStamp, ownerDir, HEX40 } from '../../ao/review/stamp.mjs';
@@ -112,6 +116,27 @@ export function materialMarks(cfg, repo) {
   return names.filter((f) => /^[0-9a-f]{40}\.json$/.test(f)).flatMap((f) => {
     try { return [{ sha: f.slice(0, 40), ...JSON.parse(readFileSync(join(materialDir(cfg, repo), f), 'utf8')) }]; } catch { return [{ sha: f.slice(0, 40), unread: true }]; }
   });
+}
+
+// The claim on a commit while it is reviewed: one review per head, never two (ao/gate/lock.mjs). One left by a review
+// that died is taken over once it is older than twice the review's timeout.
+const claimsDir = (cfg) => join(cfg.stateDir, 'reviewing');
+const claimName = (repo, head) => `${repo.replace('/', '__')}__${head}`;
+const claimStaleMs = (cfg) => 2 * cfg.reviewer.timeoutMin * 60_000;
+/** Takes a claim as lock.mjs does (one older than staleMs is a dead review's, and is taken over). → its folder, to remove when done, or null when it is held. */
+function takeClaim(dir, name, staleMs) {
+  const d = join(dir, `${name}.lock`);
+  const take = () => { try { mkdirSync(d, { mode: 0o700 }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } };
+  if (take()) return d;
+  let age = 0;
+  try { age = Date.now() - statSync(d).mtimeMs; } catch { /* gone meanwhile */ }
+  if (age < staleMs) return null;
+  rmSync(d, { recursive: true, force: true });
+  return take() ? d : null;
+}
+/** Whether a review of that head is going now: its claim is there and not yet old enough to be a dead review's. */
+export function claimHeld(cfg, repo, head, nowMs = Date.now()) {
+  try { return nowMs - statSync(join(claimsDir(cfg), `${claimName(repo, head)}.lock`)).mtimeMs < claimStaleMs(cfg); } catch { return false; }
 }
 
 const tier1Of = (cfg, labels) => (labels ?? []).some((l) => cfg.reviewer.tier1Labels.includes(l));
@@ -188,27 +213,42 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   }
   let body;
   try { body = await prBody(io, repo, n); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
-  const claims = join(cfg.stateDir, 'reviewing');
+  const claims = claimsDir(cfg);
   mkdirSync(claims, { recursive: true, mode: 0o700 });
   let patchId = null;
+  let sameChange = null; // this review's claim on its diff
+  let sameChangeBusy = false;
+  const stale = claimStaleMs(cfg);
+  const slug = repo.replace('/', '__');
   const contextOf = async ({ pkg }) => {
     patchId = await patchIdOf(io, pkg.diffFile);
+    // Reviews run side by side, so the diff is claimed too: the same change in two pull requests (the same patch id,
+    // on whatever files) is never reviewed at once. The second waits, and is then given the first's Material
+    // findings, as it was when reviews ran one after another.
+    if (patchId) {
+      sameChange = takeClaim(claims, `${slug}__patch__${patchId}`, stale);
+      if (!sameChange) { sameChangeBusy = true; throw new Error('a review of the same change is already running'); }
+    }
     const twins = patchId ? marks.filter((m) => m.patchId === patchId && !related(m)) : [];
     if (twins.length) earlier = earlierFindings({ comments, login, marks: [...marks.filter(related), ...twins] });
     if (earlier.length > EARLIER_MAX) throw new Error(tooMany(earlier.length));
     return withEarlier(describeContext(body), earlier);
   };
-  const stale = 2 * cfg.reviewer.timeoutMin * 60_000;
-  const slug = repo.replace('/', '__');
-  const claimed = await withLock(claims, `${slug}__${head}`, stale, async () => {
-    // Reviews run side by side, so the files are claimed too: two commits with exactly the same files (in two pull
-    // requests, say) are never reviewed at once. The second waits, and is then refused if the first got a Material
-    // verdict (above), as it was when reviews ran one after another.
+  const claimed = await withLock(claims, claimName(repo, head), stale, async () => {
+    // The files are claimed as well: two commits with exactly the same files (in two pull requests, say) are never
+    // reviewed at once. The second waits, and is then refused if the first got a Material verdict (above), as it was
+    // when reviews ran one after another.
     const files = await withLock(claims, `${slug}__tree__${tree}`, stale, async () => {
-      const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels, headRepo: view.headRepo };
-      const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
-      const res = held(done, earlier);
-      return settle({ cfg, io, repo, n, head, tree, res, print, base: view.base, branch: view.branch, headOwner: view.headOwner, patchId });
+      try {
+        const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels, headRepo: view.headRepo };
+        const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
+        // Not a review that could not finish (no attempt is counted): it waits for the other one to end.
+        if (sameChangeBusy) { print(`Not reviewed: a review of the same change as ${repo}#${n} at ${short(head)} (another pull request with the same diff) is already running. Run again when it ends.`); return 1; }
+        const res = held(done, earlier);
+        return await settle({ cfg, io, repo, n, head, tree, res, print, base: view.base, branch: view.branch, headOwner: view.headOwner, patchId });
+      } finally {
+        if (sameChange) rmSync(sameChange, { recursive: true, force: true });
+      }
     });
     if (!files.ran) { print(`Not reviewed: a review of another commit with exactly the files of ${short(head)} is already running. Run again when it ends.`); return 1; }
     return files.result;
@@ -325,28 +365,64 @@ export function watchKind(checks, { allowNoChecks = false } = {}) {
   return st === 'SUCCESS' || st === 'FAILURE' ? null : 'unreviewed';
 }
 
-/**
- * How busy this Mac is: its 1-minute load average against its number of cores. → { load, cores, busy } (busy: more
- * work is waiting than there are cores, so load / cores is above 1), or null where it can't be read (Windows gives no
- * load average): then nothing is held.
- */
-export function machineLoad({ load = loadavg, cores = cpus } = {}) {
-  try {
-    const l = load()[0];
-    const c = cores().length;
-    if (!Number.isFinite(l) || !(c > 0)) return null;
-    return { load: l, cores: c, busy: l / c > 1 };
-  } catch { return null; }
+// A head whose review was refused or could not finish is tried again no sooner than this (the timer's earlier
+// interval), so waking every minute does not ask GitHub the same questions about it every minute, and the three
+// attempts a failing review gets stay 10 minutes apart (a failure that clears in a few minutes does not use them all
+// up). A head never tried is started on the first run that sees it due. It is by the clock only: a refused head whose
+// checks then change still waits out its 10 minutes.
+//
+// What one run asks GitHub, with nothing to start: per repository, its open pull requests and its default branch
+// (unless --base); per pull request that is passed but not merged, its statuses and a comparison with its base. A
+// refused or failed head adds its whole set of reads (a dozen or so) once every 10 minutes, in its own process.
+export const RETRY_MS = 10 * 60_000;
+const triedFile = (cfg, repo, sha) => join(cfg.stateDir, 'tried', ...repo.split('/'), `${sha}.json`);
+function triedLately(cfg, repo, sha, nowMs, retryMs) {
+  try { return nowMs - Date.parse(JSON.parse(readFileSync(triedFile(cfg, repo, sha), 'utf8')).time) < retryMs; } catch { return false; }
 }
 
 /**
- * The timer mode: every open pull request with green checks and no bob/review result at its head. The ones due are
- * reviewed side by side, with no fixed number at once; when this Mac is overloaded (`load`, machineLoad by default)
- * the first still starts and the rest wait for the next run. It also records stuck work in the stuck file (stuck.mjs):
- * a pull request left with no review result, one with no checks at all, and a green, passed one left unmerged; each
- * newly stuck one is printed once. → 0 | 1
+ * One due review, start to end, as the timer runs it (in its own process: startDetached). Its lines are kept and
+ * printed in one piece when it ends, under its pull request's name, so reviews that run side by side never mix their
+ * lines; a refusal or error is printed once per head. It never throws: a review that breaks is one failed review,
+ * counted as an attempt of its commit. → 0 | 1
  */
-export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base = null, print, now = () => new Date(), load = machineLoad }) {
+export async function reviewDue({ cfg, io, repo, n, head, allowNoChecks = false, print, now = () => new Date() }) {
+  const lines = [];
+  let code;
+  try {
+    code = await reviewOne({ cfg, io, repo, n, allowNoChecks, print: (l) => lines.push(`  ${l}`) });
+  } catch (e) {
+    code = 1;
+    lines.push(`  The review of ${repo}#${n} at ${short(head)} could not finish: ${e?.message ?? e}`);
+    try { noteError(cfg, repo, head, String(e?.message ?? e), now()); } catch { /* the attempt could not be noted */ }
+  }
+  try {
+    if (code) writeJson(triedFile(cfg, repo, head), { time: now().toISOString() });
+    if (!code || !saidBefore(cfg, repo, head, lines.join('\n'))) print([`${repo}#${n} at ${short(head)}:`, ...lines].join('\n'));
+  } catch (e) { print(`${repo}#${n} at ${short(head)}: its result could not be printed (${e?.message ?? e}).`); code = 1; }
+  return code;
+}
+
+/**
+ * Starts one due review as its own process, which outlives this one: `review-pr.mjs --due …`, in its own session (so
+ * what ends the timer's run does not end it), printing into the same log. It does not wait. The review takes its claim
+ * on the commit itself, as any review does; if it dies, that claim is left to expire.
+ */
+export function startDetached({ repo, n, head, allowNoChecks = false }, { run = spawn, node = process.execPath, script = fileURLToPath(import.meta.url), print = (l) => console.log(l) } = {}) {
+  const child = run(node, [script, '--due', repo, String(n), head, ...(allowNoChecks ? ['--allow-no-checks'] : [])], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
+  child.on('error', (e) => print(`${repo}#${n} at ${short(head)}: its review could not be started (${e?.message ?? e}).`));
+  child.unref();
+}
+
+/**
+ * The timer mode: every open pull request with green checks and no bob/review result at its head is started (`start`:
+ * startDetached) at once, with no fixed number at once, and this returns without waiting for any review: the next run
+ * starts whatever became due meanwhile. Left alone: a head whose review is going now (its claim is held), and one
+ * refused or failed less than `retryMs` ago. It also records stuck work in the stuck file (stuck.mjs): a pull request
+ * left with no review result, one with no checks at all, and a green, passed one left unmerged; each newly stuck one
+ * is printed once. → 0, or 1 when a repository or a review result could not be read.
+ */
+export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base = null, print, now = () => new Date(), start = (d) => startDetached(d, { print }), retryMs = RETRY_MS }) {
   let worst = 0;
   let login = null;
   const due = [];
@@ -388,43 +464,20 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
         }
       }
       if (attemptsOf(cfg, repo, p.head) >= cfg.reviewer.maxAttempts) continue;
-      due.push({ repo, p });
+      // A review of this head is going now (started by an earlier run, or by hand): left alone, and not said.
+      if (claimHeld(cfg, repo, p.head)) continue;
+      if (triedLately(cfg, repo, p.head, now().getTime(), retryMs)) continue;
+      due.push({ repo, n: p.number, head: p.head, allowNoChecks });
     }
   }
-  // The stuck list comes from what was listed, not from the reviews, so it is written before they are waited for.
+  // The stuck list comes from what was listed, not from the reviews.
   recordStuck({ cfg, seen, keep, failed, now: now(), print });
-  // One review, start to end. Its lines are kept and printed in one piece when it ends, under its pull request's name,
-  // so reviews that run side by side never mix their lines. It never throws: a review that breaks is one failed
-  // review, counted as an attempt, and the others go on.
-  const review = async ({ repo, p }) => {
-    const lines = [];
-    let code;
-    try {
-      code = await reviewOne({ cfg, io, repo, n: p.number, allowNoChecks, print: (l) => lines.push(`  ${l}`) });
-    } catch (e) {
-      code = 1;
-      lines.push(`  The review of ${repo}#${p.number} at ${short(p.head)} could not finish: ${e?.message ?? e}`);
-      try { noteError(cfg, repo, p.head, String(e?.message ?? e), now()); } catch { /* the attempt could not be noted */ }
-    }
-    try {
-      if (!code || !saidBefore(cfg, repo, p.head, lines.join('\n'))) print([`${repo}#${p.number} at ${short(p.head)}:`, ...lines].join('\n'));
-    } catch (e) { print(`${repo}#${p.number} at ${short(p.head)}: its result could not be printed (${e?.message ?? e}).`); code = 1; }
-    return code;
-  };
-  // Every due review starts now, side by side. The one hold: before each one after the first, if this Mac is
-  // overloaded, that one and the rest wait for the next run.
-  const running = [];
-  for (const [i, d] of due.entries()) {
-    const m = i > 0 ? load() : null;
-    if (m?.busy) {
-      const waiting = due.slice(i);
-      print(`${waiting.length} review(s) wait for the next run: this Mac is overloaded (load ${m.load.toFixed(2)} on ${m.cores} core(s), above 1 per core): ${waiting.map((w) => `${w.repo}#${w.p.number}`).join(', ')}.`);
-      break;
-    }
-    running.push(review(d));
+  // Every due review is started now, and none is waited for: each prints its own result when it ends.
+  const started = [];
+  for (const d of due) {
+    try { start(d); started.push(d); } catch (e) { print(`${d.repo}#${d.n} at ${short(d.head)}: its review could not be started (${e?.message ?? e}).`); worst = 1; }
   }
-  if ((await Promise.all(running)).some(Boolean)) worst = 1;
-  print(`${running.length} pull request(s) reviewed in ${repos.join(', ')}.`);
+  if (started.length) print(`${started.length} review(s) started: ${started.map((d) => `${d.repo}#${d.n}`).join(', ')}. Each prints its result when it ends.`);
   return worst;
 }
 
@@ -445,6 +498,12 @@ export function parseArgs(argv) {
   if (b.error) return b;
   let { rest } = b;
   const { base } = b;
+  // --due <owner/repo> <pr-number> <head>: what the timer mode starts for each due pull request.
+  if (rest[0] === '--due') {
+    if (base || rest.length !== 4 || !HEX40.test(rest[3])) return { error: `--due is what the timer starts: --due <owner/repo> <pr-number> <head>\n${usage}` };
+    const t = repoAndPr(rest.slice(1, 3), usage);
+    return t.error ? t : { mode: 'due', ...t, head: rest[3], allowNoChecks };
+  }
   // --repos-file <file>: the repositories are read from that file (repos.txt) on every run, so editing it needs no new job.
   let reposFile = null;
   const f = rest.indexOf('--repos-file');
@@ -468,7 +527,7 @@ export function parseArgs(argv) {
   return t.error ? t : { mode: 'one', ...t, allowNoChecks };
 }
 
-export async function main(argv = process.argv.slice(2), { cfg, io, print = (l) => console.log(l), now = () => new Date() } = {}) {
+export async function main(argv = process.argv.slice(2), { cfg, io, print = (l) => console.log(l), now = () => new Date(), start } = {}) {
   const o = parseArgs(argv);
   if (o.error) { print(o.error); return 1; }
   try { cfg = cfg ?? nativeConfig(); } catch (e) { print(`review-pr: ${e.message}`); return 1; }
@@ -478,8 +537,9 @@ export async function main(argv = process.argv.slice(2), { cfg, io, print = (l) 
   if (o.reposFile) {
     try { o.repos = readRepos(o.reposFile); } catch (e) { print(`review-pr: ${e.message}`); return 1; }
   }
+  if (o.mode === 'due') return reviewDue({ cfg, io, repo: o.repo, n: o.n, head: o.head, allowNoChecks: o.allowNoChecks, print, now });
   return o.mode === 'open'
-    ? reviewOpen({ cfg, io, repos: o.repos, allowNoChecks: o.allowNoChecks, base: o.base ?? null, print, now })
+    ? reviewOpen({ cfg, io, repos: o.repos, allowNoChecks: o.allowNoChecks, base: o.base ?? null, print, now, ...(start ? { start } : {}) })
     : reviewOne({ cfg, io, repo: o.repo, n: o.n, allowNoChecks: o.allowNoChecks, print });
 }
 

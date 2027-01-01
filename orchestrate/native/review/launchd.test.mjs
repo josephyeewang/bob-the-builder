@@ -29,11 +29,12 @@ test('the timer runs the same claude as your shell: its folder comes first on th
 });
 
 test('the plist runs the timer mode for the named repositories, every minute by default', () => {
-  assert.equal(DEFAULT_EVERY, 60, 'the default wake is the shortest the tool prints: a wake with nothing due only lists pull requests');
+  assert.equal(DEFAULT_EVERY, 60, 'the default wake is the shortest the tool prints');
   const p = plist({ repos: ['acme/app', 'acme/site'], home: '/Users/someone', node: '/opt/homebrew/opt/node/bin/node', claude: '/c' });
   assert.match(p, new RegExp(`<string>${LABEL}</string>`));
   assert.match(p, /review-pr\.mjs<\/string>\n {4}<string>--open<\/string>\n {4}<string>acme\/app<\/string>\n {4}<string>acme\/site<\/string>/);
   assert.match(p, /<key>StartInterval<\/key><integer>60<\/integer>/);
+  assert.match(p, /<key>AbandonProcessGroup<\/key><true\/>/, 'launchd leaves the reviews a run started running when the run ends');
   assert.match(p, /\/Users\/someone\/\.local\/bin/);
   assert.match(p, /\/Users\/someone\/\.bob\/review\/review\.log/);
   assert.ok(!p.includes('--allow-no-checks'));

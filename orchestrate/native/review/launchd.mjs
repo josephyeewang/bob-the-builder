@@ -24,10 +24,12 @@ import { plistXml, stableNode } from '../../ao/gate/launchd.mjs';
 import { REPO, BRANCH, reposFile, readRepos, repoFromUrl } from './config.mjs';
 
 export const LABEL = 'local.bob.native-review';
-// Every minute, the shortest this tool prints: a run with nothing due only lists the open pull requests, and a pull
-// request whose checks just went green is not left waiting. launchd never starts the job again while a run is still
-// going, and a run started by hand meanwhile is stopped by the per-commit claim (review-pr.mjs), so no commit is
-// reviewed twice.
+// Every minute, the shortest this tool prints, so a pull request whose checks just went green is not left waiting. A
+// run with nothing to start asks GitHub, per repository, for its open pull requests and its default branch, and per
+// passed but unmerged pull request for its statuses and a comparison with its base; a refused or failed head is read
+// in full again only every 10 minutes (review-pr.mjs RETRY_MS). A run starts each due review as its own process and ends
+// in seconds, so the next run is never held up by a review; a commit whose review is still going is left alone (its
+// claim, review-pr.mjs), so no commit is reviewed twice.
 export const DEFAULT_EVERY = 60;
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'review-pr.mjs');
 
@@ -81,7 +83,9 @@ export function plist({ repos, reposList = null, every = DEFAULT_EVERY, allowNoC
   // elsewhere on the list never runs instead. Every other tool in that folder comes first too: fine for ~/.local/bin,
   // and the printed note below names the folder so you can check it before reloading.
   const path = jobPath({ home, claude });
-  const when = `  <key>StartInterval</key><integer>${every}</integer>\n  <key>RunAtLoad</key><true/>`;
+  // AbandonProcessGroup: when a run ends, launchd leaves the reviews it started running (each is its own process, in
+  // its own session; by default launchd ends what is left of a job's process group when the job exits).
+  const when = `  <key>StartInterval</key><integer>${every}</integer>\n  <key>RunAtLoad</key><true/>\n  <key>AbandonProcessGroup</key><true/>`;
   return plistXml({ label: LABEL, args, when, env: [['PATH', path], ['HOME', home]], log: join(home, '.bob', 'review', 'review.log') });
 }
 
