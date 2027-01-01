@@ -1145,7 +1145,8 @@ Owner's words (2027-01-01, Bob main session), on being shown a project's front d
 - **Older text forced one at a time:** EVOLVE ran three or more independent changes one after another, and the audit lenses ran strictly in sequence. Rule 27 carried an unsourced claim that many helpers make coding worse at about 15 times the cost.
 
 **Decision.**
-- **Bob sets no number on helpers, fan-outs or reviews at once.** Every piece of ready work that can run side by side starts. A start is held only for a reason that is true right now, and the front door names it: it would touch a file that running work touches; the machine is overloaded (its load is above its number of cores); or it needs the owner's go.
+- **Bob sets no number on helpers, fan-outs or reviews at once.** Every piece of ready work that can run side by side starts. A start is held only for a reason that is true right now, and the front door names it: it would touch a file that running work touches, or it needs the owner's go.
+- **A busy machine warns; it does not hold.** The plan read to the owner held starts when the machine's load passed its number of cores. Building it showed one helper's test run puts a 12-core machine at a load near 20, so that hold would have fired whenever anything was testing: a cap of about one under another name. `ready.mjs` prints the load as a warning and the front door staggers heavy test runs, not the work. Nothing holds a review back.
 - **Finishing comes first, and does not stand in for starting.** `ready.mjs` lists what is waiting for review or merge above what to start; reviews run side by side.
 - **The measure follows the goal.** The scorecard counts all ready work left idle, drops "days over the cap", and calls a merge slow after 30 minutes ready, not 4 hours (the owner's number, not a measurement).
 - **"The most agents at once" leaves the not-doing list.** D-057's line for it is withdrawn.
@@ -1154,6 +1155,6 @@ Owner's words (2027-01-01, Bob main session), on being shown a project's front d
 
 **A rule for next time.** A limit on how much runs at once needs a reason that can be checked now. One with no such reason is a fault to report, whoever wrote it, and a design document is not the owner's word unless it quotes him.
 
-**What it does not do.** It does not remove the single merger, so merging can still be the slowest step; the scorecard's merge wait will show it. The load check reads one machine and knows nothing of an AI provider's own rate limits. A size limit inside an AI's own tool is that tool's and stays.
+**What it does not do.** It does not remove the single merger, so merging can still be the slowest step; the scorecard's merge wait will show it. The load warning reads one machine and knows nothing of an AI provider's own rate limits; if test runs start failing under load, that is a measurement, and a limit sized from it would then have a reason. A size limit inside an AI's own tool is that tool's and stays.
 
 **What would change it:** measured collisions or failed merges that rise with the number running, which would justify a limit sized from that measurement; or the owner setting one.
