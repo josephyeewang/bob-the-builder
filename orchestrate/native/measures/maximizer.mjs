@@ -9,7 +9,7 @@
 //   duplicateBuilds(prs, { from, to })                   rows named by two or more open or merged pull requests
 //   goToLive(rows, merged, { repo, from, to })           rows done in the window: from the go date in the trigger to
 //                    the merge that ticked the row
-//   topCardTaken(records, prs, { repo, from, to })       each day's first top card against the next card started
+//   topCardTaken(records, prs, { repo, from, to })       per day: every top row the list said to start was started, nothing off the list
 //   readTopRecords(text)                                 the record file's lines (ready.mjs topRecordLine writes them)
 //   openSpans(prs, { to })                               when each pull request but a roadmap tick was open
 //   idleReady(records, prs, { repo, from, to, doneAt })  ready work left idle: every row ready.mjs said to start now
@@ -223,66 +223,71 @@ export function readTopRecords(text, now = new Date()) {
       const x = JSON.parse(line);
       const at = pastTime(x.at, now.getTime());
       if (at === null || !str(x.repo)) throw new Error('no time or repository');
-      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, ready: Array.isArray(x.ready) ? x.ready.map(str) : [], start: Array.isArray(x.start) ? x.start.map(str) : null, prsKnown: x.prsKnown === true });
-      // Was the top row itself on the start list? As the line says; a line from before the field is read from its
-      // start list; one with neither is not known (null), and is judged as before.
-      const rec = records[records.length - 1];
-      rec.topOnStart = typeof x.topOnStart === 'boolean' ? x.topOnStart : rec.start && rec.top ? rec.start.includes(rec.top) : null;
-    } catch { bad += 1; }
+      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, ready: Array.isArray(x.ready) ? x.ready.map(str) : [], start: Array.isArray(x.start) ? x.start.map(str) : null, prsKnown: x.prsKnown === true });    } catch { bad += 1; }
   }
   return { records, bad };
 }
 
 /**
- * For each local day of the window: the first record of the day for `repo` (what topped READY TO START), and the next
- * card started after it: the earliest pull request opened after the record that starts a card the record offered, a
- * row on its `ready` list, not done by then, that no earlier pull request named (a follow-up for a done row, or a
- * replacement for a row already being built, is not a start). Taken: that row was the top. A day with no record is "not recorded"; a day whose top was nothing, or after which nothing has started yet, is
- * not compared; nor is a day whose first record was made without reading GitHub (a row already in a pull request could
- * then sit on top), or whose top row, not named by the next card started, was already finished when the record was
- * made: its ticking merge (doneAt: Map id → ms) came at or before the record (a list printed on a checkout that had
- * not pulled the tick). A top merged any time after the record was still a card to take, so a later start counts as
- * not taken. Following the list never lowers the score, by one general rule (no list of hold reasons to keep up):
- * when the record's top row was NOT on its own start list (topOnStart false: no files list, a file shared with
- * running work, or any reason ready.mjs gives later) and the next card started is a row that start list named, the
- * day is not judged. Starting a row the list did not name is not taken; starting the top row itself is taken. When
- * the top row was on the start list, taken means it was started, as before.
- * The skips are marked unjudged, with why ('no-github' | 'top-done' | 'top-held').
- * → { days: [{ day, top, started: { row, number } | null, taken: bool | null, unjudged: false | why }], recorded,
- *     compared, taken, unjudged }
+ * Top card taken (O9), judged over the whole day and in no order: the most valuable ready work the list offered was
+ * started, and nothing the list was holding back was started instead. With no fixed count, every row that shares no
+ * file starts at once, so which pull request opens first is noise; and ready.mjs is run many times a day, so every
+ * record line ("look") of the day counts, not the first.
+ *
+ * A look counts when it read GitHub (prsKnown) and carries a start list. It OFFERS its top row when that row is on its
+ * own start list and was not already finished when the look was made (doneAt, a list printed on a
+ * checkout that had not pulled the tick). An offered top is STARTED when a pull request naming it opens from that look
+ * to the day's end, before or after any other pull request. A pull request is OFF THE LIST when the row it starts (it
+ * is the first to name the row, which was not done by then) was not on the start list of the last counted look before
+ * it, that list named other rows, and no pull request merged between that look and its opening: a merge makes
+ * merge-pr.mjs print a fresh list that writes no record line, so after one the start is not judged against a stale list.
+ *
+ * taken: every top offered that day was started, and nothing was started off the list.
+ * not taken: an offered top was not started by the day's end, or something was started off the list.
+ * not judged: no look that day offered its top (the list held it back, whatever the reason, or nothing was ready) and
+ *   nothing was started off the list ('none-offered'); no look read GitHub ('no-github'); no look carries a start list
+ *   ('no-start'); the day is not over ('not-over').
+ * So doing exactly what the list says is never "not taken": starting the rows on the start list, in any order, with
+ * a top row the list holds back left alone, is taken or not judged.
+ * → { days: [{ day, looks, tops: [{ row, number | null }], offList: [{ row, number }], taken: bool | null,
+ *     unjudged: false | why }], recorded, compared, taken, unjudged }
  */
 export function topCardTaken(records, prs, { repo, from, to, doneAt = new Map() }) {
   const mine = records.filter((r) => r.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(r.at, { from, to })).sort((a, b) => a.at - b.at);
-  const firstOfDay = new Map();
-  for (const r of mine) { const d = localDay(new Date(r.at)); if (!firstOfDay.has(d)) firstOfDay.set(d, r); }
-  const started = prs.map((p) => ({ number: p.number, at: readTime(p.createdAt, to), rows: rowsNamed(p.body) }))
+  const byDay = new Map();
+  for (const r of mine) { const d = localDay(new Date(r.at)); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(r); }
+  const opened = prs.map((p) => ({ number: p.number, at: readTime(p.createdAt, to), rows: rowsNamed(p.body) }))
     .filter((p) => p.at !== null && p.rows.length).sort((a, b) => a.at - b.at || a.number - b.number);
   // The first pull request to name each row: a later one naming it (a replacement, a follow-up) did not start it.
   const firstPr = new Map();
-  for (const p of started) for (const id of p.rows) if (!firstPr.has(id)) firstPr.set(id, p.number);
-  // The rows a pull request started that this record offered: on its ready list, not done when the pull request
-  // opened, and named by no earlier pull request.
-  const startable = (p, rec) => p.rows.filter((id) => rec.ready.includes(id) && firstPr.get(id) === p.number
-    && !(doneAt.has(id) && doneAt.get(id) <= p.at));
+  for (const p of opened) for (const id of p.rows) if (!firstPr.has(id)) firstPr.set(id, p.number);
+  const merges = prs.map((p) => readTime(p.mergedAt, to)).filter((t) => t !== null).sort((a, b) => a - b);
+  const mergedBetween = (a, b) => merges.some((t) => t > a && t <= b);
   const days = [];
-  for (const [day, r] of firstOfDay) {
-    if (!r.prsKnown) { days.push({ day, top: r.top, started: null, taken: null, unjudged: 'no-github' }); continue; }
-    let next = null;
-    if (r.top) for (const p of started) { if (p.at < r.at) continue; const ids = startable(p, r); if (ids.length) { next = { ...p, rows: ids }; break; } }
-    const s = next ? { row: next.rows[0], number: next.number, rows: next.rows } : null;
-    const done = r.top ? doneAt.get(r.top) : undefined;
-    // Stale only when the top was merged by the time of the record; a top the next card named is taken either way.
-    if (!(s && s.rows.includes(r.top)) && done !== undefined && done <= r.at) {
-      days.push({ day, top: r.top, started: s, taken: null, unjudged: 'top-done' });
-      continue;
+  for (const [day, all] of byDay) {
+    const dayEnd = addDays(dayStart(day), 1).getTime();
+    const looks = all.filter((r) => r.prsKnown && Array.isArray(r.start));
+    const skip = !all.some((r) => r.prsKnown) ? 'no-github' : !looks.length ? 'no-start' : dayEnd > to.getTime() ? 'not-over' : false;
+    if (skip) { days.push({ day, looks: all.length, tops: [], offList: [], taken: null, unjudged: skip }); continue; }
+    const today = opened.filter((p) => p.at >= looks[0].at && p.at < dayEnd);
+    // Each row a look offered as its top, from the first look that offered it.
+    const tops = [];
+    for (const r of looks) {
+      if (!r.top || !r.start.includes(r.top) || tops.some((t) => t.row === r.top)) continue;
+      if (doneAt.has(r.top) && doneAt.get(r.top) <= r.at) continue;
+      tops.push({ row: r.top, number: today.find((p) => p.at >= r.at && p.rows.includes(r.top))?.number ?? null });
     }
-    // The list itself held the top row back (it was not on the start list) and the front door started a row the
-    // list named: it did what it was told, whatever the reason for the hold.
-    if (s && r.top && r.topOnStart === false && !s.rows.includes(r.top) && s.rows.some((id) => (r.start ?? []).includes(id))) {
-      days.push({ day, top: r.top, started: s, taken: null, unjudged: 'top-held' });
-      continue;
+    const offList = [];
+    for (const p of today) {
+      const look = looks.filter((r) => r.at <= p.at).at(-1);
+      if (!look.start.length || mergedBetween(look.at, p.at)) continue;
+      for (const id of p.rows) {
+        if (firstPr.get(id) !== p.number || (doneAt.has(id) && doneAt.get(id) <= p.at) || look.start.includes(id)) continue;
+        offList.push({ row: id, number: p.number });
+      }
     }
-    days.push({ day, top: r.top, started: s, taken: r.top && s ? s.rows.includes(r.top) : null, unjudged: false });
+    if (!tops.length && !offList.length) { days.push({ day, looks: all.length, tops, offList, taken: null, unjudged: 'none-offered' }); continue; }
+    days.push({ day, looks: all.length, tops, offList, taken: tops.every((t) => t.number !== null) && !offList.length, unjudged: false });
   }
   const compared = days.filter((d) => d.taken !== null);
   return { days, recorded: days.length, compared: compared.length, taken: compared.filter((d) => d.taken).length, unjudged: days.filter((d) => d.unjudged).length };

@@ -209,13 +209,19 @@ export function runPlan({ start, byId, work, load = null }) {
     for (const id of rows) busy.add(id);
     const what = `${label}${rows.length ? ` (${rows.join(', ')})` : ''}`;
     if (x.unreadable) { out.unknown.push(`${what}: ${x.reason ?? 'git could not read it'}`); return; }
-    const listed = rows.length > 0 && rows.every((id) => knownFilesOf(byId.get(id)).length);
+    const claims = rows.map((id) => ({ id, ...runningClaimOf(byId.get(id)) }));
+    const listed = rows.length > 0 && claims.every((c) => c.paths.length || c.folders.length);
     const changed = Array.isArray(x.changed) ? x.changed : null;
     const none = rows.length ? 'its row lists no files' : 'it names no row';
     if (changed === null && !listed) { out.unknown.push(`${what}: ${none} and its changed files could not be read`); return; }
     if (changed !== null && !listed && !changed.length) { out.unknown.push(`${what}: ${none} and it has changed nothing yet`); return; }
     if (!listed) out.grows.push(label);
-    for (const id of rows) for (const f of knownFilesOf(byId.get(id))) taken.push({ f, id });
+    // A running row keeps every file it lists: its plain paths, and for each pattern the folder it can reach (all
+    // files, when the pattern fixes no folder), so a ready row sharing a listed file is never started beside it.
+    for (const c of claims) {
+      for (const f of c.paths) taken.push({ f, id: c.id });
+      for (const f of c.folders) taken.push(f === '' ? { f: '', id: c.id, all: true } : { f, id: c.id });
+    }
     for (const f of changed ?? []) taken.push({ f, id: label });
   };
   for (const p of work?.prs ?? []) note(`#${p.number}`, p);
@@ -228,7 +234,7 @@ export function runPlan({ start, byId, work, load = null }) {
     const isTop = top;
     top = false;
     if (!files.length) { out.alone.push(x.id); if (isTop) out.topAlone = x.id; continue; }
-    const hit = files.map((f) => ({ f, t: taken.find((t) => sharesFile(f, t.f)) })).find((h) => h.t);
+    const hit = files.map((f) => ({ f, t: taken.find((t) => t.all || sharesFile(f, t.f)) })).find((h) => h.t);
     if (hit) { out.clash.push({ id: x.id, file: hit.f, with: hit.t.id }); continue; }
     out.sideBySide.push(x.id);
     for (const f of files) taken.push({ f, id: x.id });
@@ -246,6 +252,25 @@ export function runPlan({ start, byId, work, load = null }) {
 export const knownFilesOf = (row) => {
   const f = filesOf(row);
   return f.some((x) => /[*?[\]{}]/.test(x)) ? [] : f;
+};
+
+/**
+ * What a row that is already running lays claim to, from its `files:`: its plain paths, and for each pattern the folder
+ * the pattern can reach: the text before its first wildcard, cut back to a whole folder ("src/*.mjs" and "src/a*.mjs" →
+ * "src"; "*.md", or any pattern that starts with a wildcard → "", every file). A ready row with a file in such a folder is not started beside it. This
+ * holds back more than the pattern strictly matches and never less: the pattern is not run as a match.
+ * → { paths: [path], folders: [folder | ''] }
+ */
+export const runningClaimOf = (row) => {
+  const paths = [];
+  const folders = [];
+  for (const x of filesOf(row)) {
+    const i = x.search(/[*?[\]{}]/);
+    if (i < 0) { paths.push(x); continue; }
+    const head = x.slice(0, i);
+    folders.push(head.includes('/') ? head.slice(0, head.lastIndexOf('/')).replace(/\/+$/, '') : '');
+  }
+  return { paths, folders };
 };
 
 /** A row id a branch name carries (bob/r-bp-7-pillar-nuances → R-BP-7), when that row exists; else null. */
@@ -380,9 +405,10 @@ export async function landedCheck(io, repo, x) {
  * merge-pr.mjs's own decision (decideMerge, the one mergeOne makes) on a fresh reading of the pull request, so this list
  * can't call ready what the merge would refuse. → mayMerge's { merge, why?, askFirst? }; throws when unread.
  */
-export async function mergeDecision(io, repo, n, { login, into, allowNoChecks = false, body }) {
+export async function mergeDecision(io, repo, n, { login, into, allowNoChecks = false, body, tickPr = false }) {
   // body: the description the listing already read (merge-pr's row rule reads it); decideMerge reads it when absent.
-  return decideMerge(io, repo, await readPr(io, repo, n), { into, login, allowNoChecks, body });
+  // tickPr: judge it as merge-pr.mjs --tick does: a roadmap tick merges on green checks and needs no review.
+  return decideMerge(io, repo, await readPr(io, repo, n), { into, login, allowNoChecks, body, tickPr });
 }
 
 /**
@@ -393,19 +419,29 @@ export async function mergeDecision(io, repo, n, { login, into, allowNoChecks = 
  * first") is marked needsReview, for the "finish first" line.
  */
 const NEEDS_REVIEW = /: run review-pr\.mjs( first)?$/;
+// merge-pr's refusal of a pull request sent as a roadmap tick that is not one: it says to run it as a normal one.
+const NOT_A_TICK = /so run this without --tick$/;
 export async function judgePrs(io, repo, prs, { login, base, allowNoChecks = false }) {
   const merge = [];
   const yes = [];
   const notYet = [];
   for (const p of prs) {
-    const item = { number: p.number, title: p.title };
+    // A roadmap tick (branch bob/tick-…) is judged as a tick: merge-pr.mjs merges it with --tick on green checks.
+    // One that is not the tick merge-pr makes (a fork's branch, or other files changed) is judged as any other.
+    let tick = !isBuildingPr(p);
+    let item = { number: p.number, title: p.title, ...(tick ? { tick: true } : {}) };
     const no = (why) => notYet.push({ ...item, why });
     if (p.draft) { no('it is a draft'); continue; }
     if (p.base !== base) { no(`it targets ${p.base}, not ${base}`); continue; }
     const g = checksGreen(p.checks, { allowNoChecks });
     if (!g.green) { no(`checks not green: ${g.why}`); continue; }
     try {
-      const d = await mergeDecision(io, repo, p.number, { login, into: base, allowNoChecks, body: p.body });
+      let d = await mergeDecision(io, repo, p.number, { login, into: base, allowNoChecks, body: p.body, tickPr: tick });
+      if (tick && !d.merge && NOT_A_TICK.test(str(d.why))) {
+        tick = false;
+        item = { number: p.number, title: p.title };
+        d = await mergeDecision(io, repo, p.number, { login, into: base, allowNoChecks, body: p.body });
+      }
       if (d.merge && !d.askFirst) merge.push(item);
       else if (d.askFirst) yes.push({ ...item, askFirst: d.askFirst });
       // Green and held only for a review (never reviewed, or the pass no longer covers it): merge-pr's next step.
@@ -461,7 +497,7 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
   report.plan = runPlan({ start: report.start, byId, work, load });
   // Finish first: what is ready to merge, and what waits only for a review. A line, never a block on the start list.
   const byNumber = (a, b) => a - b;
-  report.finishFirst = { merge: report.merge.map((x) => x.number).sort(byNumber), review: report.notYet.filter((x) => x.needsReview).map((x) => x.number).sort(byNumber) };
+  report.finishFirst = { merge: report.merge.map((x) => x.number).sort(byNumber), ticks: report.merge.filter((x) => x.tick).map((x) => x.number).sort(byNumber), review: report.notYet.filter((x) => x.needsReview).map((x) => x.number).sort(byNumber) };
   report.stuckWork = null;
   if (stuckFile && fs.exists(stuckFile)) {
     try { report.stuckWork = { lines: describeStuck(readStuck(stuckFile, (f) => fs.read(f)), io.now()) }; } catch (e) { report.stuckWork = { lines: [`The stuck list could not be read (${reason(e)}).`] }; }
@@ -492,7 +528,7 @@ export function planLines(p, running = null, finish = null) {
       : p.unknown.length ? 'start: nothing beside it until it changes a file, lists its files, or finishes'
         : p.alone.length ? `start: nothing until running work finishes (${p.alone[0]} runs alone)` : 'start: nothing';
   const L = [];
-  const fin = [finish?.merge?.length ? `merge ${finish.merge.map((n) => `#${n}`).join(', ')}` : '', finish?.review?.length ? `review ${finish.review.map((n) => `#${n}`).join(', ')}` : ''].filter(Boolean);
+  const fin = [finish?.merge?.length ? `merge ${finish.merge.map((n) => `#${n}${finish.ticks?.includes(n) ? ' (tick)' : ''}`).join(', ')}` : '', finish?.review?.length ? `review ${finish.review.map((n) => `#${n}`).join(', ')}` : ''].filter(Boolean);
   if (fin.length) L.push(`  finish first: ${fin.join('; ')} (do these first; the starts below still stand)`);
   if (p.unknown.length) L.push(`  how to run: can't show these share nothing: ${p.unknown.join('; ')}; ${run}; ${go}`);
   else if (p.sideBySide.length) L.push(`  how to run: Can run side by side now: ${p.sideBySide.join(', ')} (no shared files); ${run}; ${go}`);
@@ -534,7 +570,7 @@ export function render(r) {
   L.push('READY TO MERGE');
   if (gh) L.push(`  ${gh}`);
   else {
-    if (r.merge.length) r.merge.forEach((x, i) => L.push(`  ${i + 1}. #${x.number} ${x.title}`));
+    if (r.merge.length) r.merge.forEach((x, i) => L.push(`  ${i + 1}. #${x.number} ${x.title}${x.tick ? ' (roadmap tick: merge-pr.mjs --tick, no review needed)' : ''}`));
     else L.push('  nothing');
     if (r.github.cut) L.push('  (100 open pull requests were listed, the most gh lists, so some may be missing)');
     for (const x of r.notYet) L.push(`  not yet: #${x.number} ${x.why}`);
@@ -556,15 +592,13 @@ export function render(r) {
 /**
  * The top-card record's line for one report, or null when the repository is not known. top and ready feed O9's "top
  * card taken"; start, what the "how to run" line told the front door to start now, feeds "ready work left idle".
- * topOnStart says whether the top row was itself on that start list: when it was not, for whatever reason this list
- * gave (no files list, a file shared with running work, anything added later), the scorecard does not count the day
- * against the front door for starting a row the list did name.
+ * Whether the top row is itself on that start list is what "top card taken" judges by: a top row the list holds back,
+ * for whatever reason (no files list, a file shared with running work, anything added later), is never held against
+ * the front door.
  */
 export function topRecordLine(report, now) {
   if (!report.repo) return null;
-  const top = report.start[0]?.id ?? null;
-  const start = report.plan?.start ?? [];
-  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top, ready: report.start.map((x) => x.id), start, topOnStart: top !== null && start.includes(top), prsKnown: report.prsKnown === true });
+  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, ready: report.start.map((x) => x.id), start: report.plan?.start ?? [], prsKnown: report.prsKnown === true });
 }
 
 /** Adds one line to the record file, making its folder when needed. */

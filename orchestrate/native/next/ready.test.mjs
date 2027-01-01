@@ -4,7 +4,7 @@ import '../../shared/test-tmp.mjs';
 import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterCheck, rankRows, sortRows, loadRows, ready, render, main, runPlan, planLines, sharesFile, rowFromBranch, knownFilesOf, machineLoad, statusPaths, topRecordLine } from './ready.mjs';
+import { afterCheck, rankRows, sortRows, loadRows, ready, render, main, runPlan, planLines, sharesFile, rowFromBranch, knownFilesOf, runningClaimOf, machineLoad, statusPaths, topRecordLine } from './ready.mjs';
 import { fakeIo, tempCheckout, row } from './fake.test-helper.mjs';
 import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-helper.mjs';
 import { nativeGh } from '../review/fake-native.test-helper.mjs';
@@ -124,7 +124,7 @@ function world({ settings = {}, prs = null } = {}) {
   for (const p of list) {
     const { pass, body, ...pr } = p;
     // Every merge names its roadmap row or says it has none (merge-pr.mjs), so the stand-ins say "No row".
-    github.addPr(REPO, { checks, ...pr, branch: `feat-${p.number}`, body: body ?? 'No row: a test change on no roadmap row' });
+    github.addPr(REPO, { checks, ...pr, branch: pr.branch ?? `feat-${p.number}`, body: body ?? 'No row: a test change on no roadmap row' });
     if (pass) n.plant(REPO, p.head, 'success', pass === true ? {} : { by: pass });
   }
   const gh = async (args, o) => {
@@ -437,7 +437,7 @@ test('finish first: open pull requests to review or merge are a line above the s
   const r = await ready({ root, io });
   // #1 is ready to merge; #4 was never reviewed and #5's pass is from someone not trusted, so both wait for a review.
   // Checks still running (#2), a draft (#3), the owner's yes (#6) and the rest are not a review away: not on the line.
-  assert.deepEqual(r.finishFirst, { merge: [1], review: [4, 5] });
+  assert.deepEqual(r.finishFirst, { merge: [1], ticks: [], review: [4, 5] });
   const text = render(r).join('\n');
   assert.match(text, /READY TO START\n {2}1\. R-A .*\n {2}finish first: merge #1; review #4, #5 \(do these first; the starts below still stand\)\n {2}how to run: /);
   // With GitHub not read there is nothing to name, and no line.
@@ -457,6 +457,54 @@ test('rowFromBranch: a row id in a branch name, only when that row exists', () =
   assert.equal(rowFromBranch('card-R-A-1', ids), 'R-A-1');
   assert.equal(rowFromBranch('bob/r-bp-9-x', ids), null);
   assert.equal(rowFromBranch(null, ids), null);
+});
+
+test('finish first: an open roadmap tick with green checks is "merge #N (tick)", never "review"; a tick-named branch that is not one waits for a review', async () => {
+  const { root, io } = world({ prs: [
+    { number: 1, head: sha('1'), title: 'passed and routine', pass: true },
+    // The tick merge-pr makes: the repository's own bob/tick-… branch, changing only the row file. No review on it.
+    { number: 10, head: sha('a'), title: 'Tick R-A', branch: 'bob/tick-R-A-1', headOwner: 'acme', body: 'No row: roadmap tick for #1', files: [{ status: 'modified', filename: 'docs/blueprint/rows/R-A.yaml' }] },
+    // A branch with the tick's name from somewhere else: merge-pr refuses it as a tick, so it is judged as any other.
+    { number: 11, head: sha('b'), title: 'Not a tick', branch: 'bob/tick-R-B-2' },
+  ] });
+  const r = await ready({ root, io });
+  assert.deepEqual(r.merge.map((x) => [x.number, x.tick === true]).sort((a, b) => a[0] - b[0]), [[1, false], [10, true]]);
+  assert.deepEqual(r.notYet.map((x) => [x.number, x.needsReview === true, x.tick === true]), [[11, true, false]]);
+  assert.deepEqual(r.finishFirst, { merge: [1, 10], ticks: [10], review: [11] });
+  const text = render(r).join('\n');
+  assert.match(text, /finish first: merge #1, #10 \(tick\); review #11 \(do these first; the starts below still stand\)/);
+  assert.match(text, /#10 Tick R-A \(roadmap tick: merge-pr\.mjs --tick, no review needed\)/);
+  assert.doesNotMatch(text, /review [^(]*#10/);
+});
+
+test('runPlan: a running row whose files: list holds a pattern keeps its plain paths, and the pattern holds the folder it can reach', () => {
+  assert.deepEqual(runningClaimOf(R('R-X', { files: ['src/a.mjs', 'lib/*.mjs', 'docs/guide/ch*.md', '*.json'] })), { paths: ['src/a.mjs'], folders: ['lib', 'docs/guide', ''] });
+  assert.deepEqual(runningClaimOf(R('R-X', { files: ['src/a.mjs'] })), { paths: ['src/a.mjs'], folders: [] });
+  const rows = [
+    R('R-RUN', { files: ['src/a.mjs', 'lib/*.mjs'] }),
+    R('R-A', { files: ['src/a.mjs'] }), // shares the running row's plain path
+    R('R-L', { files: ['lib/x.mjs'] }), // inside the folder its pattern reaches
+    R('R-D', { files: ['lib/deep/y.txt'] }), // also under lib: held, though *.mjs would not match it (more, never less)
+    R('R-F', { files: ['docs/free.md'] }), // shares nothing
+  ];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const start = ['R-A', 'R-L', 'R-D', 'R-F'].map((id) => ({ id }));
+  // The running pull request has changed one file so far: before, that alone made it "known" and its list was dropped,
+  // so R-A and R-L started beside it.
+  const p = runPlan({ start, byId, work: work([{ number: 7, rows: ['R-RUN'], changed: ['test/t.mjs'] }]) });
+  assert.deepEqual(p.unknown, []);
+  assert.deepEqual(p.grows, [], 'its row lists files, so its set does not rest on its changes alone');
+  assert.deepEqual(p.start, ['R-F']);
+  assert.deepEqual(p.clash.map((c) => [c.id, c.file, c.with]), [['R-A', 'src/a.mjs', 'R-RUN'], ['R-L', 'lib/x.mjs', 'R-RUN'], ['R-D', 'lib/deep/y.txt', 'R-RUN']]);
+  // With its changes unread it is still known by its list, patterns included.
+  assert.deepEqual(runPlan({ start, byId, work: work([{ number: 7, rows: ['R-RUN'], changed: null }]) }).start, ['R-F']);
+  // A pattern that fixes no folder can reach any file: nothing starts beside it, and each row says why.
+  const any = new Map([...byId, ['R-RUN', R('R-RUN', { files: ['*.md'] })]]);
+  const q = runPlan({ start, byId: any, work: work([{ number: 7, rows: ['R-RUN'], changed: [] }]) });
+  assert.deepEqual(q.start, []);
+  assert.deepEqual(q.clash.map((c) => c.id), ['R-A', 'R-L', 'R-D', 'R-F']);
+  // A ready row with a pattern is unchanged: it still counts as listing no files and runs alone.
+  assert.deepEqual(knownFilesOf(R('R-P', { files: ['src/*.mjs'] })), []);
 });
 
 // prFiles: { number: [path] }, a pull request's changed files on GitHub; diffs: { worktree: [path | { from, to }] }, a
@@ -615,15 +663,16 @@ test('ready: a helper worktree that is truly unknown still blocks every side-by-
   assert.deepEqual(known.plan.start, ['R-A', 'R-B']);
 });
 
-test('knownFilesOf: a pattern is not a path, so a row listing one counts as listing no files', () => {
+test('knownFilesOf: a pattern is not a path, so a ready row listing one counts as listing no files; a running row\'s pattern holds its folder', () => {
   assert.deepEqual(knownFilesOf({ files: ['src/*.mjs', 'docs'] }), []);
   assert.deepEqual(knownFilesOf({ files: ['src/a.mjs', 'docs/'] }), ['src/a.mjs', 'docs/']);
   const byId = new Map([R('R-1', { files: ['src/a.mjs'] }), R('R-RUN', { files: ['src/*.mjs'] })].map((x) => [x.id, x]));
-  const running = work([{ number: 4, rows: ['R-RUN'], changed: null }]);
-  assert.deepEqual(runPlan({ start: [{ id: 'R-1' }], byId, work: running }).unknown, ['#4 (R-RUN): its row lists no files and its changed files could not be read']);
-  // With its changed files read, they are its file set.
-  const read = runPlan({ start: [{ id: 'R-1' }], byId, work: work([{ number: 4, rows: ['R-RUN'], changed: ['src/b.mjs'] }]) });
-  assert.deepEqual([read.unknown, read.start, read.grows], [[], ['R-1'], ['#4']]);
+  // Running work whose row lists only a pattern is known by the folder the pattern reaches, its changes read or not:
+  // a ready row with a file in that folder is not started beside it (it was, once the running work had changed a file).
+  for (const changed of [null, [], ['src/b.mjs'], ['test/t.mjs']]) {
+    const p = runPlan({ start: [{ id: 'R-1' }], byId, work: work([{ number: 4, rows: ['R-RUN'], changed }]) });
+    assert.deepEqual([p.unknown, p.start, p.grows, p.clash.map((c) => [c.id, c.with])], [[], [], [], [['R-1', 'R-RUN']]], JSON.stringify(changed));
+  }
 });
 
 test('ready: a leftover worktree counts as landed only when provable: merged, HEAD within its head commit, nothing uncommitted', async () => {

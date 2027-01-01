@@ -134,159 +134,137 @@ test('go to live: the trigger\'s go date to the merge its last receipt names, in
 
 // ---------- top card taken ----------
 
-test('top card: each day\'s first record against the next pull request opened that names a row; no record is "not recorded"', () => {
+// A look, as ready.mjs writes it; a pull request opened for a row; the day's verdict, in short.
+const lookAt = (day, hour, top, start, o = {}) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top, ready: o.ready ?? [...new Set([top, ...start].filter(Boolean))], start, prsKnown: true, ...o });
+const opens = (n, day, hour, id, o = {}) => ({ number: n, createdAt: at(day, hour), body: `Row: ${id}`, ...o });
+const verdicts = (records, prs, o = {}) => topCardTaken(records, prs, { repo: 'o/r', ...win, ...o }).days.map((d) => [d.day, d.taken, d.unjudged, d.tops.map((t) => `${t.row}${t.number ? ` #${t.number}` : ''}`).join(' '), d.offList.map((x) => `${x.row} #${x.number}`).join(' ')]);
+
+test('top card: the whole day, in no order: every top row the list said to start was started, and nothing off the list', () => {
+  // The list says start R-T and R-B and the front door starts both. Which pull request opens first is noise.
+  const both = [lookAt(3, 8, 'R-T', ['R-T', 'R-B'])];
+  assert.deepEqual(verdicts(both, [opens(40, 3, 9, 'R-B'), opens(41, 3, 10, 'R-T')]), [['2026-12-03', true, false, 'R-T #41', '']], 'R-B opened first');
+  assert.deepEqual(verdicts(both, [opens(40, 3, 9, 'R-T'), opens(41, 3, 10, 'R-B')]), [['2026-12-03', true, false, 'R-T #40', '']], 'R-T opened first');
+  // The top row on the start list and never started that day: not taken, whatever else was started.
+  assert.deepEqual(verdicts(both, [opens(40, 3, 9, 'R-B')]), [['2026-12-03', false, false, 'R-T', '']]);
+  assert.deepEqual(verdicts(both, []), [['2026-12-03', false, false, 'R-T', '']]);
+  // Started the next day: not that day (the limit the page states).
+  assert.deepEqual(verdicts(both, [opens(40, 4, 1, 'R-T')]), [['2026-12-03', false, false, 'R-T', '']]);
+  // A pull request opened before the look is not a start after it.
+  assert.deepEqual(verdicts(both, [opens(39, 3, 7, 'R-T')]), [['2026-12-03', false, false, 'R-T', '']]);
+});
+
+test('top card: every look of the day counts: an empty first look, then a later look that holds the top row and names another', () => {
+  // 8:00: nothing may start (running work unknown). 10:00: the list holds R-T and says start R-B. R-B is started.
+  const looks = [lookAt(4, 8, 'R-T', [], { ready: ['R-T', 'R-B'] }), lookAt(4, 10, 'R-T', ['R-B'])];
+  assert.deepEqual(verdicts(looks, [opens(40, 4, 11, 'R-B')]), [['2026-12-04', null, 'none-offered', '', '']], 'doing what the list said is never not taken');
+  // A third look offers R-T; it is started in the evening, after other pull requests: taken.
+  const later = [...looks, lookAt(4, 14, 'R-T', ['R-T'])];
+  assert.deepEqual(verdicts(later, [opens(40, 4, 11, 'R-B'), opens(41, 4, 20, 'R-T')]), [['2026-12-04', true, false, 'R-T #41', '']]);
+  assert.deepEqual(verdicts(later, [opens(40, 4, 11, 'R-B')]), [['2026-12-04', false, false, 'R-T', '']]);
+  // Two different top rows offered in one day (the first was started, the next became top): both must be started.
+  const two = [lookAt(5, 8, 'R-1', ['R-1']), lookAt(5, 13, 'R-2', ['R-2'])];
+  assert.deepEqual(verdicts(two, [opens(40, 5, 9, 'R-1'), opens(41, 5, 14, 'R-2')]), [['2026-12-05', true, false, 'R-1 #40 R-2 #41', '']]);
+  assert.deepEqual(verdicts(two, [opens(40, 5, 9, 'R-1')]), [['2026-12-05', false, false, 'R-1 #40 R-2', '']]);
+  // The same top row in several looks is one top row.
+  assert.deepEqual(verdicts([lookAt(6, 8, 'R-1', ['R-1']), lookAt(6, 9, 'R-1', ['R-1'])], [opens(40, 6, 10, 'R-1')]), [['2026-12-06', true, false, 'R-1 #40', '']]);
+});
+
+test('top card: started off the list: a row the last look before it did not say to start, while it said to start others', () => {
+  const held = [lookAt(7, 8, 'R-T', ['R-B'], { ready: ['R-T', 'R-B', 'R-C'] })];
+  // R-C was held by the list (not on the start list); starting it is off the list.
+  assert.deepEqual(verdicts(held, [opens(40, 7, 9, 'R-C')]), [['2026-12-07', false, false, '', 'R-C #40']]);
+  // So is the held top row itself: the list said to leave it (write its files list and look again first).
+  assert.deepEqual(verdicts(held, [opens(40, 7, 9, 'R-T')]), [['2026-12-07', false, false, '', 'R-T #40']]);
+  // Both the listed row and an unlisted one: still off the list.
+  assert.deepEqual(verdicts(held, [opens(40, 7, 9, 'R-B'), opens(41, 7, 10, 'R-C')]), [['2026-12-07', false, false, '', 'R-C #41']]);
+  // After a merge, merge-pr.mjs prints a fresh list that writes no line: the start is not judged against the old one.
+  assert.deepEqual(verdicts(held, [opens(40, 7, 9, 'R-B', { mergedAt: at(7, 10) }), opens(41, 7, 11, 'R-C')]), [['2026-12-07', null, 'none-offered', '', '']]);
+  // A later look that names R-C makes it on the list.
+  assert.deepEqual(verdicts([...held, lookAt(7, 10, 'R-T', ['R-C'])], [opens(41, 7, 11, 'R-C')]), [['2026-12-07', null, 'none-offered', '', '']]);
+  // The last look said to start nothing: a start then is not judged as off the list.
+  assert.deepEqual(verdicts([lookAt(8, 8, 'R-T', [], { ready: ['R-T', 'R-B'] })], [opens(40, 8, 9, 'R-B')]), [['2026-12-08', null, 'none-offered', '', '']]);
+  // Not starts: a pull request with no row, a follow-up for a row done before it opened, a replacement for a row an
+  // earlier pull request already named, and one opened before the day's first look.
+  const doneAt = new Map([['R-D', Date.parse(at(6, 12))]]);
+  const prs = [{ number: 38, createdAt: at(6, 10), body: 'Row: R-V' }, { number: 39, createdAt: at(7, 7), body: 'Row: R-E' }, { number: 40, createdAt: at(7, 9), body: 'No row: tooling' }, opens(41, 7, 9, 'R-D'), opens(42, 7, 9, 'R-V'), opens(43, 7, 9, 'R-B')];
+  assert.deepEqual(verdicts(held, prs, { doneAt }), [['2026-12-07', null, 'none-offered', '', '']]);
+});
+
+test('top card: following the real list never counts as not taken, whatever held the top row back', () => {
+  // Through the real tools: runPlan decides the start list, topRecordLine writes the line, readTopRecords reads it.
+  const row = (id, files) => [id, { id, what: id, status: 'building', ...(files ? { files } : {}) }];
+  const running = (prs) => ({ count: prs.length, prs, worktrees: [], why: null });
+  const look = (day, rows, work) => {
+    const start = rows.map(([id]) => ({ id }));
+    const plan = runPlan({ start, byId: new Map(rows), work });
+    const line = topRecordLine({ repo: 'o/r', start, plan, prsKnown: true }, new Date(at(day, 8)));
+    return { plan, rec: readTopRecords(`${line}\n`, NOW).records[0] };
+  };
+  // Open #7 names no row and has changed file a; the top row R-T lists a; R-B lists b.
+  const clash = look(9, [row('R-T', ['a']), row('R-B', ['b']), row('R-C', ['a'])], running([{ number: 7, rows: [], changed: ['a'] }]));
+  assert.deepEqual(clash.plan.start, ['R-B'], 'the list says start R-B, not the top row');
+  assert.deepEqual(verdicts([clash.rec], [opens(40, 9, 9, 'R-B')]), [['2026-12-09', null, 'none-offered', '', '']]);
+  assert.deepEqual(verdicts([clash.rec], [opens(41, 9, 9, 'R-C')]), [['2026-12-09', false, false, '', 'R-C #41']]);
+  // The top row lists no files, so it waits and the listed rows start.
+  const noFiles = look(10, [row('R-T'), row('R-B', ['b']), row('R-C', ['c'])], running([{ number: 7, rows: [], changed: ['z'] }]));
+  assert.deepEqual(noFiles.plan.start, ['R-B', 'R-C']);
+  assert.deepEqual(verdicts([noFiles.rec], [opens(40, 10, 9, 'R-C'), opens(41, 10, 10, 'R-B')]), [['2026-12-10', null, 'none-offered', '', '']]);
+  // The top row free to start: it and the row behind it, in either order, is taken; leaving it is not.
+  const free = look(11, [row('R-T', ['a']), row('R-B', ['b'])], running([]));
+  assert.deepEqual(free.plan.start, ['R-T', 'R-B']);
+  assert.deepEqual(verdicts([free.rec], [opens(40, 11, 9, 'R-B'), opens(41, 11, 10, 'R-T')]), [['2026-12-11', true, false, 'R-T #41', '']]);
+  assert.deepEqual(verdicts([free.rec], [opens(40, 11, 9, 'R-B')]), [['2026-12-11', false, false, 'R-T', '']]);
+});
+
+test('top card: days not judged: no look read GitHub, no start list on the lines, the day not over, a top row already merged, nothing ready', () => {
   const lines = [
-    { at: at(3, 8), repo: 'o/r', top: 'R-1', ready: ['R-1', 'R-2'], prsKnown: true },
-    { at: at(3, 15), repo: 'o/r', top: 'R-9', ready: ['R-9'], prsKnown: true }, // later the same day: not the day's first
-    { at: at(4, 8), repo: 'o/r', top: 'R-2', ready: ['R-2', 'R-3'], prsKnown: true },
-    { at: at(5, 8), repo: 'o/r', top: null, ready: [], prsKnown: true },
-    { at: at(6, 8), repo: 'o/r', top: 'R-7', ready: ['R-7'], prsKnown: true },
-    { at: at(3, 7), repo: 'other/x', top: 'R-5', ready: ['R-5'], prsKnown: true },
-    // Made without reading GitHub: R-8 may already be in a pull request, so the day is not judged, even with a
-    // known line later that day.
-    { at: at(7, 8), repo: 'o/r', top: 'R-8', ready: ['R-8', 'R-3'], prsKnown: false },
-    { at: at(7, 9), repo: 'o/r', top: 'R-3', ready: ['R-3'], prsKnown: true },
-    { at: at(8, 8), repo: 'o/r', top: 'R-4', ready: ['R-4'] }, // no prsKnown field: counts as not read
+    { at: at(3, 8), repo: 'o/r', top: 'R-8', ready: ['R-8'], start: ['R-8'], prsKnown: false }, // made without reading GitHub
+    { at: at(4, 8), repo: 'o/r', top: 'R-4', ready: ['R-4'], start: ['R-4'] }, // no prsKnown field: counts as not read
+    { at: at(5, 8), repo: 'o/r', top: 'R-5', ready: ['R-5'], prsKnown: true }, // written before the start list was recorded
+    { at: at(6, 8), repo: 'o/r', top: null, ready: [], start: [], prsKnown: true }, // nothing ready
+    { at: at(7, 8), repo: 'o/r', top: 'R-DONE', ready: ['R-DONE', 'R-N'], start: ['R-DONE', 'R-N'], prsKnown: true }, // stale: merged a minute before
+    { at: at(8, 8), repo: 'o/r', top: 'R-9', ready: ['R-9'], start: ['R-9'], prsKnown: false }, // unread, then ...
+    { at: at(8, 9), repo: 'o/r', top: 'R-3', ready: ['R-3'], start: ['R-3'], prsKnown: true }, // ... a look that read GitHub: judged on it
+    { at: at(20, 9), repo: 'o/r', top: 'R-2', ready: ['R-2'], start: ['R-2'], prsKnown: true }, // today (NOW is the 20th at noon)
+    { at: at(3, 7), repo: 'other/x', top: 'R-1', ready: ['R-1'], start: ['R-1'], prsKnown: true }, // another repository
   ].map((x) => JSON.stringify(x));
   const { records, bad } = readTopRecords([...lines, 'not json', '{"at":"x","repo":"o/r"}', ''].join('\n'));
   assert.equal(records.length, 9);
   assert.equal(bad, 2);
-  const prs = [
-    { number: 30, createdAt: at(3, 9), body: 'Row: R-1' },
-    { number: 31, createdAt: at(4, 7), body: 'No row: tooling' },
-    { number: 32, createdAt: at(4, 9), body: 'Row: R-3' },
-    { number: 33, createdAt: at(7, 10), body: 'Row: R-3' },
-    { number: 34, createdAt: at(8, 10), body: 'Row: R-6' },
-  ];
-  const r = topCardTaken(records, prs, { repo: 'o/r', ...win });
-  assert.deepEqual(r.days.map((d) => [d.day, d.top, d.started?.row ?? null, d.taken, d.unjudged]), [
-    ['2026-12-03', 'R-1', 'R-1', true, false],
-    ['2026-12-04', 'R-2', 'R-3', false, false],
-    ['2026-12-05', null, null, null, false],
-    // #33 names R-3, which #32 already started, and #34 names R-6, which the 6th's list did not offer: no start yet.
-    ['2026-12-06', 'R-7', null, null, false],
-    ['2026-12-07', 'R-8', null, null, 'no-github'],
-    ['2026-12-08', 'R-4', null, null, 'no-github'],
+  const doneAt = new Map([['R-DONE', Date.parse(at(7, 7, 59))]]);
+  const r = topCardTaken(records, [opens(40, 7, 9, 'R-N'), opens(41, 8, 10, 'R-3'), opens(42, 20, 10, 'R-2')], { repo: 'o/r', ...win, doneAt });
+  assert.deepEqual(r.days.map((d) => [d.day, d.taken, d.unjudged]), [
+    ['2026-12-03', null, 'no-github'],
+    ['2026-12-04', null, 'no-github'],
+    ['2026-12-05', null, 'no-start'],
+    ['2026-12-06', null, 'none-offered'],
+    ['2026-12-07', null, 'none-offered'],
+    ['2026-12-08', true, false],
+    ['2026-12-20', null, 'not-over'],
   ]);
-  assert.deepEqual([r.recorded, r.compared, r.taken, r.unjudged], [6, 2, 1, 2]);
+  assert.deepEqual([r.recorded, r.compared, r.taken, r.unjudged], [7, 1, 1, 6]);
+});
+
+test('top card: the page names each day not taken and why, each day not judged and why, and every sentence of how it is counted', () => {
+  const records = [lookAt(3, 8, 'R-T', ['R-T', 'R-B']), lookAt(4, 8, 'R-T', ['R-T']), lookAt(5, 8, 'R-U', ['R-B'], { ready: ['R-U', 'R-B', 'R-C'] }), lookAt(6, 8, 'R-U', ['R-B'], { ready: ['R-U', 'R-B'] }), { ...lookAt(7, 8, 'R-9', ['R-9']), prsKnown: false }];
+  const r = topCardTaken(records, [opens(40, 3, 9, 'R-B'), opens(41, 3, 10, 'R-T'), opens(42, 5, 9, 'R-C'), opens(43, 6, 9, 'R-B')], { repo: 'o/r', ...win });
+  assert.deepEqual([r.recorded, r.compared, r.taken, r.unjudged], [5, 3, 1, 2]);
   const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: { ...r, bad: 0 }, days: 20, topFile: '/f' } }).join('\n');
-  assert.match(page, /\*\*1\*\* of 2 days the next card started was the one on top/);
-  assert.match(page, /2026-12-07 \(could not be judged: the first look that day was made without reading GitHub/);
-  assert.doesNotMatch(page, /Not the top: .*2026-12-07/);
+  assert.match(page, /\*\*Top card taken:\*\* \*\*1\*\* of 3 days every top row the list said to start was started that day, and nothing was started off the list \(5 days recorded of 20 in the month\)\./);
+  assert.match(page, /Not taken: 2026-12-04 \(top row offered and not started: R-T\); 2026-12-05 \(started off the list: R-C \(#42\)\)\./);
+  assert.match(page, /Not judged: 2026-12-06 \(no look put its top row on the start list \(the list held it back, or nothing was ready\), and nothing was started off the list\); 2026-12-07 \(no look that day read GitHub, so a row already in a pull request may have been on top\)\./);
+  assert.match(page, /The day is judged whole, and the order pull requests open in does not matter\. Every look of the day counts if it read GitHub\./);
+  assert.match(page, /So starting what the list says to start, in any order, never counts as not taken\./);
+  assert.doesNotMatch(page, /next card started|first look|first line/);
 });
 
-test('top card: following ready.mjs never lowers the score, whatever held the top row back (one rule: was the top row on the start list?)', () => {
-  // Each case goes through the real list: runPlan decides the start list, topRecordLine writes the day's line,
-  // readTopRecords reads it back, topCardTaken judges the day.
-  const row = (id, files) => [id, { id, what: id, status: 'building', ...(files ? { files } : {}) }];
-  const running = (prs) => ({ count: prs.length, prs, worktrees: [], why: null });
-  const look = (day, rows, work) => {
-    const byId = new Map(rows);
-    const start = rows.map(([id]) => ({ id }));
-    const plan = runPlan({ start, byId, work });
-    const line = topRecordLine({ repo: 'o/r', start, plan, prsKnown: true }, new Date(at(day, 8)));
-    return { plan, line, rec: readTopRecords(`${line}\n`, NOW).records[0] };
-  };
-  const judge = (rec, prs) => topCardTaken([rec], prs, { repo: 'o/r', ...win }).days.map((d) => [d.started?.row ?? null, d.taken, d.unjudged])[0];
-  const opens = (n, day, id) => ({ number: n, createdAt: at(day, 9), body: `Row: ${id}` });
-
-  // The clash case: open #7 names no row and has changed file a; the top row R-T lists a; R-B lists b.
-  const clash = look(3, [row('R-T', ['a']), row('R-B', ['b']), row('R-C', ['a'])], running([{ number: 7, rows: [], changed: ['a'] }]));
-  assert.deepEqual(clash.plan.start, ['R-B'], 'the list says start R-B, not the top row');
-  assert.equal(JSON.parse(clash.line).topOnStart, false);
-  assert.deepEqual(judge(clash.rec, [opens(40, 3, 'R-B')]), ['R-B', null, 'top-held'], 'doing what the list said is not judged');
-  assert.deepEqual(judge(clash.rec, [opens(41, 3, 'R-C')]), ['R-C', false, false], 'a row the list did not name: not taken');
-  assert.deepEqual(judge(clash.rec, [opens(42, 3, 'R-T')]), ['R-T', true, false], 'the top row itself: taken');
-
-  // The no-files case, by the same rule: the top row lists no files, so it waits and the listed rows start.
-  const noFiles = look(4, [row('R-T'), row('R-B', ['b']), row('R-C', ['c'])], running([{ number: 7, rows: [], changed: ['z'] }]));
-  assert.deepEqual(noFiles.plan.start, ['R-B', 'R-C']);
-  assert.equal(JSON.parse(noFiles.line).topOnStart, false);
-  assert.deepEqual(judge(noFiles.rec, [opens(43, 4, 'R-C')]), ['R-C', null, 'top-held']);
-  assert.deepEqual(judge(noFiles.rec, [opens(44, 4, 'R-T')]), ['R-T', true, false]);
-
-  // The top row on the start list: taken only if it was the one started, as before.
-  const free = look(5, [row('R-T', ['a']), row('R-B', ['b'])], running([]));
-  assert.deepEqual(free.plan.start, ['R-T', 'R-B']);
-  assert.equal(JSON.parse(free.line).topOnStart, true);
-  assert.deepEqual(judge(free.rec, [opens(45, 5, 'R-B')]), ['R-B', false, false]);
-  assert.deepEqual(judge(free.rec, [opens(46, 5, 'R-T')]), ['R-T', true, false]);
-
-  // Nothing on the start list (running work whose files can't be known): starting anything but the top is not taken.
-  const blocked = look(6, [row('R-T', ['a']), row('R-B', ['b'])], running([{ number: 8, rows: [], changed: null }]));
-  assert.deepEqual(blocked.plan.start, []);
-  assert.deepEqual(judge(blocked.rec, [opens(47, 6, 'R-B')]), ['R-B', false, false]);
-
-  // Lines from before the field: read from the start list; with no start list either, not known, judged as before.
-  const old = (o) => readTopRecords(`${JSON.stringify({ at: at(7, 8), repo: 'o/r', top: 'R-T', ready: ['R-T', 'R-B'], prsKnown: true, ...o })}\n`, NOW).records[0];
-  assert.equal(old({ start: ['R-B'] }).topOnStart, false);
-  assert.equal(old({ start: ['R-T'] }).topOnStart, true);
-  assert.equal(old({}).topOnStart, null);
-  assert.deepEqual(judge(old({ start: ['R-B'] }), [opens(48, 7, 'R-B')]), ['R-B', null, 'top-held']);
-  assert.deepEqual(judge(old({}), [opens(49, 7, 'R-B')]), ['R-B', false, false]);
-
-  // On the page: the day is named as not judged, with why, and the count leaves it out.
-  const r = topCardTaken([clash.rec], [opens(40, 3, 'R-B')], { repo: 'o/r', ...win });
-  assert.deepEqual([r.compared, r.taken, r.unjudged], [0, 0, 1]);
-  const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: { ...r, bad: 0 }, days: 20, topFile: '/f' } }).join('\n');
-  assert.match(page, /Not compared: 2026-12-03 \(not judged: the list itself held its top row R-T back \(it was not on the start list\), and the card started, R-B \(#40\), is one the list said to start\)/);
-  assert.match(page, /Following the list never lowers this score: .*for whatever reason it gave \(no files list, a file shared with running work\)/);
-});
-
-test('top card: only a top row already merged when the look was made is skipped; one merged after it is still a card to take', () => {
-  const rec = (day, top, others, hour = 8) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top, ready: [top, ...others], prsKnown: true });
-  const records = [rec(10, 'R-DONE', ['R-NEXT']), rec(12, 'R-OPEN', ['R-OTHER']), rec(13, 'R-A', ['R-B'], 9), rec(16, 'R-QUICK', [])];
-  const prs = [
-    { number: 40, createdAt: at(10, 9), body: 'Row: R-NEXT' }, // started after the 10th's look
-    { number: 41, createdAt: at(12, 9), body: 'Row: R-OTHER' }, // started after the 12th's look
-    { number: 43, createdAt: at(13, 9, 30), body: 'Row: R-B' }, // the reviewer's case: R-B started first ...
-    { number: 44, createdAt: at(13, 10), body: 'Row: R-A' }, // ... then R-A, merged by 14:00 the same day
-    { number: 42, createdAt: at(16, 9), body: 'Row: R-QUICK' }, // taken, and finished the same day: still taken
-  ];
-  const doneAt = new Map([
-    ['R-DONE', Date.parse(at(10, 7, 59))], // merged a minute before the look, its tick not yet pulled: stale
-    ['R-OPEN', Date.parse(at(12, 12))], // merged after the look, after another card started: a real miss
-    ['R-A', Date.parse(at(13, 14))], // merged within the day, but started second: a real miss
-    ['R-QUICK', Date.parse(at(16, 15))],
-  ]);
-  const r = topCardTaken(records, prs, { repo: 'o/r', ...win, doneAt });
-  assert.deepEqual(r.days.map((d) => [d.day, d.taken, d.unjudged, d.started?.row ?? null]), [
-    ['2026-12-10', null, 'top-done', 'R-NEXT'],
-    ['2026-12-12', false, false, 'R-OTHER'],
-    ['2026-12-13', false, false, 'R-B'],
-    ['2026-12-16', true, false, 'R-QUICK'],
-  ]);
-  assert.deepEqual([r.compared, r.taken, r.unjudged], [3, 1, 1]);
-  const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: { ...r, bad: 0 }, days: 20, topFile: '/f' } }).join('\n');
-  assert.match(page, /2026-12-10 \(could not be judged: its top row R-DONE had already merged when the look was made/);
-  assert.match(page, /Not the top: 2026-12-12 top R-OPEN, started R-OTHER \(#41\); 2026-12-13 top R-A, started R-B \(#43\)\./);
-  assert.doesNotMatch(page, /Not the top: .*2026-12-10/);
-});
-
-test('top card: a follow-up for a done row and a replacement for a row already being built are not the next card started', () => {
-  const rec = { at: Date.parse(at(14, 8)), repo: 'o/r', top: 'R-T', ready: ['R-T', 'R-U', 'R-V'], prsKnown: true };
-  const prs = [
-    { number: 50, createdAt: at(13, 10), body: 'Row: R-V' }, // R-V already being built before the look
-    { number: 51, createdAt: at(14, 9), body: 'Row: R-D' }, // a follow-up for R-D, done on the 12th (and not offered)
-    { number: 52, createdAt: at(14, 10), body: 'Row: R-U' }, // R-U merged at 9:30, before this opened: a follow-up
-    { number: 53, createdAt: at(14, 11), body: 'Row: R-V' }, // a replacement for R-V, which #50 started
-    { number: 54, createdAt: at(14, 12), body: 'Row: R-T' }, // the first real start: the top card
-  ];
-  const doneAt = new Map([['R-D', Date.parse(at(12, 12))], ['R-U', Date.parse(at(14, 9, 30))]]);
-  const r = topCardTaken([rec], prs, { repo: 'o/r', ...win, doneAt });
-  assert.deepEqual(r.days.map((d) => [d.day, d.taken, d.started?.number ?? null]), [['2026-12-14', true, 54]]);
-  // Without #54, nothing startable has opened yet: not compared, rather than a miss.
-  const none = topCardTaken([rec], prs.filter((p) => p.number !== 54), { repo: 'o/r', ...win, doneAt });
-  assert.deepEqual(none.days.map((d) => [d.taken, d.started]), [[null, null]]);
-});
-
-test('top card record: ready.mjs\'s line names the repository, the top row and the list; no repository, no line', () => {
-  const line = JSON.parse(topRecordLine({ repo: 'o/r', start: [{ id: 'R-1' }, { id: 'R-2' }], prsKnown: true }, new Date(Date.UTC(2026, 11, 3, 8))));
-  assert.deepEqual(line, { at: '2026-12-03T08:00:00.000Z', repo: 'o/r', top: 'R-1', ready: ['R-1', 'R-2'], start: [], topOnStart: false, prsKnown: true });
+test('top card record: ready.mjs\'s line names the repository, the top row, the list and what to start; no repository, no line', () => {
+  const line = JSON.parse(topRecordLine({ repo: 'o/r', start: [{ id: 'R-1' }, { id: 'R-2' }], plan: { start: ['R-2'] }, prsKnown: true }, new Date(Date.UTC(2026, 11, 3, 8))));
+  assert.deepEqual(line, { at: '2026-12-03T08:00:00.000Z', repo: 'o/r', top: 'R-1', ready: ['R-1', 'R-2'], start: ['R-2'], prsKnown: true });
   assert.equal(JSON.parse(topRecordLine({ repo: 'o/r', start: [] }, new Date())).top, null);
   assert.equal(topRecordLine({ repo: null, start: [] }, new Date()), null);
   const { records } = readTopRecords(JSON.stringify(line));
-  assert.equal(records[0].top, 'R-1');
+  assert.deepEqual([records[0].top, records[0].start], ['R-1', ['R-2']]);
 });
 
 // ---------- the page ----------
@@ -361,7 +339,7 @@ test('scorecard end to end: the O9 section from fake GitHub answers, rows on dis
   assert.match(text, /\*\*Duplicate builds:\*\* \*\*1\*\* row named by more than one pull request, of 3 pull requests opened or merged in the month, or open \(R-A-1: #2, #3, #4, of which #4 closed unmerged\)/);
   assert.match(text, /\*\*Go to live:\*\* median \*\*the same day\*\* from the owner's go to the merge that ticked the row, longest the same day \(R-A-1\), over 1 row done in the month\./);
   assert.doesNotMatch(text, /From the row being written/);
-  assert.match(text, /\*\*Top card taken:\*\* \*\*1\*\* of 1 day the next card started was the one on top of READY TO START/);
+  assert.match(text, /\*\*Top card taken:\*\* \*\*0\*\* of 0 days every top row the list said to start was started that day, and nothing was started off the list \(1 day recorded of \d+ in the month\)\.\nNot judged: 2026-12-02 \(its lines carry no start list/);
   assert.doesNotMatch(text, /Time from go to live: not counted/);
   // The day's only look (8:00 on the 2nd) was recorded before ready.mjs wrote what to start: not judged.
   assert.match(text, /\*\*Ready work left idle:\*\* \*\*0\*\* row-days a row ready.mjs said to start was not started by the day's end, on 0 days of 0 judged/);
