@@ -37,7 +37,7 @@ const readyScriptPath = READY_SCRIPT;
 /**
  * Runs ready.mjs on the checkout. env: the child's environment (tests give it a throwaway HOME). It always runs with
  * NO_RECORD_ENV set: right after a merge the checkout has not pulled the tick, so the row just merged can top the list,
- * and that look is not one the scorecard's "top card taken" should read.
+ * and that look is not one the scorecard should read.
  */
 export const runReady = (checkoutDir, { env = process.env } = {}) => new Promise((resolve) => {
   execFile(process.execPath, [readyScriptPath, checkoutDir], { encoding: 'utf8', timeout: READY_TIMEOUT_MS, maxBuffer: 1024 * 1024, env: { ...env, [NO_RECORD_ENV]: '1' } }, (e, stdout, stderr) => {

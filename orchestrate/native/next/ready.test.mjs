@@ -236,10 +236,11 @@ test('main: with a record file it adds one dated top-card line; a line it cannot
   assert.equal(wrote.length, 1);
   assert.equal(wrote[0][0], '/x/ready-top.jsonl');
   assert.equal(wrote[0][1].repo, REPO);
-  assert.ok('top' in wrote[0][1] && Array.isArray(wrote[0][1].ready));
+  assert.ok('top' in wrote[0][1] && Array.isArray(wrote[0][1].start) && Array.isArray(wrote[0][1].inProgress));
+  assert.ok(!('ready' in wrote[0][1]), 'the whole ready list was read only by the retired top-card figure');
   const warned = [];
   assert.equal(await main([root], { io, print: () => {}, warn: (l) => warned.push(l), stuckFile: NO_STUCK, recordFile: '/x/r.jsonl', append: () => { throw new Error('disk full'); } }), 0);
-  assert.match(warned.join('\n'), /top card could not be recorded in \/x\/r\.jsonl \(disk full\)/);
+  assert.match(warned.join('\n'), /the day's record line could not be written to \/x\/r\.jsonl \(disk full\)/);
   // No record file (every other caller): nothing is written.
   assert.equal(await main([root], { io, print: () => {}, stuckFile: NO_STUCK, append: () => { throw new Error('must not write'); } }), 0);
 });
@@ -575,6 +576,8 @@ test('ready: running work is the open pull requests but roadmap ticks, plus help
     ['bob/r-w-2-work', ['R-W-2'], ['lib/w.mjs', 'src/x.mjs', 'notes/', 'new.mjs', 'old.mjs']],
     ['wt-logged', ['R-C'], null],
   ]);
+  // The day's record line names the rows being built in worktrees, so the scorecard does not count them as idle.
+  assert.deepEqual(JSON.parse(topRecordLine(r, io.now())).inProgress, ['R-W-2', 'R-C']);
   assert.equal(r.plan.running, 3);
   // Rows being built in a worktree are in progress, never ready to start.
   assert.deepEqual(r.start.map((x) => x.id), ['R-A', 'R-B', 'R-D']);

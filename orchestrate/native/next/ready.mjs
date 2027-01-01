@@ -43,8 +43,8 @@
 // value for size, then unsized; ties to the earlier date). A row is late when its date is before today and it is open.
 //
 // Each run from the command line adds one dated line to ~/.bob/next/ready-top.jsonl (common.mjs topRecordFile): the
-// repository, the row that topped READY TO START (or none) and the whole list, so the scorecard can tell whether the
-// top card was the next one started (O9). That line is the only thing it writes; a line it can't write is said on
+// repository, the row that topped READY TO START (or none), the whole list, what it said to start now and the rows
+// helper worktrees were building, so the scorecard can count ready work left idle (O9). That line is the only thing it writes; a line it can't write is said on
 // stderr and the report still stands. merge-pr.mjs's after-merge run (review/ready-next.mjs) sets BOB_READY_NO_RECORD=1
 // and writes none: its checkout has not pulled the tick yet, so the row just merged can top that list.
 //
@@ -590,15 +590,14 @@ export function render(r) {
 }
 
 /**
- * The top-card record's line for one report, or null when the repository is not known. top and ready feed O9's "top
- * card taken"; start, what the "how to run" line told the front door to start now, feeds "ready work left idle".
- * Whether the top row is itself on that start list is what "top card taken" judges by: a top row the list holds back,
- * for whatever reason (no files list, a file shared with running work, anything added later), is never held against
- * the front door.
+ * The record line for one report, or null when the repository is not known. It feeds O9's "ready work left idle":
+ * top, the top-ranked ready row; start, what the "how to run" line told the front door to start now; inProgress, the
+ * rows helper worktrees are building with no pull request yet (a row being built is started, not idle).
  */
 export function topRecordLine(report, now) {
   if (!report.repo) return null;
-  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, ready: report.start.map((x) => x.id), start: report.plan?.start ?? [], prsKnown: report.prsKnown === true });
+  const inProgress = [...new Set([...(report.inWorktree ?? []).map((x) => x.id), ...(report.running?.worktrees ?? []).flatMap((w) => w.rows ?? [])])];
+  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, start: report.plan?.start ?? [], inProgress, prsKnown: report.prsKnown === true });
 }
 
 /** Adds one line to the record file, making its folder when needed. */
@@ -618,7 +617,7 @@ export async function main(argv = process.argv.slice(2), { io, fs = realFs, prin
   if (o.json) print(JSON.stringify(report, null, 2));
   else render(report).forEach((l) => print(l));
   const line = recordFile ? topRecordLine(report, io.now()) : null;
-  if (line) try { append(recordFile, line); } catch (e) { warn(`ready: the top card could not be recorded in ${recordFile} (${reason(e)})`); }
+  if (line) try { append(recordFile, line); } catch (e) { warn(`ready: the day's record line could not be written to ${recordFile} (${reason(e)})`); }
   return 0;
 }
 

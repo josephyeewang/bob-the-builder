@@ -69,8 +69,9 @@ export async function openPrsWithBodies(io, repo) {
 }
 
 /**
- * The top-card record: one JSON line per ready.mjs run ({ at, repo, top, ready, start, prsKnown }; start, what the "how
- * to run" line said to start now, from 23 Dec 2026); measures/scorecard.mjs reads it (O9).
+ * The top-card record: one JSON line per ready.mjs run ({ at, repo, top, start, inProgress, prsKnown }; start, what
+ * the "how to run" line said to start now, from 23 Dec 2026; inProgress, the rows helper worktrees were building, from
+ * 1 Jan 2027); measures/scorecard.mjs reads it (O9).
  */
 export const topRecordFile = (home) => join(home, '.bob', 'next', 'ready-top.jsonl');
 /** Set to 1 in ready.mjs's environment and it writes no top-card line (merge-pr's after-merge run, review/ready-next.mjs). */

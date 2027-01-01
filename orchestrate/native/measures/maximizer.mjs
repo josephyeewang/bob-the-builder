@@ -1,4 +1,4 @@
-// O9 "Keeps going" (design v4 pillar P6, the Maximizer): the five measures the monthly scorecard counts for it. Pure
+// O9 "Keeps going" (design v4 pillar P6, the Maximizer): the four measures the monthly scorecard counts for it. Pure
 // functions over what scorecard.mjs reads (merged, opened and open pull requests, the roadmap rows and the top-card
 // record ready.mjs writes); nothing here reads GitHub or writes anything. More work running at once is never counted
 // as a fault here (the owner, 1 Jan 2027): there is no fixed count of helpers, so there is no "over the cap" measure.
@@ -9,11 +9,11 @@
 //   duplicateBuilds(prs, { from, to })                   rows named by two or more open or merged pull requests
 //   goToLive(rows, merged, { repo, from, to })           rows done in the window: from the go date in the trigger to
 //                    the merge that ticked the row
-//   topCardTaken(records, prs, { repo, from, to })       per day: every top row the list said to start was started, nothing off the list
 //   readTopRecords(text)                                 the record file's lines (ready.mjs topRecordLine writes them)
 //   openSpans(prs, { to })                               when each pull request but a roadmap tick was open
 //   idleReady(records, prs, { repo, from, to, doneAt })  ready work left idle: every row ready.mjs said to start now
-//                    (its recorded `start` list) that nothing started by the day's end, with no ceiling
+//                    (its recorded `start` list) that had no pull request that day and was not seen in progress in a
+//                    worktree, with no ceiling, in rank order with the top-ranked row marked
 
 import { isStampStatus, checkState } from '../../ao/gate/github.mjs';
 import { approvalComment, rowsNamed } from '../review/merge-pr.mjs';
@@ -211,8 +211,10 @@ export function goToLive(rows, merged, { repo, from, to }) {
 }
 
 /**
- * The top-card record's lines → [{ at (ms), repo, top, ready, prsKnown }]; a line that can't be read is counted in
- * `bad`. prsKnown: the open pull requests were read when the line was made; a line without the field counts as not read.
+ * The top-card record's lines → [{ at (ms), repo, top, start, inProgress, prsKnown }]; a line that can't be
+ * read is counted in `bad`. prsKnown: the open pull requests were read when the line was made; a line without the
+ * field counts as not read. inProgress: the rows a helper worktree was building at that look, with no pull request yet
+ * (null on a line written before ready.mjs recorded it).
  */
 export function readTopRecords(text, now = new Date()) {
   const records = [];
@@ -223,74 +225,10 @@ export function readTopRecords(text, now = new Date()) {
       const x = JSON.parse(line);
       const at = pastTime(x.at, now.getTime());
       if (at === null || !str(x.repo)) throw new Error('no time or repository');
-      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, ready: Array.isArray(x.ready) ? x.ready.map(str) : [], start: Array.isArray(x.start) ? x.start.map(str) : null, prsKnown: x.prsKnown === true });    } catch { bad += 1; }
+      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, start: Array.isArray(x.start) ? x.start.map(str) : null, inProgress: Array.isArray(x.inProgress) ? x.inProgress.map(str) : null, prsKnown: x.prsKnown === true });
+    } catch { bad += 1; }
   }
   return { records, bad };
-}
-
-/**
- * Top card taken (O9), judged over the whole day and in no order: the most valuable ready work the list offered was
- * started, and nothing the list was holding back was started instead. With no fixed count, every row that shares no
- * file starts at once, so which pull request opens first is noise; and ready.mjs is run many times a day, so every
- * record line ("look") of the day counts, not the first.
- *
- * A look counts when it read GitHub (prsKnown) and carries a start list. It OFFERS its top row when that row is on its
- * own start list and was not already finished when the look was made (doneAt, a list printed on a
- * checkout that had not pulled the tick). An offered top is STARTED when a pull request naming it opens from that look
- * to the day's end, before or after any other pull request. A pull request is OFF THE LIST when the row it starts (it
- * is the first to name the row, which was not done by then) was not on the start list of the last counted look before
- * it, that list named other rows, and no pull request merged between that look and its opening: a merge makes
- * merge-pr.mjs print a fresh list that writes no record line, so after one the start is not judged against a stale list.
- *
- * taken: every top offered that day was started, and nothing was started off the list.
- * not taken: an offered top was not started by the day's end, or something was started off the list.
- * not judged: no look that day offered its top (the list held it back, whatever the reason, or nothing was ready) and
- *   nothing was started off the list ('none-offered'); no look read GitHub ('no-github'); no look carries a start list
- *   ('no-start'); the day is not over ('not-over').
- * So doing exactly what the list says is never "not taken": starting the rows on the start list, in any order, with
- * a top row the list holds back left alone, is taken or not judged.
- * → { days: [{ day, looks, tops: [{ row, number | null }], offList: [{ row, number }], taken: bool | null,
- *     unjudged: false | why }], recorded, compared, taken, unjudged }
- */
-export function topCardTaken(records, prs, { repo, from, to, doneAt = new Map() }) {
-  const mine = records.filter((r) => r.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(r.at, { from, to })).sort((a, b) => a.at - b.at);
-  const byDay = new Map();
-  for (const r of mine) { const d = localDay(new Date(r.at)); if (!byDay.has(d)) byDay.set(d, []); byDay.get(d).push(r); }
-  const opened = prs.map((p) => ({ number: p.number, at: readTime(p.createdAt, to), rows: rowsNamed(p.body) }))
-    .filter((p) => p.at !== null && p.rows.length).sort((a, b) => a.at - b.at || a.number - b.number);
-  // The first pull request to name each row: a later one naming it (a replacement, a follow-up) did not start it.
-  const firstPr = new Map();
-  for (const p of opened) for (const id of p.rows) if (!firstPr.has(id)) firstPr.set(id, p.number);
-  const merges = prs.map((p) => readTime(p.mergedAt, to)).filter((t) => t !== null).sort((a, b) => a - b);
-  const mergedBetween = (a, b) => merges.some((t) => t > a && t <= b);
-  const days = [];
-  for (const [day, all] of byDay) {
-    const dayEnd = addDays(dayStart(day), 1).getTime();
-    const looks = all.filter((r) => r.prsKnown && Array.isArray(r.start));
-    const skip = !all.some((r) => r.prsKnown) ? 'no-github' : !looks.length ? 'no-start' : dayEnd > to.getTime() ? 'not-over' : false;
-    if (skip) { days.push({ day, looks: all.length, tops: [], offList: [], taken: null, unjudged: skip }); continue; }
-    const today = opened.filter((p) => p.at >= looks[0].at && p.at < dayEnd);
-    // Each row a look offered as its top, from the first look that offered it.
-    const tops = [];
-    for (const r of looks) {
-      if (!r.top || !r.start.includes(r.top) || tops.some((t) => t.row === r.top)) continue;
-      if (doneAt.has(r.top) && doneAt.get(r.top) <= r.at) continue;
-      tops.push({ row: r.top, number: today.find((p) => p.at >= r.at && p.rows.includes(r.top))?.number ?? null });
-    }
-    const offList = [];
-    for (const p of today) {
-      const look = looks.filter((r) => r.at <= p.at).at(-1);
-      if (!look.start.length || mergedBetween(look.at, p.at)) continue;
-      for (const id of p.rows) {
-        if (firstPr.get(id) !== p.number || (doneAt.has(id) && doneAt.get(id) <= p.at) || look.start.includes(id)) continue;
-        offList.push({ row: id, number: p.number });
-      }
-    }
-    if (!tops.length && !offList.length) { days.push({ day, looks: all.length, tops, offList, taken: null, unjudged: 'none-offered' }); continue; }
-    days.push({ day, looks: all.length, tops, offList, taken: tops.every((t) => t.number !== null) && !offList.length, unjudged: false });
-  }
-  const compared = days.filter((d) => d.taken !== null);
-  return { days, recorded: days.length, compared: compared.length, taken: compared.filter((d) => d.taken).length, unjudged: days.filter((d) => d.unjudged).length };
 }
 
 // An end time is read as given: a merge or close after the window still ends a span that began inside it.
@@ -325,25 +263,35 @@ export function openSpans(prs, { to }) {
  * with a ready.mjs record for `repo`, the day's last record is the day's final look; its `start` list is what the "how
  * to run" line said to start now: every ready row shown to share no file with running work or with the others, with
  * no fixed count (a row it said to wait on is never on it). Every row on
- * that list counts as idle when no pull request opened from the look to the day's end names it and it was not already
- * done by then (doneAt: Map id → ms of its ticking merge, as topCardTaken reads it). There is no ceiling: six rows
- * listed and none started is six idle row-days. Not judged, never guessed: a day whose last record has no `start`
+ * that list counts as idle unless a pull request naming it was opened that day, some look that day recorded it as in
+ * progress in a helper worktree (`inProgress`: a row being built with no pull request yet is started, not idle), or
+ * it was already done by the day's end (doneAt: Map id → ms of its ticking merge). There is no ceiling: six rows
+ * listed and none started is six idle row-days. `idle` keeps the start list's rank order and `top` is the look's
+ * top-ranked row, so the page can mark a top row left idle. Not judged, never guessed: a day whose last record has no `start`
  * (written before ready.mjs recorded it), one made without reading GitHub, and a day not over yet.
- * → { days: [{ day, start: [id], idle: [id], unjudged: false | 'no-start' | 'no-github' | 'not-over' }], recorded,
+ * → { days: [{ day, top, start: [id], idle: [id], unjudged: false | 'no-start' | 'no-github' | 'not-over' }], recorded,
  *     judged, idleRowDays, daysWithIdle, unplaced: [number] (no readable opening or closing time: not seen as a start) }
  */
 export function idleReady(records, prs, { repo, from, to, doneAt = new Map() }) {
   const { spans, unplaced } = openSpans(prs, { to });
   const lastOfDay = new Map();
-  for (const r of records.filter((x) => x.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(x.at, { from, to })).sort((a, b) => a.at - b.at)) lastOfDay.set(localDay(new Date(r.at)), r);
+  // Every row any look of the day saw in progress in a worktree.
+  const building = new Map();
+  for (const r of records.filter((x) => x.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(x.at, { from, to })).sort((a, b) => a.at - b.at)) {
+    const d = localDay(new Date(r.at));
+    lastOfDay.set(d, r);
+    if (!building.has(d)) building.set(d, new Set());
+    for (const id of r.inProgress ?? []) building.get(d).add(id);
+  }
   const days = [];
   for (const [day, r] of lastOfDay) {
     const dayEnd = addDays(dayStart(day), 1).getTime();
     const skip = !Array.isArray(r.start) ? 'no-start' : !r.prsKnown ? 'no-github' : dayEnd > to.getTime() ? 'not-over' : false;
-    if (skip) { days.push({ day, start: r.start ?? [], idle: [], unjudged: skip }); continue; }
-    const taken = new Set(spans.filter((s) => s.start >= r.at && s.start < dayEnd).flatMap((s) => s.rows));
-    const idle = r.start.filter((id) => !taken.has(id) && !(doneAt.has(id) && doneAt.get(id) < dayEnd));
-    days.push({ day, start: r.start, idle, unjudged: false });
+    if (skip) { days.push({ day, top: r.top, start: r.start ?? [], idle: [], unjudged: skip }); continue; }
+    const dayBegin = dayStart(day).getTime();
+    const taken = new Set(spans.filter((s) => s.start >= dayBegin && s.start < dayEnd).flatMap((s) => s.rows));
+    const idle = r.start.filter((id) => !taken.has(id) && !building.get(day).has(id) && !(doneAt.has(id) && doneAt.get(id) < dayEnd));
+    days.push({ day, top: r.top, start: r.start, idle, unjudged: false });
   }
   const judged = days.filter((d) => !d.unjudged);
   return { days, recorded: days.length, judged: judged.length, idleRowDays: judged.reduce((n, d) => n + d.idle.length, 0), daysWithIdle: judged.filter((d) => d.idle.length).length, unplaced };
