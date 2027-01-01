@@ -320,7 +320,7 @@ test('ready work left idle: judged against the start list ready.mjs recorded; ro
   const rec = (day, hour, ready, start, prsKnown = true) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top: ready[0] ?? null, ready, start, prsKnown });
   const records = [
     rec(2, 8, ['R-1'], ['R-1']), // replaced by the day's last look
-    // ready.mjs said to start nothing (unknown running work, or the machine was overloaded): start is empty, 0 idle.
+    // ready.mjs said to start nothing (running work whose files are not known): start is empty, 0 idle.
     rec(2, 15, ['R-OR-09', 'R-BP-4'], []),
     // 0 running, 3 unlisted rows: ready.mjs said start the top one alone; it was started, so 0 idle.
     rec(3, 9, ['R-U1', 'R-U2', 'R-U3'], ['R-U1']),

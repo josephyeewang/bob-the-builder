@@ -286,8 +286,8 @@ test('runPlan: no fixed count: every ready row sharing no file with running work
   assert.deepEqual(p.sideBySide, ['R-1', 'R-2', 'R-3', 'R-4', 'R-5', 'R-6']);
   assert.deepEqual(p.start, ['R-1', 'R-2', 'R-3', 'R-4', 'R-5', 'R-6'], 'all six start: no slice to free slots');
   assert.deepEqual(p.clash, [{ id: 'R-X', file: 'docs/page.md', with: 'R-2' }, { id: 'R-Y', file: 'src/c.mjs', with: 'R-RUN' }]);
-  assert.equal(p.hold, null);
-  assert.ok(!('cap' in p) && !('free' in p));
+  assert.equal(p.busyMachine, null);
+  assert.ok(!('cap' in p) && !('free' in p) && !('hold' in p));
   const text = planLines(p, running).join('\n');
   assert.match(text, /how to run: Can run side by side now: R-1, R-2, R-3, R-4, R-5, R-6 \(no shared files\); running: 4 \(#9, #10, #11, #12\); start: R-1, R-2, R-3, R-4, R-5, R-6/);
   assert.match(text, /not side by side: R-X shares docs\/page\.md with R-2/);
@@ -305,8 +305,16 @@ test('runPlan: a row with no files: starts only alone, and never holds back the 
     assert.deepEqual([p.start, p.alone], [['R-2', 'R-4'], ['R-1', 'R-3']]);
     const text = planLines(p, running).join('\n');
     assert.match(text, /how to run: Can run side by side now: R-2, R-4 \(no shared files\); running: \d.*; start: R-2, R-4/);
-    assert.match(text, /\n {2}runs alone: R-1, R-3: add a files list to run it side by side/);
+    // The top row waits only for its files list: its own line, the row named first, an instruction to act on now.
+    assert.equal(p.topAlone, 'R-1');
+    assert.match(text, /\n {2}R-1 is the top row and is waiting only because it has no files list: write its files: list now \(Rule 34\), then it starts side by side\n {2}runs alone: R-3: add a files list to run it side by side/);
   }
+  // A no-files row that is not on top gets no such line: only the "runs alone" one.
+  const lower = runPlan({ start: [{ id: 'R-2' }, { id: 'R-1' }], byId, work: work() });
+  assert.equal(lower.topAlone, null);
+  const lowerText = planLines(lower, work()).join('\n');
+  assert.doesNotMatch(lowerText, /is the top row/);
+  assert.match(lowerText, /runs alone: R-1: add a files list to run it side by side/);
   // Only rows with no files, nothing running: the top one starts, alone.
   const only = [{ id: 'R-1' }, { id: 'R-3' }];
   const idle = runPlan({ start: only, byId, work: work() });
@@ -314,13 +322,19 @@ test('runPlan: a row with no files: starts only alone, and never holds back the 
   const quiet = planLines(idle, work()).join('\n');
   assert.match(quiet, /how to run: R-1: files not listed — runs alone; running: 0; start: R-1/);
   assert.match(quiet, /runs alone: R-3: add a files list to run it side by side/);
-  // Something running, even with its files listed: it waits, and says how to stop waiting.
+  assert.doesNotMatch(quiet, /is the top row/, 'it starts, so it is not waiting');
+  // Something running, even with its files listed: it waits, and its line says what to do now.
   const busy = work([{ number: 4, rows: ['R-RUN'], changed: null }]);
   const p = runPlan({ start: only, byId, work: busy });
   assert.deepEqual(p.start, []);
   const waits = planLines(p, busy).join('\n');
   assert.match(waits, /how to run: R-1: files not listed — runs alone; running: 1 \(#4\); start: nothing until running work finishes \(R-1 runs alone\)/);
-  assert.match(waits, /runs alone: R-1, R-3: add a files list to run it side by side/);
+  assert.match(waits, /\n {2}R-1 is the top row and is waiting only because it has no files list: write its files: list now \(Rule 34\), then it starts side by side\n {2}runs alone: R-3: add a files list to run it side by side/);
+  // Beside running work whose files are not known, the files list is not the only thing it waits on: no such line.
+  const blocked = work([{ number: 5, rows: [], changed: [] }]);
+  const notOnly = planLines(runPlan({ start: only, byId, work: blocked }), blocked).join('\n');
+  assert.doesNotMatch(notOnly, /is the top row/);
+  assert.match(notOnly, /runs alone: R-1, R-3: add a files list to run it side by side/);
 });
 
 test('runPlan: running work is unknown, and blocks side-by-side starts, only with no row files and no changed file that can be read', () => {
@@ -369,37 +383,44 @@ test('runPlan: running work\'s file set is its row files plus what it has change
   assert.deepEqual([listed.unknown, listed.grows, listed.start], [[], [], ['R-1', 'R-2', 'R-3', 'R-4']]);
 });
 
-test('the one hold: an overloaded machine (load above 1 per core) empties the start list and says so with the numbers', async () => {
+test('a busy machine (load above 1 per core) warns with the numbers and still starts every row: load never empties or shortens the start list', async () => {
   const os = (load, cores) => ({ loadavg: () => [load, 1, 1], cpus: () => Array.from({ length: cores }, () => ({})) });
   assert.deepEqual(machineLoad(os(9.456, 8)), { load: 9.46, cores: 8, over: true });
   assert.deepEqual(machineLoad(os(8, 8)), { load: 8, cores: 8, over: false }, 'exactly 1 per core is not over');
   assert.equal(machineLoad(os(2, 8)).over, false);
-  // Where load can't be read (Windows gives 0s), or the read throws, nothing is held.
+  // Where load can't be read (Windows gives 0s), or the read throws, nothing is said.
   assert.equal(machineLoad(os(0, 8)), null);
   assert.equal(machineLoad({ loadavg: () => { throw new Error('no'); }, cpus: () => [] }), null);
   assert.equal(machineLoad({ loadavg: () => [3], cpus: () => [] }), null);
   const byId = new Map([R('R-1', { files: ['a'] }), R('R-2', { files: ['b'] })].map((r) => [r.id, r]));
   const start = [{ id: 'R-1' }, { id: 'R-2' }];
-  const held = runPlan({ start, byId, work: work(), load: machineLoad(os(9.5, 8)) });
-  assert.deepEqual(held.start, []);
-  assert.deepEqual(held.hold, { load: 9.5, cores: 8 });
-  assert.match(planLines(held, work()).join('\n'), /how to run: Can run side by side now: R-1, R-2 \(no shared files\); running: 0; hold new starts: this machine is overloaded, load 9\.5 on 8 cores; run ready\.mjs again when it drops/);
-  for (const load of [null, machineLoad(os(0, 8)), machineLoad(os(7.9, 8))]) {
+  // Busy: warns and still starts. One helper's test run alone puts a Mac here, so a hold would be a cap of about one.
+  const warned = runPlan({ start, byId, work: work(), load: machineLoad(os(9.5, 8)) });
+  assert.deepEqual(warned.start, ['R-1', 'R-2']);
+  assert.deepEqual(warned.busyMachine, { load: 9.5, cores: 8 });
+  const lines = planLines(warned, work());
+  assert.equal(lines[0], '  how to run: Can run side by side now: R-1, R-2 (no shared files); running: 0; start: R-1, R-2');
+  assert.equal(lines[1], '  busy machine: load 9.5 on 8 cores; heavy test runs started now will be slow, so stagger them');
+  assert.doesNotMatch(lines.join('\n'), /hold new starts|overloaded/);
+  // At or under the core count, or not readable: nothing is printed, and the start list is the same.
+  for (const load of [null, machineLoad(os(0, 8)), machineLoad(os(7.9, 8)), machineLoad(os(8, 8))]) {
     const p = runPlan({ start, byId, work: work(), load });
-    assert.deepEqual([p.start, p.hold], [['R-1', 'R-2'], null]);
+    assert.deepEqual([p.start, p.busyMachine], [['R-1', 'R-2'], null]);
+    assert.doesNotMatch(planLines(p, work()).join('\n'), /busy machine/);
   }
   // Through ready() and main(): the machine is read only when an os is given (the command line gives node's).
   const { root, io } = runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'] });
   assert.deepEqual((await ready({ root, io })).plan.start, ['R-A', 'R-B']);
   const busy = await ready({ root, io, load: machineLoad(os(20, 8)) });
-  assert.deepEqual(busy.plan.start, []);
-  assert.equal(JSON.parse(topRecordLine(busy, io.now())).start.length, 0, 'a held look records no row to start, so none counts as idle');
+  assert.deepEqual(busy.plan.start, ['R-A', 'R-B']);
+  assert.deepEqual(JSON.parse(topRecordLine(busy, io.now())).start, ['R-A', 'R-B'], 'a busy look records the same rows to start');
   const out = [];
   assert.equal(await main([root], { io, print: (l) => out.push(l), stuckFile: NO_STUCK, os: os(20, 8) }), 0);
-  assert.match(out.join('\n'), /hold new starts: this machine is overloaded, load 20 on 8 cores; run ready\.mjs again when it drops/);
+  assert.match(out.join('\n'), /start: R-A, R-B\n {2}busy machine: load 20 on 8 cores; heavy test runs started now will be slow, so stagger them/);
   const calm = [];
   assert.equal(await main([root], { io, print: (l) => calm.push(l), stuckFile: NO_STUCK }), 0);
   assert.match(calm.join('\n'), /start: R-A, R-B/);
+  assert.doesNotMatch(calm.join('\n'), /busy machine/);
 });
 
 test('finish first: open pull requests to review or merge are a line above the start line, never a block on it', async () => {

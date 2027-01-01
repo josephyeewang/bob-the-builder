@@ -304,7 +304,7 @@ export function openSpans(prs, { to }) {
  * Ready work left idle (O9): the front door judged against what ready.mjs itself told it to start. For each local day
  * with a ready.mjs record for `repo`, the day's last record is the day's final look; its `start` list is what the "how
  * to run" line said to start now: every ready row shown to share no file with running work or with the others, with
- * no fixed count (a row it said to wait on, and any row on a look that held new starts, is never on it). Every row on
+ * no fixed count (a row it said to wait on is never on it). Every row on
  * that list counts as idle when no pull request opened from the look to the day's end names it and it was not already
  * done by then (doneAt: Map id → ms of its ticking merge, as topCardTaken reads it). There is no ceiling: six rows
  * listed and none started is six idle row-days. Not judged, never guessed: a day whose last record has no `start`

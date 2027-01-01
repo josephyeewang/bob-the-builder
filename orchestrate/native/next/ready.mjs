@@ -22,16 +22,18 @@
 // side only when no file is in both, nor in running work), what is running (every open pull request but a roadmap
 // tick, plus each worktree under .claude/worktrees with work not yet in a pull request), and which rows to start now.
 // There is no fixed count of helpers (the owner, 1 Jan 2027): every ready row that can be shown to share no file with
-// running work and with the other rows being started is on the start list. New starts are held for one live reason
-// only, and it is said with its numbers: the machine is overloaded (the 1-minute load average is above the number of
-// cores). A "finish first" line above it names the open pull requests to review or merge before starting more; it
+// running work and with the other rows being started is on the start list. Nothing about the machine ever
+// empties or shortens it: when the 1-minute load average is above the number of cores, one "busy machine" line warns
+// that heavy test runs started now will be slow, and every start is still listed (a hold on load would fire whenever
+// one helper runs its tests, a cap in practice). A "finish first" line above it names the open pull requests to review or merge before starting more; it
 // never empties the start list. Running work's files are its row's `files:` plus the files it has changed so far (a
 // pull request's changed files from GitHub; a worktree's commits against the default branch and its uncommitted
 // changes, from git). A set taken from changes so far can grow, and a collision then shows as a merge conflict, which
 // the line says. What is not known is never assumed safe: running work with no row files and no changed file that can
 // be read (nothing changed yet, or git or GitHub could not read it) blocks every side-by-side start, and is named with
 // why; a ready row with no `files:` starts only alone, when nothing is running and nothing else starts ("runs alone:
-// add a files list to run it side by side"), and never holds back the rows behind it that list theirs; a row a helper
+// add a files list to run it side by side"), and never holds back the rows behind it that list theirs; when it is the
+// top row and waits for that reason alone, its line tells the front door to write its files: list now; a row a helper
 // worktree is already building (its unpushed commits' Row: line, or its branch name) is moved to "in progress", never
 // offered. Rule 34's other tests (no shared or single-owner file, each reviewable alone) stay the front door's call.
 // And, when the review timer has written ~/.bob/review/stuck.json (review/stuck.mjs), a fourth:
@@ -165,9 +167,11 @@ export const sharesFile = (a, b) => {
 };
 
 /**
- * The machine's load, the one live reason new starts are held: the 1-minute load average against the number of cores.
- * Over 1 per core, more work is waiting than the machine has cores to run it. os: node's os module (tests pass their
- * own). → { load, cores, over } | null when it can't be read (os.loadavg() gives 0s on Windows): then nothing is held.
+ * The machine's load, for a warning only: the 1-minute load average against the number of cores. Over 1 per core,
+ * more work is waiting than the machine has cores to run it, so heavy test runs started now will be slow. It never
+ * holds a start: one helper's test run alone puts a Mac over it, so a hold would be a cap of about one. os: node's os
+ * module (tests pass their own). → { load, cores, over } | null when it can't be read (os.loadavg() gives 0s on
+ * Windows): then nothing is said.
  */
 export function machineLoad(os = nodeOs) {
   let load;
@@ -182,7 +186,7 @@ export function machineLoad(os = nodeOs) {
  * share no file with running work and with the other rows being started is started. When something is not known, it is
  * cautious and says so; it never assumes the work is safe to run side by side.
  *   start: READY TO START in rank order; byId: Map id → row (for its files:); work: runningWork's answer, or null when
- *   the open pull requests could not be read; load: machineLoad's answer, or null (not read: nothing is held for it).
+ *   the open pull requests could not be read; load: machineLoad's answer, or null (not read); it only warns.
  * Running work's files are its rows' files: plus the files it has changed so far (`changed`: a list, or null when they
  * could not be read). With its changes unread it is known only when every row it names lists files; with them read,
  * whenever the two together name any file. Otherwise it is unknown and blocks every side-by-side start: nothing can be
@@ -190,13 +194,14 @@ export function machineLoad(os = nodeOs) {
  * `grows` names the running work whose set rests on its changes so far (a row of its lists no files): it can grow.
  * A ready row with no files: starts only alone: when nothing is running and no row that lists files can start. It
  * never holds back the rows behind it. A row a worktree is already building is never offered (ready() moves it out of
- * READY TO START first; here it is skipped as a guard). The one hold: when the machine is overloaded, nothing starts.
- * → { running, unknown: [text], grows: [text], sideBySide: [id], alone: [id], clash: [{ id, file, with }],
- *     hold: null | { load, cores }, start: [id] }
+ * READY TO START first; here it is skipped as a guard). A busy machine (`busyMachine`) is a warning and changes
+ * nothing that starts. `topAlone` is the top ready row when it lists no files.
+ * → { running, unknown: [text], grows: [text], sideBySide: [id], alone: [id], topAlone: id | null,
+ *     clash: [{ id, file, with }], busyMachine: null | { load, cores }, start: [id] }
  */
 export function runPlan({ start, byId, work, load = null }) {
   const running = work ? work.count : null;
-  const out = { running, unknown: [], grows: [], sideBySide: [], alone: [], clash: [], hold: load?.over ? { load: load.load, cores: load.cores } : null, start: [] };
+  const out = { running, unknown: [], grows: [], sideBySide: [], alone: [], topAlone: null, clash: [], busyMachine: load?.over ? { load: load.load, cores: load.cores } : null, start: [] };
   const taken = [];
   const busy = new Set();
   const note = (label, x) => {
@@ -216,16 +221,19 @@ export function runPlan({ start, byId, work, load = null }) {
   for (const p of work?.prs ?? []) note(`#${p.number}`, p);
   for (const w of work?.worktrees ?? []) note(`worktree ${w.branch ?? w.path}`, w);
   if (work?.why) out.unknown.push('helper worktrees (they could not be read)');
+  let top = true;
   for (const x of start) {
     if (busy.has(x.id)) continue;
     const files = knownFilesOf(byId.get(x.id));
-    if (!files.length) { out.alone.push(x.id); continue; }
+    const isTop = top;
+    top = false;
+    if (!files.length) { out.alone.push(x.id); if (isTop) out.topAlone = x.id; continue; }
     const hit = files.map((f) => ({ f, t: taken.find((t) => sharesFile(f, t.f)) })).find((h) => h.t);
     if (hit) { out.clash.push({ id: x.id, file: hit.f, with: hit.t.id }); continue; }
     out.sideBySide.push(x.id);
     for (const f of files) taken.push({ f, id: x.id });
   }
-  if (running === null || out.unknown.length || out.hold) out.start = [];
+  if (running === null || out.unknown.length) out.start = [];
   else if (out.sideBySide.length) out.start = [...out.sideBySide];
   else out.start = running === 0 && out.alone.length ? [out.alone[0]] : [];
   return out;
@@ -394,7 +402,7 @@ export async function judgePrs(io, repo, prs, { login, base, allowNoChecks = fal
 /**
  * The whole report. io: { gh, git, now }. stuckFile: the review timer's stuck list to read (main passes
  * ~/.bob/review/stuck.json; none given, none read). load: machineLoad's answer (the command line reads the machine;
- * none given, nothing is held for load). → report object (render() words it).
+ * none given, no busy-machine warning; it never changes what starts). → report object (render() words it).
  */
 export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuckFile = null, load = null }) {
   const today = localDay(io.now());
@@ -456,10 +464,9 @@ export function planLines(p, running = null, finish = null) {
   const run = p.running === null ? 'running: not known (open pull requests not read)' : `running: ${p.running}${names.length ? ` (${names.join(', ')})` : ''}`;
   const soloStart = p.start.length === 1 && p.start[0] === p.alone[0];
   const go = p.running === null ? 'start: nothing until the open pull requests can be read'
-    : p.hold ? `hold new starts: this machine is overloaded, load ${p.hold.load} on ${p.hold.cores} cores; run ready.mjs again when it drops`
-      : p.start.length ? `start: ${p.start.join(', ')}`
-        : p.unknown.length ? 'start: nothing beside it until it changes a file, lists its files, or finishes'
-          : p.alone.length ? `start: nothing until running work finishes (${p.alone[0]} runs alone)` : 'start: nothing';
+    : p.start.length ? `start: ${p.start.join(', ')}`
+      : p.unknown.length ? 'start: nothing beside it until it changes a file, lists its files, or finishes'
+        : p.alone.length ? `start: nothing until running work finishes (${p.alone[0]} runs alone)` : 'start: nothing';
   const L = [];
   const fin = [finish?.merge?.length ? `merge ${finish.merge.map((n) => `#${n}`).join(', ')}` : '', finish?.review?.length ? `review ${finish.review.map((n) => `#${n}`).join(', ')}` : ''].filter(Boolean);
   if (fin.length) L.push(`  finish first: ${fin.join('; ')} (review and merge these before starting more)`);
@@ -467,7 +474,12 @@ export function planLines(p, running = null, finish = null) {
   else if (p.sideBySide.length) L.push(`  how to run: Can run side by side now: ${p.sideBySide.join(', ')} (no shared files); ${run}; ${go}`);
   else if (p.alone.length && !p.clash.length) L.push(`  how to run: ${p.alone[0]}: files not listed — runs alone; ${run}; ${go}`);
   else L.push(`  how to run: nothing ready can start beside the work in progress without sharing a file; ${run}; ${go}`);
-  const waits = soloStart ? p.alone.slice(1) : p.alone;
+  // A warning, never a hold: every start above stands.
+  if (p.busyMachine) L.push(`  busy machine: load ${p.busyMachine.load} on ${p.busyMachine.cores} cores; heavy test runs started now will be slow, so stagger them`);
+  // The top row, waiting for its files list and nothing else: an instruction the front door acts on at once.
+  const topWaits = p.topAlone && !soloStart && p.running !== null && !p.unknown.length ? p.topAlone : null;
+  if (topWaits) L.push(`  ${topWaits} is the top row and is waiting only because it has no files list: write its files: list now (Rule 34), then it starts side by side`);
+  const waits = (soloStart ? p.alone.slice(1) : p.alone).filter((id) => id !== topWaits);
   if (waits.length) L.push(`  runs alone: ${waits.join(', ')}: add a files list to run it side by side`);
   for (const c of p.clash) L.push(`  not side by side: ${c.id} shares ${c.file} with ${c.with}`);
   if (p.grows.length) L.push(`  (file set taken from changes so far: ${p.grows.join(', ')}; it can grow, and a collision then shows as a merge conflict)`);
@@ -532,7 +544,7 @@ export const appendLine = (file, line) => { mkdirSync(dirname(file), { recursive
 /**
  * recordFile: where the top-card line goes (the command line passes topRecordFile(home); tests and other callers pass
  * none, so nothing is written). os: node's os module, read for the machine's load (the command line passes it; tests
- * and other callers pass none or their own, so a busy test machine holds nothing).
+ * and other callers pass none or their own, so a busy test machine prints no warning).
  */
 export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l), warn = (l) => console.error(l), stuckFile = stuckFileOf(homedir()), recordFile = null, append = appendLine, os = null } = {}) {
   const o = parseArgs(argv, USAGE, { switches: ['--allow-no-checks'] });

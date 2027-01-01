@@ -418,7 +418,7 @@ export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
     }
     if (idle.unplaced?.length) out.push(`Not seen as a start, no readable opening or closing time: ${prList(idle.unplaced.map((n) => `#${n}`), 12)}.`);
   }
-  out.push(`How it is counted: for each day, the last line ready.mjs added to ${keep.topFile ?? 'its record file'} is that day's final look, and its start list is what the "how to run" line told the front door to start now: every ready row it could show shares no file with running work or with the others, with no fixed count of helpers (before 1 Jan 2027 the list stopped at 3 per project, so earlier days could count at most 3). A row it said to wait on (beside running work whose files are not known, a row with no files list while anything else runs or starts, or any row while the machine was overloaded) is never on that list, so it never counts. Every row on the list counts as idle when no pull request opened from that look to the day's end names it and its roadmap tick had not merged by then; there is no ceiling, so six rows listed and none started is six. Not judged, never guessed: a day whose last line has no start list (lines before ready.mjs recorded it), one made without reading GitHub, and today until it is over. Not seen: days with no ready.mjs run; the hours between runs; a helper that started the row that day in a worktree but opened its pull request on a later day (it counts as idle).`, '');
+  out.push(`How it is counted: for each day, the last line ready.mjs added to ${keep.topFile ?? 'its record file'} is that day's final look, and its start list is what the "how to run" line told the front door to start now: every ready row it could show shares no file with running work or with the others, with no fixed count of helpers (before 1 Jan 2027 the list stopped at 3 per project, so earlier days could count at most 3). A row it said to wait on (beside running work whose files are not known, or a row with no files list while anything else runs or starts) is never on that list, so it never counts. Every row on the list counts as idle when no pull request opened from that look to the day's end names it and its roadmap tick had not merged by then; there is no ceiling, so six rows listed and none started is six. Not judged, never guessed: a day whose last line has no start list (lines before ready.mjs recorded it), one made without reading GitHub, and today until it is over. Not seen: days with no ready.mjs run; the hours between runs; a helper that started the row that day in a worktree but opened its pull request on a later day (it counts as idle).`, '');
   return out;
 }
 
@@ -827,6 +827,8 @@ export async function run({ argv = [], io = null, now = new Date(), home = homed
     lessonRepeats: lessons.result ? lessons.result.repeats.length : null,
     mergeWaitMedianMs: wait?.count ? wait.median : null,
     readyWaitOver: keep?.wait?.measured ? keep.wait.over.length : null,
+    // The line that count was taken against, so the trend never compares counts taken against different lines.
+    readyWaitOverMs: keep?.wait?.measured ? OVER_MS : null,
     duplicateBuilds: keep?.dups ? keep.dups.duplicates.length : null,
     goToLiveMedianDays: keep?.live?.done.length ? keep.live.median : null,
     intoChecks: intoChecks?.classes?.length ? { part: intoChecks.classes.filter((c) => c.check).length, whole: intoChecks.classes.length } : null,

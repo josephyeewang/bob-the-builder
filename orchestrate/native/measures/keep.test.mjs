@@ -561,3 +561,14 @@ test('scorecard job: monthly on the 1st at 8:00, weekly light run on Monday 8:30
   assert.throws(() => plist({ argv: [] }), /--dir is needed/);
   assert.throws(() => plist({ argv: ['--dir', '.', '--month', '2026-11'] }), /unknown argument/);
 });
+
+test('trend: merges that waited after ready are named by the line they were counted against, and never compared across different lines', () => {
+  const HALF = 30 * 60_000;
+  // Both pages counted against 30 minutes: compared, and the label says 30 minutes (it said 4 hours).
+  assert.deepEqual(trendLines({ measures: { readyWaitOver: 5, readyWaitOverMs: HALF } }, { readyWaitOver: 2, readyWaitOverMs: HALF }), ['Merges that waited over 30 minutes after ready, no named reason: 5 → 2 (down 3).']);
+  // A page saved before 1 Jan 2027 keeps no line: it counted at 4 hours, so it is not compared with a 30-minute count.
+  assert.deepEqual(trendLines({ measures: { readyWaitOver: 1 } }, { readyWaitOver: 7, readyWaitOverMs: HALF }), ['Merges that waited after ready, no named reason: not comparable (the earlier page counted waits over 4.0 hours: 1; this one counts waits over 30 minutes: 7).']);
+  // Not counted on one page: no line.
+  assert.deepEqual(trendLines({ measures: { readyWaitOver: null } }, { readyWaitOver: 7, readyWaitOverMs: HALF }), []);
+  assert.deepEqual(trendLines({ measures: { readyWaitOver: 1, readyWaitOverMs: HALF } }, { readyWaitOver: null, readyWaitOverMs: null }), []);
+});
