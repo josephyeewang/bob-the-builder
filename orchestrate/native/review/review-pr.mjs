@@ -70,6 +70,7 @@ import { realIo } from '../../ao/review/io.mjs';
 import { idOf, kindOf } from '../../ao/review/findings-log.mjs';
 import { readPr, openPrs, checksGreen, checkState, postStatus, isStampStatus } from '../../ao/gate/github.mjs';
 import { withLock } from '../../ao/gate/lock.mjs';
+import { pastTime } from '../../shared/still-waiting.mjs';
 import { nativeConfig, readRepos } from './config.mjs';
 import { readStuck, nextStuck, newlyStuck, writeStuck, ago } from './stuck.mjs';
 import {
@@ -377,7 +378,11 @@ export function watchKind(checks, { allowNoChecks = false } = {}) {
 export const RETRY_MS = 10 * 60_000;
 const triedFile = (cfg, repo, sha) => join(cfg.stateDir, 'tried', ...repo.split('/'), `${sha}.json`);
 function triedLately(cfg, repo, sha, nowMs, retryMs) {
-  try { return nowMs - Date.parse(JSON.parse(readFileSync(triedFile(cfg, repo, sha), 'utf8')).time) < retryMs; } catch { return false; }
+  // A time that can't be read, or lies ahead of the clock, holds nothing back (pastTime).
+  try {
+    const t = pastTime(JSON.parse(readFileSync(triedFile(cfg, repo, sha), 'utf8')).time, nowMs);
+    return t !== null && nowMs - t < retryMs;
+  } catch { return false; }
 }
 
 /**
@@ -408,9 +413,11 @@ export async function reviewDue({ cfg, io, repo, n, head, allowNoChecks = false,
  * what ends the timer's run does not end it), printing into the same log. It does not wait. The review takes its claim
  * on the commit itself, as any review does; if it dies, that claim is left to expire.
  */
-export function startDetached({ repo, n, head, allowNoChecks = false }, { run = spawn, node = process.execPath, script = fileURLToPath(import.meta.url), print = (l) => console.log(l) } = {}) {
-  const child = run(node, [script, '--due', repo, String(n), head, ...(allowNoChecks ? ['--allow-no-checks'] : [])], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
-  child.on('error', (e) => print(`${repo}#${n} at ${short(head)}: its review could not be started (${e?.message ?? e}).`));
+export function startDetached({ repo: repoName, n, head: headId, allowNoChecks = false }, { run = spawn, node: nodePath = process.execPath, script: scriptPath = fileURLToPath(import.meta.url), print = (l) => console.log(l) } = {}) {
+  // The words on the child's command line: this script, a repository's name, a pull request's number and a commit id.
+  const prId = String(n);
+  const child = run(nodePath, [scriptPath, '--due', repoName, prId, headId, ...(allowNoChecks ? ['--allow-no-checks'] : [])], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
+  child.on('error', (e) => print(`${repoName}#${prId} at ${short(headId)}: its review could not be started (${e?.message ?? e}).`));
   child.unref();
 }
 
