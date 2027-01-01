@@ -10,7 +10,7 @@ import { failedDescription } from '../../ao/review/review.mjs';
 import { listStamps } from '../../ao/review/stamp.mjs';
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { nativeConfig, readOverrides, settingsFile, DEFAULTS } from './config.mjs';
-import { main, parseArgs, reviewOne, reviewOpen, attemptsOf, materialMarks } from './review-pr.mjs';
+import { main, parseArgs, reviewOne, reviewOpen, machineLoad, attemptsOf, materialMarks } from './review-pr.mjs';
 import { describeContext, reviewState, latestReview, passedDescription, passWordsProblem, earlierFindings, skipMarker, EARLIER_MAX, MAX_BODY } from './pr.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 
@@ -646,5 +646,149 @@ test('R-RT-1: a repository taken out of repos.txt drops its stuck items; one tha
     writeFileSync(list, 'acme/other\n');
     await run(t0 + 80 * 60_000);
     assert.deepEqual(file().items, []);
+  } finally { w.t.done(); }
+});
+
+// ---- Reviews side by side: every due pull request in one run, with no fixed number at once ----
+
+const CALM = () => ({ load: 1, cores: 8, busy: false });
+const until = async (ok, what) => {
+  for (let i = 0; i < 400; i += 1) {
+    if (ok()) return;
+    await new Promise((r) => { setTimeout(r, 25); });
+  }
+  assert.fail(`timed out waiting for ${what}`);
+};
+
+/** A world with pull requests #1, #2 and #3, all green and due; `answer(n, head)` is the reviewer's answer for each. */
+async function three(answer) {
+  const heads = {};
+  const w = await world((input) => {
+    const n = Number(Object.keys(heads).find((k) => input.includes(heads[k])));
+    return answer(n, heads[n]);
+  });
+  heads[1] = w.remote.head;
+  for (const n of [2, 3]) {
+    heads[n] = await w.remote.addPr(n);
+    w.github.addPr(REPO, { number: n, head: heads[n] });
+  }
+  return { ...w, heads };
+}
+const greens = (w) => w.github.statuses.filter((s) => s.state === 'success').map((s) => s.sha).sort();
+
+test('side by side: three due pull requests are all being reviewed before any of them finishes', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const w = await three(async (n, head) => { await gate; return verdictAnswer({ pr: n, head }); });
+  try {
+    const run = reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, load: CALM });
+    await until(() => w.reviewer.seen.length === 3, 'all three reviews to start while none has finished');
+    assert.equal(w.github.statuses.length, 0, 'none has finished yet');
+    release();
+    assert.equal(await run, 0, w.out.join('\n'));
+    assert.deepEqual(greens(w), Object.values(w.heads).sort(), 'each is stamped on exactly its own head');
+    assert.equal(w.out.at(-1), '3 pull request(s) reviewed in acme/app.');
+    // Each result is printed in one piece under its own pull request's name: no line of one inside another's.
+    assert.equal(w.out.filter((l) => /^acme\/app#\d at /.test(l)).length, 3);
+    for (const n of [1, 2, 3]) assert.ok(w.out.includes(`acme/app#${n} at ${w.heads[n].slice(0, 7)}:\n  0 Material — stamped ${w.heads[n].slice(0, 7)}`), w.out.join('\n'));
+  } finally { w.t.done(); }
+});
+
+test('side by side: one review that fails, and one that breaks, do not stop or fail the others', async () => {
+  const w = await three((n, head) => {
+    if (n === 2) return { code: 1, stdout: '', stderr: 'the reviewer crashed' };
+    return verdictAnswer({ pr: n, head, pass: n !== 3, notes: n === 3 ? [MATERIAL] : [] });
+  });
+  try {
+    // #3's findings comment can't even be sent: its review throws, mid-way.
+    const gh = w.io.gh;
+    w.io.gh = async (args, o) => { if (args[0] === 'pr' && args[1] === 'comment') throw new Error('gh broke'); return gh(args, o); };
+    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, load: CALM }), 1, 'the run says something failed');
+    assert.deepEqual(greens(w), [w.heads[1]], '#1 is reviewed and stamped all the same');
+    const out = w.out.join('\n');
+    assert.match(out, new RegExp(`acme/app#1 at ${w.heads[1].slice(0, 7)}:\n  0 Material — stamped`));
+    assert.match(out, /acme\/app#2 at [0-9a-f]{7}:\n {2}The review of acme\/app#2 at [0-9a-f]{7} could not finish: the reviewer stopped \(1\): the reviewer crashed/);
+    assert.match(out, /acme\/app#3 at [0-9a-f]{7}:\n {2}The review of acme\/app#3 at [0-9a-f]{7} could not finish: gh broke/);
+    assert.equal(w.out.at(-1), '3 pull request(s) reviewed in acme/app.');
+    // Each failure is one attempt of its own commit; the three-attempt limit is per commit, as before.
+    assert.deepEqual([1, 2, 3].map((n) => attemptsOf(w.cfg, REPO, w.heads[n])), [0, 1, 1]);
+    // #3's Material verdict was kept before it broke, so its commit is never reviewed again; #2 is tried again.
+    assert.equal(materialMarks(w.cfg, REPO).length, 1);
+    const before = w.reviewer.seen.length;
+    await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, load: CALM });
+    assert.equal(w.reviewer.seen.length, before + 1, 'only #2 is reviewed again');
+    assert.equal(attemptsOf(w.cfg, REPO, w.heads[2]), 2);
+  } finally { w.t.done(); }
+});
+
+test('the one hold: on an overloaded Mac the first due review starts and the rest wait for the next run, said with the numbers', async () => {
+  const w = await three((n, head) => verdictAnswer({ pr: n, head }));
+  try {
+    let asked = 0;
+    const busy = () => { asked += 1; return { load: 12.5, cores: 8, busy: true }; };
+    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, load: busy }), 0, 'a held review is not a failure');
+    assert.equal(asked, 1, 'the load is read before the second review, never before the first');
+    assert.equal(w.reviewer.seen.length, 1);
+    assert.deepEqual(greens(w), [w.heads[1]]);
+    assert.ok(w.out.includes('2 review(s) wait for the next run: this Mac is overloaded (load 12.50 on 8 core(s), above 1 per core): acme/app#2, acme/app#3.'), w.out.join('\n'));
+    assert.equal(w.out.at(-1), '1 pull request(s) reviewed in acme/app.');
+    // The next run, where the load can't be read (nothing is held then): the two that waited are reviewed.
+    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, load: () => null }), 0);
+    assert.equal(w.reviewer.seen.length, 3);
+    assert.deepEqual(greens(w), Object.values(w.heads).sort());
+  } finally { w.t.done(); }
+});
+
+test('machineLoad: overloaded is a 1-minute load average above the number of cores; unreadable holds nothing', () => {
+  const cores = (k) => () => Array.from({ length: k }, () => ({}));
+  assert.deepEqual(machineLoad({ load: () => [9, 1, 1], cores: cores(8) }), { load: 9, cores: 8, busy: true });
+  assert.deepEqual(machineLoad({ load: () => [8, 20, 20], cores: cores(8) }), { load: 8, cores: 8, busy: false }, 'exactly 1 per core is not above it; only the 1-minute figure counts');
+  assert.equal(machineLoad({ load: () => [5], cores: cores(0) }), null);
+  assert.equal(machineLoad({ load: () => [], cores: cores(8) }), null);
+  assert.equal(machineLoad({ load: () => { throw new Error('no load here'); }, cores: cores(8) }), null);
+  const real = machineLoad();
+  assert.ok(real === null || (real.cores > 0 && typeof real.busy === 'boolean'));
+});
+
+test('a second run that starts while the first run\'s reviews are still going does not review any commit twice', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const w = await three(async (n, head) => { await gate; return verdictAnswer({ pr: n, head }); });
+  try {
+    const first = reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, load: CALM });
+    await until(() => w.reviewer.seen.length === 3, 'the first run\'s reviews to start');
+    const out2 = [];
+    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: (l) => out2.push(l), load: CALM }), 1);
+    assert.equal(w.reviewer.seen.length, 3, 'the second run started no review');
+    for (const n of [1, 2, 3]) assert.ok(out2.join('\n').includes(`Not reviewed: a review of acme/app#${n} at ${w.heads[n].slice(0, 7)} is already running.`), out2.join('\n'));
+    assert.equal(w.github.statuses.length, 0, 'and posted nothing');
+    release();
+    assert.equal(await first, 0, w.out.join('\n'));
+    assert.deepEqual(greens(w), Object.values(w.heads).sort(), 'the first run still stamps all three, once each');
+    assert.equal(w.github.statuses.length, 3);
+    // A third run, after they passed: nothing left to review.
+    await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, load: CALM });
+    assert.equal(w.reviewer.seen.length, 3);
+  } finally { w.t.done(); }
+});
+
+test('two commits with exactly the same files are never reviewed at once: the second waits for the first', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const w = await three(async (n, head) => { await gate; return verdictAnswer({ pr: n, head, pass: false, notes: [MATERIAL] }); });
+  try {
+    w.n.set.trees[w.heads[2]] = 'f'.repeat(40);
+    w.n.set.trees[w.heads[3]] = 'f'.repeat(40);
+    const run = reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, load: CALM });
+    await until(() => w.reviewer.seen.length === 2 && w.out.some((l) => l.includes('with exactly the files of')), '#1 and one of the pair to start, and the other of the pair to be turned away');
+    await new Promise((r) => { setTimeout(r, 200); });
+    assert.equal(w.reviewer.seen.length, 2, '#1 and one of the pair, never both of the pair');
+    release();
+    assert.equal(await run, 1);
+    // The next run: the one that waited is refused, since its files already got a Material verdict.
+    w.out.length = 0;
+    await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, load: CALM });
+    assert.equal(w.reviewer.seen.length, 2, 'no second roll of the same files');
+    assert.match(w.out.join('\n'), /has exactly the files of [0-9a-f]{7} \(#\d\), which got a Material verdict/);
   } finally { w.t.done(); }
 });

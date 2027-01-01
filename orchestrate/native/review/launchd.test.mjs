@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { repoFromUrl } from './config.mjs';
-import { LABEL, claudeNote, discover, findClaude, gitConfigDir, originUrlIn, originUrlOf, parseArgs, plist, reposText, run } from './launchd.mjs';
+import { DEFAULT_EVERY, LABEL, claudeNote, discover, findClaude, gitConfigDir, originUrlIn, originUrlOf, parseArgs, plist, reposText, run } from './launchd.mjs';
 import { checkoutHere } from './ready-next.mjs';
 import { parseRepos } from './config.mjs';
 
@@ -28,11 +28,12 @@ test('the timer runs the same claude as your shell: its folder comes first on th
   assert.equal(dirs.filter((d) => d === '/Users/someone/.local/bin').length, 1);
 });
 
-test('the plist runs the timer mode for the named repositories, every 10 minutes by default', () => {
+test('the plist runs the timer mode for the named repositories, every minute by default', () => {
+  assert.equal(DEFAULT_EVERY, 60, 'the default wake is the shortest the tool prints: a wake with nothing due only lists pull requests');
   const p = plist({ repos: ['acme/app', 'acme/site'], home: '/Users/someone', node: '/opt/homebrew/opt/node/bin/node', claude: '/c' });
   assert.match(p, new RegExp(`<string>${LABEL}</string>`));
   assert.match(p, /review-pr\.mjs<\/string>\n {4}<string>--open<\/string>\n {4}<string>acme\/app<\/string>\n {4}<string>acme\/site<\/string>/);
-  assert.match(p, /<key>StartInterval<\/key><integer>600<\/integer>/);
+  assert.match(p, /<key>StartInterval<\/key><integer>60<\/integer>/);
   assert.match(p, /\/Users\/someone\/\.local\/bin/);
   assert.match(p, /\/Users\/someone\/\.bob\/review\/review\.log/);
   assert.ok(!p.includes('--allow-no-checks'));
@@ -47,7 +48,7 @@ test('refused: no repository, a bad name, too short an interval', () => {
 });
 
 test('#712 Cosmetic c: --base is passed on to the timer mode', () => {
-  assert.deepEqual(parseArgs(['a/b', '--base', 'release']), { repos: ['a/b'], every: 600, allowNoChecks: false, base: 'release' });
+  assert.deepEqual(parseArgs(['a/b', '--base', 'release']), { repos: ['a/b'], every: 60, allowNoChecks: false, base: 'release' });
   assert.match(plist({ repos: ['a/b'], base: 'release', home: '/h', node: 'n', claude: '/c' }), /<string>a\/b<\/string>\n {4}<string>--base<\/string>\n {4}<string>release<\/string>/);
   assert.ok(!plist({ repos: ['a/b'], home: '/h', node: 'n', claude: '/c' }).includes('--base'));
   for (const base of ['', '-x', 'a b']) assert.throws(() => plist({ repos: ['a/b'], base, home: '/h', node: 'n', claude: '/c' }), /--base needs a branch name/);

@@ -14,6 +14,11 @@
 //     owner/repo per line, # comments) on every run. It also records stuck work instead of skipping it silently: a pull
 //     request open over an hour with no bob/review result, one with no checks at all, a green and passed one not merged
 //     within 4 hours (~/.bob/review/stuck.json; stuck.mjs prints it).
+//     The pull requests due a review in one run are reviewed side by side, with no fixed number at once: a review is
+//     mostly waiting on the reviewer. Each keeps its own claim, timeout and attempt count, and one that fails does not
+//     stop the others; each result is printed whole, under its pull request's name. The one hold: when this Mac is
+//     overloaded (its 1-minute load average is above its number of cores), the first due review still starts and the
+//     rest wait for the next run, which the log says with the numbers.
 //   Exit: 0 reviewed with 0 Material (or nothing to do) · 1 anything else.
 //
 // A Material verdict is final for its commit, as in the AO reviewer: a head with a Material bob/review failure, or with
@@ -51,6 +56,7 @@
 // passed is final for the timer, unless the base was rewritten under the pass (pr.mjs baseDrift): that is reviewed again.
 
 import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { loadavg, cpus } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { reviewPr, findingsComment, failedDescription, recordFindings, reviewerLabel } from '../../ao/review/review.mjs';
@@ -192,11 +198,20 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
     if (earlier.length > EARLIER_MAX) throw new Error(tooMany(earlier.length));
     return withEarlier(describeContext(body), earlier);
   };
-  const claimed = await withLock(claims, `${repo.replace('/', '__')}__${head}`, 2 * cfg.reviewer.timeoutMin * 60_000, async () => {
-    const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels, headRepo: view.headRepo };
-    const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
-    const res = held(done, earlier);
-    return settle({ cfg, io, repo, n, head, tree, res, print, base: view.base, branch: view.branch, headOwner: view.headOwner, patchId });
+  const stale = 2 * cfg.reviewer.timeoutMin * 60_000;
+  const slug = repo.replace('/', '__');
+  const claimed = await withLock(claims, `${slug}__${head}`, stale, async () => {
+    // Reviews run side by side, so the files are claimed too: two commits with exactly the same files (in two pull
+    // requests, say) are never reviewed at once. The second waits, and is then refused if the first got a Material
+    // verdict (above), as it was when reviews ran one after another.
+    const files = await withLock(claims, `${slug}__tree__${tree}`, stale, async () => {
+      const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels, headRepo: view.headRepo };
+      const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
+      const res = held(done, earlier);
+      return settle({ cfg, io, repo, n, head, tree, res, print, base: view.base, branch: view.branch, headOwner: view.headOwner, patchId });
+    });
+    if (!files.ran) { print(`Not reviewed: a review of another commit with exactly the files of ${short(head)} is already running. Run again when it ends.`); return 1; }
+    return files.result;
   });
   if (!claimed.ran) { print(`Not reviewed: a review of ${repo}#${n} at ${short(head)} is already running.`); return 1; }
   return claimed.result;
@@ -311,14 +326,30 @@ export function watchKind(checks, { allowNoChecks = false } = {}) {
 }
 
 /**
- * The timer mode: every open pull request with green checks and no bob/review result at its head. It also records
- * stuck work in the stuck file (stuck.mjs): a pull request left with no review result, one with no checks at all, and
- * a green, passed one left unmerged; each newly stuck one is printed once. → 0 | 1
+ * How busy this Mac is: its 1-minute load average against its number of cores. → { load, cores, busy } (busy: more
+ * work is waiting than there are cores, so load / cores is above 1), or null where it can't be read (Windows gives no
+ * load average): then nothing is held.
  */
-export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base = null, print, now = () => new Date() }) {
+export function machineLoad({ load = loadavg, cores = cpus } = {}) {
+  try {
+    const l = load()[0];
+    const c = cores().length;
+    if (!Number.isFinite(l) || !(c > 0)) return null;
+    return { load: l, cores: c, busy: l / c > 1 };
+  } catch { return null; }
+}
+
+/**
+ * The timer mode: every open pull request with green checks and no bob/review result at its head. The ones due are
+ * reviewed side by side, with no fixed number at once; when this Mac is overloaded (`load`, machineLoad by default)
+ * the first still starts and the rest wait for the next run. It also records stuck work in the stuck file (stuck.mjs):
+ * a pull request left with no review result, one with no checks at all, and a green, passed one left unmerged; each
+ * newly stuck one is printed once. → 0 | 1
+ */
+export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base = null, print, now = () => new Date(), load = machineLoad }) {
   let worst = 0;
-  let reviewed = 0;
   let login = null;
+  const due = [];
   const seen = [];
   const keep = [];
   const failed = new Set();
@@ -357,15 +388,43 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
         }
       }
       if (attemptsOf(cfg, repo, p.head) >= cfg.reviewer.maxAttempts) continue;
-      reviewed += 1;
-      const lines = [];
-      const code = await reviewOne({ cfg, io, repo, n: p.number, allowNoChecks, print: (l) => lines.push(`  ${l}`) });
-      if (code) worst = 1;
-      if (!code || !saidBefore(cfg, repo, p.head, lines.join('\n'))) print([`${repo}#${p.number} at ${short(p.head)}:`, ...lines].join('\n'));
+      due.push({ repo, p });
     }
   }
+  // The stuck list comes from what was listed, not from the reviews, so it is written before they are waited for.
   recordStuck({ cfg, seen, keep, failed, now: now(), print });
-  print(`${reviewed} pull request(s) reviewed in ${repos.join(', ')}.`);
+  // One review, start to end. Its lines are kept and printed in one piece when it ends, under its pull request's name,
+  // so reviews that run side by side never mix their lines. It never throws: a review that breaks is one failed
+  // review, counted as an attempt, and the others go on.
+  const review = async ({ repo, p }) => {
+    const lines = [];
+    let code;
+    try {
+      code = await reviewOne({ cfg, io, repo, n: p.number, allowNoChecks, print: (l) => lines.push(`  ${l}`) });
+    } catch (e) {
+      code = 1;
+      lines.push(`  The review of ${repo}#${p.number} at ${short(p.head)} could not finish: ${e?.message ?? e}`);
+      try { noteError(cfg, repo, p.head, String(e?.message ?? e), now()); } catch { /* the attempt could not be noted */ }
+    }
+    try {
+      if (!code || !saidBefore(cfg, repo, p.head, lines.join('\n'))) print([`${repo}#${p.number} at ${short(p.head)}:`, ...lines].join('\n'));
+    } catch (e) { print(`${repo}#${p.number} at ${short(p.head)}: its result could not be printed (${e?.message ?? e}).`); code = 1; }
+    return code;
+  };
+  // Every due review starts now, side by side. The one hold: before each one after the first, if this Mac is
+  // overloaded, that one and the rest wait for the next run.
+  const running = [];
+  for (const [i, d] of due.entries()) {
+    const m = i > 0 ? load() : null;
+    if (m?.busy) {
+      const waiting = due.slice(i);
+      print(`${waiting.length} review(s) wait for the next run: this Mac is overloaded (load ${m.load.toFixed(2)} on ${m.cores} core(s), above 1 per core): ${waiting.map((w) => `${w.repo}#${w.p.number}`).join(', ')}.`);
+      break;
+    }
+    running.push(review(d));
+  }
+  if ((await Promise.all(running)).some(Boolean)) worst = 1;
+  print(`${running.length} pull request(s) reviewed in ${repos.join(', ')}.`);
   return worst;
 }
 

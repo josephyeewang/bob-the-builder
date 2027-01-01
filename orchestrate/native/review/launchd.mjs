@@ -24,7 +24,11 @@ import { plistXml, stableNode } from '../../ao/gate/launchd.mjs';
 import { REPO, BRANCH, reposFile, readRepos, repoFromUrl } from './config.mjs';
 
 export const LABEL = 'local.bob.native-review';
-export const DEFAULT_EVERY = 600;
+// Every minute, the shortest this tool prints: a run with nothing due only lists the open pull requests, and a pull
+// request whose checks just went green is not left waiting. launchd never starts the job again while a run is still
+// going, and a run started by hand meanwhile is stopped by the per-commit claim (review-pr.mjs), so no commit is
+// reviewed twice.
+export const DEFAULT_EVERY = 60;
 const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), 'review-pr.mjs');
 
 const isExe = (p) => { try { accessSync(p, constants.X_OK); return true; } catch { return false; } };
