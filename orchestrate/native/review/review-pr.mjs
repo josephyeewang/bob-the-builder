@@ -64,7 +64,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { reviewPr, findingsComment, failedDescription, recordFindings, reviewerLabel, leftClaimReason } from '../../ao/review/review.mjs';
+import { reviewPr, findingsComment, failedDescription, recordFindings, reviewerLabel } from '../../ao/review/review.mjs';
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { writeStamp, ownerDir, HEX40 } from '../../ao/review/stamp.mjs';
 import { realIo } from '../../ao/review/io.mjs';
@@ -185,7 +185,7 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
         }
         said.add(why);
         if (name === claimName(repo, head)) {
-          try { noteError(cfg, repo, head, leftClaimReason(why), io.now()); } catch { /* the attempt could not be noted */ }
+          try { noteError(cfg, repo, head, why === 'dead' ? 'an earlier review of this commit died without finishing' : 'an earlier review of this commit left its claim and never finished', io.now()); } catch { /* the attempt could not be noted */ }
         }
       },
     });
