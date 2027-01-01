@@ -378,6 +378,9 @@ export async function settleReview({ cfg, io, repo, pr, res }) {
   return `review of ${repo}#${n} at ${short(head)} failed (try ${attempts}): ${res.reason}`;
 }
 
+/** Why taking over a commit's own claim is a failed try of that commit: what its note says (`why`: lock.mjs takeLock's onTakeover). */
+export const leftClaimReason = (why) => (why === 'dead' ? 'an earlier review of this commit died without finishing' : 'an earlier review of this commit left its claim and never finished');
+
 export const RESCAN_MS = 15_000;
 const done = (cfg, prev) => prev && (prev.result !== 'error' || prev.attempts >= cfg.reviewer.maxAttempts);
 
@@ -395,13 +398,22 @@ export async function reviewPass({ cfg, io, onStamp = null }) {
   const claims = join(cfg.stateDir, 'reviewing');
   mkdirSync(claims, { recursive: true, mode: 0o700 });
   const reviewOne = async (rc, pr) => {
+    let leftBy = null;
     const r = await withLock(claims, `${rc.repo.replace('/', '__')}__${pr.head}`, 2 * cfg.reviewer.timeoutMin * 60_000, async () => {
       // Read again under the claim: an overlapping pass may have just finished this head.
-      if (listStamps(cfg.stampDir, rc.repo).stamps.some((s) => s.sha === pr.head) || done(cfg, readReviewed(cfg, rc.repo, pr.head))) return null;
+      const settled = () => listStamps(cfg.stampDir, rc.repo).stamps.some((s) => s.sha === pr.head) || done(cfg, readReviewed(cfg, rc.repo, pr.head));
+      if (settled()) return null;
+      // Taking over this head's claim is one failed try of the head, as in the native reviewer (review-pr.mjs): its
+      // last review never finished and left no note of its own, so a head whose review keeps dying stops after
+      // maxAttempts like any other failure, and the owner is told once.
+      if (leftBy) {
+        said.push(await settleReview({ cfg, io, repo: rc.repo, pr, res: { outcome: 'error', reason: leftClaimReason(leftBy) } }));
+        if (settled()) return null;
+      }
       const res = await reviewPr({ cfg, io, repo: rc.repo, pr });
       said.push(await settleReview({ cfg, io, repo: rc.repo, pr, res }));
       return res.outcome;
-    });
+    }, Date.now(), { onTakeover: (why) => { leftBy = why; } });
     if (r.ran && r.result === 'pass' && onStamp) {
       try { await onStamp(); } catch (e) { said.push(`after the stamp of ${rc.repo}#${pr.number}: ${e.message}`); }
     }

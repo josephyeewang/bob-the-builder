@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS, WORKER_START, HELPER_COMMITS } from './generate.mjs';
+import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS, WORKER_TURN, WORKER_START, HELPER_COMMITS } from './generate.mjs';
 import { WORKER_JOB, WORKER_RULES, WORKER_REPORT } from '../../modules/M5-review-audit/worker-prompt.mjs';
 import { LEAD_WORDING, PLAN_FORMAT, HANDOFF_WORDING } from '../../modules/M3-lead/lead-wording.mjs';
 
@@ -25,6 +25,15 @@ test('worker rules: run tests through the test-summary wrapper, read its file, a
   assert.ok(WORKER_TESTS.includes('If any check BLOCKS a command: stop and report; never point another tool at the same target; a block is never a wrong-tool slip.'));
   // The wrapper the rule names exists in Bob's scripts/ folder.
   assert.ok(existsSync(new URL('../../../scripts/test-summary.mjs', import.meta.url)));
+});
+
+test('worker rules: a full test suite runs through the test turn; a time-limit failure is re-run alone (D-068)', () => {
+  assert.ok(workerRules().includes(WORKER_TURN));
+  assert.match(WORKER_TURN, /node <bob>\/orchestrate\/native\/next\/test-turn\.mjs --name <your card> -- <the full-suite command>/);
+  assert.match(WORKER_TURN, /Single test files, builds and all other work need no turn/);
+  assert.match(WORKER_TURN, /fails only on a time limit is re-run alone before it counts/);
+  // The command the rule names exists.
+  assert.ok(existsSync(new URL('../../native/next/test-turn.mjs', import.meta.url)));
 });
 
 test('worker rules: read the owner\'s grants first and carry the card\'s Row line (Rule 35)', () => {

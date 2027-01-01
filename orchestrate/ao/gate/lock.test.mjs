@@ -169,3 +169,23 @@ test('withLock runs under the lock and gives it back, also when the work throws;
   await assert.rejects(withLock(dir, 'job', STALE, () => { throw new Error('broke'); }), /broke/);
   assert.equal(lockHeld(dir, 'job', STALE), false);
 });
+
+test('a holder record that can not be written leaves no half record: the lock is held, and its taker can give it back', () => {
+  const dir = tempDir('orch-lock-');
+  const mine = takeLock(dir, 'job', STALE, Date.now(), { self: { pid: process.pid, start: () => { throw new Error('no start time'); } } });
+  assert.ok(mine);
+  assert.equal(existsSync(join(mine.dir, 'holder.json')), false);
+  assert.equal(takeLock(dir, 'job', STALE), null, 'held, to its age');
+  assert.equal(releaseLock(mine), true);
+  assert.equal(existsSync(mine.dir), false);
+});
+
+test('withLock passes takeLock\'s options on: a caller hears of a takeover', async () => {
+  const dir = tempDir('orch-lock-');
+  const alive = { 10: '2027-01-01T00:00:00Z', 11: '2027-01-01T00:00:01Z' };
+  assert.ok(takeLock(dir, 'job', STALE, Date.now(), as(10, alive)));
+  delete alive[10];
+  const heard = [];
+  const r = await withLock(dir, 'job', STALE, () => 'ran', Date.now(), as(11, alive, { onTakeover: (why) => heard.push(why) }));
+  assert.deepEqual([r, heard], [{ ran: true, result: 'ran' }, ['dead']]);
+});

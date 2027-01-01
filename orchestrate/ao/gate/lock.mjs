@@ -20,7 +20,7 @@ import { processDead, ownPidStart, realProbe } from '../../modules/M9-record/loc
 const HOLDER = 'holder.json';
 
 /** Who takes locks here: this process. Tests give their own. */
-export const realSelf = Object.freeze({ pid: process.pid, start: () => ownPidStart() });
+const realSelf = Object.freeze({ pid: process.pid, start: () => ownPidStart() });
 
 /** A lock folder's holder record → { pid, pid_start, nonce }, or null when there is none that can be read. */
 function holderOf(dir) {
@@ -52,14 +52,18 @@ export function takeLock(stateDir, name, staleMs, now = Date.now(), { probe = re
   const nonce = randomBytes(8).toString('hex');
   const take = () => {
     try { mkdirSync(dir, { mode: 0o700 }); } catch (e) { if (e.code === 'EEXIST') return false; throw e; }
-    // Who holds it. A record that can't be written leaves the lock to its age, as before.
-    try { writeFileSync(join(dir, HOLDER), `${JSON.stringify({ pid: self.pid, pid_start: self.start(), nonce })}\n`, { mode: 0o600 }); } catch { /* no record */ }
+    // Who holds it. A record that can't be written leaves the lock to its age, as before; what was written of it is
+    // removed, since half a record would carry no word and the taker could never give the lock back (releaseLock).
+    try { writeFileSync(join(dir, HOLDER), `${JSON.stringify({ pid: self.pid, pid_start: self.start(), nonce })}\n`, { mode: 0o600 }); } catch {
+      try { rmSync(join(dir, HOLDER), { force: true }); } catch { /* nothing to remove */ }
+    }
     return true;
   };
   if (take()) return { dir, nonce };
   const state = stateOf(dir, staleMs, now, probe);
   if (state === 'held') return null;
-  rmSync(dir, { recursive: true, force: true });
+  // 'free': it went away between the two looks. Nothing is removed then: a third taker may hold it by now.
+  if (state !== 'free') rmSync(dir, { recursive: true, force: true });
   if (!take()) return null;
   if (state !== 'free' && onTakeover) onTakeover(state);
   return { dir, nonce };
@@ -92,8 +96,9 @@ export function lockHeld(stateDir, name, staleMs, now = Date.now(), { probe = re
   return stateOf(join(stateDir, `${name}.lock`), staleMs, now, probe) === 'held';
 }
 
-export async function withLock(stateDir, name, staleMs, fn, now = Date.now()) {
-  const lock = takeLock(stateDir, name, staleMs, now);
+/** Runs `fn` under the lock `name`, or not at all when another holds it. `onTakeover`, `probe`, `self`: as takeLock. */
+export async function withLock(stateDir, name, staleMs, fn, now = Date.now(), opts = {}) {
+  const lock = takeLock(stateDir, name, staleMs, now, opts);
   if (!lock) return { ran: false, why: `another ${name} pass is running` };
   try { return { ran: true, result: await fn() }; } finally { releaseLock(lock); }
 }

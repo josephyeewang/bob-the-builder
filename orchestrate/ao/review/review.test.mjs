@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, chmodSync, symlinkSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import * as review from './review.mjs';
 import { REVIEW_SCENARIOS } from './scenarios.test-helper.mjs';
 import { readAnswer } from './prompt.mjs';
@@ -140,6 +141,33 @@ test('two passes that overlap never review the same head twice', async () => {
     assert.equal(listStamps(w.cfg.stampDir, REPO).stamps.length, 1);
     assert.deepEqual(w.github.statuses.map((s) => s.state), ['success']);
   } finally { w.t.done(); }
+});
+
+test('a head whose last review died: taking its claim over counts one failed try, and it stops after maxAttempts', async () => {
+  const ended = spawnSync(process.execPath, ['-e', '']).pid; // a process that has ended
+  const leave = (w) => {
+    const dir = join(w.cfg.stateDir, 'reviewing', `${REPO.replace('/', '__')}__${w.heads[1]}.lock`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'holder.json'), JSON.stringify({ pid: ended, pid_start: null, nonce: 'gone' }));
+  };
+  const w = await manyPrs([1], { answer: (pr, heads) => verdictAnswer({ pr, head: heads[pr] }) });
+  try {
+    leave(w);
+    const lines = await review.reviewPass({ cfg: w.cfg, io: w.io });
+    assert.ok(lines.some((l) => /failed \(try 1\): an earlier review of this commit died without finishing/.test(l)), lines.join('\n'));
+    assert.equal(w.reviewer.seen.length, 1, 'it is then reviewed, under the claim taken over');
+    assert.equal(listStamps(w.cfg.stampDir, REPO).stamps.length, 1);
+  } finally { w.t.done(); }
+  // One try short of the limit: the takeover is the last try, and no review starts.
+  const x = await manyPrs([1], { cfg: { reviewer: { maxAttempts: 1 } }, answer: (pr, heads) => verdictAnswer({ pr, head: heads[pr] }) });
+  try {
+    leave(x);
+    const lines = await review.reviewPass({ cfg: x.cfg, io: x.io });
+    assert.ok(lines.some((l) => /failed \(try 1\)/.test(l)), lines.join('\n'));
+    assert.equal(x.reviewer.seen.length, 0);
+    assert.equal(review.readReviewed(x.cfg, REPO, x.heads[1]).attempts, 1);
+    assert.equal(listStamps(x.cfg.stampDir, REPO).stamps.length, 0);
+  } finally { x.t.done(); }
 });
 
 test('a stamp starts the gate\'s own launchd job at once and the pass never waits for merges; a Material finding does not', async () => {

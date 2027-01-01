@@ -850,7 +850,7 @@ test('a head refused or failed is tried again after 10 minutes, not on every run
 
 // ---- A claim names the process that holds it: a dead review's claims are free at once ----
 
-/** A claim left in the claims folder by the process `holder` ({ pid, started }), as a review that died leaves it. */
+/** A claim left in the claims folder by the process `holder` ({ pid, pid_start }), as a review that died leaves it. */
 function leftClaim(w, name, holder) {
   const dir = join(w.cfg.stateDir, 'reviewing', `${name}.lock`);
   mkdirSync(dir, { recursive: true });
