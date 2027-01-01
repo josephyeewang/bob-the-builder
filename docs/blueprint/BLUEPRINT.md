@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2027-01-01, built from `5070bfd4cd8e`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2027-01-01, built from `537078d2273b`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -648,6 +648,6 @@ Rows done or dropped more than 30 days before the as-of day (2027-01-01), by the
 
 ---
 
-_Generated from the fact files as of 2027-01-01, built from `5070bfd4cd8e`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2027-01-01, built from `537078d2273b`. Never deleted: the research library and history keep every entry._
 
 _Page weight: 653 lines, 34 rows shown, 1 collapsed._
