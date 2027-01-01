@@ -45,6 +45,11 @@ export const PLANNER_LIMITS = Object.freeze([
 // scripts/test-summary.mjs, which /bob UPGRADE copies into each project; Bob's own copy sits in Bob's scripts/ folder.
 export const WORKER_TESTS = 'Run tests through the test-summary wrapper (`node <worktree>/scripts/test-summary.mjs --cwd <worktree> -- <test command>`, so the tests run in your worktree even when you may not cd; Bob\'s own copy is in Bob\'s scripts/ folder) and Read the summary file it names; never grep raw test logs. Before you open the pull request, run the project\'s quick checks on what you changed (the tests for the files you touched, and a shell-script linter such as shellcheck on any shell script you changed, if the project has one). Leave a long full suite to the project\'s CI rather than running it locally. Give any scratch file a name unique to your card, so helpers working at the same time never overwrite each other. If any check BLOCKS a command: stop and report; never point another tool at the same target; a block is never a wrong-tool slip.';
 
+// Full test runs take turns on one machine (decision D-068). A limit with a measured reason, stated with it in
+// native/next/test-turn.mjs: two full suites at once on one 12-core Mac gave load 40-57 and failures on time limits
+// only; one alone gives neither. It goes when overlapping full runs no longer fail on time limits.
+export const WORKER_TURN = 'When you run a project\'s full test suite on this machine, run it through the test turn, with the test-summary wrapper inside it (`node <bob>/orchestrate/native/next/test-turn.mjs --name <your card> -- node <worktree>/scripts/test-summary.mjs --cwd <worktree> -- <the full-suite command>`, where <bob> is Bob\'s own folder): full suites take turns, one at a time across every project, because two at once make tests fail on time limits only. It waits for its turn with no limit and says who holds it, so start it in the background or with no time limit on the call: a run cut off while it waits loses its place in line. Single test files, builds and all other work need no turn and run side by side. A test that fails only on a time limit is re-run alone before it counts as a failure; say so in your report.';
+
 // How a helper commits (the helper rules' own sentence): M5's engine refuses any merge commit in a hand-in, so its
 // WORKER_COMMITS stays "no merge"; a helper on a pull request brings in main by merging, since force-push is banned.
 export const HELPER_COMMITS = 'Commit your work on that branch as plain commits. The only merge you make is bringing in main (`git merge origin/main`) when your branch is behind it.';
@@ -63,7 +68,7 @@ export function workerRules() {
     '# Worker rules',
     WORKER_JOB,
     `## Hard limits\n${numbered(WORKER_LIMITS)}`,
-    `## How you work\n${numbered([WORKER_START, ...WORKER_RULES, HELPER_COMMITS, WORKER_TESTS])}`,
+    `## How you work\n${numbered([WORKER_START, ...WORKER_RULES, HELPER_COMMITS, WORKER_TESTS, WORKER_TURN])}`,
     `## Your report\nYour report is your pull request's description. It says ${WORKER_REPORT}`,
   ].join('\n\n') + '\n';
 }
