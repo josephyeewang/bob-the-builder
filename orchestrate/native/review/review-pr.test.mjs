@@ -10,7 +10,9 @@ import { failedDescription } from '../../ao/review/review.mjs';
 import { listStamps } from '../../ao/review/stamp.mjs';
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { nativeConfig, readOverrides, settingsFile, DEFAULTS } from './config.mjs';
-import { main, parseArgs, reviewOne, reviewOpen, reviewDue, startDetached, claimHeld, RETRY_MS, attemptsOf, materialMarks } from './review-pr.mjs';
+import { spawnSync } from 'node:child_process';
+import { takeLock } from '../../ao/gate/lock.mjs';
+import { main, parseArgs, reviewOne, reviewOpen, reviewDue, startDetached, claimHeld, prClaimHeld, RETRY_MS, attemptsOf, materialMarks } from './review-pr.mjs';
 import { describeContext, reviewState, latestReview, passedDescription, passWordsProblem, earlierFindings, skipMarker, EARLIER_MAX, MAX_BODY } from './pr.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 
@@ -776,10 +778,10 @@ test('a review started twice all the same (its claim was not yet taken) is still
   } finally { w.t.done(); }
 });
 
-test('a review that died leaves its claim to expire: the head is left alone until then, and reviewed after', async () => {
+test('a claim that names no process (an older one) is left to expire: the head is left alone until then, and reviewed after', async () => {
   const w = await three((n, head) => verdictAnswer({ pr: n, head }));
   try {
-    // #1's review died without a word: all that is left is its claim.
+    // #1's review died without a word, and its claim does not say whose it was: all that is left is its age.
     mkdirSync(claimDir(w, w.heads[1]), { recursive: true });
     assert.equal(claimHeld(w.cfg, REPO, w.heads[1]), true);
     const r = await wake(w.opts);
@@ -836,9 +838,185 @@ test('a head refused or failed is tried again after 10 minutes, not on every run
     // A minute later: #1 is left alone, and a pull request just opened is started.
     at += 60_000;
     w.github.addPr(REPO, { number: 2, head: await w.remote.addPr(2) });
-    assert.deepEqual((await wake(opts)).started.map((d) => d.n), [2]);
+    const second = await wake(opts);
+    assert.deepEqual(second.started.map((d) => d.n), [2]);
+    await Promise.all(second.runs);
     at += 9 * 60_000;
-    assert.deepEqual((await wake({ ...opts, repos: [REPO] })).started.map((d) => d.n).includes(1), true, '10 minutes after it failed, #1 is tried again');
+    const third = await wake(opts);
+    assert.deepEqual(third.started.map((d) => d.n), [1], '10 minutes after it failed, #1 is tried again; #2, failed 9 minutes ago, is not');
+    await Promise.all(third.runs);
+  } finally { w.t.done(); }
+});
+
+// ---- A claim names the process that holds it: a dead review's claims are free at once ----
+
+/** A claim left in the claims folder by the process `holder` ({ pid, started }), as a review that died leaves it. */
+function leftClaim(w, name, holder) {
+  const dir = join(w.cfg.stateDir, 'reviewing', `${name}.lock`);
+  mkdirSync(dir, { recursive: true });
+  if (holder) writeFileSync(join(dir, 'holder.json'), JSON.stringify(holder));
+  return dir;
+}
+const SLUG = REPO.replace('/', '__');
+/** The id of a process that has ended. */
+const endedPid = () => spawnSync(process.execPath, ['-e', '']).pid;
+
+test('a review that died (its process is gone) holds nothing back: a new commit of its pull request is reviewed on the next run, and the takeover is said', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }));
+  try {
+    // A review of an earlier commit of #1 was killed: its claims on that commit, the pull request and the branch stay.
+    const gone = { pid: endedPid(), pid_start: '2026-12-28T09:00:00Z', nonce: 'its-own' };
+    leftClaim(w, `${SLUG}__${'e'.repeat(40)}`, gone);
+    const prClaim = leftClaim(w, `${SLUG}__pr__1`, gone);
+    assert.deepEqual([claimHeld(w.cfg, REPO, 'e'.repeat(40)), prClaimHeld(w.cfg, REPO, 1)], [false, false], 'fresh as they are, they are not held');
+    const r = await wake({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print });
+    assert.deepEqual(r.started.map((d) => d.head), [w.remote.head], 'the new commit does not wait an hour');
+    assert.deepEqual(await Promise.all(r.runs), [0], w.out.join('\n'));
+    assert.equal(w.out.join('\n').match(/it died without finishing\. Its claim is taken over\./g).length, 1, 'said once');
+    assert.equal(attemptsOf(w.cfg, REPO, w.remote.head), 0, 'the dead claims were on another commit and the pull request: no attempt of this commit');
+    assert.deepEqual(greens(w), [w.remote.head]);
+    assert.equal(existsSync(prClaim), false, 'the review that took it over gave it back');
+  } finally { w.t.done(); }
+});
+
+test('a claim whose process is alive holds: the timer leaves the pull request alone and a hand run says it is being reviewed', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }));
+  try {
+    // This very process holds the pull request's claim, as a review in flight does.
+    mkdirSync(join(w.cfg.stateDir, 'reviewing'), { recursive: true });
+    const held = takeLock(join(w.cfg.stateDir, 'reviewing'), `${SLUG}__pr__1`, 60 * 60_000);
+    assert.ok(held);
+    assert.equal(prClaimHeld(w.cfg, REPO, 1), true);
+    assert.equal((await wake({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print })).started.length, 0);
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out.join('\n'), /an earlier commit of acme\/app#1, or of its branch, is still being reviewed/);
+    assert.equal(w.reviewer.seen.length, 0);
+    // The same process id with another start time is another process: the holder is gone.
+    writeFileSync(join(held.dir, 'holder.json'), JSON.stringify({ pid: process.pid, pid_start: '1970-01-01T00:00:00Z', nonce: held.nonce }));
+    assert.equal(prClaimHeld(w.cfg, REPO, 1), false);
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+  } finally { w.t.done(); }
+});
+
+test('the tried time is written as a due review starts, so a review killed outright still leaves it', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const w = await world(async () => { await gate; return verdictAnswer({ head: w.remote.head }); });
+  try {
+    const at = Date.parse('2027-01-01T10:00:00Z');
+    const running = reviewDue({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, head: w.remote.head, print: w.print, now: () => new Date(at) });
+    await until(() => w.reviewer.seen.length === 1, 'the review to be with the reviewer');
+    const tried = join(w.cfg.stateDir, 'tried', ...REPO.split('/'), `${w.remote.head}.json`);
+    assert.equal(JSON.parse(readFileSync(tried, 'utf8')).time, new Date(at).toISOString(), 'there while the review is still running');
+    release();
+    assert.equal(await running, 0);
+  } finally { w.t.done(); }
+});
+
+test('a commit whose review keeps dying is not restarted every minute, and stops after three: each takeover of its dead claim is one failed attempt', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }));
+  const head = w.remote.head;
+  try {
+    let at = Date.parse('2027-01-01T10:00:00Z');
+    const opts = { cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, now: () => new Date(at), retryMs: RETRY_MS };
+    // What a review killed outright leaves: the tried time it wrote as it started, and its claim on the commit,
+    // naming a process that is gone.
+    const died = () => {
+      writeFileSync(join(w.cfg.stateDir, 'tried', ...REPO.split('/'), `${head}.json`), JSON.stringify({ time: new Date(at).toISOString() }));
+      leftClaim(w, `${SLUG}__${head}`, { pid: endedPid(), pid_start: '2026-12-28T09:00:00Z', nonce: 'gone' });
+    };
+    mkdirSync(join(w.cfg.stateDir, 'tried', ...REPO.split('/')), { recursive: true });
+    died();
+    assert.equal(claimHeld(w.cfg, REPO, head), false, 'its claim is free at once');
+    at += 60_000;
+    assert.equal((await wake(opts)).started.length, 0, 'a minute later it is not started again');
+    at += RETRY_MS;
+    const startedHeads = [];
+    await reviewOpen({ ...opts, start: (d) => { startedHeads.push(d.head); } });
+    assert.deepEqual(startedHeads, [head], 'ten minutes later it is');
+    // Each review that takes the dead claim over counts one failed attempt of the commit, then (here) stops before
+    // the reviewer for another reason that counts none, and dies in its turn.
+    const gh = w.io.gh;
+    const noBody = { ...w.io, gh: async (args, o) => (args[0] === 'pr' && args[1] === 'view' && args.at(-1) === 'body' ? { code: 1, stdout: '', stderr: 'network down' } : gh(args, o)) };
+    for (let i = 1; i <= 3; i += 1) {
+      died();
+      w.out.length = 0;
+      assert.equal(await reviewOne({ cfg: w.cfg, io: noBody, repo: REPO, n: 1, print: w.print }), 1);
+      assert.match(w.out.join('\n'), /is no longer running on this Mac: it died without finishing\. Its claim is taken over\./);
+      assert.equal(attemptsOf(w.cfg, REPO, head), i);
+    }
+    at += RETRY_MS;
+    assert.equal((await wake(opts)).started.length, 0, 'after three the timer does not start it again');
+    assert.equal(w.reviewer.seen.length, 0);
+  } finally { w.t.done(); }
+});
+
+test('a claim taken over for its age says so, and does not say its review died', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }));
+  try {
+    // A claim on the pull request with no record of whose it is, older than twice the review's timeout.
+    const dir = leftClaim(w, `${SLUG}__pr__1`, null);
+    const old = new Date(Date.now() - (2 * w.cfg.reviewer.timeoutMin * 60_000 + 60_000));
+    utimesSync(dir, old, old);
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+    const out = w.out.join('\n');
+    assert.match(out, new RegExp(`\\(A claim on acme/app#1 or on the same change is more than ${2 * w.cfg.reviewer.timeoutMin} minutes old, so it is taken over\\. Whether the review that left it still runs is not known\\.\\)`));
+    assert.ok(!out.includes('died'), out);
+    assert.equal(attemptsOf(w.cfg, REPO, w.remote.head), 0, 'a claim on the pull request, not on this commit: no attempt of this commit');
+  } finally { w.t.done(); }
+});
+
+test('the same-owner branch claim on its own: another pull request from the branch of one in review waits', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const heads = {};
+  const w = await world(async (input) => {
+    await gate;
+    const n = Number(Object.keys(heads).find((k) => input.includes(heads[k])));
+    return verdictAnswer({ pr: n, head: heads[n] });
+  });
+  try {
+    heads[1] = w.remote.head;
+    const first = await wake({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print });
+    await until(() => w.reviewer.seen.length === 1, '#1 to be with the reviewer');
+    // #2: another pull request, another commit, from the same branch of the same owner. Its own pull request claim
+    // and commit claim are free; only the branch's claim can hold it.
+    heads[2] = await w.remote.addPr(2);
+    w.github.addPr(REPO, { number: 2, head: heads[2], branch: w.github.pr(REPO, 1).branch });
+    assert.deepEqual([prClaimHeld(w.cfg, REPO, 2), claimHeld(w.cfg, REPO, heads[2])], [false, false]);
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 2, print: w.print }), 1);
+    assert.match(w.out.join('\n'), /an earlier commit of acme\/app#2, or of its branch, is still being reviewed/);
+    assert.deepEqual([w.reviewer.seen.length, attemptsOf(w.cfg, REPO, heads[2])], [1, 0], 'not reviewed, and not a failed attempt');
+    // A pull request from another branch is not held.
+    w.github.pr(REPO, 2).branch = 'another';
+    const other = reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 2, print: w.print });
+    await until(() => w.reviewer.seen.length === 2, '#2, now from another branch, to be with the reviewer');
+    release();
+    assert.deepEqual([await other, ...(await Promise.all(first.runs))], [0, 0], w.out.join('\n'));
+  } finally { w.t.done(); }
+});
+
+test('when the re-read before a pass fails, the pass is not posted, and it is a failed attempt: it stops after three', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }));
+  try {
+    // The pull request reads once (the review starts) and not again (the re-read before the pass).
+    const gh = w.io.gh;
+    let views = 0;
+    w.io.gh = async (args, o) => {
+      const view = args[0] === 'pr' && args[1] === 'view' && args.some((a) => String(a).includes('headRefOid'));
+      if (view) views += 1;
+      return view && views % 2 === 0 ? { code: 1, stdout: '', stderr: 'network down' } : gh(args, o);
+    };
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out.join('\n'), /0 Material on [0-9a-f]{7}, but whether a Material verdict on an earlier commit arrived meanwhile could not be read \(.*network down\), so the pass is not posted/);
+    assert.deepEqual([w.github.statuses.length, listStamps(w.cfg.stampDir, REPO).stamps.length], [0, 0], 'nothing posted, nothing stamped');
+    assert.equal(attemptsOf(w.cfg, REPO, w.remote.head), 1, 'one failed attempt');
+    const opts = { cfg: w.cfg, io: w.io, repos: [REPO], print: w.print };
+    assert.equal(await timer(opts), 1);
+    assert.equal(await timer(opts), 1);
+    assert.equal(attemptsOf(w.cfg, REPO, w.remote.head), 3);
+    assert.equal((await wake(opts)).started.length, 0, 'after three it is not tried again');
+    assert.equal(w.reviewer.seen.length, 3);
   } finally { w.t.done(); }
 });
 
