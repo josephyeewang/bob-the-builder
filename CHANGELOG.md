@@ -6,6 +6,11 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.104 — 2027-01-01 — The front door reports on one board, the same streams in the same order (D-067):
+- **Rule 35 gains "One board, the same streams in the same order".** When more than one stream of work runs at once, the front door names the streams once in the project's `.bob/streams.md` (seven at most; the first is the overall goal and finish line; each named for its outcome, with what it covers and where it ends) and reports every one of them, in that order, with the same four lines each. What is waiting on the owner comes first; a quiet stream says "no change".
+- **When, and in between:** a board when the owner asks, at session start, when a stream finishes, and at the owner's chosen times of day while work runs across days. Between boards the owner gets one line at most, and is interrupted only for a decision that is theirs or something broken they would see.
+- **New template `templates/bob-streams.md`**, written by the front door when first needed. It holds the list only; status still comes from the Blueprint. `skill/SKILL.md` reads the file at startup when it exists.
+
 v2.103 — 2026-12-31 — Each product's Blueprint says whether its live re-check of shown numbers exists, when it last ran and what it found (D-066, R-OR-08):
 - **One new summary line on every Blueprint, "Live re-check of shown numbers".** A product sets `numbers_check` in `docs/blueprint/blueprint.yaml` (`applies: "yes"`, or `"no"` with a `why`). With "yes", the line is read from the newest report the product's own check (audit lens L37) saved in the repo. Until a product fills the block in, its page reads "not declared yet". `scripts/blueprint/numbers-check.mjs` is the reader; the block's rules are in `rules.mjs` and `schema-check.mjs` enforces them.
 - **Bob runs no check itself.** The check stays in each product (D-065). A run that did not reach the live source is said not to be a re-check; a last run more than 14 days before the as-of day is marked overdue.
