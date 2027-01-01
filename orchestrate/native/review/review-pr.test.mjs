@@ -3,14 +3,14 @@
 // may set only the model and effort.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FakeGitHub, REPO, tempRoot, fakeIo, fakeClaude, verdictAnswer, localRemote } from '../../ao/gate/fake-world.test-helper.mjs';
 import { failedDescription } from '../../ao/review/review.mjs';
 import { listStamps } from '../../ao/review/stamp.mjs';
 import { NO_CHECKS_NOTE } from '../../ao/review/prompt.mjs';
 import { nativeConfig, readOverrides, settingsFile, DEFAULTS } from './config.mjs';
-import { main, parseArgs, reviewOne, reviewOpen, attemptsOf, materialMarks } from './review-pr.mjs';
+import { main, parseArgs, reviewOne, reviewOpen, reviewDue, startDetached, claimHeld, RETRY_MS, attemptsOf, materialMarks } from './review-pr.mjs';
 import { describeContext, reviewState, latestReview, passedDescription, passWordsProblem, earlierFindings, skipMarker, EARLIER_MAX, MAX_BODY } from './pr.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 
@@ -103,7 +103,7 @@ test('timer mode: only open, green, non-draft heads with no review result; a fai
     w.github.addPr(REPO, { number: 2, head: h2, checks: [STAMP('FAILURE'), ...w.p.checks] });
     w.github.addPr(REPO, { number: 3, head: h3, checks: RUNNING });
     w.github.addPr(REPO, { number: 4, head: h4, draft: true });
-    for (let i = 0; i < 5; i += 1) assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), i < 3 ? 1 : 0);
+    for (let i = 0; i < 5; i += 1) assert.equal(await timer({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), i < 3 ? 1 : 0);
     assert.equal(w.reviewer.seen.length, 3, 'only #1 is reviewed, and at most 3 times');
     assert.equal(attemptsOf(w.cfg, REPO, w.remote.head), 3);
     assert.equal(w.out.join('\n').match(/could not finish: the reviewer stopped \(1\): the reviewer crashed/g).length, 1, 'the same error is printed once per head');
@@ -131,11 +131,11 @@ test('M2: a success someone else posted does not count as reviewed: the head is 
   const w = await world(() => verdictAnswer({ head: w.remote.head }), { pr: { checks: [...RUNNING.map((c) => ({ ...c, status: 'COMPLETED', conclusion: 'SUCCESS' })), STAMP('SUCCESS')] } });
   try {
     w.n.plant(REPO, w.remote.head, 'success', { by: 'github-actions[bot]' });
-    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0, w.out.join('\n'));
+    assert.equal(await timer({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0, w.out.join('\n'));
     assert.equal(w.reviewer.seen.length, 1, 'the timer reviews it too, despite the green rollup');
     const r = await latestReview(w.io, REPO, w.remote.head);
     assert.deepEqual([r.state, r.by], ['SUCCESS', w.github.login]);
-    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0);
+    assert.equal(await timer({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0);
     assert.equal(w.reviewer.seen.length, 1, 'once the owner\'s success is there, it is final');
   } finally { w.t.done(); }
 });
@@ -434,11 +434,11 @@ test('--allow-no-checks is refused when workflow files (head or base) or check s
 test('timer mode: only pull requests into the default branch, or --base; a cut check list is not reviewed', async () => {
   const w = await world(() => verdictAnswer({ head: w.remote.head }), { pr: { base: 'release' } });
   try {
-    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0);
-    assert.deepEqual(w.out, ['0 pull request(s) reviewed in acme/app.'], 'a pull request into release is not the default branch');
+    assert.equal(await timer({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0);
+    assert.deepEqual([w.out, w.reviewer.seen.length], [[], 0], 'a pull request into release is not the default branch');
     // With --base release it is taken up (the local test remote has no release branch, so the fetch then stops it).
-    await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], base: 'release', print: w.print });
-    assert.match(w.out.join('\n'), /acme\/app#1 at [0-9a-f]{7}:\n[\s\S]*1 pull request\(s\) reviewed in acme\/app\.$/);
+    await timer({ cfg: w.cfg, io: w.io, repos: [REPO], base: 'release', print: w.print });
+    assert.match(w.out.join('\n'), /^1 review\(s\) started: acme\/app#1\. [^\n]*\nacme\/app#1 at [0-9a-f]{7}:\n/);
     const many = Array.from({ length: 100 }, (_, i) => ({ __typename: 'CheckRun', name: `c${i}`, status: 'COMPLETED', conclusion: 'SUCCESS' }));
     w.github.pr(REPO, 1).checks = many;
     w.out.length = 0;
@@ -547,10 +547,10 @@ test('#712 Cosmetic a: the timer reviews again a passed head whose base was rewr
   const w = await world(() => verdictAnswer({ head: w.remote.head }), { pr: { checks: [...RUNNING.map((c) => ({ ...c, status: 'COMPLETED', conclusion: 'SUCCESS' })), STAMP('SUCCESS')] } });
   try {
     w.n.plant(REPO, w.remote.head, 'success', { description: passedDescription('reviewer', { base: 'main', mergeBase: w.mb }) });
-    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0);
+    assert.equal(await timer({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0);
     assert.equal(w.reviewer.seen.length, 0, 'a pass that still covers the diff is final');
     w.n.set.mergeBases.main = 'd'.repeat(40);
-    assert.equal(await reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0, w.out.join('\n'));
+    assert.equal(await timer({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print }), 0, w.out.join('\n'));
     assert.equal(w.reviewer.seen.length, 1);
   } finally { w.t.done(); }
 });
@@ -577,14 +577,14 @@ test('R-RT-1: a pull request with no review result over an hour, no checks at al
   try {
     const t0 = Date.parse('2026-12-16T10:00:00Z');
     let now = t0;
-    const run = () => reviewOpen({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, now: () => new Date(now) });
+    const run = () => timer({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, now: () => new Date(now) });
     const file = () => JSON.parse(readFileSync(w.cfg.stuckFile, 'utf8'));
     assert.equal(await run(), 0);
     assert.deepEqual(file().items.map((i) => [i.kind, i.stuck]), [['unreviewed', false]]);
     now = t0 + 61 * 60_000;
     w.out.length = 0;
     assert.equal(await run(), 0);
-    assert.deepEqual(w.out, ['Stuck: acme/app#1 "A change": open more than 1 hour with no bob/review result (for 61 minutes).', '0 pull request(s) reviewed in acme/app.']);
+    assert.deepEqual(w.out, ['Stuck: acme/app#1 "A change": open more than 1 hour with no bob/review result (for 61 minutes).']);
     assert.deepEqual(file().items.map((i) => [i.pr, i.title, i.kind, i.stuck, i.since]), [[1, 'A change', 'unreviewed', true, new Date(t0).toISOString()]]);
     // No checks at all: a new clock; stuck after 10 minutes.
     w.github.pr(REPO, 1).checks = [];
@@ -618,7 +618,8 @@ test('R-RT-1: --repos-file reads the repositories from repos.txt on every run', 
     const list = join(w.t.root, 'repos.txt');
     writeFileSync(list, `# the timer's list\n${REPO}  # the app\n`);
     assert.equal(await main(['--open', '--repos-file', list], { cfg: w.cfg, io: w.io, print: w.print }), 0, w.out.join('\n'));
-    assert.equal(w.out.at(-1), `0 pull request(s) reviewed in ${REPO}.`);
+    assert.deepEqual(JSON.parse(readFileSync(w.cfg.stuckFile, 'utf8')).items.map((i) => i.repo), [REPO], 'the repository in the list was read');
+    assert.deepEqual(w.out, [], 'a run with nothing to start says nothing');
     w.out.length = 0;
     assert.equal(await main(['--open', '--repos-file', join(w.t.root, 'none.txt')], { cfg: w.cfg, io: w.io, print: w.print }), 1);
     assert.match(w.out[0], /none\.txt does not exist/);
@@ -646,5 +647,366 @@ test('R-RT-1: a repository taken out of repos.txt drops its stuck items; one tha
     writeFileSync(list, 'acme/other\n');
     await run(t0 + 80 * 60_000);
     assert.deepEqual(file().items, []);
+  } finally { w.t.done(); }
+});
+
+// ---- The timer starts every due review at once and does not wait for any ----
+
+const until = async (ok, what) => {
+  for (let i = 0; i < 400; i += 1) {
+    if (ok()) return;
+    await new Promise((r) => { setTimeout(r, 25); });
+  }
+  assert.fail(`timed out waiting for ${what}`);
+};
+
+/**
+ * One timer run as these tests see it: each review the run starts runs here (reviewDue), not in its own process, and
+ * is not waited for. A refused or failed head may be tried again at once unless `retryMs` says otherwise.
+ * → { code, runs (each review's result, still going), started: [{ repo, n, head }] }
+ */
+async function wake(o) {
+  const runs = [];
+  const started = [];
+  const code = await reviewOpen({
+    retryMs: 0,
+    ...o,
+    start: (d) => { started.push(d); runs.push(reviewDue({ cfg: o.cfg, io: o.io, print: o.print, ...(o.now ? { now: o.now } : {}), ...d })); },
+  });
+  return { code, runs, started };
+}
+/** A timer run and the reviews it started, all ended. → 1 when the run or any of its reviews failed, else 0 */
+async function timer(o) {
+  const r = await wake(o);
+  return (await Promise.all(r.runs)).some(Boolean) ? 1 : r.code;
+}
+
+/** A world with pull requests #1, #2 and #3, all green and due; `answer(n, head)` is the reviewer's answer for each. */
+async function three(answer) {
+  const heads = {};
+  const w = await world((input) => {
+    const n = Number(Object.keys(heads).find((k) => input.includes(heads[k])));
+    return answer(n, heads[n]);
+  });
+  heads[1] = w.remote.head;
+  for (const n of [2, 3]) {
+    heads[n] = await w.remote.addPr(n);
+    w.github.addPr(REPO, { number: n, head: heads[n], branch: `feature-${n}` });
+  }
+  return { ...w, heads, opts: { cfg: w.cfg, io: w.io, repos: [REPO], print: w.print } };
+}
+const greens = (w) => w.github.statuses.filter((s) => s.state === 'success').map((s) => s.sha).sort();
+/** GitHub shows a posted bob/review pass among the head's checks; the fake does not on its own. */
+const shown = (w, n, state = 'SUCCESS') => { const p = w.github.pr(REPO, n); p.checks = [...p.checks, STAMP(state)]; };
+const claimDir = (w, head) => join(w.cfg.stateDir, 'reviewing', `${REPO.replace('/', '__')}__${head}.lock`);
+
+test('the timer starts all three due reviews and returns while every one of them is still running', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const w = await three(async (n, head) => { await gate; return verdictAnswer({ pr: n, head }); });
+  try {
+    const r = await wake(w.opts);
+    // The run is over; no review has ended.
+    assert.equal(r.code, 0);
+    assert.deepEqual(r.started.map((d) => [d.repo, d.n, d.head]), [1, 2, 3].map((n) => [REPO, n, w.heads[n]]));
+    assert.equal(w.github.statuses.length, 0, 'the run returned before any review ended');
+    assert.deepEqual(w.out, ['3 review(s) started: acme/app#1, acme/app#2, acme/app#3. Each prints its result when it ends.']);
+    await until(() => w.reviewer.seen.length === 3, 'all three reviews to be with the reviewer at once');
+    assert.equal(w.github.statuses.length, 0, 'none has finished yet');
+    release();
+    assert.deepEqual(await Promise.all(r.runs), [0, 0, 0], w.out.join('\n'));
+    assert.deepEqual(greens(w), Object.values(w.heads).sort(), 'each is stamped on exactly its own head');
+    // Each result is printed in one piece under its own pull request's name: no line of one inside another's.
+    assert.equal(w.out.filter((l) => /^acme\/app#\d at /.test(l)).length, 3);
+    for (const n of [1, 2, 3]) assert.ok(w.out.includes(`acme/app#${n} at ${w.heads[n].slice(0, 7)}:\n  0 Material — stamped ${w.heads[n].slice(0, 7)}`), w.out.join('\n'));
+  } finally { w.t.done(); }
+});
+
+test('the next run starts a newly due pull request and leaves the one whose review is still going alone', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const heads = {};
+  const w = await world(async (input) => {
+    await gate;
+    const n = Number(Object.keys(heads).find((k) => input.includes(heads[k])));
+    return verdictAnswer({ pr: n, head: heads[n] });
+  });
+  const opts = { cfg: w.cfg, io: w.io, repos: [REPO], print: w.print };
+  try {
+    heads[1] = w.remote.head;
+    const first = await wake(opts);
+    assert.deepEqual(first.started.map((d) => d.n), [1]);
+    await until(() => w.reviewer.seen.length === 1, '#1 to be with the reviewer');
+    // #2 becomes due while #1's review is still going.
+    heads[2] = await w.remote.addPr(2);
+    w.github.addPr(REPO, { number: 2, head: heads[2], branch: 'feature-2' });
+    w.out.length = 0;
+    const second = await wake(opts);
+    assert.deepEqual(second.started.map((d) => d.n), [2], 'only the new one is started; #1, in flight, is not started again');
+    assert.deepEqual(w.out, ['1 review(s) started: acme/app#2. Each prints its result when it ends.'], 'and nothing is said about #1');
+    await until(() => w.reviewer.seen.length === 2, '#2 to be with the reviewer while #1 still is');
+    // A third run, both in flight: nothing to start, nothing said.
+    w.out.length = 0;
+    const third = await wake(opts);
+    assert.deepEqual([third.code, third.started.length, w.out.length], [0, 0, 0]);
+    release();
+    assert.deepEqual(await Promise.all([...first.runs, ...second.runs]), [0, 0], w.out.join('\n'));
+    assert.equal(w.reviewer.seen.length, 2, 'each was reviewed once');
+    assert.deepEqual(greens(w), Object.values(heads).sort());
+    assert.equal(w.github.statuses.length, 2);
+    for (const n of [1, 2]) shown(w, n);
+    assert.equal((await wake(opts)).started.length, 0, 'after they passed there is nothing left to start');
+  } finally { w.t.done(); }
+});
+
+test('a review started twice all the same (its claim was not yet taken) is still made once: the claim turns the second away', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const w = await three(async (n, head) => { await gate; return verdictAnswer({ pr: n, head }); });
+  try {
+    const due = { cfg: w.cfg, io: w.io, repo: REPO, n: 1, head: w.heads[1], print: w.print };
+    const a = reviewDue(due);
+    await until(() => w.reviewer.seen.length === 1, 'the first to be with the reviewer');
+    assert.equal(await reviewDue(due), 1);
+    assert.ok(w.out.join('\n').includes(`Not reviewed: a review of acme/app#1 at ${w.heads[1].slice(0, 7)} is already running.`), w.out.join('\n'));
+    release();
+    assert.equal(await a, 0);
+    assert.equal(w.reviewer.seen.length, 1);
+    assert.equal(w.github.statuses.length, 1);
+  } finally { w.t.done(); }
+});
+
+test('a review that died leaves its claim to expire: the head is left alone until then, and reviewed after', async () => {
+  const w = await three((n, head) => verdictAnswer({ pr: n, head }));
+  try {
+    // #1's review died without a word: all that is left is its claim.
+    mkdirSync(claimDir(w, w.heads[1]), { recursive: true });
+    assert.equal(claimHeld(w.cfg, REPO, w.heads[1]), true);
+    const r = await wake(w.opts);
+    assert.deepEqual(r.started.map((d) => d.n), [2, 3], 'the others are not held up by it');
+    await Promise.all(r.runs);
+    for (const n of [2, 3]) shown(w, n);
+    assert.equal(attemptsOf(w.cfg, REPO, w.heads[1]), 0, 'a review that died is not counted as an attempt, as before');
+    // The claim is now older than twice the review's timeout: it is taken over and the head reviewed.
+    const old = new Date(Date.now() - (2 * w.cfg.reviewer.timeoutMin * 60_000 + 60_000));
+    utimesSync(claimDir(w, w.heads[1]), old, old);
+    assert.equal(claimHeld(w.cfg, REPO, w.heads[1]), false);
+    const again = await wake(w.opts);
+    assert.deepEqual(again.started.map((d) => d.n), [1]);
+    assert.deepEqual(await Promise.all(again.runs), [0], w.out.join('\n'));
+    assert.deepEqual(greens(w), Object.values(w.heads).sort());
+    assert.equal(existsSync(claimDir(w, w.heads[1])), false, 'a review that ends gives its claim back');
+  } finally { w.t.done(); }
+});
+
+test('one review that fails, and one that breaks, do not stop or fail the others; each is one attempt of its own commit', async () => {
+  const w = await three((n, head) => {
+    if (n === 2) return { code: 1, stdout: '', stderr: 'the reviewer crashed' };
+    return verdictAnswer({ pr: n, head, pass: n !== 3, notes: n === 3 ? [MATERIAL] : [] });
+  });
+  try {
+    // #3's findings comment can't even be sent: its review throws, mid-way.
+    const gh = w.io.gh;
+    w.io.gh = async (args, o) => { if (args[0] === 'pr' && args[1] === 'comment') throw new Error('gh broke'); return gh(args, o); };
+    const r = await wake(w.opts);
+    assert.deepEqual(await Promise.all(r.runs), [0, 1, 1]);
+    assert.deepEqual(greens(w), [w.heads[1]], '#1 is reviewed and stamped all the same');
+    const out = w.out.join('\n');
+    assert.match(out, new RegExp(`acme/app#1 at ${w.heads[1].slice(0, 7)}:\n  0 Material — stamped`));
+    assert.match(out, /acme\/app#2 at [0-9a-f]{7}:\n {2}The review of acme\/app#2 at [0-9a-f]{7} could not finish: the reviewer stopped \(1\): the reviewer crashed/);
+    assert.match(out, /acme\/app#3 at [0-9a-f]{7}:\n {2}The review of acme\/app#3 at [0-9a-f]{7} could not finish: gh broke/);
+    assert.deepEqual([1, 2, 3].map((n) => attemptsOf(w.cfg, REPO, w.heads[n])), [0, 1, 1]);
+    // #3's Material verdict was kept before it broke, so its commit is never reviewed again; #2 is tried again.
+    assert.equal(materialMarks(w.cfg, REPO).length, 1);
+    const before = w.reviewer.seen.length;
+    await timer(w.opts);
+    assert.equal(w.reviewer.seen.length, before + 1, 'only #2 is reviewed again');
+    assert.equal(attemptsOf(w.cfg, REPO, w.heads[2]), 2);
+  } finally { w.t.done(); }
+});
+
+test('a head refused or failed is tried again after 10 minutes, not on every run; a head never tried starts at once', async () => {
+  assert.equal(RETRY_MS, 10 * 60_000);
+  const w = await world(() => ({ code: 1, stdout: '', stderr: 'the reviewer crashed' }));
+  try {
+    let at = Date.parse('2027-01-01T10:00:00Z');
+    const opts = { cfg: w.cfg, io: w.io, repos: [REPO], print: w.print, now: () => new Date(at), retryMs: RETRY_MS };
+    assert.equal(await timer(opts), 1);
+    assert.equal(w.reviewer.seen.length, 1);
+    // A minute later: #1 is left alone, and a pull request just opened is started.
+    at += 60_000;
+    w.github.addPr(REPO, { number: 2, head: await w.remote.addPr(2) });
+    assert.deepEqual((await wake(opts)).started.map((d) => d.n), [2]);
+    at += 9 * 60_000;
+    assert.deepEqual((await wake({ ...opts, repos: [REPO] })).started.map((d) => d.n).includes(1), true, '10 minutes after it failed, #1 is tried again');
+  } finally { w.t.done(); }
+});
+
+test('two commits with exactly the same files are never reviewed at once: the second waits for the first', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const w = await three(async (n, head) => { await gate; return verdictAnswer({ pr: n, head, pass: false, notes: [MATERIAL] }); });
+  try {
+    w.n.set.trees[w.heads[2]] = 'f'.repeat(40);
+    w.n.set.trees[w.heads[3]] = 'f'.repeat(40);
+    const r = await wake(w.opts);
+    await until(() => w.reviewer.seen.length === 2 && w.out.some((l) => l.includes('with exactly the files of')), '#1 and one of the pair to start, and the other of the pair to be turned away');
+    await new Promise((res) => { setTimeout(res, 200); });
+    assert.equal(w.reviewer.seen.length, 2, '#1 and one of the pair, never both of the pair');
+    release();
+    assert.deepEqual(await Promise.all(r.runs), [1, 1, 1]);
+    // The next run: the one that waited is refused, since its files already got a Material verdict.
+    w.out.length = 0;
+    await timer(w.opts);
+    assert.equal(w.reviewer.seen.length, 2, 'no second roll of the same files');
+    assert.match(w.out.join('\n'), /has exactly the files of [0-9a-f]{7} \(#\d\), which got a Material verdict/);
+  } finally { w.t.done(); }
+});
+
+test('the same change in two open pull requests (same diff, other files) is not reviewed at once: the second waits, then is given the first\'s findings', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const prompts = [];
+  const heads = {};
+  const w = await world(async (input) => {
+    prompts.push(input);
+    const n = Number(Object.keys(heads).find((k) => input.includes(heads[k])));
+    if (prompts.length > 1) return verdictAnswer({ pr: n, head: heads[n], notes: [{ level: 'cosmetic', says: 'E1 resolved: looks fine' }] });
+    await gate;
+    return verdictAnswer({ pr: n, head: heads[n], pass: false, notes: [MATERIAL] });
+  });
+  const opts = { cfg: w.cfg, io: w.io, repos: [REPO], print: w.print };
+  try {
+    heads[1] = w.remote.head;
+    // #3: the same change with different spacing, so another tree but the same patch id.
+    heads[3] = await commitOnBranch(w, 3, 'fresh', { 'app.js': 'export const total = (a, b) =>   a - b;\n', 'only-on-branch.txt': 'branch file\n' });
+    w.github.addPr(REPO, { number: 3, head: heads[3], branch: 'fresh' });
+    const r = await wake(opts);
+    assert.deepEqual(r.started.map((d) => d.n), [1, 3]);
+    await until(() => prompts.length === 1 && w.out.some((l) => l.includes('a review of the same change as')), 'one to be with the reviewer and its twin to be turned away');
+    release();
+    assert.deepEqual(await Promise.all(r.runs), [1, 1]);
+    assert.equal(prompts.length, 1, 'the twin was never sent to the reviewer cold');
+    const waited = [1, 3].find((n) => !prompts[0].includes(heads[n]));
+    assert.equal(attemptsOf(w.cfg, REPO, heads[waited]), 0, 'waiting is not a failed attempt');
+    assert.equal(materialMarks(w.cfg, REPO).length, 1);
+    shown(w, waited === 1 ? 3 : 1, 'FAILURE');
+    // The next run: the one that waited is reviewed, with the first's Material finding in its brief.
+    const again = await wake(opts);
+    assert.deepEqual(again.started.map((d) => d.n), [waited]);
+    assert.deepEqual(await Promise.all(again.runs), [0], w.out.join('\n'));
+    assert.match(prompts[1], /E1 \(on [0-9a-f]{7}, app\.js:1\): "total subtracts instead of adding"/);
+  } finally { w.t.done(); }
+});
+
+test('a commit pushed while the one before it is in review waits for that review, then is reviewed with its findings', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const prompts = [];
+  let hB;
+  const w = await world(async (input) => {
+    prompts.push(input);
+    if (prompts.length > 1) return verdictAnswer({ head: hB, notes: [{ level: 'cosmetic', says: 'E1 resolved: adds now' }] });
+    await gate;
+    return verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] });
+  });
+  const opts = { cfg: w.cfg, io: w.io, repos: [REPO], print: w.print };
+  try {
+    const hA = w.remote.head;
+    const first = await wake(opts);
+    await until(() => prompts.length === 1, 'the first commit to be with the reviewer');
+    // The author pushes a new commit to the same pull request; its checks are green.
+    hB = await commitOnBranch(w, 1, 'feature-b', { 'app.js': 'export const total = (a, b) => a + b; // fixed\n' });
+    w.github.pr(REPO, 1).head = hB;
+    w.out.length = 0;
+    // The timer leaves it alone: its pull request has a commit in review.
+    assert.deepEqual([(await wake(opts)).started.length, w.out.length], [0, 0]);
+    // Started all the same (by hand, or a claim read a moment too early), it is turned away, not reviewed cold.
+    assert.equal(await reviewDue({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, head: hB, print: w.print }), 1);
+    assert.match(w.out.join('\n'), /an earlier commit of acme\/app#1, or of its branch, is still being reviewed/);
+    assert.equal(prompts.length, 1, 'the new commit was not sent to the reviewer');
+    assert.equal(attemptsOf(w.cfg, REPO, hB), 0, 'waiting is not a failed attempt');
+    release();
+    assert.deepEqual(await Promise.all(first.runs), [1], 'the first commit gets its Material verdict');
+    assert.deepEqual(w.github.statuses.map((s) => [s.sha, s.state]), [[hA, 'failure']]);
+    // The next run: the new commit is reviewed, and asked about the first commit's finding.
+    const next = await wake(opts);
+    assert.deepEqual(next.started.map((d) => d.head), [hB]);
+    assert.deepEqual(await Promise.all(next.runs), [0], w.out.join('\n'));
+    assert.match(prompts[1], new RegExp(`E1 \\(on ${hA.slice(0, 7)}, app\\.js:1\\): "total subtracts instead of adding"`));
+    assert.deepEqual(greens(w), [hB]);
+  } finally { w.t.done(); }
+});
+
+test('a Material verdict on an earlier commit that arrives during the review (from another Mac) stops the pass: the head is reviewed again with it', async () => {
+  const comment = '**Bob review: 2 Material finding(s) on `1234567`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.\n\n1. **material** `app.js:1`: total subtracts\n2. **minor**: a nit\n3. **material**: no test for the total\n';
+  const prompts = [];
+  const w = await world((input) => {
+    prompts.push(input);
+    // While this review runs, another Mac's review of the commit before posts its findings on the pull request.
+    if (prompts.length === 1) {
+      w.github.pr(REPO, 1).comments.push({ author: { login: w.github.login }, body: comment });
+      return verdictAnswer({ head: w.remote.head });
+    }
+    return verdictAnswer({ head: w.remote.head, notes: [{ level: 'cosmetic', says: 'E1 resolved: adds now' }, { level: 'cosmetic', says: 'E2 resolved: test added' }] });
+  }, { pr: { comments: [] } });
+  try {
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out.join('\n'), /0 Material on [0-9a-f]{7}, but the pass is not posted: 2 Material finding\(s\) on an earlier commit of this change \(1234567\) arrived while it was being reviewed/);
+    assert.equal(w.github.statuses.length, 0, 'nothing is posted');
+    assert.equal(listStamps(w.cfg.stampDir, REPO).stamps.length, 0, 'and nothing is stamped');
+    assert.equal(attemptsOf(w.cfg, REPO, w.remote.head), 0, 'it is not a failed attempt');
+    // Reviewed again: now it is asked about them, and passes once it answers.
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+    assert.match(prompts[1], /E1 \(on 1234567, app\.js:1\): "total subtracts"\nE2 \(on 1234567\): "no test for the total"/);
+    assert.deepEqual(greens(w), [w.remote.head]);
+  } finally { w.t.done(); }
+});
+
+test('a due review whose pull request has moved on from the head the timer saw reviews nothing; the next run takes the new head', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }));
+  try {
+    const old = 'd'.repeat(40);
+    assert.equal(await reviewDue({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, head: old, print: w.print }), 1);
+    assert.deepEqual(w.out, [`acme/app#1 at ddddddd:\n  Not reviewed: acme/app#1 moved on from ddddddd to ${w.remote.head.slice(0, 7)} before its review started. The timer's next run takes up ${w.remote.head.slice(0, 7)}.`]);
+    assert.deepEqual([w.reviewer.seen.length, w.github.statuses.length, attemptsOf(w.cfg, REPO, old), attemptsOf(w.cfg, REPO, w.remote.head)], [0, 0, 0, 0]);
+    const next = await wake({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print });
+    assert.deepEqual(next.started.map((d) => d.head), [w.remote.head]);
+    assert.deepEqual(await Promise.all(next.runs), [0]);
+  } finally { w.t.done(); }
+});
+
+test('startDetached: the review is its own process in its own session, not waited for, printing into the same log', async () => {
+  // What is asked of the system: the timer's own node and script, --due with the pull request and head, detached.
+  const calls = [];
+  const fake = { on: (ev) => { calls.push(['on', ev]); }, unref: () => { calls.push(['unref']); } };
+  startDetached({ repo: REPO, n: 7, head: 'a'.repeat(40), allowNoChecks: true }, { run: (...a) => { calls.push(a); return fake; }, node: '/n/node', script: '/s/review-pr.mjs' });
+  assert.deepEqual(calls, [
+    ['/n/node', ['/s/review-pr.mjs', '--due', REPO, '7', 'a'.repeat(40), '--allow-no-checks'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }],
+    ['on', 'error'], ['unref'],
+  ]);
+  assert.deepEqual(parseArgs(['--due', REPO, '7', 'a'.repeat(40), '--allow-no-checks']), { mode: 'due', repo: REPO, n: 7, head: 'a'.repeat(40), allowNoChecks: true });
+  for (const bad of [['--due', REPO, '7'], ['--due', REPO, '7', 'abc'], ['--due', 'nope', '7', 'a'.repeat(40)], ['--due', REPO, '7', 'a'.repeat(40), '--base', 'x']]) assert.ok(parseArgs(bad).error, JSON.stringify(bad));
+  // For real: a process started this way is still running after startDetached has returned, and ends on its own.
+  const t = tempRoot();
+  try {
+    const script = join(t.root, 'slow.mjs');
+    const mark = join(t.root, 'ended.txt');
+    writeFileSync(script, `import { writeFileSync } from 'node:fs';\nsetTimeout(() => writeFileSync(${JSON.stringify(mark)}, process.argv.slice(2).join(' ')), 700);\n`);
+    const t0 = Date.now();
+    startDetached({ repo: REPO, n: 7, head: 'b'.repeat(40) }, { script });
+    assert.ok(Date.now() - t0 < 500, 'starting it does not wait for it');
+    assert.equal(existsSync(mark), false, 'it is still running when startDetached returns');
+    await until(() => existsSync(mark) && readFileSync(mark, 'utf8') !== '', 'the started process to end on its own');
+    assert.equal(readFileSync(mark, 'utf8'), `--due ${REPO} 7 ${'b'.repeat(40)}`);
+  } finally { t.done(); }
+});
+
+test('main --due runs one due review and prints it whole, under its pull request\'s name', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }));
+  try {
+    assert.equal(await main(['--due', REPO, '1', w.remote.head], { cfg: w.cfg, io: w.io, print: w.print }), 0, w.out.join('\n'));
+    assert.deepEqual(w.out, [`acme/app#1 at ${w.remote.head.slice(0, 7)}:\n  0 Material — stamped ${w.remote.head.slice(0, 7)}`]);
+    assert.deepEqual(greens(w), [w.remote.head]);
   } finally { w.t.done(); }
 });

@@ -4,15 +4,30 @@
 import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-export async function withLock(stateDir, name, staleMs, fn, now = Date.now()) {
+/** Takes the lock `name` without waiting. → its folder, to give back with releaseLock, or null when another holds it. */
+export function takeLock(stateDir, name, staleMs, now = Date.now()) {
   const dir = join(stateDir, `${name}.lock`);
   const take = () => { try { mkdirSync(dir, { mode: 0o700 }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } };
-  if (!take()) {
-    let age = 0;
-    try { age = now - statSync(dir).mtimeMs; } catch { /* gone meanwhile */ }
-    if (age < staleMs) return { ran: false, why: `another ${name} pass is running` };
-    rmSync(dir, { recursive: true, force: true });
-    if (!take()) return { ran: false, why: `another ${name} pass is running` };
-  }
-  try { return { ran: true, result: await fn() }; } finally { rmSync(dir, { recursive: true, force: true }); }
+  if (take()) return dir;
+  let age = 0;
+  try { age = now - statSync(dir).mtimeMs; } catch { /* gone meanwhile */ }
+  if (age < staleMs) return null;
+  rmSync(dir, { recursive: true, force: true });
+  return take() ? dir : null;
+}
+
+/** Gives back a lock takeLock returned. */
+export function releaseLock(dir) {
+  rmSync(dir, { recursive: true, force: true });
+}
+
+/** Whether the lock `name` is held now: it is there, and not yet old enough to be a dead pass's. */
+export function lockHeld(stateDir, name, staleMs, now = Date.now()) {
+  try { return now - statSync(join(stateDir, `${name}.lock`)).mtimeMs < staleMs; } catch { return false; }
+}
+
+export async function withLock(stateDir, name, staleMs, fn, now = Date.now()) {
+  const dir = takeLock(stateDir, name, staleMs, now);
+  if (!dir) return { ran: false, why: `another ${name} pass is running` };
+  try { return { ran: true, result: await fn() }; } finally { releaseLock(dir); }
 }
