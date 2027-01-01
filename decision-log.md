@@ -1130,3 +1130,30 @@ Owner's words (2027-01-01, Bob main session): "for a project, one tab orchestrat
 **What it does not do.** It is wording the front door follows (`PROSE`); no script builds or checks the board. Timed boards need the AI's own timer where it has one; without one the board comes at session start and on request.
 
 **What would change it:** boards that drift from the file in practice, which would call for a script that prints the board from the streams file and the Blueprint; or the owner finding seven streams too many or too few.
+
+### D-068: No fixed count on work running side by side; a start is held only for a reason that is true right now
+
+**Date:** 2027-01-01 (it edits rules.md, so it merges only with the owner's yes)
+
+Owner's words (2027-01-01, Bob main session), on being shown a project's front door saying three was Bob's limit per project: "what is this artificial numerical limit? are thers more of these types of arbitrary limits that may be inihibiting max productivity of orchestrate? the entire purpose of orchestrate is the max / min featuers how is there an arbitrary '3 sessions only' rule thats a HUGE red flag to me that you've lost your way and let bad things creep in. pls do a full audit". On the audit and its seven-part fix plan, which ended "Do you approve this fix plan, including striking the 'not the most agents at once' non-goal?": "sure go for it. again this is why the north star principles really matter, the max / min principles should have prevented this type of bloat".
+
+**What the audit found.**
+- **The caps were never the owner's.** D-061 (23 Dec 2026) put "editing helpers 3 per project and 5 per machine; read-only helpers 4; scripted fan-outs 1 per project and 2 per machine" into Rule 35 and a fixed 3 into `ready.mjs`, and called them "the owner's design". They came from section 6.2 of the 28 Oct 2026 design document, which an AI wrote. The owner's words quoted in D-061 name no number.
+- **The reasons recorded for 3 do not hold.** "A fourth writer mostly waits or collides" was never measured. "The median was 3 at once" described how one project had worked, not a limit. The vendor's "start with 3-5" was about a feature Rule 35 rejects. "Three finished items is what a morning push can carry" relied on batching that was dropped, and the cost argument on usage limits the owner dropped on 3 Dec 2026 (D-050). No reason at all is recorded for 5, 4, 1 or 2.
+- **The tool held back more than the number.** Every open pull request counted toward the 3, including ones waiting on the owner; one helper that had not opened a pull request yet blocked every new start; the review timer reviewed one pull request at a time across all projects, every 10 minutes, which is much of why review looked like the bottleneck; and the Maximizer's scorecard marked more than 3 at once as a fault and never counted idle work above 3.
+- **A non-goal said the opposite of the goal.** "The most agents at once" sat in the Blueprint's not-doing list (D-057), taken from the same design's research notes, not from the owner.
+- **Older text forced one at a time:** EVOLVE ran three or more independent changes one after another, and the audit lenses ran strictly in sequence. Rule 27 carried an unsourced claim that many helpers make coding worse at about 15 times the cost.
+
+**Decision.**
+- **Bob sets no number on helpers, fan-outs or reviews at once.** Every piece of ready work that can run side by side starts. A start is held only for a reason that is true right now, and the front door names it: it would touch a file that running work touches; the machine is overloaded (its load is above its number of cores); or it needs the owner's go.
+- **Finishing comes first, and does not stand in for starting.** `ready.mjs` lists what is waiting for review or merge above what to start; reviews run side by side.
+- **The measure follows the goal.** The scorecard counts all ready work left idle, drops "days over the cap", and calls a merge slow after 30 minutes ready, not 4 hours (the owner's number, not a measurement).
+- **"The most agents at once" leaves the not-doing list.** D-057's line for it is withdrawn.
+- **EVOLVE and the audit lenses run side by side where nothing is shared:** independent changes each get their own flow; the three foundation lenses run in order and the rest side by side.
+- **Kept, because each has a live reason:** work sharing a file runs one after another; one merger per project after a fresh review (D-064); the owner's go; the fresh audit of number work; timeouts that stop a hung review; a helper's short answer with detail in a file; a long-lived tab's restart from its handoff.
+
+**A rule for next time.** A limit on how much runs at once needs a reason that can be checked now. One with no such reason is a fault to report, whoever wrote it, and a design document is not the owner's word unless it quotes him.
+
+**What it does not do.** It does not remove the single merger, so merging can still be the slowest step; the scorecard's merge wait will show it. The load check reads one machine and knows nothing of an AI provider's own rate limits. A size limit inside an AI's own tool is that tool's and stays.
+
+**What would change it:** measured collisions or failed merges that rise with the number running, which would justify a limit sized from that measurement; or the owner setting one.

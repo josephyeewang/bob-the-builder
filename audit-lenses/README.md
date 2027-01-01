@@ -134,7 +134,7 @@ source_frameworks: [list with URLs]
 | Mode | What it does | When to use |
 |---|---|---|
 | **Curated Panel** | Bob picks 6-10 lenses targeted to where you are (e.g., consumer-app pre-launch profile → L01, L02, L03, L04, L05, L07, L08, L10, L13). One-line justification for each include AND each exclude. | Default. Mid-build checkpoints, post-evolution validation, periodic pulse audits. |
-| **Full Enchilada** | All lenses run sequentially. No curation. | Major milestones: pre-launch, major version bumps, post-incident comprehensive review, investor/partner/user hand-off. Runtime: 1-3 hours of Claude work, often multi-session. |
+| **Full Enchilada** | All lenses run: the foundation three in order, the rest side by side. No curation. | Major milestones: pre-launch, major version bumps, post-incident comprehensive review, investor/partner/user hand-off. Runtime: 1-3 hours of Claude work, often multi-session. |
 
 ## Audit memory entry
 
@@ -152,7 +152,7 @@ You never need to remember a command. Default-recommended option depends on cont
 
 ## Cross-lens handoff principles
 
-- **Sequential, not parallel.** Each lens reads the prior lens's report and avoids re-litigation. The intentional ~15% overlap across lenses becomes *confirmation signal* ("L03 already flagged this; I confirm with additional context") rather than noise.
+- **Foundation in order, the rest side by side.** Every lens reads the foundation reports and avoids re-litigating them. The intentional ~15% overlap across lenses becomes *confirmation signal* at aggregation ("L03 already flagged this; confirmed with additional context") rather than noise.
 - **Foundation lenses first.** L01 (Hygiene) → L02 (Spec Fidelity) → L03 (Critical Capability Quality) anchor the rest by establishing what's built and how well.
 - **Risk lenses (L04-L06) before UX (L07-L10).** Security/privacy findings often constrain UX choices.
 - **AI lenses (L11-L14) cluster.** Run together — accuracy feeds right-sizing feeds cost.

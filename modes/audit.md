@@ -12,7 +12,7 @@
 **A7 sub-steps:**
 
 - **A7.0 — Entry.** Bob reads `audit-artifacts/audit-history.json` and proposes a Curated panel (6–10 lenses) based on project profile per `audit-lenses/_selection-rubric.md`. Offers four options: Same / Complementary Curated / **Full Enchilada (every lens)** / Custom. User confirms at `→ HG`.
-- **A7.1 — Sequential lens execution.** Each lens in a **fresh Claude Code session** (writer/reviewer pattern). Lens reads prior reports in `audit-artifacts/` to convert ~15% intentional overlap into confirmation, not noise. Each lens writes markdown + JSON sidecar, and its last step appends a `retro_fragment` to the sidecar (`audit-lenses/_lens-retro.md` Tier 1). The lens files' own output sections don't repeat this, so start every lens with the entry prompt in **A7.1: Sequential Lens Execution** below, which asks for it.
+- **A7.1 — Lens execution: foundation first, then side by side.** Each lens in a **fresh Claude Code session** (writer/reviewer pattern). The foundation lenses (L01, L02, L03) run first, in order; the rest then run side by side, each reading the foundation reports in `audit-artifacts/`. A7.2 turns the ~15% intentional overlap between lenses into confirmation, not noise. Each lens writes markdown + JSON sidecar, and its last step appends a `retro_fragment` to the sidecar (`audit-lenses/_lens-retro.md` Tier 1). The lens files' own output sections don't repeat this, so start every lens with the entry prompt in **A7.1: Sequential Lens Execution** below, which asks for it.
 - **A7.2 — Aggregation.** Per `audit-lenses/_aggregation.md`: dedup, honor L28 wedge vetoes, rank by severity × frequency × user-impact, produce `audit-artifacts/audit-summary-{date}.md`.
 - **A7.3 — Fix & Defer.** Replaces prior A7i. Fix Criticals, triage Majors at `→ HG`, register Defers in `audit-log.md` with revisit triggers, log Rejects in `decision-log.md`. L01 Liveness 5xx / function-throws findings remain *always Critical*. PR-back prompt (v2.13) offered.
 - **A7.4 — Lens Retro (v2.18, auto-emit; two-tier capture v2.18.1).** Bob automatically writes `audit-artifacts/audit-retro-{date}.{md,json}` — a critique of the *lenses as instruments* (signal verdict per lens, coverage gap no lens caught, ranked change-requests for Bob), distinct from the findings. **Captured in two tiers so fresh-session/compaction context loss can't degrade it:** each lens writes its `retro_fragment` live to its JSON sidecar (Tier 1); A7.4 reads those fragments off disk and adds cross-lens synthesis (Tier 2) — it never reconstructs from memory. Feeds the Lens Retro Ritual (`audit-lenses/_lens-retro.md`): `~/.claude/skills/bob/../scripts/lens-retro.sh` aggregates retros from `lens-retros/`; once ≥3 accumulate, a human-gated proposal edits specific lenses. **Bob never auto-edits its own lenses** (D-005). Before saving the retro, run `bash ~/.claude/skills/bob/../scripts/lens-retro.sh --check <retro.json>` — a retro in another shape is not tallied (2026-10-28: two of three real retros had invented their own fields). No `→ HG`.
@@ -113,7 +113,7 @@ Follow the approved plan. For each remediation item, use the Na/Nb/Nc pattern:
 
 ### Step A7: Multi-Lens Audit (v2.17 — lens library replaces prior A7a–A7j)
 
-After remediation, run the **multi-lens audit** — a curated panel (or full enchilada) of named audit lenses from `audit-lenses/`, run sequentially in fresh sessions per the writer/reviewer pattern. v2.17 replaced the prior single A7a–A7j audit phase with a multi-lens library organized into 8 bands; it has since grown (the current count is in `audit-lenses/README.md`) (L31–L34 in v2.21–v2.22, L35–L36 later, **L37 the perpetual data-fidelity crawler in v2.32**), with Bob selecting the panel based on project profile and the user confirming with one gate.
+After remediation, run the **multi-lens audit** — a curated panel (or full enchilada) of named audit lenses from `audit-lenses/`, run in fresh sessions per the writer/reviewer pattern (the foundation lenses first, the rest side by side). v2.17 replaced the prior single A7a–A7j audit phase with a multi-lens library organized into 8 bands; it has since grown (the current count is in `audit-lenses/README.md`) (L31–L34 in v2.21–v2.22, L35–L36 later, **L37 the perpetual data-fidelity crawler in v2.32**), with Bob selecting the panel based on project profile and the user confirming with one gate.
 
 This is the second meaning of "audit" in Bob: A1–A6 is the **macro** audit (does the project match the 5-doc hierarchy?); A7 is the **micro** audit, multi-angle.
 
@@ -144,9 +144,9 @@ Before any lens fires, Bob reads `audit-artifacts/audit-history.json` and presen
 
 ---
 
-**A7.1: Sequential Lens Execution**
+**A7.1: Lens Execution (foundation first, then side by side)**
 
-For each lens in the selected panel, in foundation-first order (L01 → L02 → L03 → risk band → UX band → AI band → strategic band → growth band):
+The foundation lenses run first, one after another (L01 → L02 → L03): every other lens reads their reports. The rest of the selected panel then runs side by side, one fresh session or helper per lens (Rule 35). For each lens:
 
 1. **Open a fresh Claude Code session.** Writer/reviewer pattern — same rule as prior A7a–A7e. The session that built or remediated capabilities rationalizes; the reviewer catches what the writer missed.
 2. **Paste the lens entry prompt:** *"Read `audit-lenses/L{NN}-{slug}.md` AND `audit-lenses/_execution-principle.md` (the per-lens execution catalog). Run this audit on the current project. Read prior reports in `audit-artifacts/` first to avoid re-litigating findings. **Execute checks wherever possible** (drive Playwright, run tools, query APIs, simulate behavior) rather than only reading code — execution evidence > reasoning inference. As your final step, append a `retro_fragment` block to your JSON sidecar per `audit-lenses/_lens-retro.md` Tier 1 — your own signal verdict, false positives you generated, executed-vs-read, confusing check questions, stop conditions hit. Write it while fresh; it's the durable record the end-of-run retro reads."*
@@ -157,7 +157,7 @@ For each lens in the selected panel, in foundation-first order (L01 → L02 → 
    - Produces output: markdown report + JSON sidecar at `audit-artifacts/L{NN}-{slug}-{YYYY-MM-DD}.md` / `.json`
    - Names stop conditions if signal cannot be produced
    - **Appends its `retro_fragment` (v2.18.1)** to the JSON sidecar as the final step — the live, fresh self-assessment of how the *lens itself* performed (Tier 1 of the retro, per `_lens-retro.md`). This persists to disk so it survives the fresh-session boundary and any compaction.
-4. **Move to next lens.** Sequential, not parallel — each lens reads prior lens reports to convert intentional ~15% overlap into confirmation signal rather than noise.
+4. **The rest do not wait for each other.** Lenses after the foundation three run side by side; each reads the foundation reports and any other report already saved. Overlap between lenses that ran at the same time becomes confirmation at A7.2 (aggregation), which already removes duplicates.
 
 **A7.1 long-lens resilience (v2.19).** Big lenses (L05 data-protection, L04 security, L13 safety) have run long enough to exhaust a single session — a consumer AI app's Full Enchilada hit two subagent socket-closes (one lens lost *all* work at ~32 min because nothing had been written yet) and four provider 529 overloads. So:
 - **Flush findings to disk incrementally**, not only at the end. Write each finding (and the running `retro_fragment`) to the JSON sidecar as it's confirmed, and checkpoint after each major sub-area. A mid-lens session drop should lose at most one sub-area, never the whole lens.

@@ -27,7 +27,7 @@ If unsure, classify one size up. Under-processing a Large change as Medium is ho
 
 If the user requests 3+ changes simultaneously:
 1. **Assess independence:** Are the changes independent (touch different subsystems, no shared data model changes) or interdependent (one change affects another)?
-2. **Independent changes:** Run each as a separate sequential E1-E5/E6 flow. Complete one fully before starting the next. Order by: dependencies first, then highest-risk first.
+2. **Independent changes:** Run each as its own E1-E5/E6 flow, side by side when they share no files (Rules 34 and 35: one helper each, one pull request each). Changes that share files run one after another: dependencies first, then highest-risk first.
 3. **Interdependent changes:** Batch into a single evolution with combined scope. Classify the batch (the batch size is usually one tier above the largest individual change).
 4. **If the batch would be Large AND touches 5+ subsystems:** This is no longer an evolution — it's a mini build. Plan its phases as roadmap rows in the Blueprint (`docs/blueprint/rows/`, one row per phase, ordered with `after:`; like NEW mode Step 5) and execute them as build phases with full [N]a/[N]b/[N]c cycles. The phases and their status live in the rows, never in a phase table in the Build Manifest (D-059).
 
