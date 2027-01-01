@@ -389,8 +389,8 @@ const done = (cfg, prev) => prev && (prev.result !== 'error' || prev.attempts >=
  * twice. `onStamp()` runs after each stamp is written (run.mjs starts the merge gate's job then). → the log lines.
  *
  * Not done here, on purpose (D-068 card, #799's last review): the native reviewer (native/review/review-pr.mjs) counts
- * taking over a dead review's claim as one failed try of that commit; this pass does not. withLock now passes
- * takeLock's onTakeover on, so the count is a few lines in reviewOne below, but reviewOne holds a pinned alert call
+ * taking over a dead review's claim as one failed try of that commit; this pass does not. The count is a few lines
+ * in reviewOne below (withLock handing takeLock's onTakeover on), but reviewOne holds a pinned alert call
  * (test/alert-inventory.json), and only a lead pull request may re-pin it. Until a lead pull request adds it, a head
  * whose AO review keeps dying is tried again each pass with no limit, where the native reviewer stops at maxAttempts.
  */

@@ -29,7 +29,8 @@ test('worker rules: run tests through the test-summary wrapper, read its file, a
 
 test('worker rules: a full test suite runs through the test turn; a time-limit failure is re-run alone (D-068)', () => {
   assert.ok(workerRules().includes(WORKER_TURN));
-  assert.match(WORKER_TURN, /node <bob>\/orchestrate\/native\/next\/test-turn\.mjs --name <your card> -- <the full-suite command>/);
+  assert.match(WORKER_TURN, /node <bob>\/orchestrate\/native\/next\/test-turn\.mjs --name <your card> -- node <worktree>\/scripts\/test-summary\.mjs --cwd <worktree> -- <the full-suite command>/);
+  assert.match(WORKER_TURN, /in the background or with no time limit on the call/);
   assert.match(WORKER_TURN, /Single test files, builds and all other work need no turn/);
   assert.match(WORKER_TURN, /fails only on a time limit is re-run alone before it counts/);
   // The command the rule names exists.

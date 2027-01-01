@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { START_ISO } from '../../modules/M9-record/lock.mjs';
@@ -170,22 +170,45 @@ test('withLock runs under the lock and gives it back, also when the work throws;
   assert.equal(lockHeld(dir, 'job', STALE), false);
 });
 
-test('a holder record that can not be written leaves no half record: the lock is held, and its taker can give it back', () => {
+test('a holder record whose write fails leaves no half record: the lock is held, and its taker can give it back', () => {
   const dir = tempDir('orch-lock-');
-  const mine = takeLock(dir, 'job', STALE, Date.now(), { self: { pid: process.pid, start: () => { throw new Error('no start time'); } } });
+  // Just before the record is written, half a record is there and can not be written over: the write fails.
+  const half = join(dir, 'job.lock', 'holder.json');
+  const self = { pid: process.pid, start: () => { writeFileSync(half, '{"pid":', { mode: 0o400 }); return null; } };
+  const mine = takeLock(dir, 'job', STALE, Date.now(), { self });
   assert.ok(mine);
-  assert.equal(existsSync(join(mine.dir, 'holder.json')), false);
+  assert.equal(existsSync(half), false, 'what was written of it is removed');
   assert.equal(takeLock(dir, 'job', STALE), null, 'held, to its age');
-  assert.equal(releaseLock(mine), true);
+  assert.equal(releaseLock(mine), true, 'half a record would carry no word, and the lock could never be given back');
   assert.equal(existsSync(mine.dir), false);
 });
 
-test('withLock passes takeLock\'s options on: a caller hears of a takeover', async () => {
+test('a lock that went away between the two looks is not removed: a third taker may hold it by then', () => {
   const dir = tempDir('orch-lock-');
-  const alive = { 10: '2027-01-01T00:00:00Z', 11: '2027-01-01T00:00:01Z' };
-  assert.ok(takeLock(dir, 'job', STALE, Date.now(), as(10, alive)));
-  delete alive[10];
+  const alive = { 10: '2027-01-01T00:00:00Z', 11: '2027-01-01T00:00:01Z', 12: '2027-01-01T00:00:02Z' };
+  const first = takeLock(dir, 'job', STALE, Date.now(), as(10, alive));
+  let third = null;
+  // Between this taker's two looks: the first holder gives the lock back and a third pass takes it.
+  const look = () => {
+    assert.equal(releaseLock(first), true);
+    third = takeLock(dir, 'job', STALE, Date.now(), as(12, alive));
+    throw Object.assign(new Error('no such folder'), { code: 'ENOENT' });
+  };
+  assert.equal(takeLock(dir, 'job', STALE, Date.now(), as(11, alive, { look })), null);
+  assert.equal(holder(third.dir).nonce, third.nonce, 'the third pass still holds its lock');
+  assert.equal(releaseLock(third), true);
+});
+
+test('a link that leads nowhere at the lock\'s path does not block the lock for good: the link is removed, nothing else', () => {
+  const dir = tempDir('orch-lock-');
+  const path = join(dir, 'job.lock');
+  symlinkSync(join(dir, 'nowhere'), path);
+  assert.equal(lockHeld(dir, 'job', STALE), false);
   const heard = [];
-  const r = await withLock(dir, 'job', STALE, () => 'ran', Date.now(), as(11, alive, { onTakeover: (why) => heard.push(why) }));
-  assert.deepEqual([r, heard], [{ ran: true, result: 'ran' }, ['dead']]);
+  const mine = takeLock(dir, 'job', STALE, Date.now(), { onTakeover: (why) => heard.push(why) });
+  assert.ok(mine);
+  assert.equal(lstatSync(path).isDirectory(), true, 'the lock is a real folder now');
+  assert.equal(holder(path).nonce, mine.nonce);
+  assert.deepEqual(heard, [], 'no pass was taken over');
+  assert.equal(releaseLock(mine), true);
 });

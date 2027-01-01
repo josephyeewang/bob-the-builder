@@ -12,8 +12,11 @@ import { main, parseArgs, statusText, waitersOf, holderOf, span, turnsDir, USAGE
 
 const SCRIPT = fileURLToPath(new URL('./test-turn.mjs', import.meta.url));
 const pause = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
-const until = async (ok, what) => {
-  for (let i = 0; i < 400; i += 1) { if (ok()) return; await pause(5); }
+// `ms`: how long at most. Real processes get two minutes: on a loaded machine starting one can take many seconds.
+const REAL_MS = 120_000;
+const until = async (ok, what, ms = 2000) => {
+  for (const end = Date.now() + ms; Date.now() < end;) { if (ok()) return; await pause(5); }
+  if (ok()) return;
   assert.fail(`never happened: ${what}`);
 };
 
@@ -41,7 +44,7 @@ function machine() {
     const signals = new EventEmitter();
     const p = main(['--name', label, '--', 'the-suite'], {
       dir, cwd: `/projects/${label}`, env: {}, now, sleep: () => pause(2), pollMs: 2, probe, self: { pid, start: () => alive[pid] },
-      print: (l) => said.push(l), start: start(label), signals, ...more,
+      print: (l) => said.push(l), start: start(label), signals, terminal: false, ...more,
     });
     return { p, said, signals };
   };
@@ -141,6 +144,37 @@ test('a holder whose process id now belongs to another process is gone too; one 
   assert.ok(holderOf(m.dir, m.opts()), 'a month old and its holder runs: still held');
   m.alive[50] = '2027-02-01T00:00:00Z'; // the id was given to a new process
   assert.equal(holderOf(m.dir, m.opts()), null);
+});
+
+test('a turn whose record can\'t be read is its writer\'s for a minute, then nobody\'s', async () => {
+  const m = machine();
+  const lock = join(m.dir, 'turn.lock');
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(join(lock, 'holder.json'), '{"pid":');
+  utimesSync(lock, new Date(m.now()), new Date(m.now()));
+  assert.ok(holderOf(m.dir, m.opts()), 'it may be being written');
+  m.tick(59_000);
+  assert.ok(holderOf(m.dir, m.opts()));
+  m.tick(2000);
+  assert.equal(holderOf(m.dir, m.opts()), null, 'not held for ever');
+  const a = m.run(10, 'alpha');
+  await until(() => m.ends.alpha, 'alpha takes it');
+  assert.deepEqual(a.said, ['test-turn: the turn was left with no record of who held it, so it is taken over.']);
+  m.ends.alpha();
+  await a.p;
+});
+
+test('at a terminal, Ctrl-C is not sent to the command a second time; a repeat is, and so is a stop sent to the run alone', async () => {
+  const m = machine();
+  const a = m.run(10, 'alpha', { terminal: true });
+  await until(() => m.ends.alpha, 'alpha starts');
+  a.signals.emit('SIGINT');
+  assert.deepEqual(m.kills, [], 'the terminal sent it to the command itself');
+  a.signals.emit('SIGTERM');
+  a.signals.emit('SIGINT');
+  assert.deepEqual(m.kills, [['alpha', 'SIGTERM'], ['alpha', 'SIGINT']]);
+  m.ends.alpha({ code: null, signal: 'SIGINT' });
+  assert.deepEqual(await a.p, { code: 130, signal: 'SIGINT' });
 });
 
 test('a waiter that died is skipped and its ticket removed; an older waiter still running goes first', async () => {
@@ -300,9 +334,9 @@ test('as commands: a second real run waits for the first, then runs; a run kille
     return { child, got, ended };
   };
   const first = begin(['--name', 'first', '--', process.execPath, '-e', holdScript]);
-  await until(() => existsSync(mark), 'the first run\'s command starts');
+  await until(() => existsSync(mark), 'the first run\'s command starts', REAL_MS);
   const second = begin(['--name', 'second', '--', process.execPath, '-e', 'console.log("second ran")']);
-  await until(() => /waiting for the turn/.test(second.got.err), 'the second run says it waits');
+  await until(() => /waiting for the turn/.test(second.got.err), 'the second run says it waits', REAL_MS);
   assert.match(second.got.err, /held by first \(/);
   assert.equal(second.got.out, '');
   writeFileSync(go, '');
@@ -311,7 +345,7 @@ test('as commands: a second real run waits for the first, then runs; a run kille
   assert.match(second.got.err, /got the turn after waiting \d+s\.\n$/);
   // Killed outright: it can not give the turn back, and the next run takes it at once.
   const third = begin(['--name', 'third', '--', process.execPath, '-e', 'setInterval(() => { if (process.ppid === 1) process.exit(0); }, 20)']); // it ends once its run is gone
-  await until(() => existsSync(join(dir, 'turn.lock', 'who.json')), 'the third run holds the turn');
+  await until(() => existsSync(join(dir, 'turn.lock', 'who.json')), 'the third run holds the turn', REAL_MS);
   third.child.kill('SIGKILL');
   await third.ended;
   const x = real(dir, ['--', process.execPath, '-e', '']);

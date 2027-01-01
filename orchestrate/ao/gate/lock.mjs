@@ -13,14 +13,14 @@
 // lock was taken over (it ran past staleMs) does not remove the lock of the pass that took it.
 
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { processDead, ownPidStart, realProbe } from '../../modules/M9-record/lock.mjs';
 
 const HOLDER = 'holder.json';
 
 /** Who takes locks here: this process. Tests give their own. */
-const realSelf = Object.freeze({ pid: process.pid, start: () => ownPidStart() });
+export const realSelf = Object.freeze({ pid: process.pid, start: () => ownPidStart() });
 
 /** A lock folder's holder record → { pid, pid_start, nonce }, or null when there is none that can be read. */
 function holderOf(dir) {
@@ -32,11 +32,15 @@ function holderOf(dir) {
 
 /**
  * What a lock folder is now → 'free' (not there), 'held', or why it may be taken over: 'dead' (its holder is provably
- * not running on this Mac any more) or 'old' (older than staleMs; its holder may still run).
+ * not running on this Mac any more), 'old' (older than staleMs; its holder may still run) or 'broken' (a link that
+ * leads nowhere sits at the lock's path: no pass makes one, nobody holds it, and left there it would block the lock
+ * for good). `look`: how the folder is read (tests).
  */
-function stateOf(dir, staleMs, now, probe) {
+function stateOf(dir, staleMs, now, probe, look = statSync) {
   let age;
-  try { age = now - statSync(dir).mtimeMs; } catch { return 'free'; }
+  try { age = now - look(dir).mtimeMs; } catch {
+    try { return lstatSync(dir).isSymbolicLink() ? 'broken' : 'free'; } catch { return 'free'; }
+  }
   if (age >= staleMs) return 'old';
   const h = holderOf(dir);
   return h && processDead(h, probe) ? 'dead' : 'held';
@@ -45,9 +49,10 @@ function stateOf(dir, staleMs, now, probe) {
 /**
  * Takes the lock `name` without waiting. → a handle { dir, nonce }, to give back with releaseLock, or null when
  * another holds it. `onTakeover(why)`: told when the lock was another pass's and is taken over ('dead' | 'old', as
- * stateOf). `probe`: how a process is looked at (M9-record/lock.mjs realProbe); `self`: who takes it.
+ * stateOf; a broken link cleared away is nobody's pass and is not told). `probe`: how a process is looked at
+ * (M9-record/lock.mjs realProbe); `self`: who takes it; `look`: how the lock folder is read (tests).
  */
-export function takeLock(stateDir, name, staleMs, now = Date.now(), { probe = realProbe, self = realSelf, onTakeover = null } = {}) {
+export function takeLock(stateDir, name, staleMs, now = Date.now(), { probe = realProbe, self = realSelf, onTakeover = null, look = statSync } = {}) {
   const dir = join(stateDir, `${name}.lock`);
   const nonce = randomBytes(8).toString('hex');
   const take = () => {
@@ -60,12 +65,14 @@ export function takeLock(stateDir, name, staleMs, now = Date.now(), { probe = re
     return true;
   };
   if (take()) return { dir, nonce };
-  const state = stateOf(dir, staleMs, now, probe);
+  const state = stateOf(dir, staleMs, now, probe, look);
   if (state === 'held') return null;
   // 'free': it went away between the two looks. Nothing is removed then: a third taker may hold it by now.
-  if (state !== 'free') rmSync(dir, { recursive: true, force: true });
+  // 'broken': only the link is removed (unlink never removes a folder, so a taker's lock that replaced it is safe).
+  if (state === 'broken') { try { unlinkSync(dir); } catch { return null; } }
+  else if (state !== 'free') rmSync(dir, { recursive: true, force: true });
   if (!take()) return null;
-  if (state !== 'free' && onTakeover) onTakeover(state);
+  if ((state === 'dead' || state === 'old') && onTakeover) onTakeover(state);
   return { dir, nonce };
 }
 
@@ -96,9 +103,8 @@ export function lockHeld(stateDir, name, staleMs, now = Date.now(), { probe = re
   return stateOf(join(stateDir, `${name}.lock`), staleMs, now, probe) === 'held';
 }
 
-/** Runs `fn` under the lock `name`, or not at all when another holds it. `onTakeover`, `probe`, `self`: as takeLock. */
-export async function withLock(stateDir, name, staleMs, fn, now = Date.now(), opts = {}) {
-  const lock = takeLock(stateDir, name, staleMs, now, opts);
+export async function withLock(stateDir, name, staleMs, fn, now = Date.now()) {
+  const lock = takeLock(stateDir, name, staleMs, now);
   if (!lock) return { ran: false, why: `another ${name} pass is running` };
   try { return { ran: true, result: await fn() }; } finally { releaseLock(lock); }
 }

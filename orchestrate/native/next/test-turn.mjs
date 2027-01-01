@@ -24,8 +24,9 @@
 // so idle time spent waiting can be counted later (`stopped` names the signal that ended a run still waiting).
 //
 // The command runs with this run's own input and output, the turn is given back when it ends however it ends, and this
-// run ends the way the command did: its exit code, or the signal that ended it. A signal sent to this run (Ctrl-C, a
-// stop) is passed on to the command. A run killed outright (kill -9) can not give the turn back: the next waiter sees
+// run ends the way the command did: its exit code, or the signal that ended it. A signal sent to this run alone (a
+// stop) is passed on to the command. Ctrl-C, or the terminal closing, already reaches the command itself (the terminal
+// sends it to both), so it is not sent a second time; a second Ctrl-C is passed on. A run killed outright (kill -9) can not give the turn back: the next waiter sees
 // its process is gone and takes the turn, though the command it started may still be running.
 //
 // A command started through here is told so (BOB_TEST_TURN_HELD=1), and a test-turn run inside it runs its command
@@ -34,13 +35,13 @@
 // It knows only about runs started through it. BOB_TURNS_DIR puts the folder elsewhere (tests).
 
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { constants, homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { takeLock, releaseLock, lockHeld } from '../../ao/gate/lock.mjs';
-import { processDead, ownPidStart, realProbe } from '../../modules/M9-record/lock.mjs';
+import { takeLock, releaseLock, lockHeld, realSelf } from '../../ao/gate/lock.mjs';
+import { processDead, realProbe } from '../../modules/M9-record/lock.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 
 export const USAGE = 'usage: test-turn.mjs [--name <label>] -- <command> [args...]\n       test-turn.mjs --status';
@@ -54,8 +55,9 @@ const WHO = 'who.json';
 // A turn or ticket with no record that can be read is its writer's for this long (it is being written), then nobody's.
 const NO_RECORD_MS = 60_000;
 const SIGNALS = Object.freeze(['SIGINT', 'SIGTERM', 'SIGHUP']);
+// The ones a terminal sends to every process in front of it, so to this run's command too.
+const TERMINAL_SIGNALS = Object.freeze(['SIGINT', 'SIGHUP']);
 
-const realSelf = Object.freeze({ pid: process.pid, start: () => ownPidStart() });
 const realSleep = (ms) => new Promise((ok) => { setTimeout(ok, ms); });
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 const writeJson = (file, value) => {
@@ -91,10 +93,13 @@ export function parseArgs(argv) {
   return { error: USAGE };
 }
 
-// How old a turn may be before it is taken over whoever holds it: never, while its holder's record is there (a full
-// run may take hours, and a dead holder is seen by its process, not its age); a folder with no record is one being
-// written, or one whose record could not be written, and is nobody's after NO_RECORD_MS.
-const staleOf = (dir) => (existsSync(join(dir, `${TURN}.lock`, 'holder.json')) ? Infinity : NO_RECORD_MS);
+// How old a turn may be before it is taken over whoever holds it: never, while its holder's record can be read (a full
+// run may take hours, and a dead holder is seen by its process, not its age); a folder with no record, or one that
+// can't be read, is one being written or one whose record could not be written, and is nobody's after NO_RECORD_MS.
+const staleOf = (dir) => {
+  const h = readJson(join(dir, `${TURN}.lock`, 'holder.json'));
+  return Number.isInteger(h?.pid) && h.pid > 0 ? Infinity : NO_RECORD_MS;
+};
 
 /** Who holds the turn now → { label, folder, since (ms or null) } | null when it is free. */
 export function holderOf(dir, { probe = realProbe, now = Date.now() } = {}) {
@@ -205,9 +210,10 @@ const signalCode = (signal) => 128 + (constants.signals[signal] ?? 0);
 
 /**
  * → { code, signal }: the command's exit code, or the signal that ended it (code is then 128 + its number, for a
- * caller that can't end by signal). `signals`: where SIGINT, SIGTERM and SIGHUP arrive (process).
+ * caller that can't end by signal). `signals`: where SIGINT, SIGTERM and SIGHUP arrive (process). `terminal`: whether
+ * this run is at a terminal, which sends Ctrl-C and its own closing to the command as well as to this run.
  */
-export async function main(argv, { dir, cwd = process.cwd(), env = process.env, now = Date.now, sleep = realSleep, pollMs = POLL_MS, probe = realProbe, self = realSelf, print = console.error, out = console.log, start = startCommand, signals = process } = {}) {
+export async function main(argv, { dir, cwd = process.cwd(), env = process.env, now = Date.now, sleep = realSleep, pollMs = POLL_MS, probe = realProbe, self = realSelf, print = console.error, out = console.log, start = startCommand, signals = process, terminal = !!process.stdin.isTTY } = {}) {
   const a = parseArgs(argv);
   if (a.error) { print(a.error); return { code: 2, signal: null }; }
   if (a.status) { out(statusText(dir, { probe, now: now() })); return { code: 0, signal: null }; }
@@ -218,7 +224,15 @@ export async function main(argv, { dir, cwd = process.cwd(), env = process.env, 
   let running = null;
   let stopWait;
   const stop = new Promise((ok) => { stopWait = ok; });
-  const onSignal = Object.fromEntries(SIGNALS.map((s) => [s, () => { if (running) running.kill(s); else stopWait(s); }]));
+  const got = new Set();
+  const onSignal = Object.fromEntries(SIGNALS.map((s) => [s, () => {
+    if (!running) return stopWait(s);
+    // The terminal's own signals reached the command when they reached this run; only a repeat is passed on.
+    const fromTerminal = terminal && TERMINAL_SIGNALS.includes(s) && !got.has(s);
+    got.add(s);
+    if (!fromTerminal) running.kill(s);
+    return undefined;
+  }]));
   for (const s of SIGNALS) signals.on(s, onSignal[s]);
   const finish = (r) => { for (const s of SIGNALS) signals.off(s, onSignal[s]); return r; };
   const end = ({ code, signal, error }) => {
