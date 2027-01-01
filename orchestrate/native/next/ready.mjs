@@ -43,9 +43,9 @@
 // value for size, then unsized; ties to the earlier date). A row is late when its date is before today and it is open.
 //
 // Each run from the command line adds one dated line to ~/.bob/next/ready-top.jsonl (common.mjs topRecordFile): the
-// repository, the row that topped READY TO START (or none), the whole list, what it said to start now and the rows
-// helper worktrees were building, so the scorecard can count ready work left idle (O9). That line is the only thing it writes; a line it can't write is said on
-// stderr and the report still stands. merge-pr.mjs's after-merge run (review/ready-next.mjs) sets BOB_READY_NO_RECORD=1
+// repository, the row that topped READY TO START (or none), what it said to start now and the rows helper worktrees
+// were building, so the scorecard can count ready work left idle (O9). That line is the only thing it writes; a line
+// it can't write is said on stderr and the report still stands. merge-pr.mjs's after-merge run (review/ready-next.mjs) sets BOB_READY_NO_RECORD=1
 // and writes none: its checkout has not pulled the tick yet, so the row just merged can top that list.
 //
 // The rows part reads only files, so it works offline. GitHub is read through gh as you; when it can't be read the
@@ -191,17 +191,20 @@ export function machineLoad(os = nodeOs) {
  * could not be read). With its changes unread it is known only when every row it names lists files; with them read,
  * whenever the two together name any file. Otherwise it is unknown and blocks every side-by-side start: nothing can be
  * shown to share no file with it. So does a worktree git could not read at all (`unreadable`), whatever its row lists.
+ * A worktree whose commits could not be compared with the default branch but whose uncommitted changes were read
+ * (`uncommitted`) keeps those paths beside its rows' files, and `partial` names it: a file it has committed outside
+ * them is not seen.
  * `grows` names the running work whose set rests on its changes so far (a row of its lists no files): it can grow.
  * A ready row with no files: starts only alone: when nothing is running and no row that lists files can start. It
  * never holds back the rows behind it. A row a worktree is already building is never offered (ready() moves it out of
  * READY TO START first; here it is skipped as a guard). A busy machine (`busyMachine`) is a warning and changes
  * nothing that starts. `topAlone` is the top ready row when it lists no files.
- * → { running, unknown: [text], grows: [text], sideBySide: [id], alone: [id], topAlone: id | null,
+ * → { running, unknown: [text], grows: [text], partial: [text], sideBySide: [id], alone: [id], topAlone: id | null,
  *     clash: [{ id, file, with }], busyMachine: null | { load, cores }, start: [id] }
  */
 export function runPlan({ start, byId, work, load = null }) {
   const running = work ? work.count : null;
-  const out = { running, unknown: [], grows: [], sideBySide: [], alone: [], topAlone: null, clash: [], busyMachine: load?.over ? { load: load.load, cores: load.cores } : null, start: [] };
+  const out = { running, unknown: [], grows: [], partial: [], sideBySide: [], alone: [], topAlone: null, clash: [], busyMachine: load?.over ? { load: load.load, cores: load.cores } : null, start: [] };
   const taken = [];
   const busy = new Set();
   const note = (label, x) => {
@@ -213,7 +216,10 @@ export function runPlan({ start, byId, work, load = null }) {
     const listed = rows.length > 0 && claims.every((c) => c.paths.length || c.folders.length);
     const changed = Array.isArray(x.changed) ? x.changed : null;
     const none = rows.length ? 'its row lists no files' : 'it names no row';
-    if (changed === null && !listed) { out.unknown.push(`${what}: ${none} and its changed files could not be read`); return; }
+    // Uncommitted changes read while the commits could not be: kept, never thrown away with the failed read.
+    const uncommitted = changed === null && Array.isArray(x.uncommitted) ? x.uncommitted : null;
+    if (changed === null && !listed) { out.unknown.push(`${what}: ${none} and its ${uncommitted ? 'commits' : 'changed files'} could not be read`); return; }
+    if (uncommitted) out.partial.push(label);
     if (changed !== null && !listed && !changed.length) { out.unknown.push(`${what}: ${none} and it has changed nothing yet`); return; }
     if (!listed) out.grows.push(label);
     // A running row keeps every file it lists: its plain paths, and for each pattern the folder it can reach (all
@@ -222,7 +228,7 @@ export function runPlan({ start, byId, work, load = null }) {
       for (const f of c.paths) taken.push({ f, id: c.id });
       for (const f of c.folders) taken.push(f === '' ? { f: '', id: c.id, all: true } : { f, id: c.id });
     }
-    for (const f of changed ?? []) taken.push({ f, id: label });
+    for (const f of changed ?? uncommitted ?? []) taken.push({ f, id: label });
   };
   for (const p of work?.prs ?? []) note(`#${p.number}`, p);
   for (const w of work?.worktrees ?? []) note(`worktree ${w.branch ?? w.path}`, w);
@@ -309,18 +315,21 @@ export function statusPaths(text) {
 
 /**
  * A worktree's changed files so far, from git: its commits against the default branch (origin/<base>, from where it
- * branched) plus its uncommitted changes, untracked files included. → [path] | null when git can't read either.
+ * branched) plus its uncommitted changes, untracked files included.
+ * → { changed: [path] | null, uncommitted: [path] | null }: changed is null when git can't read either; uncommitted
+ * is what git status named, kept when the commits can't be read (null when status itself failed).
  */
-export async function worktreeChanged(io, path, base) {
+export async function worktreeFiles(io, path, base) {
   // -z on both reads: paths come NUL-separated and never quoted or escaped (without it git prints a non-ASCII name
   // as "caf\303\251.md", which would match no row's files: entry).
   const st = await io.git(['-C', path, 'status', '--porcelain', '-z']);
-  if (st.code !== 0) return null;
+  if (st.code !== 0) return { changed: null, uncommitted: null };
+  const uncommitted = statusPaths(st.stdout);
   // --no-renames: a moved file counts at its old path and its new one (as prChanged and statusPaths count both);
   // with rename detection git would print only the new name, and a row listing the old path would start beside it.
   const diff = await io.git(['-C', path, 'diff', '--name-only', '--no-renames', '-z', `origin/${base || 'HEAD'}...HEAD`]);
-  if (diff.code !== 0) return null;
-  return [...new Set([...str(diff.stdout).split('\0').filter(Boolean), ...statusPaths(st.stdout)])];
+  if (diff.code !== 0) return { changed: null, uncommitted };
+  return { changed: [...new Set([...str(diff.stdout).split('\0').filter(Boolean), ...uncommitted])], uncommitted };
 }
 
 /**
@@ -328,15 +337,16 @@ export async function worktreeChanged(io, path, base) {
  * description names, plus each worktree under <root>/.claude/worktrees with uncommitted or unpushed work whose
  * branch no open pull request has (restart.mjs riskyWorktrees), named by its branch, with the row its unpushed
  * commits' `Row:` lines name, or else its branch name carries (ids: the Blueprint's row ids). Each carries `changed`:
- * the files it has changed so far (prChanged, worktreeChanged; base: the default branch), or null when they could not
- * be read; a worktree git could not read at all is marked `unreadable`. A helper that has changed nothing yet, or
+ * the files it has changed so far (prChanged, worktreeFiles; base: the default branch), or null when they could not
+ * be read (a worktree then carries `uncommitted`, its uncommitted paths, when git status was read and only its commits
+ * were not); a worktree git could not read at all is marked `unreadable`. A helper that has changed nothing yet, or
  * pushed without opening its pull request, is not seen.
  * A worktree is a leftover copy (not running, not counted, listed in `leftover`) only when it is provably landed: its
  * branch's newest pull request MERGED, the worktree's HEAD is that pull request's head commit or an ancestor of it, and
  * it has no uncommitted changes. Anything else that can't be proven counts as running, with the reason: a pull request
  * closed without merging, commits after the pull request's head, uncommitted changes, or a comparison that can't be
  * made (no head commit given, a git error, GitHub not read; repo: 'owner/name').
- * → { count, prs: [{ number, rows, changed }], worktrees: [{ branch, path, rows, reason, changed, unreadable? }],
+ * → { count, prs: [{ number, rows, changed }], worktrees: [{ branch, path, rows, reason, changed, uncommitted?, unreadable? }],
  *     leftover: [{ branch, number }], why: null | text }
  */
 export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), repo = null, base = null) {
@@ -359,7 +369,8 @@ export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), r
       if (x.why) { out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: 'git could not read it', changed: null, unreadable: true }); continue; }
       const landed = await landedCheck(io, repo, x);
       if (landed.leftover) { out.leftover.push({ branch: x.branch, number: landed.number }); continue; }
-      out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: landed.reason, changed: await worktreeChanged(io, x.path, base) });
+      const files = await worktreeFiles(io, x.path, base);
+      out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: landed.reason, changed: files.changed, ...(files.changed === null && files.uncommitted ? { uncommitted: files.uncommitted } : {}) });
     }
   } catch (e) { out.why = `worktrees not read: ${reason(e)}`; }
   out.count = out.prs.length + out.worktrees.length;
@@ -542,6 +553,7 @@ export function planLines(p, running = null, finish = null) {
   const waits = (soloStart ? p.alone.slice(1) : p.alone).filter((id) => id !== topWaits);
   if (waits.length) L.push(`  runs alone: ${waits.join(', ')}: add a files list to run it side by side`);
   for (const c of p.clash) L.push(`  not side by side: ${c.id} shares ${c.file} with ${c.with}`);
+  if (p.partial?.length) L.push(`  (commits not read: ${p.partial.join(', ')}: git could not compare it with the default branch, so only its row's files and its uncommitted changes are held; a file it has committed outside them is not seen)`);
   if (p.grows.length) L.push(`  (file set taken from changes so far: ${p.grows.join(', ')}; it can grow, and a collision then shows as a merge conflict)`);
   if (running?.why) L.push(`  (${running.why}, so nothing is offered beside them)`);
   return L;

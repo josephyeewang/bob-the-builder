@@ -269,29 +269,32 @@ export function openSpans(prs, { to }) {
  * listed and none started is six idle row-days. `idle` keeps the start list's rank order and `top` is the look's
  * top-ranked row, so the page can mark a top row left idle. Not judged, never guessed: a day whose last record has no `start`
  * (written before ready.mjs recorded it), one made without reading GitHub, and a day not over yet.
- * → { days: [{ day, top, start: [id], idle: [id], unjudged: false | 'no-start' | 'no-github' | 'not-over' }], recorded,
+ * → { days: [{ day, top, older, start: [id], idle: [id], unjudged: false | 'no-start' | 'no-github' | 'not-over' }], recorded,
  *     judged, idleRowDays, daysWithIdle, unplaced: [number] (no readable opening or closing time: not seen as a start) }
  */
 export function idleReady(records, prs, { repo, from, to, doneAt = new Map() }) {
   const { spans, unplaced } = openSpans(prs, { to });
   const lastOfDay = new Map();
-  // Every row any look of the day saw in progress in a worktree.
+  // Every row any look of the day saw in progress in a worktree; and the days with a look whose line has no
+  // in-progress field (written by the older ready.mjs, whatever its date: it recorded none and capped its start list).
   const building = new Map();
+  const older = new Set();
   for (const r of records.filter((x) => x.repo.toLowerCase() === str(repo).toLowerCase() && inWindow(x.at, { from, to })).sort((a, b) => a.at - b.at)) {
     const d = localDay(new Date(r.at));
     lastOfDay.set(d, r);
     if (!building.has(d)) building.set(d, new Set());
     for (const id of r.inProgress ?? []) building.get(d).add(id);
+    if (!Array.isArray(r.inProgress)) older.add(d);
   }
   const days = [];
   for (const [day, r] of lastOfDay) {
     const dayEnd = addDays(dayStart(day), 1).getTime();
     const skip = !Array.isArray(r.start) ? 'no-start' : !r.prsKnown ? 'no-github' : dayEnd > to.getTime() ? 'not-over' : false;
-    if (skip) { days.push({ day, top: r.top, start: r.start ?? [], idle: [], unjudged: skip }); continue; }
+    if (skip) { days.push({ day, top: r.top, older: older.has(day), start: r.start ?? [], idle: [], unjudged: skip }); continue; }
     const dayBegin = dayStart(day).getTime();
     const taken = new Set(spans.filter((s) => s.start >= dayBegin && s.start < dayEnd).flatMap((s) => s.rows));
     const idle = r.start.filter((id) => !taken.has(id) && !building.get(day).has(id) && !(doneAt.has(id) && doneAt.get(id) < dayEnd));
-    days.push({ day, top: r.top, start: r.start, idle, unjudged: false });
+    days.push({ day, top: r.top, older: older.has(day), start: r.start, idle, unjudged: false });
   }
   const judged = days.filter((d) => !d.unjudged);
   return { days, recorded: days.length, judged: judged.length, idleRowDays: judged.reduce((n, d) => n + d.idle.length, 0), daysWithIdle: judged.filter((d) => d.idle.length).length, unplaced };
