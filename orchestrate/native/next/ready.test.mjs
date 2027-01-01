@@ -461,6 +461,9 @@ test('rowFromBranch: a row id in a branch name, only when that row exists', () =
 
 // prFiles: { number: [path] }, a pull request's changed files on GitHub; diffs: { worktree: [path | { from, to }] }, a
 // worktree's commits against origin/main ({ from, to }: a committed rename). One with no entry can't be read, as when GitHub or git fails.
+// How git prints a path without -z: as is, or in quotes with each non-ASCII byte as a backslash and three octal digits.
+const gitQuoted = (p) => (/^[\x20-\x7e]*$/.test(p) && !/["\\]/.test(p) ? p : `"${[...Buffer.from(p, 'utf8')].map((b) => (b > 0x7e || b < 0x20 ? `\\${b.toString(8).padStart(3, '0')}` : b === 0x22 || b === 0x5c ? `\\${String.fromCharCode(b)}` : String.fromCharCode(b))).join('')}"`);
+
 function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {}, prs = [], landed = [], landedDown = false, heads = {}, ancestors = {}, prFiles = {}, diffs = {} } = {}) {
   const files = {};
   for (const [id, f] of Object.entries(rowFiles)) files[`docs/blueprint/rows/${id}.yaml`] = row(id, { value: '5', size: 'S' }).replace('receipts: []', `${f ? `files: [${f.join(', ')}]\n` : ''}receipts: []`);
@@ -474,11 +477,20 @@ function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {},
     const n = names.find((x) => args[1] === wt(x));
     if (n && args[2] === 'log') return logs[n] === undefined ? { code: 1, stdout: '', stderr: 'no log' } : { code: 0, stdout: logs[n], stderr: '' };
     if (n && args[2] === 'rev-parse') return heads[n] ? { code: 0, stdout: `${heads[n]}\n`, stderr: '' } : { code: 128, stdout: '', stderr: 'fatal' };
-    // As git does: a committed rename ({ from, to }) prints only its new name unless --no-renames is given, then both.
+    // As git does: a committed rename ({ from, to }) prints only its new name unless --no-renames is given, then both;
+    // without -z a path is one per line, and one with non-ASCII letters is quoted and escaped; with -z, NUL-ended, as is.
     if (n && args[2] === 'diff' && args.at(-1) === 'origin/main...HEAD') {
       if (!diffs[n]) return { code: 128, stdout: '', stderr: 'fatal: bad revision' };
       const both = args.includes('--no-renames');
-      return { code: 0, stdout: diffs[n].flatMap((f) => (typeof f === 'string' ? [f] : both ? [f.from, f.to] : [f.to])).map((f) => `${f}\n`).join(''), stderr: '' };
+      const z = args.includes('-z');
+      return { code: 0, stdout: diffs[n].flatMap((f) => (typeof f === 'string' ? [f] : both ? [f.from, f.to] : [f.to])).map((f) => (z ? `${f}\0` : `${gitQuoted(f)}\n`)).join(''), stderr: '' };
+    }
+    // `status --porcelain -z`, made from the plain fixture text: "XY path" NUL-ended, a rename as "XY new" then "old".
+    if (n && args[2] === 'status' && args.includes('-z')) {
+      const plain = await plainGit(args.filter((a) => a !== '-z'));
+      if (plain.code !== 0) return plain;
+      const unq = (p) => p.replace(/^"(.*)"$/, '$1');
+      return { ...plain, stdout: plain.stdout.split('\n').filter((l) => l.trim()).map((l) => { const [a, b] = l.slice(3).split(' -> '); return b ? `${l.slice(0, 3)}${unq(b)}\0${unq(a)}\0` : `${l.slice(0, 3)}${unq(a)}\0`; }).join('') };
     }
     if (n && args[2] === 'merge-base') return (ancestors[n] ?? []).includes(args[5]) ? { code: 0, stdout: '', stderr: '' } : { code: 1, stdout: '', stderr: '' };
     return plainGit(args);
@@ -512,7 +524,7 @@ test('ready: running work is the open pull requests but roadmap ticks, plus help
   // commits is R-C's by their Row: line (git could not read its changes here); the clean one is not running.
   assert.deepEqual(r.running.prs, [{ number: 7, rows: ['R-OTHER'], changed: ['src/p.mjs'] }]);
   assert.deepEqual(r.running.worktrees.map((w) => [w.branch, w.rows, w.changed]), [
-    ['bob/r-w-2-work', ['R-W-2'], ['lib/w.mjs', 'src/x.mjs', 'notes/', 'old.mjs', 'new.mjs']],
+    ['bob/r-w-2-work', ['R-W-2'], ['lib/w.mjs', 'src/x.mjs', 'notes/', 'new.mjs', 'old.mjs']],
     ['wt-logged', ['R-C'], null],
   ]);
   assert.equal(r.plan.running, 3);
@@ -530,7 +542,9 @@ test('ready: running work is the open pull requests but roadmap ticks, plus help
   assert.match(text, /\(file set taken from changes so far: #7, worktree bob\/r-w-2-work; it can grow, and a collision then shows as a merge conflict\)/);
   assert.match(text, /in progress: R-W-2 \(worktree bob\/r-w-2-work, no pull request yet\)/);
   assert.ok(!r.start.some((x) => x.id === 'R-W-2'));
-  assert.deepEqual(statusPaths(' M a.mjs\n?? "with space.txt"\nR  x -> y\n\n'), ['a.mjs', 'with space.txt', 'x', 'y']);
+  // `git status --porcelain -z`: NUL-ended, never quoted; a rename is the new path, then the old one as its own entry.
+  assert.deepEqual(statusPaths(' M a.mjs\0?? with space.txt\0R  y\0x\0 M docs/café.md\0'), ['a.mjs', 'with space.txt', 'y', 'x', 'docs/café.md']);
+  assert.deepEqual(statusPaths(''), []);
 });
 
 test('ready: a file a helper worktree has moved in a commit counts at its old path and its new one', async () => {
@@ -544,6 +558,19 @@ test('ready: a file a helper worktree has moved in a commit counts at its old pa
   // Neither row starts beside the helper that moved the file; the row touching neither path does.
   assert.deepEqual(r.plan.start, ['R-FREE']);
   assert.deepEqual(r.plan.clash.map((c) => [c.id, c.file, c.with]).sort(), [['R-NEW', 'src/new.mjs', 'worktree wt-move'], ['R-OLD', 'src/old.mjs', 'worktree wt-move']]);
+});
+
+test('ready: a changed file whose name has non-ASCII letters or a space matches the row that lists it', async () => {
+  // One committed (docs/café.md), one uncommitted (notes/naïve plan.md). Without -z git would print them quoted and
+  // escaped ("docs/caf\303\251.md"), matching no files: entry, and both rows would start beside the helper.
+  assert.equal(gitQuoted('docs/café.md'), '"docs/caf\\303\\251.md"');
+  const { root, io } = runningWorld({ 'R-CAFE': ['docs/café.md'], 'R-PLAN': ['notes/naïve plan.md'], 'R-FREE': ['src/free.mjs'] }, {
+    worktrees: ['wt-names'], states: { 'wt-names': { ahead: 1, status: ' M "notes/naïve plan.md"\n' } }, diffs: { 'wt-names': ['docs/café.md'] },
+  });
+  const r = await ready({ root, io });
+  assert.deepEqual(r.running.worktrees.map((w) => w.changed), [['docs/café.md', 'notes/naïve plan.md']]);
+  assert.deepEqual(r.plan.start, ['R-FREE']);
+  assert.deepEqual(r.plan.clash.map((c) => [c.id, c.file]).sort(), [['R-CAFE', 'docs/café.md'], ['R-PLAN', 'notes/naïve plan.md']]);
 });
 
 test('ready: running work with its files listed lets ready rows run beside it', async () => {

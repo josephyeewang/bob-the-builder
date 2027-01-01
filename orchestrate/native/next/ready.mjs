@@ -265,22 +265,37 @@ export async function prChanged(io, repo, n) {
   } catch { return null; }
 }
 
-/** The paths on `git status --porcelain` lines: "XY path", or "XY old -> new" for a rename (both count). */
-export const statusPaths = (text) => str(text).split('\n').filter((l) => l.trim()).flatMap((l) => l.slice(3).split(' -> '))
-  .map((p) => p.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
+/**
+ * The paths in `git status --porcelain -z` output: entries end in NUL and are "XY path"; a rename or copy is
+ * "XY new" followed by its old path as the next entry (both count). With -z git never quotes or escapes a path, so a
+ * name with spaces, quotes or non-ASCII letters reads exactly as a row's files: list writes it.
+ */
+export function statusPaths(text) {
+  const parts = str(text).split('\0');
+  const out = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const e = parts[i];
+    if (e.length < 4) continue;
+    out.push(e.slice(3));
+    if (/[RC]/.test(e.slice(0, 2)) && parts[i + 1]) { out.push(parts[i + 1]); i += 1; }
+  }
+  return out;
+}
 
 /**
  * A worktree's changed files so far, from git: its commits against the default branch (origin/<base>, from where it
  * branched) plus its uncommitted changes, untracked files included. → [path] | null when git can't read either.
  */
 export async function worktreeChanged(io, path, base) {
-  const st = await io.git(['-C', path, 'status', '--porcelain']);
+  // -z on both reads: paths come NUL-separated and never quoted or escaped (without it git prints a non-ASCII name
+  // as "caf\303\251.md", which would match no row's files: entry).
+  const st = await io.git(['-C', path, 'status', '--porcelain', '-z']);
   if (st.code !== 0) return null;
   // --no-renames: a moved file counts at its old path and its new one (as prChanged and statusPaths count both);
   // with rename detection git would print only the new name, and a row listing the old path would start beside it.
-  const diff = await io.git(['-C', path, 'diff', '--name-only', '--no-renames', `origin/${base || 'HEAD'}...HEAD`]);
+  const diff = await io.git(['-C', path, 'diff', '--name-only', '--no-renames', '-z', `origin/${base || 'HEAD'}...HEAD`]);
   if (diff.code !== 0) return null;
-  return [...new Set([...str(diff.stdout).split('\n').map((l) => l.trim()).filter(Boolean), ...statusPaths(st.stdout)])];
+  return [...new Set([...str(diff.stdout).split('\0').filter(Boolean), ...statusPaths(st.stdout)])];
 }
 
 /**
@@ -459,8 +474,7 @@ const rowText = (r) => `${r.id}  ${r.what}${r.value && r.size ? ` (value ${r.val
 /**
  * The top ready row, when it is waiting only because it lists no files (it is not started alone, the open pull requests
  * were read, and no running work is unknown), else null. The "how to run" lines tell the front door to write its
- * files: list and meanwhile to start the rows behind it; the top-card record keeps it (topWaits), so the scorecard
- * does not count a day against the front door for doing what this list said.
+ * files: list and meanwhile to start the rows behind it.
  */
 export const topWaitsForFiles = (p) => (p?.topAlone && !(p.start.length === 1 && p.start[0] === p.topAlone) && p.running !== null && !p.unknown.length ? p.topAlone : null);
 
@@ -542,10 +556,15 @@ export function render(r) {
 /**
  * The top-card record's line for one report, or null when the repository is not known. top and ready feed O9's "top
  * card taken"; start, what the "how to run" line told the front door to start now, feeds "ready work left idle".
+ * topOnStart says whether the top row was itself on that start list: when it was not, for whatever reason this list
+ * gave (no files list, a file shared with running work, anything added later), the scorecard does not count the day
+ * against the front door for starting a row the list did name.
  */
 export function topRecordLine(report, now) {
   if (!report.repo) return null;
-  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, ready: report.start.map((x) => x.id), start: report.plan?.start ?? [], topWaits: topWaitsForFiles(report.plan), prsKnown: report.prsKnown === true });
+  const top = report.start[0]?.id ?? null;
+  const start = report.plan?.start ?? [];
+  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top, ready: report.start.map((x) => x.id), start, topOnStart: top !== null && start.includes(top), prsKnown: report.prsKnown === true });
 }
 
 /** Adds one line to the record file, making its folder when needed. */
