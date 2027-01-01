@@ -223,7 +223,7 @@ export function readTopRecords(text, now = new Date()) {
       const x = JSON.parse(line);
       const at = pastTime(x.at, now.getTime());
       if (at === null || !str(x.repo)) throw new Error('no time or repository');
-      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, ready: Array.isArray(x.ready) ? x.ready.map(str) : [], start: Array.isArray(x.start) ? x.start.map(str) : null, prsKnown: x.prsKnown === true });
+      records.push({ at, repo: str(x.repo), top: x.top ? str(x.top) : null, ready: Array.isArray(x.ready) ? x.ready.map(str) : [], start: Array.isArray(x.start) ? x.start.map(str) : null, topWaits: x.topWaits ? str(x.topWaits) : null, prsKnown: x.prsKnown === true });
     } catch { bad += 1; }
   }
   return { records, bad };
@@ -238,7 +238,11 @@ export function readTopRecords(text, now = new Date()) {
  * then sit on top), or whose top row, not named by the next card started, was already finished when the record was
  * made: its ticking merge (doneAt: Map id → ms) came at or before the record (a list printed on a checkout that had
  * not pulled the tick). A top merged any time after the record was still a card to take, so a later start counts as
- * not taken. Both skips are marked unjudged, with why ('no-github' | 'top-done').
+ * not taken. Nor is a day counted against the front door for doing what ready.mjs said: when the record marks its top
+ * row as waiting only for its files list (topWaits, which ready.mjs writes when it tells the front door to start the
+ * rows behind it) and the next card started is a row on that record's `start` list. Starting a row the list did not
+ * say to start still counts as not taken, and starting the top row itself (its files list written) as taken.
+ * The skips are marked unjudged, with why ('no-github' | 'top-done' | 'top-no-files').
  * → { days: [{ day, top, started: { row, number } | null, taken: bool | null, unjudged: false | why }], recorded,
  *     compared, taken, unjudged }
  */
@@ -265,6 +269,11 @@ export function topCardTaken(records, prs, { repo, from, to, doneAt = new Map() 
     // Stale only when the top was merged by the time of the record; a top the next card named is taken either way.
     if (!(s && s.rows.includes(r.top)) && done !== undefined && done <= r.at) {
       days.push({ day, top: r.top, started: s, taken: null, unjudged: 'top-done' });
+      continue;
+    }
+    // The top row was waiting only for its files list and the front door started a row ready.mjs said to start.
+    if (s && r.top && r.topWaits === r.top && !s.rows.includes(r.top) && s.rows.some((id) => (r.start ?? []).includes(id))) {
+      days.push({ day, top: r.top, started: s, taken: null, unjudged: 'top-no-files' });
       continue;
     }
     days.push({ day, top: r.top, started: s, taken: r.top && s ? s.rows.includes(r.top) : null, unjudged: false });

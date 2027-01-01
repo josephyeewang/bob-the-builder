@@ -276,7 +276,9 @@ export const statusPaths = (text) => str(text).split('\n').filter((l) => l.trim(
 export async function worktreeChanged(io, path, base) {
   const st = await io.git(['-C', path, 'status', '--porcelain']);
   if (st.code !== 0) return null;
-  const diff = await io.git(['-C', path, 'diff', '--name-only', `origin/${base || 'HEAD'}...HEAD`]);
+  // --no-renames: a moved file counts at its old path and its new one (as prChanged and statusPaths count both);
+  // with rename detection git would print only the new name, and a row listing the old path would start beside it.
+  const diff = await io.git(['-C', path, 'diff', '--name-only', '--no-renames', `origin/${base || 'HEAD'}...HEAD`]);
   if (diff.code !== 0) return null;
   return [...new Set([...str(diff.stdout).split('\n').map((l) => l.trim()).filter(Boolean), ...statusPaths(st.stdout)])];
 }
@@ -455,6 +457,14 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
 const rowText = (r) => `${r.id}  ${r.what}${r.value && r.size ? ` (value ${r.value}, size ${r.size})` : ' (not sized)'}${r.date ? ` · ${r.late ? 'LATE, was due' : 'due'} ${r.date}` : ''}`;
 
 /**
+ * The top ready row, when it is waiting only because it lists no files (it is not started alone, the open pull requests
+ * were read, and no running work is unknown), else null. The "how to run" lines tell the front door to write its
+ * files: list and meanwhile to start the rows behind it; the top-card record keeps it (topWaits), so the scorecard
+ * does not count a day against the front door for doing what this list said.
+ */
+export const topWaitsForFiles = (p) => (p?.topAlone && !(p.start.length === 1 && p.start[0] === p.topAlone) && p.running !== null && !p.unknown.length ? p.topAlone : null);
+
+/**
  * The "how to run" lines (Rule 35, "Shape the work") for a runPlan, with the running work it was read on. finish:
  * { merge: [number], review: [number] }, the open pull requests to finish first; said above the start line, and it
  * never changes what starts.
@@ -469,7 +479,7 @@ export function planLines(p, running = null, finish = null) {
         : p.alone.length ? `start: nothing until running work finishes (${p.alone[0]} runs alone)` : 'start: nothing';
   const L = [];
   const fin = [finish?.merge?.length ? `merge ${finish.merge.map((n) => `#${n}`).join(', ')}` : '', finish?.review?.length ? `review ${finish.review.map((n) => `#${n}`).join(', ')}` : ''].filter(Boolean);
-  if (fin.length) L.push(`  finish first: ${fin.join('; ')} (review and merge these before starting more)`);
+  if (fin.length) L.push(`  finish first: ${fin.join('; ')} (do these first; the starts below still stand)`);
   if (p.unknown.length) L.push(`  how to run: can't show these share nothing: ${p.unknown.join('; ')}; ${run}; ${go}`);
   else if (p.sideBySide.length) L.push(`  how to run: Can run side by side now: ${p.sideBySide.join(', ')} (no shared files); ${run}; ${go}`);
   else if (p.alone.length && !p.clash.length) L.push(`  how to run: ${p.alone[0]}: files not listed — runs alone; ${run}; ${go}`);
@@ -477,7 +487,7 @@ export function planLines(p, running = null, finish = null) {
   // A warning, never a hold: every start above stands.
   if (p.busyMachine) L.push(`  busy machine: load ${p.busyMachine.load} on ${p.busyMachine.cores} cores; heavy test runs started now will be slow, so stagger them`);
   // The top row, waiting for its files list and nothing else: an instruction the front door acts on at once.
-  const topWaits = p.topAlone && !soloStart && p.running !== null && !p.unknown.length ? p.topAlone : null;
+  const topWaits = topWaitsForFiles(p);
   if (topWaits) L.push(`  ${topWaits} is the top row and is waiting only because it has no files list: write its files: list now (Rule 34), then it starts side by side`);
   const waits = (soloStart ? p.alone.slice(1) : p.alone).filter((id) => id !== topWaits);
   if (waits.length) L.push(`  runs alone: ${waits.join(', ')}: add a files list to run it side by side`);
@@ -535,7 +545,7 @@ export function render(r) {
  */
 export function topRecordLine(report, now) {
   if (!report.repo) return null;
-  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, ready: report.start.map((x) => x.id), start: report.plan?.start ?? [], prsKnown: report.prsKnown === true });
+  return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, ready: report.start.map((x) => x.id), start: report.plan?.start ?? [], topWaits: topWaitsForFiles(report.plan), prsKnown: report.prsKnown === true });
 }
 
 /** Adds one line to the record file, making its folder when needed. */

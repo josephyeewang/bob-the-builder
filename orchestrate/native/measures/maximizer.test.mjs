@@ -10,6 +10,7 @@ import * as maximizer from './maximizer.mjs';
 import { APPROVAL_MARK, OVER_MS, duplicateBuilds, excuseOf, goDay, goToLive, idleReady, mergeWaitFromReady, openSpans, readTopRecords, readyAt, tickingMerge, topCardTaken } from './maximizer.mjs';
 import { renderKeepsGoing, run as scorecard } from './scorecard.mjs';
 import { topRecordLine } from '../next/ready.mjs';
+import { localDay } from './common.mjs';
 
 const H = 3_600_000;
 const NOW = new Date(2026, 11, 20, 12, 0, 0); // 20 Dec 2026, local noon
@@ -174,6 +175,38 @@ test('top card: each day\'s first record against the next pull request opened th
   assert.doesNotMatch(page, /Not the top: .*2026-12-07/);
 });
 
+test('top card: following ready.mjs never lowers the score: a top row waiting only for its files list is not judged when a row it said to start was started', () => {
+  const rec = (day, o) => ({ at: Date.parse(at(day, 8)), repo: 'o/r', top: 'R-TOP', ready: ['R-TOP', 'R-B', 'R-C'], start: ['R-B', 'R-C'], topWaits: 'R-TOP', prsKnown: true, ...o });
+  const records = [
+    rec(3), // the front door started R-B, as the list said: not judged
+    rec(4), // it wrote the files list and started the top row itself: taken
+    rec(5, { start: ['R-B'] }), // it started R-C, which the list did not say to start: not taken
+    rec(6, { topWaits: null }), // the top row was not waiting for a files list (an old line, or it had one): not taken
+  ];
+  const prs = [
+    { number: 40, createdAt: at(3, 9), body: 'Row: R-B' },
+    { number: 41, createdAt: at(4, 9), body: 'Row: R-TOP' },
+    { number: 42, createdAt: at(5, 9), body: 'Row: R-C' },
+  ];
+  const day = (d, list) => topCardTaken(records.filter((r) => localDay(new Date(r.at)) === d), list, { repo: 'o/r', ...win }).days.map((x) => [x.started?.row ?? null, x.taken, x.unjudged])[0];
+  assert.deepEqual(day('2026-12-03', [prs[0]]), ['R-B', null, 'top-no-files']);
+  assert.deepEqual(day('2026-12-04', [prs[1]]), ['R-TOP', true, false]);
+  assert.deepEqual(day('2026-12-05', [prs[2]]), ['R-C', false, false]);
+  assert.deepEqual(day('2026-12-06', [{ number: 43, createdAt: at(6, 9), body: 'Row: R-B' }]), ['R-B', false, false]);
+  // The record line ready.mjs writes carries the mark, and the reader keeps it; a line without it reads as none.
+  const line = topRecordLine({ repo: 'o/r', start: [{ id: 'R-TOP' }, { id: 'R-B' }], plan: { start: ['R-B'], topAlone: 'R-TOP', running: 0, unknown: [] }, prsKnown: true }, NOW);
+  assert.equal(JSON.parse(line).topWaits, 'R-TOP');
+  assert.equal(readTopRecords(`${line}\n`, new Date(NOW.getTime() + 1000)).records[0].topWaits, 'R-TOP');
+  assert.equal(JSON.parse(topRecordLine({ repo: 'o/r', start: [{ id: 'R-TOP' }], plan: { start: ['R-TOP'], topAlone: 'R-TOP', running: 0, unknown: [] }, prsKnown: true }, NOW)).topWaits, null, 'started alone: not waiting');
+  assert.equal(readTopRecords(`${JSON.stringify({ at: at(2, 8), repo: 'o/r', top: 'R-1', ready: ['R-1'] })}\n`, NOW).records[0].topWaits, null);
+  // On the page: the day is named as not judged, with why, and the count leaves it out.
+  const r = topCardTaken([records[0]], [prs[0]], { repo: 'o/r', ...win });
+  assert.deepEqual([r.compared, r.taken, r.unjudged], [0, 0, 1]);
+  const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: { ...r, bad: 0 }, days: 20, topFile: '/f' } }).join('\n');
+  assert.match(page, /Not compared: 2026-12-03 \(not judged: its top row R-TOP was waiting only for its files list, and the card started, R-B \(#40\), is one ready\.mjs said to start meanwhile\)/);
+  assert.match(page, /so that following the list never lowers this score/);
+});
+
 test('top card: only a top row already merged when the look was made is skipped; one merged after it is still a card to take', () => {
   const rec = (day, top, others, hour = 8) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top, ready: [top, ...others], prsKnown: true });
   const records = [rec(10, 'R-DONE', ['R-NEXT']), rec(12, 'R-OPEN', ['R-OTHER']), rec(13, 'R-A', ['R-B'], 9), rec(16, 'R-QUICK', [])];
@@ -223,7 +256,7 @@ test('top card: a follow-up for a done row and a replacement for a row already b
 
 test('top card record: ready.mjs\'s line names the repository, the top row and the list; no repository, no line', () => {
   const line = JSON.parse(topRecordLine({ repo: 'o/r', start: [{ id: 'R-1' }, { id: 'R-2' }], prsKnown: true }, new Date(Date.UTC(2026, 11, 3, 8))));
-  assert.deepEqual(line, { at: '2026-12-03T08:00:00.000Z', repo: 'o/r', top: 'R-1', ready: ['R-1', 'R-2'], start: [], prsKnown: true });
+  assert.deepEqual(line, { at: '2026-12-03T08:00:00.000Z', repo: 'o/r', top: 'R-1', ready: ['R-1', 'R-2'], start: [], topWaits: null, prsKnown: true });
   assert.equal(JSON.parse(topRecordLine({ repo: 'o/r', start: [] }, new Date())).top, null);
   assert.equal(topRecordLine({ repo: null, start: [] }, new Date()), null);
   const { records } = readTopRecords(JSON.stringify(line));
