@@ -121,7 +121,9 @@ export function materialMarks(cfg, repo) {
 }
 
 // The claims a review holds while it runs (ao/gate/lock.mjs; none waits: a claim that is held turns the review away,
-// to be run again). One left by a review that died is taken over once it is older than twice the review's timeout.
+// to be run again). Each names the process that holds it, so one left by a review that died (killed, the Mac
+// restarted) is free at once on this Mac; one with no such record is taken over once it is older than twice the
+// review's timeout, as before. A review that takes over a dead one's claim says so.
 //   the commit        one review per head, never two.
 //   the pull request, and its branch (same owner)
 //                     a commit pushed while the one before it is still in review waits for that review to end, and is
@@ -135,7 +137,7 @@ const claimName = (repo, head) => `${slugOf(repo)}__${head}`;
 const prClaimName = (repo, n) => `${slugOf(repo)}__pr__${n}`;
 const branchClaimName = (repo, headOwner, branch) => `${slugOf(repo)}__branch__${createHash('sha256').update(`${headOwner ?? ''}\n${branch}`).digest('hex').slice(0, 40)}`;
 const claimStaleMs = (cfg) => 2 * cfg.reviewer.timeoutMin * 60_000;
-/** Whether a review of that head is going now: its claim is there and not yet old enough to be a dead review's. */
+/** Whether a review of that head is going now: its claim is there, and is not a dead review's (lock.mjs). */
 export function claimHeld(cfg, repo, head, nowMs = Date.now()) {
   return lockHeld(claimsDir(cfg), claimName(repo, head), claimStaleMs(cfg), nowMs);
 }
@@ -168,15 +170,25 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   const claims = claimsDir(cfg);
   mkdirSync(claims, { recursive: true, mode: 0o700 });
   const mine = [];
+  let tookOver = false;
   const claim = (name) => {
-    const dir = takeLock(claims, name, claimStaleMs(cfg));
+    // A claim whose review died (its process is gone from this Mac, or it is older than twice the timeout) is taken
+    // over, and that is said, once.
+    const dir = takeLock(claims, name, claimStaleMs(cfg), Date.now(), {
+      onTakeover: () => {
+        if (!tookOver) print(`(An earlier review of ${repo}#${n} or of the same change died without finishing; its claim is taken over.)`);
+        tookOver = true;
+      },
+    });
     if (dir) mine.push(dir);
     return Boolean(dir);
   };
   try {
     if (!claim(claimName(repo, head))) { print(`Not reviewed: a review of ${repo}#${n} at ${short(head)} is already running.`); return 1; }
-    // Not a failed attempt: it waits. Its comments and this Mac's kept verdicts are read only after this, so when the
-    // earlier commit's review ends Material, this one is asked about its findings.
+    // Not a failed attempt: it waits. What is read when: this pull request's own comments came with the view read
+    // above, before the claims; the comments of other pull requests from its branch, and this Mac's kept verdicts, are
+    // read after the claims; and just before a pass is posted all the comments and kept verdicts are read again (the
+    // second guard, in reviewClaimed), which is what catches a findings comment posted between the view and the claim.
     if (!claim(prClaimName(repo, n)) || (view.branch && !claim(branchClaimName(repo, view.headOwner, view.branch)))) {
       print(`Not reviewed: an earlier commit of ${repo}#${n}, or of its branch, is still being reviewed, so ${short(head)} waits: it is reviewed when that review ends, with its findings. Run again then.`);
       return 1;
@@ -272,7 +284,9 @@ async function reviewClaimed({ cfg, io, repo, n, allowNoChecks, print, view, noC
   if (res.outcome === 'pass') {
     // The second guard, for what the claims can't see (a review on another Mac, a claim that expired): the earlier
     // Material findings are read again just before the pass is posted. One this review was not asked about means the
-    // pass is not posted; the head is reviewed again, with it, on a later run. Not a failed attempt.
+    // pass is not posted; the head is reviewed again, with it, on a later run. Not a failed attempt. When the read
+    // itself fails the pass is not posted either, and that is a failed attempt: one that keeps failing stops after
+    // maxAttempts, like any review that could not finish.
     let arrived;
     try {
       const now = await readPr(io, repo, n);
@@ -280,7 +294,9 @@ async function reviewClaimed({ cfg, io, repo, n, allowNoChecks, print, view, noC
       const known = new Set(earlier.map(findingKey));
       arrived = earlierFindings({ comments: await changeComments(io, repo, now), login, marks: [...all.filter(related), ...twinsOf(all)] }).filter((f) => !known.has(findingKey(f)));
     } catch (e) {
-      print(`0 Material on ${short(head)}, but whether a Material verdict on an earlier commit arrived meanwhile could not be read (${e.message}), so the pass is not posted. Run again.`);
+      const reason = `whether a Material verdict on an earlier commit arrived meanwhile could not be read (${e.message})`;
+      noteError(cfg, repo, head, reason, io.now());
+      print(`0 Material on ${short(head)}, but ${reason}, so the pass is not posted. Run again.`);
       return 1;
     }
     if (arrived.length) {
@@ -447,7 +463,7 @@ export async function reviewDue({ cfg, io, repo, n, head, allowNoChecks = false,
 /**
  * Starts one due review as its own process, which outlives this one: `review-pr.mjs --due …`, in its own session (so
  * what ends the timer's run does not end it), printing into the same log. It does not wait. The review takes its claim
- * on the commit itself, as any review does; if it dies, that claim is left to expire.
+ * on the commit itself, as any review does; if it dies, its claims are free at once (they name its process).
  */
 export function startDetached({ repo: repoName, n, head: headId, allowNoChecks = false }, { run = spawn, node: nodePath = process.execPath, script: scriptPath = fileURLToPath(import.meta.url), print = (l) => console.log(l) } = {}) {
   // The words on the child's command line: this script, a repository's name, a pull request's number and a commit id.
