@@ -170,18 +170,27 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   const claims = claimsDir(cfg);
   mkdirSync(claims, { recursive: true, mode: 0o700 });
   const mine = [];
-  let tookOver = false;
+  const said = new Set();
   const claim = (name) => {
-    // A claim whose review died (its process is gone from this Mac, or it is older than twice the timeout) is taken
-    // over, and that is said, once.
-    const dir = takeLock(claims, name, claimStaleMs(cfg), Date.now(), {
-      onTakeover: () => {
-        if (!tookOver) print(`(An earlier review of ${repo}#${n} or of the same change died without finishing; its claim is taken over.)`);
-        tookOver = true;
+    // A claim another review left is taken over, and what is known is said, once for each reason: its process is gone
+    // from this Mac ('dead'), or the claim is older than twice the timeout ('old'; its review may still be running).
+    // Taking over this very commit's claim is one failed attempt of the commit: its last review never finished, and
+    // left no note of its own. So a commit whose review keeps dying stops after maxAttempts like any other failure.
+    const lock = takeLock(claims, name, claimStaleMs(cfg), Date.now(), {
+      onTakeover: (why) => {
+        if (!said.has(why)) {
+          print(why === 'dead'
+            ? `(An earlier review of ${repo}#${n} or of the same change is no longer running on this Mac: it died without finishing. Its claim is taken over.)`
+            : `(A claim on ${repo}#${n} or on the same change is more than ${Math.round(claimStaleMs(cfg) / 60_000)} minutes old, so it is taken over. Whether the review that left it still runs is not known.)`);
+        }
+        said.add(why);
+        if (name === claimName(repo, head)) {
+          try { noteError(cfg, repo, head, why === 'dead' ? 'an earlier review of this commit died without finishing' : 'an earlier review of this commit left its claim and never finished', io.now()); } catch { /* the attempt could not be noted */ }
+        }
       },
     });
-    if (dir) mine.push(dir);
-    return Boolean(dir);
+    if (lock) mine.push(lock);
+    return Boolean(lock);
   };
   try {
     if (!claim(claimName(repo, head))) { print(`Not reviewed: a review of ${repo}#${n} at ${short(head)} is already running.`); return 1; }
@@ -195,7 +204,7 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
     }
     return await reviewClaimed({ cfg, io, repo, n, allowNoChecks, print, view, noChecks, claim });
   } finally {
-    for (const dir of mine) releaseLock(dir);
+    for (const lock of mine) releaseLock(lock);
   }
 }
 
@@ -446,6 +455,9 @@ function triedLately(cfg, repo, sha, nowMs, retryMs) {
 export async function reviewDue({ cfg, io, repo, n, head, allowNoChecks = false, print, now = () => new Date() }) {
   const lines = [];
   let code;
+  // The time it was tried is written as it starts, not only when it ends: a review whose process is killed outright
+  // writes nothing more, and its head must still wait out RETRY_MS before the timer starts it again.
+  try { writeJson(triedFile(cfg, repo, head), { time: now().toISOString() }); } catch { /* it is written again at the end */ }
   try {
     code = await reviewOne({ cfg, io, repo, n, allowNoChecks, onlyHead: head, print: (l) => lines.push(`  ${l}`) });
   } catch (e) {
