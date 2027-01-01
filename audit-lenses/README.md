@@ -134,7 +134,7 @@ source_frameworks: [list with URLs]
 | Mode | What it does | When to use |
 |---|---|---|
 | **Curated Panel** | Bob picks 6-10 lenses targeted to where you are (e.g., consumer-app pre-launch profile → L01, L02, L03, L04, L05, L07, L08, L10, L13). One-line justification for each include AND each exclude. | Default. Mid-build checkpoints, post-evolution validation, periodic pulse audits. |
-| **Full Enchilada** | All lenses run: the foundation three in order, the rest side by side. No curation. | Major milestones: pre-launch, major version bumps, post-incident comprehensive review, investor/partner/user hand-off. Runtime: 1-3 hours of Claude work, often multi-session. |
+| **Full Enchilada** | All lenses run: the foundation three in order, then each lens once its upstream lenses have reported, side by side where none waits on another. No curation. | Major milestones: pre-launch, major version bumps, post-incident comprehensive review, investor/partner/user hand-off. Runtime: 1-3 hours of Claude work, often multi-session. |
 
 ## Audit memory entry
 
@@ -152,11 +152,10 @@ You never need to remember a command. Default-recommended option depends on cont
 
 ## Cross-lens handoff principles
 
-- **Foundation in order, the rest side by side.** Every lens reads the foundation reports and avoids re-litigating them. The intentional ~15% overlap across lenses becomes *confirmation signal* at aggregation ("L03 already flagged this; confirmed with additional context") rather than noise.
+- **A lens starts when its upstream lenses have reported; lenses waiting on nothing run side by side** (`modes/audit.md` A7.1). Each lens file names its Upstream lenses; that list, not a fixed band order, decides what waits. Every lens reads the reports already saved and avoids re-litigating them. The intentional ~15% overlap across lenses becomes *confirmation signal* at aggregation ("L03 already flagged this; confirmed with additional context") rather than noise.
 - **Foundation lenses first.** L01 (Hygiene) → L02 (Spec Fidelity) → L03 (Critical Capability Quality) anchor the rest by establishing what's built and how well.
-- **Risk lenses (L04-L06) before UX (L07-L10).** Security/privacy findings often constrain UX choices.
-- **AI lenses (L11-L14) cluster.** Run together — accuracy feeds right-sizing feeds cost.
-- **Strategic & Growth lenses (L24-L30) last.** They benefit from understanding what's actually working (from earlier lenses) before judging direction.
+- **Why the upstream lists look as they do:** security and privacy findings (L04-L06) often constrain UX choices (L07-L10); in the AI lenses accuracy feeds right-sizing feeds cost (L11 → L12 → L14); the strategic and growth lenses (L24-L30) judge direction from what the earlier lenses found is working. Where a lens's own Upstream line and this summary differ, the lens file wins.
+- **L28 last:** it reads the other lenses' findings to mark intended design "do not fix".
 
 ## Execution Principle (v2.17.1 — load-bearing rule)
 
