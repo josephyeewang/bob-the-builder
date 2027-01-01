@@ -607,7 +607,7 @@ test('R-RT-1: a pull request with no review result over an hour, no checks at al
     now += 4 * 60 * 60_000;
     w.out.length = 0;
     await run();
-    assert.match(w.out[0], /^Stuck: acme\/app#1 "A change": green and reviewed, but not merged within 4 hours/);
+    assert.match(w.out[0], /^Stuck: acme\/app#1 "A change": green and reviewed, but not merged within 30 minutes/);
     assert.equal(w.reviewer.seen.length, 0, 'nothing was reviewed along the way');
   } finally { w.t.done(); }
 });

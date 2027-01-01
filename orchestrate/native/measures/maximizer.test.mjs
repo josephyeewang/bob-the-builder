@@ -1,4 +1,4 @@
-// O9 "Keeps going": the six measures maximizer.mjs counts, on fixtures, and their lines on the scorecard page.
+// O9 "Keeps going": the four measures maximizer.mjs counts, on fixtures, and their lines on the scorecard page.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -6,7 +6,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { runCmd } from '../../ao/review/io.mjs';
-import { APPROVAL_MARK, OVER_MS, duplicateBuilds, excuseOf, goDay, goToLive, idleSlots, mergeWaitFromReady, openSpans, overCap, readTopRecords, readyAt, tickingMerge, topCardTaken } from './maximizer.mjs';
+import * as maximizer from './maximizer.mjs';
+import { APPROVAL_MARK, OVER_MS, duplicateBuilds, excuseOf, goDay, goToLive, idleReady, mergeWaitFromReady, openSpans, readTopRecords, readyAt, tickingMerge } from './maximizer.mjs';
 import { renderKeepsGoing, run as scorecard } from './scorecard.mjs';
 import { topRecordLine } from '../next/ready.mjs';
 
@@ -31,7 +32,7 @@ test('ready: the last of the checks and the bob/review pass on the final head; a
   assert.deepEqual(tick, { at: Date.parse(at(2, 10)), tick: true });
 });
 
-test('merge wait: over 4 hours counts unless excused by the owner\'s yes, a held row or an unfinished after: row', () => {
+test('merge wait: over 30 minutes counts unless excused by the owner\'s yes, a held row or an unfinished after: row', () => {
   const rows = new Map([
     ['R-A-1', { id: 'R-A-1', status: 'done', waiting_on_owner: 'a login' }],
     ['R-A-2', { id: 'R-A-2', status: 'done', after: ['R-A-3'] }],
@@ -47,13 +48,14 @@ test('merge wait: over 4 hours counts unless excused by the owner\'s yes, a held
     pr(13, { mergedAt: at(5, 18), checks: ok, body: 'Row: R-A-1' }), // held on the owner
     pr(14, { mergedAt: at(5, 16), checks: ok, body: 'Row: R-A-2' }), // R-A-3 done at 15:00, after ready: excused
     pr(15, { mergedAt: at(5, 10, 5), checks: [run('ci', at(5, 9))] }), // never reviewed: left out
-    pr(16, { mergedAt: at(5, 14), checks: ok }), // exactly 4 hours: not over
+    pr(16, { mergedAt: at(5, 10, 30), checks: ok }), // exactly 30 minutes: not over
+    pr(21, { mergedAt: at(5, 10, 31), checks: ok }), // 31 minutes, no reason: counts (it did not under the old 4 hours)
     pr(17, { mergedAt: new Date(2026, 10, 30, 23).toISOString(), checks: ok }), // before the window
     pr(18, { mergedAt: at(5, 9, 30), checks: ok }), // merged before the review status came: ready after the merge
   ];
   const r = mergeWaitFromReady(prs, { ...win, rows, doneAt });
-  assert.equal(r.measured, 7);
-  assert.deepEqual(r.over, [{ number: 11, ms: 6 * H }]);
+  assert.equal(r.measured, 8);
+  assert.deepEqual(r.over, [{ number: 11, ms: 6 * H }, { number: 21, ms: 31 * 60_000 }]);
   assert.deepEqual(r.excused.map((x) => [x.number, x.why]), [
     [12, "waited on the owner's yes (an ask-first change)"],
     [13, 'held: R-A-1 waits on the owner (a login)'],
@@ -62,10 +64,10 @@ test('merge wait: over 4 hours counts unless excused by the owner\'s yes, a held
   assert.deepEqual(r.left, [{ number: 15, why: 'no bob/review pass on its final head' }]);
   assert.deepEqual(r.readyAfterMerge, [18]);
   assert.equal(r.longest.number, 13);
-  assert.equal(r.median, 6 * H); // waits 20m, 6h, 7h, 8h, 6h, 4h, 0 → sorted middle 6h
+  assert.equal(r.median, (31 * 60_000 + 6 * H) / 2); // waits 0, 20m, 30m, 31m, 6h, 6h, 7h, 8h → the middle two
   // An after: row done before this was ready is no excuse.
   assert.equal(excuseOf(pr(19, { body: 'Row: R-A-4' }), Date.parse(at(5, 16)), { rows, doneAt }), null);
-  assert.equal(OVER_MS, 4 * H);
+  assert.equal(OVER_MS, 30 * 60_000); // the owner's number (1 Jan 2027), down from 4 hours
   assert.deepEqual(r.missingAfter, []);
 });
 
@@ -129,127 +131,97 @@ test('go to live: the trigger\'s go date to the merge its last receipt names, in
   assert.deepEqual([r.longest.id, r.longest.days], ['R-2', 3]);
 });
 
-// ---------- top card taken ----------
+// ---------- the record ready.mjs writes ----------
 
-test('top card: each day\'s first record against the next pull request opened that names a row; no record is "not recorded"', () => {
-  const lines = [
-    { at: at(3, 8), repo: 'o/r', top: 'R-1', ready: ['R-1', 'R-2'], prsKnown: true },
-    { at: at(3, 15), repo: 'o/r', top: 'R-9', ready: ['R-9'], prsKnown: true }, // later the same day: not the day's first
-    { at: at(4, 8), repo: 'o/r', top: 'R-2', ready: ['R-2', 'R-3'], prsKnown: true },
-    { at: at(5, 8), repo: 'o/r', top: null, ready: [], prsKnown: true },
-    { at: at(6, 8), repo: 'o/r', top: 'R-7', ready: ['R-7'], prsKnown: true },
-    { at: at(3, 7), repo: 'other/x', top: 'R-5', ready: ['R-5'], prsKnown: true },
-    // Made without reading GitHub: R-8 may already be in a pull request, so the day is not judged, even with a
-    // known line later that day.
-    { at: at(7, 8), repo: 'o/r', top: 'R-8', ready: ['R-8', 'R-3'], prsKnown: false },
-    { at: at(7, 9), repo: 'o/r', top: 'R-3', ready: ['R-3'], prsKnown: true },
-    { at: at(8, 8), repo: 'o/r', top: 'R-4', ready: ['R-4'] }, // no prsKnown field: counts as not read
-  ].map((x) => JSON.stringify(x));
-  const { records, bad } = readTopRecords([...lines, 'not json', '{"at":"x","repo":"o/r"}', ''].join('\n'));
-  assert.equal(records.length, 9);
-  assert.equal(bad, 2);
-  const prs = [
-    { number: 30, createdAt: at(3, 9), body: 'Row: R-1' },
-    { number: 31, createdAt: at(4, 7), body: 'No row: tooling' },
-    { number: 32, createdAt: at(4, 9), body: 'Row: R-3' },
-    { number: 33, createdAt: at(7, 10), body: 'Row: R-3' },
-    { number: 34, createdAt: at(8, 10), body: 'Row: R-6' },
-  ];
-  const r = topCardTaken(records, prs, { repo: 'o/r', ...win });
-  assert.deepEqual(r.days.map((d) => [d.day, d.top, d.started?.row ?? null, d.taken, d.unjudged]), [
-    ['2026-12-03', 'R-1', 'R-1', true, false],
-    ['2026-12-04', 'R-2', 'R-3', false, false],
-    ['2026-12-05', null, null, null, false],
-    // #33 names R-3, which #32 already started, and #34 names R-6, which the 6th's list did not offer: no start yet.
-    ['2026-12-06', 'R-7', null, null, false],
-    ['2026-12-07', 'R-8', null, null, 'no-github'],
-    ['2026-12-08', 'R-4', null, null, 'no-github'],
-  ]);
-  assert.deepEqual([r.recorded, r.compared, r.taken, r.unjudged], [6, 2, 1, 2]);
-  const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: { ...r, bad: 0 }, days: 20, topFile: '/f' } }).join('\n');
-  assert.match(page, /\*\*1\*\* of 2 days the next card started was the one on top/);
-  assert.match(page, /2026-12-07 \(could not be judged: the first look that day was made without reading GitHub/);
-  assert.doesNotMatch(page, /Not the top: .*2026-12-07/);
-});
-
-test('top card: only a top row already merged when the look was made is skipped; one merged after it is still a card to take', () => {
-  const rec = (day, top, others, hour = 8) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top, ready: [top, ...others], prsKnown: true });
-  const records = [rec(10, 'R-DONE', ['R-NEXT']), rec(12, 'R-OPEN', ['R-OTHER']), rec(13, 'R-A', ['R-B'], 9), rec(16, 'R-QUICK', [])];
-  const prs = [
-    { number: 40, createdAt: at(10, 9), body: 'Row: R-NEXT' }, // started after the 10th's look
-    { number: 41, createdAt: at(12, 9), body: 'Row: R-OTHER' }, // started after the 12th's look
-    { number: 43, createdAt: at(13, 9, 30), body: 'Row: R-B' }, // the reviewer's case: R-B started first ...
-    { number: 44, createdAt: at(13, 10), body: 'Row: R-A' }, // ... then R-A, merged by 14:00 the same day
-    { number: 42, createdAt: at(16, 9), body: 'Row: R-QUICK' }, // taken, and finished the same day: still taken
-  ];
-  const doneAt = new Map([
-    ['R-DONE', Date.parse(at(10, 7, 59))], // merged a minute before the look, its tick not yet pulled: stale
-    ['R-OPEN', Date.parse(at(12, 12))], // merged after the look, after another card started: a real miss
-    ['R-A', Date.parse(at(13, 14))], // merged within the day, but started second: a real miss
-    ['R-QUICK', Date.parse(at(16, 15))],
-  ]);
-  const r = topCardTaken(records, prs, { repo: 'o/r', ...win, doneAt });
-  assert.deepEqual(r.days.map((d) => [d.day, d.taken, d.unjudged, d.started?.row ?? null]), [
-    ['2026-12-10', null, 'top-done', 'R-NEXT'],
-    ['2026-12-12', false, false, 'R-OTHER'],
-    ['2026-12-13', false, false, 'R-B'],
-    ['2026-12-16', true, false, 'R-QUICK'],
-  ]);
-  assert.deepEqual([r.compared, r.taken, r.unjudged], [3, 1, 1]);
-  const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: { ...r, bad: 0 }, days: 20, topFile: '/f' } }).join('\n');
-  assert.match(page, /2026-12-10 \(could not be judged: its top row R-DONE had already merged when the look was made/);
-  assert.match(page, /Not the top: 2026-12-12 top R-OPEN, started R-OTHER \(#41\); 2026-12-13 top R-A, started R-B \(#43\)\./);
-  assert.doesNotMatch(page, /Not the top: .*2026-12-10/);
-});
-
-test('top card: a follow-up for a done row and a replacement for a row already being built are not the next card started', () => {
-  const rec = { at: Date.parse(at(14, 8)), repo: 'o/r', top: 'R-T', ready: ['R-T', 'R-U', 'R-V'], prsKnown: true };
-  const prs = [
-    { number: 50, createdAt: at(13, 10), body: 'Row: R-V' }, // R-V already being built before the look
-    { number: 51, createdAt: at(14, 9), body: 'Row: R-D' }, // a follow-up for R-D, done on the 12th (and not offered)
-    { number: 52, createdAt: at(14, 10), body: 'Row: R-U' }, // R-U merged at 9:30, before this opened: a follow-up
-    { number: 53, createdAt: at(14, 11), body: 'Row: R-V' }, // a replacement for R-V, which #50 started
-    { number: 54, createdAt: at(14, 12), body: 'Row: R-T' }, // the first real start: the top card
-  ];
-  const doneAt = new Map([['R-D', Date.parse(at(12, 12))], ['R-U', Date.parse(at(14, 9, 30))]]);
-  const r = topCardTaken([rec], prs, { repo: 'o/r', ...win, doneAt });
-  assert.deepEqual(r.days.map((d) => [d.day, d.taken, d.started?.number ?? null]), [['2026-12-14', true, 54]]);
-  // Without #54, nothing startable has opened yet: not compared, rather than a miss.
-  const none = topCardTaken([rec], prs.filter((p) => p.number !== 54), { repo: 'o/r', ...win, doneAt });
-  assert.deepEqual(none.days.map((d) => [d.taken, d.started]), [[null, null]]);
-});
-
-test('top card record: ready.mjs\'s line names the repository, the top row and the list; no repository, no line', () => {
-  const line = JSON.parse(topRecordLine({ repo: 'o/r', start: [{ id: 'R-1' }, { id: 'R-2' }], prsKnown: true }, new Date(Date.UTC(2026, 11, 3, 8))));
-  assert.deepEqual(line, { at: '2026-12-03T08:00:00.000Z', repo: 'o/r', top: 'R-1', ready: ['R-1', 'R-2'], start: [], prsKnown: true });
-  assert.equal(JSON.parse(topRecordLine({ repo: 'o/r', start: [] }, new Date())).top, null);
+test('record: ready.mjs\'s line names the repository, the top row, what to start and the rows in progress in worktrees; no repository, no line', () => {
+  const report = { repo: 'o/r', start: [{ id: 'R-1' }, { id: 'R-2' }], plan: { start: ['R-2'] }, inWorktree: [{ id: 'R-W', branch: 'b' }], running: { worktrees: [{ rows: ['R-W', 'R-V'] }, { rows: [] }] }, prsKnown: true };
+  const line = JSON.parse(topRecordLine(report, new Date(Date.UTC(2026, 11, 3, 8))));
+  assert.deepEqual(line, { at: '2026-12-03T08:00:00.000Z', repo: 'o/r', top: 'R-1', start: ['R-2'], inProgress: ['R-W', 'R-V'], prsKnown: true });
+  assert.deepEqual(JSON.parse(topRecordLine({ repo: 'o/r', start: [] }, new Date(0))), { at: '1970-01-01T00:00:00.000Z', repo: 'o/r', top: null, start: [], inProgress: [], prsKnown: false });
   assert.equal(topRecordLine({ repo: null, start: [] }, new Date()), null);
-  const { records } = readTopRecords(JSON.stringify(line));
-  assert.equal(records[0].top, 'R-1');
+  const { records, bad } = readTopRecords([JSON.stringify(line), 'not json', '{"at":"x","repo":"o/r"}', ''].join('\n'));
+  assert.equal(bad, 2);
+  assert.deepEqual([records[0].top, records[0].start, records[0].inProgress, records[0].prsKnown], ['R-1', ['R-2'], ['R-W', 'R-V'], true]);
+  // A line written before a field existed: no start list, no in-progress list (null, not empty), not read.
+  const old = readTopRecords(`${JSON.stringify({ at: at(2, 8), repo: 'o/r', top: 'R-1', ready: ['R-1'] })}\n`, NOW).records[0];
+  assert.deepEqual([old.start, old.inProgress, old.prsKnown], [null, null, false]);
+});
+
+test('ready work left idle: a row being built in a worktree is started, not idle; one never started is idle, and the top-ranked one is marked', () => {
+  const look = (day, hour, top, start, inProgress) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top, start, ...(inProgress ? { inProgress } : { inProgress: null }), prsKnown: true });
+  const run = (records, prs) => idleReady(records, prs, { repo: 'o/r', from: win.from, to: NOW });
+  const idleOf = (r) => r.days.map((d) => [d.day, d.idle]);
+
+  // Started in a worktree in the evening, its pull request the next morning: idle on neither day.
+  const evening = [
+    look(3, 18, 'R-E', ['R-E', 'R-N'], []), // the list says start R-E and R-N
+    look(3, 21, 'R-N', ['R-N'], ['R-E']), // a helper is building R-E: it has left the start list
+    look(3, 23, 'R-E', ['R-E', 'R-N'], []), // its worktree could not be read at this look, so R-E is back on the list
+    look(4, 8, 'R-N', ['R-N'], ['R-E']),
+  ];
+  const r1 = run(evening, [span(40, at(4, 9), { body: 'Row: R-E' })]);
+  assert.deepEqual(idleOf(r1), [['2026-12-03', ['R-N']], ['2026-12-04', ['R-N']]], 'R-E is idle on neither day; R-N, never started, is idle on both');
+  // The same looks written before the field existed: read as before, so R-E counts on the 3rd.
+  const before = evening.map((x) => ({ ...x, inProgress: null }));
+  assert.deepEqual(idleOf(run(before, [span(40, at(4, 9), { body: 'Row: R-E' })])), [['2026-12-03', ['R-E', 'R-N']], ['2026-12-04', ['R-N']]]);
+
+  // A pull request opened that day counts whenever it opened, before the day's last look or after it.
+  const r2 = run([look(5, 8, 'R-A', ['R-A', 'R-B']), look(5, 15, 'R-A', ['R-A', 'R-B'])], [span(41, at(5, 9), { body: 'Row: R-A', closed: at(5, 10) }), span(42, at(5, 16), { body: 'Row: R-B' })]);
+  assert.deepEqual(idleOf(r2), [['2026-12-05', []]]);
+
+  // The audit's example: 8:00 the list says start R-T and R-B and both are started in worktrees; at 9:45 the list no
+  // longer names them (they are in progress); R-T's pull request opens at 10:30 and R-B's the next day.
+  const audit = [look(6, 8, 'R-T', ['R-T', 'R-B'], []), look(6, 9, 'R-C', [], ['R-T', 'R-B']), look(7, 8, 'R-C', [], ['R-B'])];
+  audit[1].at = Date.parse(at(6, 9, 45));
+  const r3 = run(audit, [span(43, at(6, 10, 30), { body: 'Row: R-T' }), span(44, at(7, 9), { body: 'Row: R-B' })]);
+  assert.deepEqual(idleOf(r3), [['2026-12-06', []], ['2026-12-07', []]]);
+  assert.deepEqual([r3.judged, r3.idleRowDays, r3.daysWithIdle], [2, 0, 0]);
+  const clean = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, idle: r3, days: 20, topFile: '/f' } }).join('\n');
+  assert.match(clean, /\*\*Ready work left idle:\*\* \*\*0\*\* row-days a row ready\.mjs said to start was not started by the day's end, on 0 days of 2 judged/);
+  assert.doesNotMatch(clean, /\nDays: |Top card|off the list|Not taken|never lowers/, 'no fault anywhere on the page');
+
+  // Idle rows are named in rank order (the start list's order), the list's top-ranked row marked.
+  const r4 = run([look(8, 8, 'R-1', ['R-1', 'R-2', 'R-3'], []), look(9, 8, 'R-9', ['R-4', 'R-5'], [])], [span(45, at(8, 9), { body: 'Row: R-2' })]);
+  assert.deepEqual(r4.days.map((d) => [d.day, d.top, d.idle]), [['2026-12-08', 'R-1', ['R-1', 'R-3']], ['2026-12-09', 'R-9', ['R-4', 'R-5']]]);
+  const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, idle: r4, days: 20, topFile: '/f' } }).join('\n');
+  assert.match(page, /Days: 2026-12-08 R-1 \(top-ranked\), R-3 \(of start: R-1, R-2, R-3\); 2026-12-09 R-4, R-5 \(of start: R-4, R-5\)\./);
+  assert.match(page, /a look that day recorded it as in progress in a helper's worktree/);
+  assert.match(page, /Idle rows are named in rank order with the list's top-ranked row marked/);
 });
 
 // ---------- the page ----------
+
+test('page: a wait counted as over the line never prints as the line itself', () => {
+  const M = 60_000;
+  const page = (over, excused = []) => renderKeepsGoing({ keep: { wait: { measured: 4, median: 0, longest: over[0], over, excused, left: [], readyAfterMerge: [] }, dups: null, live: null, top: null, days: 20 } }).join('\n');
+  // 30 minutes 20 seconds is over the line; rounded to the minute it read "30 minutes", which contradicted the count.
+  const text = page([{ number: 1, ms: 30 * M + 20_000 }, { number: 2, ms: 30 * M + 1 }, { number: 3, ms: 30 * M + 40_000 }, { number: 4, ms: 6 * H }], [{ number: 5, ms: 30 * M + 5_000, why: 'x' }]);
+  assert.match(text, /waited more than 30 minutes after they were ready with no named reason \(#1 30 minutes 20 seconds, #2 30 minutes 1 seconds, #3 31 minutes, #4 6\.0 hours\)\. Median 0 minutes, longest 30 minutes 20 seconds \(#1\)/);
+  assert.match(text, /Excused, over 30 minutes for a named reason: #5 30 minutes 5 seconds \(x\)/);
+  assert.doesNotMatch(text, /#\d+ 30 minutes[,)( ](?!\d)/, 'no wait listed as over the line reads as exactly the line');
+});
 
 test('page: each O9 line says how it is counted; an unread source says not counted; no record says "not recorded yet"', () => {
   const text = renderKeepsGoing({ keep: {
     wait: { measured: 3, median: 0.5 * H, longest: { number: 2, ms: 6 * H }, over: [{ number: 2, ms: 6 * H }], excused: [], left: [{ number: 9, why: 'no bob/review pass on its final head' }], readyAfterMerge: [] },
     dups: { considered: 4, duplicates: [] },
     live: { done: [{ id: 'R-1', number: 1, goDay: '2026-12-02', mergedAt: 0, days: 0 }], left: [], noReceipt: [], median: 0, longest: { id: 'R-1', days: 0 } },
-    top: { days: [], recorded: 0, compared: 0, taken: 0, bad: 0 },
+    idle: { days: [], recorded: 0, judged: 0, idleRowDays: 0, daysWithIdle: 0, unplaced: [] },
     days: 20, topFile: '/h/.bob/next/ready-top.jsonl',
   } }).join('\n');
-  assert.match(text, /\*\*Merge wait from ready:\*\* \*\*1\*\* of 3 merges waited more than 4 hours after they were ready with no named reason \(#2 6\.0 hours\)\. Median 30 minutes/);
+  assert.match(text, /\*\*Merge wait from ready:\*\* \*\*1\*\* of 3 merges waited more than 30 minutes after they were ready with no named reason \(#2 6\.0 hours\)\. Median 30 minutes/);
   assert.match(text, /Left out, not ready by this test: 1 merge \(1 no bob\/review pass on its final head\): #9\./);
   assert.match(text, /\*\*Duplicate builds:\*\* \*\*0\*\* rows named by more than one pull request, of 4/);
   assert.match(text, /\*\*Go to live:\*\* median \*\*the same day\*\* .* over 1 row done in the month\.\n/);
   assert.doesNotMatch(text, /From the row being written/);
-  assert.match(text, /\*\*Top card taken:\*\* not recorded yet: no day in the month has a line in \/h\/\.bob\/next\/ready-top\.jsonl/);
-  assert.equal((text.match(/How it is counted:/g) ?? []).length, 6);
+  assert.match(text, /\*\*Ready work left idle:\*\* not recorded yet: no day in the month has a line in \/h\/\.bob\/next\/ready-top\.jsonl \(ready\.mjs writes one each time it prints its list, from 17 Dec 2026\)\./);
+  assert.equal((text.match(/How it is counted:/g) ?? []).length, 4); // four lines: "over the cap" and "top card taken" are gone
+  assert.doesNotMatch(text, /Top card taken|never lowers/);
   const none = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: null, waitWhy: 'x failed', prsWhy: 'y failed', liveWhy: 'z failed', topWhy: 'w failed', days: 1 } }).join('\n');
   assert.match(none, /Merge wait from ready:\*\* not counted: x failed\./);
   assert.match(none, /Duplicate builds:\*\* not counted: y failed\./);
   assert.match(none, /Go to live:\*\* not counted: z failed\./);
-  assert.match(none, /Top card taken:\*\* not counted: w failed\./);
+  assert.match(none, /Ready work left idle:\*\* not counted: w failed\./);
   assert.match(renderKeepsGoing({ keep: null, light: true }).join('\n'), /Not counted in this light weekly run/);
 });
 
@@ -285,19 +257,22 @@ test('scorecard end to end: the O9 section from fake GitHub answers, rows on dis
   const code = await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--month', '2026-12'], io: { ...realGit, gh }, now: NOW, home, print: (l) => lines.push(l), warn: () => {} });
   assert.ok(code === 0 || code === 1, `exit ${code}`);
   const text = lines.join('\n');
-  assert.match(text, /\*\*Merge wait from ready:\*\* \*\*1\*\* of 2 merges waited more than 4 hours after they were ready with no named reason \(#2 6\.0 hours\)/);
+  assert.match(text, /\*\*Merge wait from ready:\*\* \*\*1\*\* of 2 merges waited more than 30 minutes after they were ready with no named reason \(#2 6\.0 hours\)/);
+  assert.match(text, /A wait over 30 minutes \(the owner's number, set on 1 Jan 2027; before that the line was 4 hours/);
   assert.match(text, /\*\*Duplicate builds:\*\* \*\*1\*\* row named by more than one pull request, of 3 pull requests opened or merged in the month, or open \(R-A-1: #2, #3, #4, of which #4 closed unmerged\)/);
   assert.match(text, /\*\*Go to live:\*\* median \*\*the same day\*\* from the owner's go to the merge that ticked the row, longest the same day \(R-A-1\), over 1 row done in the month\./);
   assert.doesNotMatch(text, /From the row being written/);
-  assert.match(text, /\*\*Top card taken:\*\* \*\*1\*\* of 1 day the next card started was the one on top of READY TO START/);
+  assert.doesNotMatch(text, /Top card taken/);
   assert.doesNotMatch(text, /Time from go to live: not counted/);
-  // The day's last look (8:00 on the 2nd) offered R-A-1 with all 3 slots free, and #2 started it at 10:00: none idle.
-  assert.match(text, /\*\*Free slots left idle:\*\* \*\*0\*\* row-days a row ready.mjs said to start was not started by the day's end, on 0 days of 0 judged/);
+  // The day's only look (8:00 on the 2nd) was recorded before ready.mjs wrote what to start: not judged.
+  assert.match(text, /\*\*Ready work left idle:\*\* \*\*0\*\* row-days a row ready.mjs said to start was not started by the day's end, on 0 days of 0 judged/);
   // #4 closed with no close time in the fake, so it can't be placed and is named.
-  assert.match(text, /\*\*Over the cap:\*\* \*\*0\*\* days with more than 3 pull requests open at once \(the most at once: 1\), of 2 pull requests read\.\nLeft out, no readable open or close time: #4\./);
+  assert.match(text, /Not seen as a start, no readable opening or closing time: #4\./);
+  // More work open at once is never a fault: no such line, and no fixed count anywhere on the page.
+  assert.doesNotMatch(text, /Over the cap|over the cap|Free slots|pull requests open at once/);
 });
 
-// ---------- free slots left idle, and over the cap (Rule 35's caps, D-061) ----------
+// ---------- ready work left idle (no fixed count of helpers: the owner, 1 Jan 2027) ----------
 
 const span = (number, created, { merged = null, closed = null, state = merged ? 'MERGED' : closed ? 'CLOSED' : 'OPEN', body = '', headRefName = `feat-${number}` } = {}) => ({ number, createdAt: created, mergedAt: merged, closedAt: closed, state, body, headRefName });
 
@@ -311,11 +286,11 @@ test('open spans: opened to merged or closed, still open to now; roadmap ticks a
   assert.deepEqual(s.unplaced, [5]);
 });
 
-test('idle slots: judged against the start list ready.mjs recorded; rows it said to wait on never count; unknown is not judged', () => {
+test('ready work left idle: judged against the start list ready.mjs recorded; rows it said to wait on never count; unknown is not judged', () => {
   const rec = (day, hour, ready, start, prsKnown = true) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top: ready[0] ?? null, ready, start, prsKnown });
   const records = [
     rec(2, 8, ['R-1'], ['R-1']), // replaced by the day's last look
-    // The live-run case: 2 running, the top row lists no files, so ready.mjs said to wait: start is empty, 0 idle.
+    // ready.mjs said to start nothing (running work whose files are not known): start is empty, 0 idle.
     rec(2, 15, ['R-OR-09', 'R-BP-4'], []),
     // 0 running, 3 unlisted rows: ready.mjs said start the top one alone; it was started, so 0 idle.
     rec(3, 9, ['R-U1', 'R-U2', 'R-U3'], ['R-U1']),
@@ -329,11 +304,11 @@ test('idle slots: judged against the start list ready.mjs recorded; rows it said
   ];
   const prs = [
     span(11, at(3, 10), { body: 'Row: R-U1', merged: at(3, 18) }),
-    span(12, at(4, 18), { body: 'Row: R-ELSE', merged: at(4, 20) }), // takes one of the 3 slots; 2 stay free for R-W
+    span(12, at(4, 18), { body: 'Row: R-ELSE', merged: at(4, 20) }), // another row started: R-W is still idle
     span(13, at(5, 10), { body: 'Row: R-W', merged: at(5, 12) }), // R-W started the next day: idle on the 4th
   ];
   const doneAt = new Map([['R-DONE', Date.parse(at(4, 14))]]);
-  const r = idleSlots(records, prs, { repo: 'o/r', from: win.from, to: NOW, doneAt });
+  const r = idleReady(records, prs, { repo: 'o/r', from: win.from, to: NOW, doneAt });
   assert.deepEqual(r.days.map((d) => [d.day, d.idle, d.unjudged]), [
     ['2026-12-02', [], false],
     ['2026-12-03', [], false],
@@ -343,24 +318,34 @@ test('idle slots: judged against the start list ready.mjs recorded; rows it said
     ['2026-12-20', [], 'not-over'],
   ]);
   assert.deepEqual([r.recorded, r.judged, r.idleRowDays, r.daysWithIdle], [6, 3, 1, 1]);
-  // Work started after the look takes a slot whatever it is for: idle = min(unstarted, cap − running − started later).
-  const slots = idleSlots([
-    rec(9, 9, ['R-a', 'R-b'], ['R-a', 'R-b']), // 1 running, an off-list row started: 3 − 1 − 1 = 1 slot, 2 unstarted → 1
-    rec(10, 9, ['R-1', 'R-2', 'R-3'], ['R-1', 'R-2', 'R-3']), // 0 running, 3 others started: no slot left → 0
-  ], [
-    span(40, at(9, 8), { body: 'Row: R-RUN', merged: at(9, 20) }),
-    span(41, at(9, 11), { body: 'Row: R-z', merged: at(9, 19) }),
-    span(42, at(10, 10), { body: 'Row: R-x', merged: at(10, 18) }), span(43, at(10, 11), { body: 'Row: R-y', merged: at(10, 18) }),
-    span(44, at(10, 12), { body: 'No row: a fix', merged: at(10, 18) }),
-  ], { repo: 'o/r', from: win.from, to: NOW });
-  assert.deepEqual(slots.days.map((d) => [d.day, d.running, d.started, d.free, d.idle]), [
-    ['2026-12-09', 1, 1, 1, ['R-a']],
-    ['2026-12-10', 0, 3, 0, []],
-  ]);
   // ready.mjs's record line carries the start list it printed.
   const line = JSON.parse(topRecordLine({ repo: 'o/r', start: [{ id: 'R-1' }, { id: 'R-2' }], plan: { start: ['R-1'] }, prsKnown: true }, NOW));
-  assert.deepEqual([line.ready, line.start], [['R-1', 'R-2'], ['R-1']]);
+  assert.deepEqual([line.top, line.start], ['R-1', ['R-1']]);
   assert.deepEqual(readTopRecords(`${JSON.stringify({ at: at(2, 8), repo: 'o/r', top: null, ready: [] })}\n`, NOW).records[0].start, null);
+});
+
+test('ready work left idle: no ceiling of 3: every listed row that nothing started counts, whatever else was open or opened', () => {
+  const rec = (day, hour, start) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top: start[0], ready: start, start, prsKnown: true });
+  const six = ['R-a', 'R-b', 'R-c', 'R-d', 'R-e', 'R-f'];
+  const r = idleReady([
+    rec(9, 9, six), // 1 already open, an off-list row and R-b started later: the other five are idle (the old count stopped at 1)
+    rec(10, 9, ['R-1', 'R-2', 'R-3']), // three other pull requests opened: all three listed rows are still idle (the old count said 0)
+    rec(11, 9, six), // every one started: none idle, however many ran at once
+  ], [
+    span(40, at(9, 8), { body: 'Row: R-RUN', merged: at(9, 20) }),
+    span(41, at(9, 11), { body: 'Row: R-z', merged: at(9, 19) }), span(45, at(9, 12), { body: 'Row: R-b', merged: at(9, 19) }),
+    span(42, at(10, 10), { body: 'Row: R-x', merged: at(10, 18) }), span(43, at(10, 11), { body: 'Row: R-y', merged: at(10, 18) }),
+    span(44, at(10, 12), { body: 'No row: a fix', merged: at(10, 18) }),
+    ...six.map((id, i) => span(50 + i, at(11, 10, i), { body: `Row: ${id}` })),
+    { number: 60, createdAt: at(11, 9), state: 'CLOSED', headRefName: 'x', body: 'Row: R-q' }, // no close time: can't be placed
+  ], { repo: 'o/r', from: win.from, to: NOW });
+  assert.deepEqual(r.days.map((d) => [d.day, d.idle]), [
+    ['2026-12-09', ['R-a', 'R-c', 'R-d', 'R-e', 'R-f']],
+    ['2026-12-10', ['R-1', 'R-2', 'R-3']],
+    ['2026-12-11', []],
+  ]);
+  assert.deepEqual([r.judged, r.idleRowDays, r.daysWithIdle, r.unplaced], [3, 8, 2, [60]]);
+  assert.ok(!('free' in r.days[0]) && !('running' in r.days[0]), 'no slots are counted');
 });
 
 test('open spans: a pull request opened after the window is outside it, not an unreadable gap', () => {
@@ -368,23 +353,16 @@ test('open spans: a pull request opened after the window is outside it, not an u
   assert.deepEqual([s.spans, s.unplaced], [[], []]);
 });
 
-test('over the cap: a day with more than 3 open at once, peaked at an opening; a tick never counts', () => {
-  const prs = [
-    span(1, at(9, 9), { merged: at(9, 12) }), span(2, at(9, 10)), span(3, at(9, 11), { closed: at(9, 13) }),
-    span(4, at(9, 11, 30), { merged: at(10, 9) }), // 4 open from 11:30 to 12:00
-    span(5, at(9, 11, 45), { headRefName: 'bob/tick-R-A-1', merged: at(9, 12) }),
-    span(6, at(10, 10)), // the 10th: #2, #4 (till 9:00) and #6, never more than 3
-  ];
-  const o = overCap(prs, { from: win.from, to: NOW });
-  assert.deepEqual(o.days, [{ day: '2026-12-09', peak: 4, prs: [1, 2, 3, 4] }]);
-  assert.equal(o.peak, 4);
-  assert.equal(o.considered, 5);
-  const idle = { days: [{ day: '2026-12-03', start: ['R-1', 'R-2', 'R-3'], idle: ['R-1', 'R-3'], unjudged: false }, { day: '2026-12-04', start: [], idle: [], unjudged: 'no-start' }], recorded: 2, judged: 1, idleRowDays: 2, daysWithIdle: 1 };
-  const text = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: null, idle, over: o, days: 20, topFile: '/h/r.jsonl' } }).join('\n');
-  assert.match(text, /\*\*Free slots left idle:\*\* \*\*2\*\* row-days a row ready.mjs said to start was not started by the day's end, on 1 day of 1 judged \(2 recorded of 20 in the month\)\.\nDays: 2026-12-03 R-1, R-3 \(of start: R-1, R-2, R-3\)\.\nNot judged, its last look was recorded before ready.mjs wrote what to start: 2026-12-04\./);
-  assert.match(text, /\*\*Over the cap:\*\* \*\*1\*\* day with more than 3 pull requests open at once \(the most at once: 4\), of 5 pull requests read \(2026-12-09: 4 open, #1, #2, #3, #4\)\./);
-  assert.match(text, /Not measured yet: the cap of 5 across all projects on one machine/);
-  const none = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: null, idle: null, over: null, prsWhy: 'y failed', days: 1 } }).join('\n');
-  assert.match(none, /Free slots left idle:\*\* not counted: y failed\./);
-  assert.match(none, /Over the cap:\*\* not counted: y failed\./);
+test('the scorecard never counts more work open at once as a fault: no "over the cap" measure, and idle work is said without a fixed count', () => {
+  assert.equal(maximizer.overCap, undefined);
+  assert.equal(maximizer.idleSlots, undefined);
+  const idle = { days: [{ day: '2026-12-03', start: ['R-1', 'R-2', 'R-3', 'R-4', 'R-5'], idle: ['R-1', 'R-3', 'R-4', 'R-5'], unjudged: false }, { day: '2026-12-04', start: [], idle: [], unjudged: 'no-start' }], recorded: 2, judged: 1, idleRowDays: 4, daysWithIdle: 1, unplaced: [] };
+  const text = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: null, idle, days: 20, topFile: '/h/r.jsonl' } }).join('\n');
+  assert.match(text, /\*\*Ready work left idle:\*\* \*\*4\*\* row-days a row ready.mjs said to start was not started by the day's end, on 1 day of 1 judged \(2 recorded of 20 in the month\)\.\nDays: 2026-12-03 R-1, R-3, R-4, R-5 \(of start: R-1, R-2, R-3, R-4, R-5\)\.\nNot judged, its last look was recorded before ready.mjs wrote what to start: 2026-12-04\./);
+  assert.match(text, /with no fixed count of helpers/);
+  assert.match(text, /There is no ceiling, so six rows listed and none started is six/);
+  assert.doesNotMatch(text, /Over the cap|Free slots|cap of|slots still free|pull requests open at once/);
+  const none = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, top: null, idle: null, prsWhy: 'y failed', days: 1 } }).join('\n');
+  assert.match(none, /Ready work left idle:\*\* not counted: y failed\./);
+  assert.doesNotMatch(none, /Over the cap/);
 });

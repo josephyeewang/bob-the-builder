@@ -561,3 +561,31 @@ test('scorecard job: monthly on the 1st at 8:00, weekly light run on Monday 8:30
   assert.throws(() => plist({ argv: [] }), /--dir is needed/);
   assert.throws(() => plist({ argv: ['--dir', '.', '--month', '2026-11'] }), /unknown argument/);
 });
+
+test('a saved scorecard page keeps the line its waits were counted against (readyWaitOverMs), read back from the file', async () => {
+  const dir = repo();
+  const home = tempDir('orch-keep-home-');
+  const at = (day, hour, min = 0) => new Date(2027, 0, day, hour, min).toISOString();
+  // Ready at 10:00 on 5 Jan (checks green, bob/review pass); #1 merged 45 minutes later, #2 after 10 minutes.
+  const ready = [{ __typename: 'CheckRun', name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: at(5, 9) }, { __typename: 'StatusContext', context: 'bob/review', state: 'SUCCESS', startedAt: at(5, 10) }];
+  const merged = (n, mergedAt) => ({ number: n, title: 'add thing', body: '', createdAt: at(5, 8), mergedAt, files: [{ path: 'a.mjs' }], headRefName: `feat-${n}`, statusCheckRollup: ready, comments: [] });
+  const c = capture();
+  await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--save'], io: fakeGh({ prs: [merged(1, at(5, 10, 45)), merged(2, at(5, 10, 10))] }).io, now: new Date(2027, 1, 1, 8, 0), home, countTouchesFn: touchesOf(3, new Date(2027, 0, 20), dir), ...c });
+  const saved = JSON.parse(readFileSync(join(kept(home), 'scorecard-2027-01-full.json'), 'utf8'));
+  assert.equal(saved.measures.readyWaitOver, 1, c.lines.join('\n'));
+  assert.equal(saved.measures.readyWaitOverMs, 30 * 60_000);
+  // Read back as the next page's baseline: the same line, so the counts are compared and named by it.
+  const prev = readSaved(kept(home), 'o/r', { light: false, from: new Date(2027, 1, 1) });
+  assert.deepEqual(trendLines(prev, { readyWaitOver: 0, readyWaitOverMs: 30 * 60_000 }).filter((l) => /waited/.test(l)), ['Merges that waited over 30 minutes after ready, no named reason: 1 → 0 (down 1).']);
+});
+
+test('trend: merges that waited after ready are named by the line they were counted against, and never compared across different lines', () => {
+  const HALF = 30 * 60_000;
+  // Both pages counted against 30 minutes: compared, and the label says 30 minutes (it said 4 hours).
+  assert.deepEqual(trendLines({ measures: { readyWaitOver: 5, readyWaitOverMs: HALF } }, { readyWaitOver: 2, readyWaitOverMs: HALF }), ['Merges that waited over 30 minutes after ready, no named reason: 5 → 2 (down 3).']);
+  // A page saved before 1 Jan 2027 keeps no line: it counted at 4 hours, so it is not compared with a 30-minute count.
+  assert.deepEqual(trendLines({ measures: { readyWaitOver: 1 } }, { readyWaitOver: 7, readyWaitOverMs: HALF }), ['Merges that waited after ready, no named reason: not comparable (the earlier page counted waits over 4.0 hours: 1; this one counts waits over 30 minutes: 7).']);
+  // Not counted on one page: no line.
+  assert.deepEqual(trendLines({ measures: { readyWaitOver: null } }, { readyWaitOver: 7, readyWaitOverMs: HALF }), []);
+  assert.deepEqual(trendLines({ measures: { readyWaitOver: 1, readyWaitOverMs: HALF } }, { readyWaitOver: null, readyWaitOverMs: null }), []);
+});
