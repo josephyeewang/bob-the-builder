@@ -403,8 +403,8 @@ Rows:
 <!-- from: rows/*.yaml (value, size, status, after, date) -->
 Two lists. **Ready to build:** approved rows (`building`) whose
 `after:` rows are all done, ranked by value for their size inside
-the priority rule; late rows first. The lead takes the top one or
-writes one line on why not. Held rows are named with what they
+the priority rule; late rows first. The lead starts every one that can run side by
+side, top first, or writes one line on why not. Held rows are named with what they
 wait on. **Needs your go:** rows not yet approved (`planned`), then
 **Side quests: need your yes:** open rows whose `serves:` names no
 objective.

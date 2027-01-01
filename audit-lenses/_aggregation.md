@@ -1,6 +1,6 @@
 # Aggregation Template — How Findings Across Lenses Get Combined
 
-> After all selected lenses run sequentially, Bob aggregates findings into a single ranked report. This document defines the aggregation logic.
+> After all selected lenses have run, Bob aggregates findings into a single ranked report. This document defines the aggregation logic.
 
 ## Why aggregation matters
 
