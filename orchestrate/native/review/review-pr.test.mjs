@@ -691,7 +691,7 @@ async function three(answer) {
   heads[1] = w.remote.head;
   for (const n of [2, 3]) {
     heads[n] = await w.remote.addPr(n);
-    w.github.addPr(REPO, { number: n, head: heads[n] });
+    w.github.addPr(REPO, { number: n, head: heads[n], branch: `feature-${n}` });
   }
   return { ...w, heads, opts: { cfg: w.cfg, io: w.io, repos: [REPO], print: w.print } };
 }
@@ -739,7 +739,7 @@ test('the next run starts a newly due pull request and leaves the one whose revi
     await until(() => w.reviewer.seen.length === 1, '#1 to be with the reviewer');
     // #2 becomes due while #1's review is still going.
     heads[2] = await w.remote.addPr(2);
-    w.github.addPr(REPO, { number: 2, head: heads[2] });
+    w.github.addPr(REPO, { number: 2, head: heads[2], branch: 'feature-2' });
     w.out.length = 0;
     const second = await wake(opts);
     assert.deepEqual(second.started.map((d) => d.n), [2], 'only the new one is started; #1, in flight, is not started again');
@@ -896,6 +896,83 @@ test('the same change in two open pull requests (same diff, other files) is not 
     assert.deepEqual(again.started.map((d) => d.n), [waited]);
     assert.deepEqual(await Promise.all(again.runs), [0], w.out.join('\n'));
     assert.match(prompts[1], /E1 \(on [0-9a-f]{7}, app\.js:1\): "total subtracts instead of adding"/);
+  } finally { w.t.done(); }
+});
+
+test('a commit pushed while the one before it is in review waits for that review, then is reviewed with its findings', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const prompts = [];
+  let hB;
+  const w = await world(async (input) => {
+    prompts.push(input);
+    if (prompts.length > 1) return verdictAnswer({ head: hB, notes: [{ level: 'cosmetic', says: 'E1 resolved: adds now' }] });
+    await gate;
+    return verdictAnswer({ head: w.remote.head, pass: false, notes: [MATERIAL] });
+  });
+  const opts = { cfg: w.cfg, io: w.io, repos: [REPO], print: w.print };
+  try {
+    const hA = w.remote.head;
+    const first = await wake(opts);
+    await until(() => prompts.length === 1, 'the first commit to be with the reviewer');
+    // The author pushes a new commit to the same pull request; its checks are green.
+    hB = await commitOnBranch(w, 1, 'feature-b', { 'app.js': 'export const total = (a, b) => a + b; // fixed\n' });
+    w.github.pr(REPO, 1).head = hB;
+    w.out.length = 0;
+    // The timer leaves it alone: its pull request has a commit in review.
+    assert.deepEqual([(await wake(opts)).started.length, w.out.length], [0, 0]);
+    // Started all the same (by hand, or a claim read a moment too early), it is turned away, not reviewed cold.
+    assert.equal(await reviewDue({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, head: hB, print: w.print }), 1);
+    assert.match(w.out.join('\n'), /an earlier commit of acme\/app#1, or of its branch, is still being reviewed/);
+    assert.equal(prompts.length, 1, 'the new commit was not sent to the reviewer');
+    assert.equal(attemptsOf(w.cfg, REPO, hB), 0, 'waiting is not a failed attempt');
+    release();
+    assert.deepEqual(await Promise.all(first.runs), [1], 'the first commit gets its Material verdict');
+    assert.deepEqual(w.github.statuses.map((s) => [s.sha, s.state]), [[hA, 'failure']]);
+    // The next run: the new commit is reviewed, and asked about the first commit's finding.
+    const next = await wake(opts);
+    assert.deepEqual(next.started.map((d) => d.head), [hB]);
+    assert.deepEqual(await Promise.all(next.runs), [0], w.out.join('\n'));
+    assert.match(prompts[1], new RegExp(`E1 \\(on ${hA.slice(0, 7)}, app\\.js:1\\): "total subtracts instead of adding"`));
+    assert.deepEqual(greens(w), [hB]);
+  } finally { w.t.done(); }
+});
+
+test('a Material verdict on an earlier commit that arrives during the review (from another Mac) stops the pass: the head is reviewed again with it', async () => {
+  const comment = '**Bob review: 2 Material finding(s) on `1234567`.** This pull request does not merge until a new commit is reviewed with 0 Material. Fix what is below and push.\n\n1. **material** `app.js:1`: total subtracts\n2. **minor**: a nit\n3. **material**: no test for the total\n';
+  const prompts = [];
+  const w = await world((input) => {
+    prompts.push(input);
+    // While this review runs, another Mac's review of the commit before posts its findings on the pull request.
+    if (prompts.length === 1) {
+      w.github.pr(REPO, 1).comments.push({ author: { login: w.github.login }, body: comment });
+      return verdictAnswer({ head: w.remote.head });
+    }
+    return verdictAnswer({ head: w.remote.head, notes: [{ level: 'cosmetic', says: 'E1 resolved: adds now' }, { level: 'cosmetic', says: 'E2 resolved: test added' }] });
+  }, { pr: { comments: [] } });
+  try {
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 1);
+    assert.match(w.out.join('\n'), /0 Material on [0-9a-f]{7}, but the pass is not posted: 2 Material finding\(s\) on an earlier commit of this change \(1234567\) arrived while it was being reviewed/);
+    assert.equal(w.github.statuses.length, 0, 'nothing is posted');
+    assert.equal(listStamps(w.cfg.stampDir, REPO).stamps.length, 0, 'and nothing is stamped');
+    assert.equal(attemptsOf(w.cfg, REPO, w.remote.head), 0, 'it is not a failed attempt');
+    // Reviewed again: now it is asked about them, and passes once it answers.
+    assert.equal(await reviewOne({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, print: w.print }), 0, w.out.join('\n'));
+    assert.match(prompts[1], /E1 \(on 1234567, app\.js:1\): "total subtracts"\nE2 \(on 1234567\): "no test for the total"/);
+    assert.deepEqual(greens(w), [w.remote.head]);
+  } finally { w.t.done(); }
+});
+
+test('a due review whose pull request has moved on from the head the timer saw reviews nothing; the next run takes the new head', async () => {
+  const w = await world(() => verdictAnswer({ head: w.remote.head }));
+  try {
+    const old = 'd'.repeat(40);
+    assert.equal(await reviewDue({ cfg: w.cfg, io: w.io, repo: REPO, n: 1, head: old, print: w.print }), 1);
+    assert.deepEqual(w.out, [`acme/app#1 at ddddddd:\n  Not reviewed: acme/app#1 moved on from ddddddd to ${w.remote.head.slice(0, 7)} before its review started. The timer's next run takes up ${w.remote.head.slice(0, 7)}.`]);
+    assert.deepEqual([w.reviewer.seen.length, w.github.statuses.length, attemptsOf(w.cfg, REPO, old), attemptsOf(w.cfg, REPO, w.remote.head)], [0, 0, 0, 0]);
+    const next = await wake({ cfg: w.cfg, io: w.io, repos: [REPO], print: w.print });
+    assert.deepEqual(next.started.map((d) => d.head), [w.remote.head]);
+    assert.deepEqual(await Promise.all(next.runs), [0]);
   } finally { w.t.done(); }
 });
 

@@ -13,7 +13,7 @@
 //     prints a job that runs it. --repos-file reads the repositories from that file (~/.bob/review/repos.txt: one
 //     owner/repo per line, # comments) on every run. It also records stuck work instead of skipping it silently: a pull
 //     request open over an hour with no bob/review result, one with no checks at all, a green and passed one not merged
-//     within 30 minutes (~/.bob/review/stuck.json; stuck.mjs prints it).
+//     within 4 hours (~/.bob/review/stuck.json; stuck.mjs prints it).
 //     Every pull request due a review is started at once, with no fixed number at once and nothing holding one back: a
 //     review is mostly waiting on the reviewer, and it is the step that lets finished work merge. Each is started as
 //     its own process (`--due`, below) that outlives this run, so the run ends in seconds and the next one, a minute
@@ -60,7 +60,8 @@
 // passed is final for the timer, unless the base was rewritten under the pass (pr.mjs baseDrift): that is reviewed again.
 
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { reviewPr, findingsComment, failedDescription, recordFindings, reviewerLabel } from '../../ao/review/review.mjs';
@@ -69,7 +70,7 @@ import { writeStamp, ownerDir, HEX40 } from '../../ao/review/stamp.mjs';
 import { realIo } from '../../ao/review/io.mjs';
 import { idOf, kindOf } from '../../ao/review/findings-log.mjs';
 import { readPr, openPrs, checksGreen, checkState, postStatus, isStampStatus } from '../../ao/gate/github.mjs';
-import { withLock } from '../../ao/gate/lock.mjs';
+import { takeLock, releaseLock, lockHeld } from '../../ao/gate/lock.mjs';
 import { pastTime } from '../../shared/still-waiting.mjs';
 import { nativeConfig, readRepos } from './config.mjs';
 import { readStuck, nextStuck, newlyStuck, writeStuck, ago } from './stuck.mjs';
@@ -119,36 +120,43 @@ export function materialMarks(cfg, repo) {
   });
 }
 
-// The claim on a commit while it is reviewed: one review per head, never two (ao/gate/lock.mjs). One left by a review
-// that died is taken over once it is older than twice the review's timeout.
+// The claims a review holds while it runs (ao/gate/lock.mjs; none waits: a claim that is held turns the review away,
+// to be run again). One left by a review that died is taken over once it is older than twice the review's timeout.
+//   the commit        one review per head, never two.
+//   the pull request, and its branch (same owner)
+//                     a commit pushed while the one before it is still in review waits for that review to end, and is
+//                     then given its Material findings; reviewed at once, it would be asked about none of them.
+//   the files (tree)  a commit with exactly the files of one in review waits, and is refused if that one was Material.
+//   the diff (patch id) the same change in another pull request waits, and is then given the first's findings.
+// The Material verdicts kept on this Mac are read only once the claims are held, so none is missed in between.
 const claimsDir = (cfg) => join(cfg.stateDir, 'reviewing');
-const claimName = (repo, head) => `${repo.replace('/', '__')}__${head}`;
+const slugOf = (repo) => repo.replace('/', '__');
+const claimName = (repo, head) => `${slugOf(repo)}__${head}`;
+const prClaimName = (repo, n) => `${slugOf(repo)}__pr__${n}`;
+const branchClaimName = (repo, headOwner, branch) => `${slugOf(repo)}__branch__${createHash('sha256').update(`${headOwner ?? ''}\n${branch}`).digest('hex').slice(0, 40)}`;
 const claimStaleMs = (cfg) => 2 * cfg.reviewer.timeoutMin * 60_000;
-/** Takes a claim as lock.mjs does (one older than staleMs is a dead review's, and is taken over). → its folder, to remove when done, or null when it is held. */
-function takeClaim(dir, name, staleMs) {
-  const d = join(dir, `${name}.lock`);
-  const take = () => { try { mkdirSync(d, { mode: 0o700 }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } };
-  if (take()) return d;
-  let age = 0;
-  try { age = Date.now() - statSync(d).mtimeMs; } catch { /* gone meanwhile */ }
-  if (age < staleMs) return null;
-  rmSync(d, { recursive: true, force: true });
-  return take() ? d : null;
-}
 /** Whether a review of that head is going now: its claim is there and not yet old enough to be a dead review's. */
 export function claimHeld(cfg, repo, head, nowMs = Date.now()) {
-  try { return nowMs - statSync(join(claimsDir(cfg), `${claimName(repo, head)}.lock`)).mtimeMs < claimStaleMs(cfg); } catch { return false; }
+  return lockHeld(claimsDir(cfg), claimName(repo, head), claimStaleMs(cfg), nowMs);
+}
+/** Whether a review of any commit of that pull request is going now. */
+export function prClaimHeld(cfg, repo, n, nowMs = Date.now()) {
+  return lockHeld(claimsDir(cfg), prClaimName(repo, n), claimStaleMs(cfg), nowMs);
 }
 
 const tier1Of = (cfg, labels) => (labels ?? []).some((l) => cfg.reviewer.tier1Labels.includes(l));
 
-/** Reviews one pull request's current head and posts bob/review. → 0 | 1 */
-export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print }) {
+/**
+ * Reviews one pull request's current head and posts bob/review. → 0 | 1. `onlyHead`: the head the timer saw; when the
+ * pull request has moved on from it, nothing is reviewed here (the timer's next run takes up the new head).
+ */
+export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print, onlyHead = null }) {
   let view;
   try { view = await readPr(io, repo, n); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
   if (view.state !== 'OPEN') { print(`Not reviewed: ${repo}#${n} is ${String(view.state).toLowerCase()}, not open.`); return 1; }
   const { head } = view;
   if (!HEX40.test(head ?? '')) { print(`Not reviewed: ${repo}#${n} names no head commit.`); return 1; }
+  if (onlyHead && head !== onlyHead) { print(`Not reviewed: ${repo}#${n} moved on from ${short(onlyHead)} to ${short(head)} before its review started. The timer's next run takes up ${short(head)}.`); return 1; }
   const noChecks = !hasRealChecks(view.checks);
   const g = checksGreen(view.checks, { allowNoChecks });
   if (!g.green) {
@@ -157,6 +165,31 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   }
   const cut = checksCut(view.checks);
   if (cut) { print(`Not reviewed: ${cut}.`); return 1; }
+  const claims = claimsDir(cfg);
+  mkdirSync(claims, { recursive: true, mode: 0o700 });
+  const mine = [];
+  const claim = (name) => {
+    const dir = takeLock(claims, name, claimStaleMs(cfg));
+    if (dir) mine.push(dir);
+    return Boolean(dir);
+  };
+  try {
+    if (!claim(claimName(repo, head))) { print(`Not reviewed: a review of ${repo}#${n} at ${short(head)} is already running.`); return 1; }
+    // Not a failed attempt: it waits. Its comments and this Mac's kept verdicts are read only after this, so when the
+    // earlier commit's review ends Material, this one is asked about its findings.
+    if (!claim(prClaimName(repo, n)) || (view.branch && !claim(branchClaimName(repo, view.headOwner, view.branch)))) {
+      print(`Not reviewed: an earlier commit of ${repo}#${n}, or of its branch, is still being reviewed, so ${short(head)} waits: it is reviewed when that review ends, with its findings. Run again then.`);
+      return 1;
+    }
+    return await reviewClaimed({ cfg, io, repo, n, allowNoChecks, print, view, noChecks, claim });
+  } finally {
+    for (const dir of mine) releaseLock(dir);
+  }
+}
+
+/** The review itself, once the commit, its pull request and its branch are claimed (reviewOne). → 0 | 1 */
+async function reviewClaimed({ cfg, io, repo, n, allowNoChecks, print, view, noChecks, claim }) {
+  const { head } = view;
   let login;
   let prior;
   let commit;
@@ -171,7 +204,7 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   const { tree } = commit;
   const skip = skipMarker(commit.message);
   if (skip) { print(`Not reviewed: ${skipWhy(head, skip)}.`); return 1; }
-  const marks = materialMarks(cfg, repo);
+  let marks = materialMarks(cfg, repo);
   const mine = marks.find((m) => m.sha === head);
   // A findings comment the owner's login posted on this head is a Material verdict too: the review may have run on
   // another Mac whose red status failed to post after its comment did.
@@ -190,11 +223,16 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
     try { expected = await actionsExpected(io, repo, { head, base: view.base, branch: view.branch, sameRepo: sameOwner(repo, view.headOwner), headRepo: view.headRepo }); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
     if (expected.expected && !expected.ran) { print(`Not reviewed: ${noActionsWhy(head, expected)}.`); return 1; }
   }
-  const same = marks.find((m) => m.tree === tree);
-  if (same) {
-    print(`Not reviewed again: ${short(head)} has exactly the files of ${short(same.sha)} (#${same.pr}), which got a Material verdict. A new commit must change something: fix the findings and push.`);
-    return 1;
-  }
+  const sameFiles = () => {
+    const same = marks.find((m) => m.tree === tree);
+    if (same) print(`Not reviewed again: ${short(head)} has exactly the files of ${short(same.sha)} (#${same.pr}), which got a Material verdict. A new commit must change something: fix the findings and push.`);
+    return Boolean(same);
+  };
+  if (sameFiles()) return 1;
+  if (!claim(`${slugOf(repo)}__tree__${tree}`)) { print(`Not reviewed: a review of another commit with exactly the files of ${short(head)} is already running. Run again when it ends.`); return 1; }
+  // Read again now that the files are claimed: a review of a commit with these files may have just ended Material.
+  marks = materialMarks(cfg, repo);
+  if (sameFiles()) return 1;
   const words = ['reviewer', 'auditor'].map((role) => passWordsProblem(role, { base: view.base, mergeBase })).find(Boolean);
   if (words) { print(`Not reviewed: ${repo}#${n}: ${words}.`); return 1; }
   // The earlier Material findings of this change: this pull request's, any other pull request's from the same branch
@@ -214,49 +252,47 @@ export async function reviewOne({ cfg, io, repo, n, allowNoChecks = false, print
   }
   let body;
   try { body = await prBody(io, repo, n); } catch (e) { print(`Not reviewed: ${e.message}`); return 1; }
-  const claims = claimsDir(cfg);
-  mkdirSync(claims, { recursive: true, mode: 0o700 });
   let patchId = null;
-  let sameChange = null; // this review's claim on its diff
   let sameChangeBusy = false;
-  const stale = claimStaleMs(cfg);
-  const slug = repo.replace('/', '__');
+  const twinsOf = (all) => (patchId ? all.filter((m) => m.patchId === patchId && !related(m)) : []);
   const contextOf = async ({ pkg }) => {
     patchId = await patchIdOf(io, pkg.diffFile);
-    // Reviews run side by side, so the diff is claimed too: the same change in two pull requests (the same patch id,
-    // on whatever files) is never reviewed at once. The second waits, and is then given the first's Material
-    // findings, as it was when reviews ran one after another.
-    if (patchId) {
-      sameChange = takeClaim(claims, `${slug}__patch__${patchId}`, stale);
-      if (!sameChange) { sameChangeBusy = true; throw new Error('a review of the same change is already running'); }
-    }
-    const twins = patchId ? marks.filter((m) => m.patchId === patchId && !related(m)) : [];
-    if (twins.length) earlier = earlierFindings({ comments, login, marks: [...marks.filter(related), ...twins] });
+    if (patchId && !claim(`${slugOf(repo)}__patch__${patchId}`)) { sameChangeBusy = true; throw new Error('a review of the same change is already running'); }
+    // Read again now that the diff is claimed: a review of the same change may have just ended Material.
+    marks = materialMarks(cfg, repo);
+    earlier = earlierFindings({ comments, login, marks: [...marks.filter(related), ...twinsOf(marks)] });
     if (earlier.length > EARLIER_MAX) throw new Error(tooMany(earlier.length));
     return withEarlier(describeContext(body), earlier);
   };
-  const claimed = await withLock(claims, claimName(repo, head), stale, async () => {
-    // The files are claimed as well: two commits with exactly the same files (in two pull requests, say) are never
-    // reviewed at once. The second waits, and is then refused if the first got a Material verdict (above), as it was
-    // when reviews ran one after another.
-    const files = await withLock(claims, `${slug}__tree__${tree}`, stale, async () => {
-      try {
-        const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels, headRepo: view.headRepo };
-        const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
-        // Not a review that could not finish (no attempt is counted): it waits for the other one to end.
-        if (sameChangeBusy) { print(`Not reviewed: a review of the same change as ${repo}#${n} at ${short(head)} (another pull request with the same diff) is already running. Run again when it ends.`); return 1; }
-        const res = held(done, earlier);
-        return await settle({ cfg, io, repo, n, head, tree, res, print, base: view.base, branch: view.branch, headOwner: view.headOwner, patchId });
-      } finally {
-        if (sameChange) rmSync(sameChange, { recursive: true, force: true });
-      }
-    });
-    if (!files.ran) { print(`Not reviewed: a review of another commit with exactly the files of ${short(head)} is already running. Run again when it ends.`); return 1; }
-    return files.result;
-  });
-  if (!claimed.ran) { print(`Not reviewed: a review of ${repo}#${n} at ${short(head)} is already running.`); return 1; }
-  return claimed.result;
+  const pr = { number: n, head, branch: view.branch, base: view.base, title: view.title, labels: view.labels, headRepo: view.headRepo };
+  const done = await reviewPr({ cfg, io, repo, pr, contextOf, readOnlyNote: noChecks ? NO_CHECKS_NOTE : undefined });
+  // Not a review that could not finish (no attempt is counted): it waits for the other one to end.
+  if (sameChangeBusy) { print(`Not reviewed: a review of the same change as ${repo}#${n} at ${short(head)} (another pull request with the same diff) is already running. Run again when it ends.`); return 1; }
+  const res = held(done, earlier);
+  if (res.outcome === 'pass') {
+    // The second guard, for what the claims can't see (a review on another Mac, a claim that expired): the earlier
+    // Material findings are read again just before the pass is posted. One this review was not asked about means the
+    // pass is not posted; the head is reviewed again, with it, on a later run. Not a failed attempt.
+    let arrived;
+    try {
+      const now = await readPr(io, repo, n);
+      const all = materialMarks(cfg, repo);
+      const known = new Set(earlier.map(findingKey));
+      arrived = earlierFindings({ comments: await changeComments(io, repo, now), login, marks: [...all.filter(related), ...twinsOf(all)] }).filter((f) => !known.has(findingKey(f)));
+    } catch (e) {
+      print(`0 Material on ${short(head)}, but whether a Material verdict on an earlier commit arrived meanwhile could not be read (${e.message}), so the pass is not posted. Run again.`);
+      return 1;
+    }
+    if (arrived.length) {
+      print(`0 Material on ${short(head)}, but the pass is not posted: ${arrived.length} Material finding(s) on an earlier commit of this change (${[...new Set(arrived.map((f) => f.on))].join(', ')}) arrived while it was being reviewed, and this review was not asked about them. Run again: the next review is.`);
+      return 1;
+    }
+  }
+  return settle({ cfg, io, repo, n, head, tree, res, print, base: view.base, branch: view.branch, headOwner: view.headOwner, patchId });
 }
+
+/** One earlier finding, as earlierFindings tells them apart: by its id, else its file and words. */
+const findingKey = (f) => (f.id ? `id:${f.id}` : `${f.file ?? ''}|${f.says}`);
 
 /**
  * The review's result, held to the earlier Material findings: a pass that leaves one unanswered could not finish (it
@@ -395,7 +431,7 @@ export async function reviewDue({ cfg, io, repo, n, head, allowNoChecks = false,
   const lines = [];
   let code;
   try {
-    code = await reviewOne({ cfg, io, repo, n, allowNoChecks, print: (l) => lines.push(`  ${l}`) });
+    code = await reviewOne({ cfg, io, repo, n, allowNoChecks, onlyHead: head, print: (l) => lines.push(`  ${l}`) });
   } catch (e) {
     code = 1;
     lines.push(`  The review of ${repo}#${n} at ${short(head)} could not finish: ${e?.message ?? e}`);
@@ -472,7 +508,8 @@ export async function reviewOpen({ cfg, io, repos, allowNoChecks = false, base =
       }
       if (attemptsOf(cfg, repo, p.head) >= cfg.reviewer.maxAttempts) continue;
       // A review of this head is going now (started by an earlier run, or by hand): left alone, and not said.
-      if (claimHeld(cfg, repo, p.head)) continue;
+      // So is one whose pull request has an earlier commit in review: it is started when that review ends.
+      if (claimHeld(cfg, repo, p.head) || prClaimHeld(cfg, repo, p.number)) continue;
       if (triedLately(cfg, repo, p.head, now().getTime(), retryMs)) continue;
       due.push({ repo, n: p.number, head: p.head, allowNoChecks });
     }
