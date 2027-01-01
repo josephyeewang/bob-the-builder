@@ -239,7 +239,7 @@ The two halves interact: an AI that's well-protected against jailbreak but refus
 
 ## Cross-lens handoff
 
-- **Upstream:** L04 Security (application-level baseline), L08 (the report this lens's setup reads), L11 Accuracy (calibration data).
+- **Upstream:** L04 Security (application-level baseline), L08 Friction & Trust (where the journey hurts, read in setup), L11 Accuracy (calibration data).
 - **Downstream:** L21 Observability (AI events should be logged for forensics).
 - **Adjacent (~15% overlap):**
   - **L04** — both touch security; L13 is AI-specific deep, L04 is whole-stack.

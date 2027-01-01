@@ -208,7 +208,7 @@ For independent validation, freeze selection rules, identity mappings, threshold
 
 ## Cross-lens handoff
 
-- **Upstream:** L02 Spec Fidelity (claimed depth), L31 Input/Data-Flow Trace (which inputs actually arrive — a missing input can't be weighted), L11 AI Accuracy (output-side signal), L16 Effectiveness (read if available).
+- **Upstream:** L02 Spec Fidelity (claimed depth), L31 Input/Data-Flow Trace (which inputs actually arrive — a missing input can't be weighted), L11 AI Accuracy (output-side signal).
 - **Downstream:**
   - **L11 AI Accuracy** — if L32 finds a redesigned method, L11 re-measures output accuracy after the fix.
   - **L16 Effectiveness** — method soundness feeds the ongoing-monitoring pillar.
