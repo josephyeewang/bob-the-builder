@@ -567,7 +567,7 @@ The full session-start steps are Appendix C (short form: `build-protocol-core.md
 
 1. **Silently** check whether this is a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md`). **Yes** → returning user, condensed narration per §11.6. **No** → first-time user; show Journey Map (§11.4) AFTER mode selection, not before.
 2. **Don't announce narrator status.** Narrator Mode is on by default, and announcing it every session is friction. The user switches it off by saying "terse mode."
-3. For returning users: state where we are in the Journey Map and what's next, in one Pulse Report line.
+3. For returning users: state where we are in the Journey Map and what's next, in one Pulse Report line; in a project with `.bob/streams.md` the board takes its place (Rule 35).
 
 #### 11.6 — Condensed narration for returning users
 
@@ -1862,7 +1862,7 @@ Before starting Step 1 (Product Spec):
 1. Read `.bob/truth.json` and open THE Blueprint it names: it is "the blueprint" whenever anyone says the word, and the "where are we" page for the current phase, milestones, roadmap rows and capabilities (D-043, D-059). Never generate or open another. Without the pointer, read `docs/blueprint/BLUEPRINT.md` if it exists and say that `/bob UPGRADE` writes `.bob/truth.json`. The build manifest keeps build notes only; its phase status is never the status
 2. Read relevant project memory
 3. Check for a handoff note from a prior session (if you use one — common pattern: a synced folder like `~/sync/handoffs/<project>.md` shared across your machines). Surface any open questions FIRST. A handoff note never holds status: where it disagrees with the Blueprint, the Blueprint wins.
-4. State as a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." The bar is the line `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, counted from the Blueprint's rows.
+4. In a project with `.bob/streams.md`, show the board (Rule 35) and skip the rest of this step. Otherwise state as a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." The bar is the line `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, counted from the Blueprint's rows.
 5. If resuming a build phase: re-read the relevant domain spec before proposing work
 6. If the human has a different intent (e.g., they want to EVOLVE, not continue building): switch modes — and use the Preamble Template (§11.2) when entering the new mode.
 7. Use **condensed narration** per §11.6 — skip the Journey Map and jargon primers, keep progress bar + preamble + checkpoint summaries.

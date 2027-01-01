@@ -353,7 +353,7 @@ The field is a pile of fragmented, single-discipline checklists (one for SEO, on
 
 ## Cross-lens handoff
 
-- **Upstream:** L02 Spec Fidelity (target queries/markets), L17 Device & Form Factor (CWV/mobile measurements), L26 Marketing/Copy (content/voice baseline).
+- **Upstream:** L02 Spec Fidelity (target queries/markets), L17 Device & Form Factor (CWV/mobile measurements), L19 and L20 (measurements this lens references instead of re-running), L26 Marketing/Copy (content/voice baseline).
 - **Downstream:**
   - **L26 Marketing/Copy** — content-clarity / voice / AI-slop fixes L34 surfaces in content go to L26.
   - **L20 Shareability** — OG/meta/social-unfurl findings go to L20.
