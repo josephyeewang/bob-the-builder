@@ -402,16 +402,15 @@ export async function reviewPass({ cfg, io, onStamp = null }) {
     const r = await withLock(claims, `${rc.repo.replace('/', '__')}__${pr.head}`, 2 * cfg.reviewer.timeoutMin * 60_000, async () => {
       // Read again under the claim: an overlapping pass may have just finished this head.
       const settled = () => listStamps(cfg.stampDir, rc.repo).stamps.some((s) => s.sha === pr.head) || done(cfg, readReviewed(cfg, rc.repo, pr.head));
-      if (settled()) return null;
       // Taking over this head's claim is one failed try of the head, as in the native reviewer (review-pr.mjs): its
       // last review never finished and left no note of its own, so a head whose review keeps dying stops after
-      // maxAttempts like any other failure, and the owner is told once.
-      if (leftBy) {
-        said.push(await settleReview({ cfg, io, repo: rc.repo, pr, res: { outcome: 'error', reason: leftClaimReason(leftBy) } }));
+      // maxAttempts like any other failure, and the owner is told once. That try is settled first, then the review.
+      let res = null;
+      for (const known of leftBy ? [{ outcome: 'error', reason: leftClaimReason(leftBy) }, null] : [null]) {
         if (settled()) return null;
+        res = known ?? await reviewPr({ cfg, io, repo: rc.repo, pr });
+        said.push(await settleReview({ cfg, io, repo: rc.repo, pr, res }));
       }
-      const res = await reviewPr({ cfg, io, repo: rc.repo, pr });
-      said.push(await settleReview({ cfg, io, repo: rc.repo, pr, res }));
       return res.outcome;
     }, Date.now(), { onTakeover: (why) => { leftBy = why; } });
     if (r.ran && r.result === 'pass' && onStamp) {
