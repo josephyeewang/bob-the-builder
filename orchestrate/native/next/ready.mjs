@@ -19,15 +19,21 @@
 //                    for the owner's yes.
 // Under READY TO START, one "how to run" line tells the front door how to run that work (Rule 35, "Shape the work",
 // D-061): which ready rows can run side by side now (each row's `files:` list, rules.mjs filesOf; two rows run side by
-// side only when no file is in both, nor in a row already in a pull request), how many helpers are running against
-// the cap of 3 per project (next/common.mjs CAPS: every open pull request but a roadmap tick, plus each worktree under
-// .claude/worktrees with work not yet in a pull request), and which rows to start in the free slots. What is not known
-// is never assumed safe: running work whose files are not known (a pull request whose row lists no files:, or names no
-// row; a helper worktree with no pull request) blocks every side-by-side start, and is named; a ready row with no
-// `files:` starts only when nothing is running ("files not listed — waits until running work finishes, or list its
-// files"); a row a helper worktree is already building (its unpushed commits' Row: line, or its branch name) is moved
-// to "in progress", never offered. Rule 34's other tests (no shared or single-owner file, each reviewable alone) stay
-// the front door's call.
+// side only when no file is in both, nor in running work), what is running (every open pull request but a roadmap
+// tick, plus each worktree under .claude/worktrees with work not yet in a pull request), and which rows to start now.
+// There is no fixed count of helpers (the owner, 1 Jan 2027): every ready row that can be shown to share no file with
+// running work and with the other rows being started is on the start list. New starts are held for one live reason
+// only, and it is said with its numbers: the machine is overloaded (the 1-minute load average is above the number of
+// cores). A "finish first" line above it names the open pull requests to review or merge before starting more; it
+// never empties the start list. Running work's files are its row's `files:` plus the files it has changed so far (a
+// pull request's changed files from GitHub; a worktree's commits against the default branch and its uncommitted
+// changes, from git). A set taken from changes so far can grow, and a collision then shows as a merge conflict, which
+// the line says. What is not known is never assumed safe: running work with no row files and no changed file that can
+// be read (nothing changed yet, or git or GitHub could not read it) blocks every side-by-side start, and is named with
+// why; a ready row with no `files:` starts only alone, when nothing is running and nothing else starts ("runs alone:
+// add a files list to run it side by side"), and never holds back the rows behind it that list theirs; a row a helper
+// worktree is already building (its unpushed commits' Row: line, or its branch name) is moved to "in progress", never
+// offered. Rule 34's other tests (no shared or single-owner file, each reviewable alone) stay the front door's call.
 // And, when the review timer has written ~/.bob/review/stuck.json (review/stuck.mjs), a fourth:
 //   STUCK            pull requests in any watched repository waiting on checks or review too long, or reviewed and green
 //                    but not merged, as stuck.mjs words them (R-RT-1). No file, no section.
@@ -45,19 +51,19 @@
 // known, which the report says). Exit 0 with a report; 1 for a wrong argument.
 
 import { appendFileSync, mkdirSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
+import nodeOs, { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseYaml } from '../../../scripts/blueprint/yaml-lite.mjs';
 import { CLOSED, afterOf, filesOf, isDay, isPlaceholder, sizeOf, valueOf, byValueForSize } from '../../../scripts/blueprint/rules.mjs';
 import { riskyWorktrees } from './restart.mjs';
-import { readPr, checksGreen, json } from '../../ao/gate/github.mjs';
+import { readPr, checksGreen, json, removedAndPaths } from '../../ao/gate/github.mjs';
 import { realIo } from '../../ao/review/io.mjs';
 import { ownerLogin, defaultBranch } from '../review/pr.mjs';
 import { decideMerge, rowsNamed } from '../review/merge-pr.mjs';
 import { readStuck, describe as describeStuck } from '../review/stuck.mjs';
 import { stuckFile as stuckFileOf } from '../review/config.mjs';
-import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, NO_RECORD_ENV, topRecordFile, CAPS, isBuildingPr } from './common.mjs';
+import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, NO_RECORD_ENV, topRecordFile, isBuildingPr } from './common.mjs';
 
 const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks]';
 const str = (v) => (v === null || v === undefined ? '' : String(v));
@@ -158,52 +164,70 @@ export const sharesFile = (a, b) => {
   return x === y || y.startsWith(`${x}/`) || x.startsWith(`${y}/`);
 };
 
-const NOT_LISTED = 'files not listed — waits until running work finishes, or list its files';
+/**
+ * The machine's load, the one live reason new starts are held: the 1-minute load average against the number of cores.
+ * Over 1 per core, more work is waiting than the machine has cores to run it. os: node's os module (tests pass their
+ * own). → { load, cores, over } | null when it can't be read (os.loadavg() gives 0s on Windows): then nothing is held.
+ */
+export function machineLoad(os = nodeOs) {
+  let load;
+  let cores;
+  try { load = Number(os.loadavg()[0]); cores = os.cpus().length; } catch { return null; }
+  if (!(load > 0) || !(cores > 0)) return null;
+  return { load: Math.round(load * 100) / 100, cores, over: load / cores > 1 };
+}
 
 /**
- * How to run the ready rows (Rule 35, "Shape the work"). When something is not known, it is cautious and says so; it
- * never assumes the work is safe to run side by side.
+ * How to run the ready rows (Rule 35, "Shape the work"). There is no fixed count: every ready row that can be shown to
+ * share no file with running work and with the other rows being started is started. When something is not known, it is
+ * cautious and says so; it never assumes the work is safe to run side by side.
  *   start: READY TO START in rank order; byId: Map id → row (for its files:); work: runningWork's answer, or null when
- *   the open pull requests could not be read.
- * Running work whose files are not known (a pull request naming no row, or a row with no files:, or a helper worktree
- * with no pull request yet) blocks every side-by-side start: nothing can be shown to share no file with it. A ready
- * row with no files: starts only when nothing at all is running, and alone. A row a worktree is already building is
- * never offered (ready() moves it out of READY TO START first; here it is skipped as a guard).
- * → { cap, running, free, unknown: [text], sideBySide: [id], solo: id | null, unlisted: [id], afterSolo: [id],
- *     clash: [{ id, file, with }], start: [id] }
+ *   the open pull requests could not be read; load: machineLoad's answer, or null (not read: nothing is held for it).
+ * Running work's files are its rows' files: plus the files it has changed so far (`changed`: a list, or null when they
+ * could not be read). With its changes unread it is known only when every row it names lists files; with them read,
+ * whenever the two together name any file. Otherwise it is unknown and blocks every side-by-side start: nothing can be
+ * shown to share no file with it. So does a worktree git could not read at all (`unreadable`), whatever its row lists.
+ * `grows` names the running work whose set rests on its changes so far (a row of its lists no files): it can grow.
+ * A ready row with no files: starts only alone: when nothing is running and no row that lists files can start. It
+ * never holds back the rows behind it. A row a worktree is already building is never offered (ready() moves it out of
+ * READY TO START first; here it is skipped as a guard). The one hold: when the machine is overloaded, nothing starts.
+ * → { running, unknown: [text], grows: [text], sideBySide: [id], alone: [id], clash: [{ id, file, with }],
+ *     hold: null | { load, cores }, start: [id] }
  */
-export function runPlan({ start, byId, work, cap = CAPS.editingPerProject }) {
+export function runPlan({ start, byId, work, load = null }) {
   const running = work ? work.count : null;
-  const out = { cap, running, free: running === null ? null : Math.max(0, cap - running), unknown: [], sideBySide: [], solo: null, unlisted: [], afterSolo: [], clash: [], start: [] };
+  const out = { running, unknown: [], grows: [], sideBySide: [], alone: [], clash: [], hold: load?.over ? { load: load.load, cores: load.cores } : null, start: [] };
   const taken = [];
   const busy = new Set();
-  const note = (what, rows) => {
+  const note = (label, x) => {
+    const rows = x.rows ?? [];
     for (const id of rows) busy.add(id);
+    const what = `${label}${rows.length ? ` (${rows.join(', ')})` : ''}`;
+    if (x.unreadable) { out.unknown.push(`${what}: ${x.reason ?? 'git could not read it'}`); return; }
     const listed = rows.length > 0 && rows.every((id) => knownFilesOf(byId.get(id)).length);
-    if (!listed) out.unknown.push(`${what}${rows.length ? ` (${rows.join(', ')})` : ''}`);
-    else for (const id of rows) for (const f of knownFilesOf(byId.get(id))) taken.push({ f, id });
+    const changed = Array.isArray(x.changed) ? x.changed : null;
+    const none = rows.length ? 'its row lists no files' : 'it names no row';
+    if (changed === null && !listed) { out.unknown.push(`${what}: ${none} and its changed files could not be read`); return; }
+    if (changed !== null && !listed && !changed.length) { out.unknown.push(`${what}: ${none} and it has changed nothing yet`); return; }
+    if (!listed) out.grows.push(label);
+    for (const id of rows) for (const f of knownFilesOf(byId.get(id))) taken.push({ f, id });
+    for (const f of changed ?? []) taken.push({ f, id: label });
   };
-  for (const p of work?.prs ?? []) note(`#${p.number}`, p.rows ?? []);
-  // A worktree with no pull request: what it touches is never known, whatever its row lists.
-  for (const w of work?.worktrees ?? []) {
-    const rows = w.rows ?? [];
-    for (const id of rows) busy.add(id);
-    const rowNote = rows.length ? ` (${rows.join(', ')})` : '';
-    out.unknown.push(w.reason ? `${w.branch ?? w.path}${rowNote}: ${w.reason}` : `worktree ${w.branch ?? w.path}${rowNote}`);
-  }
+  for (const p of work?.prs ?? []) note(`#${p.number}`, p);
+  for (const w of work?.worktrees ?? []) note(`worktree ${w.branch ?? w.path}`, w);
   if (work?.why) out.unknown.push('helper worktrees (they could not be read)');
-  start.filter((x) => !busy.has(x.id)).forEach((x, i) => {
+  for (const x of start) {
+    if (busy.has(x.id)) continue;
     const files = knownFilesOf(byId.get(x.id));
-    if (!files.length) { if (i === 0) out.solo = x.id; else out.unlisted.push(x.id); return; }
-    if (out.solo) { out.afterSolo.push(x.id); return; } // the solo row's files are not known, so nothing runs beside it
+    if (!files.length) { out.alone.push(x.id); continue; }
     const hit = files.map((f) => ({ f, t: taken.find((t) => sharesFile(f, t.f)) })).find((h) => h.t);
-    if (hit) { out.clash.push({ id: x.id, file: hit.f, with: hit.t.id }); return; }
+    if (hit) { out.clash.push({ id: x.id, file: hit.f, with: hit.t.id }); continue; }
     out.sideBySide.push(x.id);
     for (const f of files) taken.push({ f, id: x.id });
-  });
-  if (running === null || out.unknown.length) out.start = [];
-  else if (out.solo) out.start = running === 0 ? [out.solo] : [];
-  else out.start = out.sideBySide.slice(0, out.free);
+  }
+  if (running === null || out.unknown.length || out.hold) out.start = [];
+  else if (out.sideBySide.length) out.start = [...out.sideBySide];
+  else out.start = running === 0 && out.alone.length ? [out.alone[0]] : [];
   return out;
 }
 
@@ -225,22 +249,49 @@ export function rowFromBranch(branch, ids) {
   return null;
 }
 
+/** A pull request's changed files so far, from GitHub (a renamed file's old path too). → [path] | null when unread. */
+export async function prChanged(io, repo, n) {
+  try {
+    const f = await removedAndPaths(io, repo, n);
+    return [...new Set([...f.paths, ...f.files.map((x) => x.previous_path).filter(Boolean)])];
+  } catch { return null; }
+}
+
+/** The paths on `git status --porcelain` lines: "XY path", or "XY old -> new" for a rename (both count). */
+export const statusPaths = (text) => str(text).split('\n').filter((l) => l.trim()).flatMap((l) => l.slice(3).split(' -> '))
+  .map((p) => p.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
+
 /**
- * Helpers editing now, against the cap: every open pull request but a roadmap tick (common.mjs isBuildingPr), with the
- * rows its description names, plus each worktree under <root>/.claude/worktrees with uncommitted or unpushed work whose
+ * A worktree's changed files so far, from git: its commits against the default branch (origin/<base>, from where it
+ * branched) plus its uncommitted changes, untracked files included. → [path] | null when git can't read either.
+ */
+export async function worktreeChanged(io, path, base) {
+  const st = await io.git(['-C', path, 'status', '--porcelain']);
+  if (st.code !== 0) return null;
+  const diff = await io.git(['-C', path, 'diff', '--name-only', `origin/${base || 'HEAD'}...HEAD`]);
+  if (diff.code !== 0) return null;
+  return [...new Set([...str(diff.stdout).split('\n').map((l) => l.trim()).filter(Boolean), ...statusPaths(st.stdout)])];
+}
+
+/**
+ * Helpers editing now: every open pull request but a roadmap tick (common.mjs isBuildingPr), with the rows its
+ * description names, plus each worktree under <root>/.claude/worktrees with uncommitted or unpushed work whose
  * branch no open pull request has (restart.mjs riskyWorktrees), named by its branch, with the row its unpushed
- * commits' `Row:` lines name, or else its branch name carries (ids: the Blueprint's row ids). A helper that has changed
- * nothing yet, or pushed without opening its pull request, is not seen.
+ * commits' `Row:` lines name, or else its branch name carries (ids: the Blueprint's row ids). Each carries `changed`:
+ * the files it has changed so far (prChanged, worktreeChanged; base: the default branch), or null when they could not
+ * be read; a worktree git could not read at all is marked `unreadable`. A helper that has changed nothing yet, or
+ * pushed without opening its pull request, is not seen.
  * A worktree is a leftover copy (not running, not counted, listed in `leftover`) only when it is provably landed: its
  * branch's newest pull request MERGED, the worktree's HEAD is that pull request's head commit or an ancestor of it, and
  * it has no uncommitted changes. Anything else that can't be proven counts as running, with the reason: a pull request
  * closed without merging, commits after the pull request's head, uncommitted changes, or a comparison that can't be
  * made (no head commit given, a git error, GitHub not read; repo: 'owner/name').
- * → { count, prs: [{ number, rows }], worktrees: [{ branch, path, rows, reason }], leftover: [{ branch, number }],
- *     why: null | text }
+ * → { count, prs: [{ number, rows, changed }], worktrees: [{ branch, path, rows, reason, changed, unreadable? }],
+ *     leftover: [{ branch, number }], why: null | text }
  */
-export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), repo = null) {
-  const out = { count: 0, prs: prs.filter(isBuildingPr).map((p) => ({ number: p.number, rows: rowsNamed(p.body) })), worktrees: [], leftover: [], why: null };
+export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), repo = null, base = null) {
+  const out = { count: 0, prs: [], worktrees: [], leftover: [], why: null };
+  for (const p of prs.filter(isBuildingPr)) out.prs.push({ number: p.number, rows: rowsNamed(p.body), changed: repo ? await prChanged(io, repo, p.number) : null });
   const branches = new Set(prs.map((p) => str(p.branch)).filter(Boolean));
   try {
     const w = await riskyWorktrees(io, root, fs);
@@ -255,10 +306,10 @@ export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), r
         const fromBranch = rowFromBranch(x.branch, ids);
         return fromLog.length ? fromLog : fromBranch ? [fromBranch] : [];
       };
-      if (x.why) { out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: 'git could not read it' }); continue; }
+      if (x.why) { out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: 'git could not read it', changed: null, unreadable: true }); continue; }
       const landed = await landedCheck(io, repo, x);
       if (landed.leftover) { out.leftover.push({ branch: x.branch, number: landed.number }); continue; }
-      out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: landed.reason });
+      out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: landed.reason, changed: await worktreeChanged(io, x.path, base) });
     }
   } catch (e) { out.why = `worktrees not read: ${reason(e)}`; }
   out.count = out.prs.length + out.worktrees.length;
@@ -313,7 +364,10 @@ export async function mergeDecision(io, repo, n, { login, into, allowNoChecks = 
  * Each open pull request, judged by merge-pr.mjs's decision. → { merge: [], yes: [], notYet: [] }; each { number,
  * title, why?, askFirst? }. A draft, another base or checks not green are said from the listing, with no further
  * reads (the decision refuses them too). Never throws: a pull request that can't be read is "not yet", with the reason.
+ * A "not yet" whose only next step is a review (merge-pr's refusal ends "run review-pr.mjs" or "run review-pr.mjs
+ * first") is marked needsReview, for the "finish first" line.
  */
+const NEEDS_REVIEW = /: run review-pr\.mjs( first)?$/;
 export async function judgePrs(io, repo, prs, { login, base, allowNoChecks = false }) {
   const merge = [];
   const yes = [];
@@ -329,6 +383,8 @@ export async function judgePrs(io, repo, prs, { login, base, allowNoChecks = fal
       const d = await mergeDecision(io, repo, p.number, { login, into: base, allowNoChecks, body: p.body });
       if (d.merge && !d.askFirst) merge.push(item);
       else if (d.askFirst) yes.push({ ...item, askFirst: d.askFirst });
+      // Green and held only for a review (never reviewed, or the pass no longer covers it): merge-pr's next step.
+      else if (NEEDS_REVIEW.test(str(d.why))) notYet.push({ ...item, why: d.why, needsReview: true });
       else no(d.why);
     } catch (e) { no(`could not be read (${reason(e)})`); }
   }
@@ -337,14 +393,16 @@ export async function judgePrs(io, repo, prs, { login, base, allowNoChecks = fal
 
 /**
  * The whole report. io: { gh, git, now }. stuckFile: the review timer's stuck list to read (main passes
- * ~/.bob/review/stuck.json; none given, none read). → report object (render() words it).
+ * ~/.bob/review/stuck.json; none given, none read). load: machineLoad's answer (the command line reads the machine;
+ * none given, nothing is held for load). → report object (render() words it).
  */
-export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuckFile = null }) {
+export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuckFile = null, load = null }) {
   const today = localDay(io.now());
   const { rows, problems, blueprint } = loadRows(root, fs);
   const report = { repo: null, today, blueprint, rowProblems: problems, github: { reachable: false, why: null, cut: false }, start: [], waiting: [], stuck: [], inPr: [], needsGo: [], merge: [], yes: [], notYet: [] };
 
   let prs = null;
+  let base = null;
   try {
     report.repo = await githubRepo(io, root);
     if (!report.repo) report.github.why = NO_REMOTE;
@@ -353,7 +411,7 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
       prs = listed.prs;
       report.github.cut = listed.cut;
       const login = await ownerLogin(io);
-      const base = await defaultBranch(io, report.repo);
+      base = await defaultBranch(io, report.repo);
       Object.assign(report, await judgePrs(io, report.repo, prs, { login, base, allowNoChecks }));
       report.github.reachable = true;
     }
@@ -367,7 +425,7 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
   Object.assign(report, sortRows(rows, { named, today }));
   report.prsKnown = named !== null;
   const byId = new Map(rows.map((r) => [str(r.id), r]));
-  const work = prs ? await runningWork(io, root, prs, fs, new Set(byId.keys()), report.repo) : null;
+  const work = prs ? await runningWork(io, root, prs, fs, new Set(byId.keys()), report.repo, base) : null;
   report.running = work;
   // A row a helper worktree is already building is in progress, never ready to start (it has no pull request yet).
   report.inWorktree = [];
@@ -375,7 +433,10 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
     const at = report.start.findIndex((x) => x.id === id);
     if (at >= 0) report.inWorktree.push({ ...report.start.splice(at, 1)[0], branch: w.branch ?? w.path });
   }
-  report.plan = runPlan({ start: report.start, byId, work });
+  report.plan = runPlan({ start: report.start, byId, work, load });
+  // Finish first: what is ready to merge, and what waits only for a review. A line, never a block on the start list.
+  const byNumber = (a, b) => a - b;
+  report.finishFirst = { merge: report.merge.map((x) => x.number).sort(byNumber), review: report.notYet.filter((x) => x.needsReview).map((x) => x.number).sort(byNumber) };
   report.stuckWork = null;
   if (stuckFile && fs.exists(stuckFile)) {
     try { report.stuckWork = { lines: describeStuck(readStuck(stuckFile, (f) => fs.read(f)), io.now()) }; } catch (e) { report.stuckWork = { lines: [`The stuck list could not be read (${reason(e)}).`] }; }
@@ -385,23 +446,31 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
 
 const rowText = (r) => `${r.id}  ${r.what}${r.value && r.size ? ` (value ${r.value}, size ${r.size})` : ' (not sized)'}${r.date ? ` · ${r.late ? 'LATE, was due' : 'due'} ${r.date}` : ''}`;
 
-/** The "how to run" lines (Rule 35, "Shape the work") for a runPlan, with the running work it was sized on. */
-export function planLines(p, running = null) {
-  const names = [...(running?.prs ?? []).map((x) => `#${x.number}`), ...(running?.worktrees ?? []).map((w) => `worktree ${w.branch ?? w.path}`)];
-  const run = p.running === null ? 'running: not known (open pull requests not read)' : `running: ${p.running} of cap ${p.cap}${names.length ? ` (${names.join(', ')})` : ''}`;
-  const go = p.start.length ? `start: ${p.start.join(', ')}`
-    : p.running === null ? 'start: nothing until the open pull requests can be read'
-      : p.free === 0 ? `start: nothing new until one merges (at the cap of ${p.cap})`
-        : p.unknown.length ? 'start: nothing beside it until that work finishes, or it lists its files'
-          : p.solo ? `start: nothing until running work finishes (${p.solo} runs alone)` : 'start: nothing';
+/**
+ * The "how to run" lines (Rule 35, "Shape the work") for a runPlan, with the running work it was read on. finish:
+ * { merge: [number], review: [number] }, the open pull requests to finish first; said above the start line, and it
+ * never changes what starts.
+ */
+export function planLines(p, running = null, finish = null) {
+  const names = [...(running?.prs ?? []).map((x) => `#${x.number}`), ...(running?.worktrees ?? []).map((w) => `worktree ${w.branch ?? w.path}${w.reason ? ` (${w.reason})` : ''}`)];
+  const run = p.running === null ? 'running: not known (open pull requests not read)' : `running: ${p.running}${names.length ? ` (${names.join(', ')})` : ''}`;
+  const soloStart = p.start.length === 1 && p.start[0] === p.alone[0];
+  const go = p.running === null ? 'start: nothing until the open pull requests can be read'
+    : p.hold ? `hold new starts: this machine is overloaded, load ${p.hold.load} on ${p.hold.cores} cores; run ready.mjs again when it drops`
+      : p.start.length ? `start: ${p.start.join(', ')}`
+        : p.unknown.length ? 'start: nothing beside it until it changes a file, lists its files, or finishes'
+          : p.alone.length ? `start: nothing until running work finishes (${p.alone[0]} runs alone)` : 'start: nothing';
   const L = [];
-  if (p.unknown.length) L.push(`  how to run: can't show these share nothing: ${p.unknown.join(', ')} lists no files; ${run}; ${go}`);
-  else if (p.solo) L.push(`  how to run: ${p.solo}: ${p.running === 0 ? 'files not listed — runs alone' : NOT_LISTED}; ${run}; ${go}`);
+  const fin = [finish?.merge?.length ? `merge ${finish.merge.map((n) => `#${n}`).join(', ')}` : '', finish?.review?.length ? `review ${finish.review.map((n) => `#${n}`).join(', ')}` : ''].filter(Boolean);
+  if (fin.length) L.push(`  finish first: ${fin.join('; ')} (review and merge these before starting more)`);
+  if (p.unknown.length) L.push(`  how to run: can't show these share nothing: ${p.unknown.join('; ')}; ${run}; ${go}`);
   else if (p.sideBySide.length) L.push(`  how to run: Can run side by side now: ${p.sideBySide.join(', ')} (no shared files); ${run}; ${go}`);
+  else if (p.alone.length && !p.clash.length) L.push(`  how to run: ${p.alone[0]}: files not listed — runs alone; ${run}; ${go}`);
   else L.push(`  how to run: nothing ready can start beside the work in progress without sharing a file; ${run}; ${go}`);
-  if (p.unlisted.length) L.push(`  ${p.unlisted.join(', ')}: ${NOT_LISTED}`);
-  if (p.afterSolo.length) L.push(`  ${p.afterSolo.join(', ')}: waits for ${p.solo}, which lists no files`);
+  const waits = soloStart ? p.alone.slice(1) : p.alone;
+  if (waits.length) L.push(`  runs alone: ${waits.join(', ')}: add a files list to run it side by side`);
   for (const c of p.clash) L.push(`  not side by side: ${c.id} shares ${c.file} with ${c.with}`);
+  if (p.grows.length) L.push(`  (file set taken from changes so far: ${p.grows.join(', ')}; it can grow, and a collision then shows as a merge conflict)`);
   if (running?.why) L.push(`  (${running.why}, so nothing is offered beside them)`);
   return L;
 }
@@ -419,7 +488,7 @@ export function render(r) {
   if (r.start.length) r.start.forEach((x, i) => L.push(`  ${i + 1}. ${rowText(x)}`));
   else L.push('  nothing');
   if (!r.prsKnown && r.start.length) L.push('  (open pull requests were not read, so one of these may already be in progress)');
-  if (r.plan && r.start.length) L.push(...planLines(r.plan, r.running));
+  if (r.plan && r.start.length) L.push(...planLines(r.plan, r.running, r.finishFirst));
   for (const x of r.waiting) L.push(`  waiting: ${x.id} waits on ${x.waitsOn.join(', ')}`);
   for (const x of r.inPr) L.push(`  in progress: ${x.id} (pull request ${x.prs.map((n) => `#${n}`).join(', ')})`);
   for (const x of r.inWorktree ?? []) L.push(`  in progress: ${x.id} (worktree ${x.branch}, no pull request yet)`);
@@ -450,7 +519,7 @@ export function render(r) {
 
 /**
  * The top-card record's line for one report, or null when the repository is not known. top and ready feed O9's "top
- * card taken"; start, what the "how to run" line told the front door to start now, feeds "free slots left idle".
+ * card taken"; start, what the "how to run" line told the front door to start now, feeds "ready work left idle".
  */
 export function topRecordLine(report, now) {
   if (!report.repo) return null;
@@ -462,14 +531,15 @@ export const appendLine = (file, line) => { mkdirSync(dirname(file), { recursive
 
 /**
  * recordFile: where the top-card line goes (the command line passes topRecordFile(home); tests and other callers pass
- * none, so nothing is written).
+ * none, so nothing is written). os: node's os module, read for the machine's load (the command line passes it; tests
+ * and other callers pass none or their own, so a busy test machine holds nothing).
  */
-export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l), warn = (l) => console.error(l), stuckFile = stuckFileOf(homedir()), recordFile = null, append = appendLine } = {}) {
+export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l), warn = (l) => console.error(l), stuckFile = stuckFileOf(homedir()), recordFile = null, append = appendLine, os = null } = {}) {
   const o = parseArgs(argv, USAGE, { switches: ['--allow-no-checks'] });
   if (o.error) { print(o.error); return 1; }
   if (!fs.isDir(o.root)) { print(`ready: ${o.root} is not a folder\n${USAGE}`); return 1; }
   if (!io) io = realIo(GH_GIT);
-  const report = await ready({ root: o.root, io, fs, allowNoChecks: o.switches['--allow-no-checks'] === true, stuckFile });
+  const report = await ready({ root: o.root, io, fs, allowNoChecks: o.switches['--allow-no-checks'] === true, stuckFile, load: os ? machineLoad(os) : null });
   if (o.json) print(JSON.stringify(report, null, 2));
   else render(report).forEach((l) => print(l));
   const line = recordFile ? topRecordLine(report, io.now()) : null;
@@ -478,5 +548,5 @@ export async function main(argv = process.argv.slice(2), { io, fs = realFs, prin
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  main(process.argv.slice(2), { recordFile: process.env[NO_RECORD_ENV] === '1' ? null : topRecordFile(homedir()) }).then((code) => { process.exitCode = code; }, (e) => { console.error(`ready: ${e.message}`); process.exitCode = 1; });
+  main(process.argv.slice(2), { recordFile: process.env[NO_RECORD_ENV] === '1' ? null : topRecordFile(homedir()), os: nodeOs }).then((code) => { process.exitCode = code; }, (e) => { console.error(`ready: ${e.message}`); process.exitCode = 1; });
 }

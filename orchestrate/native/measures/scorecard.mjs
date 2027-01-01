@@ -34,16 +34,15 @@
 //                      own dates): a repeated-problem class with two separate occasions 30 days apart or less, the later
 //                      one in the month.
 //   Merge wait from opened  from opened (draft time included) to merged, median and longest, over the month's merges.
-//   Keeps going (O9)   maximizer.mjs's six lines: merge wait from ready (checks green and a bob/review pass on the
-//                      final head) to merged, over 4 hours unless a named reason excuses it; duplicate builds (a row
+//   Keeps going (O9)   maximizer.mjs's five lines: merge wait from ready (checks green and a bob/review pass on the
+//                      final head) to merged, over 30 minutes unless a named reason excuses it; duplicate builds (a row
 //                      named by two or more pull requests opened in the window in any state, merged in it, or open;
 //                      copies closed unmerged are named); go to live (the go date in a done row's trigger to the merge
 //                      that ticked it, in whole days); top card taken (ready.mjs's dated record of what topped READY TO
 //                      START against the next pull request opened that names a row; days with no record say so, and a
-//                      first record made without reading GitHub is not judged); free slots left idle (rows on
-//                      ready.mjs's recorded start list that nothing started by the day's end and that were not done,
-//                      as row-days); over the cap (days more than 3 pull requests but roadmap ticks were open at once;
-//                      Rule 35's caps, next/common.mjs CAPS).
+//                      first record made without reading GitHub is not judged); ready work left idle (every row on
+//                      ready.mjs's recorded start list that nothing started by the day's end and that was not done,
+//                      as row-days, with no ceiling). More work open at once is never counted as a fault.
 //   Lessons made into checks  of every repeated-problem class in the lessons lists made by the month's end, the share
 //                      that has a check: the list confirmed an existing check, or a fix commit in --dir names the class
 //                      on a Class: line closed at rung 2 or higher (a check, a fresh review or the mistake made
@@ -92,8 +91,7 @@ import { CHAT_KEEP_DAYS, countTouches, fromDays, githubComments, HEURISTIC, isoW
 import { findingRepeats, findingsCover, findingsFile, readFindings } from './findings.mjs';
 import { readSaved, savedBase, saveScorecard, trendLines, windowKey } from './saved.mjs';
 import { countUsage, usageKept, usageMeasures, usageSection } from './usage.mjs';
-import { duplicateBuilds, goToLive, idleSlots, mergeWaitFromReady, overCap, OVER_MS, readTopRecords, tickingMerge, topCardTaken } from './maximizer.mjs';
-import { CAPS } from '../next/common.mjs';
+import { duplicateBuilds, goToLive, idleReady, mergeWaitFromReady, OVER_MS, readTopRecords, tickingMerge, topCardTaken } from './maximizer.mjs';
 import { loadRows } from '../next/ready.mjs';
 import { realFs, topRecordFile } from '../next/common.mjs';
 import { isInstructionFile, learningKept, lessonsCaught, renderLearning, rulesVsChecks, selfEdits, snapshotAt } from './learning.mjs';
@@ -353,26 +351,28 @@ const prList = (xs, n = 8) => `${xs.slice(0, n).join(', ')}${xs.length > n ? ` a
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * O9 "Keeps going" (the Maximizer, maximizer.mjs): six lines, each with how it is counted. keep: { wait, dups, live,
- * top, idle, over } as run() counted them, each null when its source could not be read (then `why` says which).
+ * O9 "Keeps going" (the Maximizer, maximizer.mjs): five lines, each with how it is counted. keep: { wait, dups, live,
+ * top, idle } as run() counted them, each null when its source could not be read (then `why` says which). More work
+ * running at once is never a fault here: there is no fixed count of helpers (the owner, 1 Jan 2027).
  */
 export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
   const out = ['## Keeps going (O9, the Maximizer)', ''];
   if (light) return [...out, 'Not counted in this light weekly run (it does not read the pull requests); the monthly scorecard counts it.', ''];
   if (!keep) return [...out, 'Not counted: the pull requests could not be read (see below).', ''];
-  const { wait, dups, live, top, idle, over } = keep;
+  const { wait, dups, live, top, idle } = keep;
+  const overWords = duration(OVER_MS);
 
   out.push(`**Merge wait from ready:** `);
   if (!wait) out[out.length - 1] += `not counted: ${keep.waitWhy ?? 'the merged pull requests could not be read'}.`;
   else if (!wait.measured) out[out.length - 1] += `no merge in the ${unit} could be measured${wait.left.length ? ` (${wait.left.length} left out, below)` : ''}.`;
   else {
-    out[out.length - 1] += `**${wait.over.length}** of ${wait.measured} merges waited more than ${OVER_MS / 3_600_000} hours after they were ready with no named reason${wait.over.length ? ` (${prList(wait.over.map((x) => `#${x.number} ${duration(x.ms)}`))})` : ''}. Median ${duration(wait.median)}, longest ${duration(wait.longest.ms)} (#${wait.longest.number}).`;
-    if (wait.excused.length) out.push(`Excused, over ${OVER_MS / 3_600_000} hours for a named reason: ${wait.excused.map((x) => `#${x.number} ${duration(x.ms)} (${x.why})`).join('; ')}.`);
+    out[out.length - 1] += `**${wait.over.length}** of ${wait.measured} merges waited more than ${overWords} after they were ready with no named reason${wait.over.length ? ` (${prList(wait.over.map((x) => `#${x.number} ${duration(x.ms)}`))})` : ''}. Median ${duration(wait.median)}, longest ${duration(wait.longest.ms)} (#${wait.longest.number}).`;
+    if (wait.excused.length) out.push(`Excused, over ${overWords} for a named reason: ${wait.excused.map((x) => `#${x.number} ${duration(x.ms)} (${x.why})`).join('; ')}.`);
   }
   if (wait?.left.length) out.push(`Left out, not ready by this test: ${plural(wait.left.length, 'merge')} (${[...new Set(wait.left.map((x) => x.why))].map((w) => `${wait.left.filter((x) => x.why === w).length} ${w}`).join('; ')}): ${prList(wait.left.map((x) => `#${x.number}`), 12)}.`);
   if (wait?.missingAfter?.length) out.push(`Not an excuse, an after: id that names no row (counted above as a wait with no reason): ${wait.missingAfter.map((x) => `#${x.number} (${x.row} after ${x.after})`).join('; ')}.`);
   if (wait?.readyAfterMerge.length) out.push(`Ready only after the merge (a check finished later), counted as no wait: ${wait.readyAfterMerge.map((n) => `#${n}`).join(', ')}.`);
-  out.push(`How it is counted: a pull request is ready when every check on its final head has ended well and a bob/review pass is on that head (a roadmap tick, branch bob/tick-…, merges on checks alone, so only its checks count); ready is when the last of them finished, as GitHub records it. The wait is from ready to merged. A wait over ${OVER_MS / 3_600_000} hours is excused only by a named reason: the owner's yes recorded on the pull request (an ask-first change), or a row it names that is held (waiting on the owner, or parked) or waits on an after: row that was not done yet (an after: id that names no row is no reason, and is named). Rows are read as they stand when the scorecard runs, so a row held or parked later also excuses an earlier wait; the excused merges are listed so that can be checked. A merge with no bob/review pass, or with a check that did not end green, on its final head was never ready by this test, so it is left out and named.`, '');
+  out.push(`How it is counted: a pull request is ready when every check on its final head has ended well and a bob/review pass is on that head (a roadmap tick, branch bob/tick-…, merges on checks alone, so only its checks count); ready is when the last of them finished, as GitHub records it. The wait is from ready to merged. A wait over ${overWords} (the owner's number, set on 1 Jan 2027; before that the line was 4 hours, so counts from earlier runs are not comparable) is excused only by a named reason: the owner's yes recorded on the pull request (an ask-first change), or a row it names that is held (waiting on the owner, or parked) or waits on an after: row that was not done yet (an after: id that names no row is no reason, and is named). Rows are read as they stand when the scorecard runs, so a row held or parked later also excuses an earlier wait; the excused merges are listed so that can be checked. A merge with no bob/review pass, or with a check that did not end green, on its final head was never ready by this test, so it is left out and named.`, '');
 
   out.push(`**Duplicate builds:** `);
   if (!dups) out[out.length - 1] += `not counted: ${keep.prsWhy ?? 'the pull requests could not be read'}.`;
@@ -404,8 +404,7 @@ export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
   if (top?.bad) out.push(`${plural(top.bad, 'line')} of the record could not be read and ${top.bad === 1 ? 'was' : 'were'} left out.`);
   out.push(`How it is counted: ready.mjs adds a dated line to ${keep.topFile ?? 'its record file'} each time it prints its list, naming the row on top of READY TO START. For each day, the first line is the top card; the next card started is the first pull request opened after that line that starts a row the line listed as ready: not done by then and named by no earlier pull request, so a follow-up for a done row or a replacement for a row already being built is skipped. Taken means it names the top row. A first line made without reading GitHub is not judged, since a row already in a pull request could then sit on top; nor is one whose top row the next card did not name but had already merged when the line was written (a list printed on a checkout that had not pulled that row's tick). A top row merged any time after the line was still the card to take, so starting another card first counts as not taken. Days with no line are not recorded, not guessed.`, '');
 
-  const cap = CAPS.editingPerProject;
-  out.push(`**Free slots left idle:** `);
+  out.push(`**Ready work left idle:** `);
   if (!idle) out[out.length - 1] += `not counted: ${keep.topWhy ?? keep.prsWhy ?? keep.idleWhy ?? 'the top-card record or the pull requests could not be read'}.`;
   else if (!idle.recorded) out[out.length - 1] += `not recorded yet: no day in the ${unit} has a line in ${keep.topFile}.`;
   else {
@@ -417,16 +416,9 @@ export function renderKeepsGoing({ keep, light = false, unit = 'month' }) {
       const ds = idle.days.filter((d) => d.unjudged === k);
       if (ds.length) out.push(`Not judged, ${words}: ${ds.map((d) => d.day).join(', ')}.`);
     }
+    if (idle.unplaced?.length) out.push(`Not seen as a start, no readable opening or closing time: ${prList(idle.unplaced.map((n) => `#${n}`), 12)}.`);
   }
-  out.push(`How it is counted: for each day, the last line ready.mjs added to ${keep.topFile ?? 'its record file'} is that day's final look, and its start list is what the "how to run" line told the front door to start now: already sized by the cap of ${cap} per project and by Rule 35's file rules, so a row it said to wait on (beside running work whose files are not known, or a row with no files while anything runs) never counts. A row on that list is unstarted when no pull request opened from that look to the day's end names it and its roadmap tick had not merged by then. Every pull request opened after the look takes a slot, whether it is for a listed row, another row or none, so the idle row-days for a day are the unstarted rows up to the slots still free: ${cap} minus the pull requests (but roadmap ticks) open at the look minus those opened after it that day, never below 0; a pull request closed later that day is not counted as freeing a slot. Not judged, never guessed: a day whose last line has no start list (lines before ready.mjs recorded it), one made without reading GitHub, and today until it is over. Not seen: days with no ready.mjs run; the hours between runs; a helper that started the row that day in a worktree but opened its pull request on a later day (it counts as idle).`, '');
-
-  out.push(`**Over the cap:** `);
-  if (!over) out[out.length - 1] += `not counted: ${keep.prsWhy ?? 'the pull requests could not be read'}.`;
-  else {
-    out[out.length - 1] += `**${over.days.length}** day${over.days.length === 1 ? '' : 's'} with more than ${cap} pull requests open at once (the most at once: ${over.peak}), of ${over.considered} pull requests read${over.days.length ? ` (${over.days.map((d) => `${d.day}: ${d.peak} open, ${d.prs.map((n) => `#${n}`).join(', ')}`).join('; ')})` : ''}.`;
-    if (over.unplaced.length) out.push(`Left out, no readable open or close time: ${prList(over.unplaced.map((n) => `#${n}`), 12)}.`);
-  }
-  out.push(`How it is counted: every pull request but a roadmap tick counts as editing work from when it was opened to when it merged or closed (still open: to now). For each day, the count is taken at the day's start and at each opening, the only moments it can rise; a day over ${cap} counts once, with its peak and the pull requests open then. Not measured yet: the cap of ${CAPS.editingPerMachine} across all projects on one machine (this scorecard reads one repository), and helpers working in worktrees before they open a pull request. Not read: a pull request opened before the ${unit} began that closed unmerged inside it, or that was still open at its end and merged or closed more than a day after it, if it is no longer open when the scorecard runs (the count then reads too low).`, '');
+  out.push(`How it is counted: for each day, the last line ready.mjs added to ${keep.topFile ?? 'its record file'} is that day's final look, and its start list is what the "how to run" line told the front door to start now: every ready row it could show shares no file with running work or with the others, with no fixed count of helpers (before 1 Jan 2027 the list stopped at 3 per project, so earlier days could count at most 3). A row it said to wait on (beside running work whose files are not known, a row with no files list while anything else runs or starts, or any row while the machine was overloaded) is never on that list, so it never counts. Every row on the list counts as idle when no pull request opened from that look to the day's end names it and its roadmap tick had not merged by then; there is no ceiling, so six rows listed and none started is six. Not judged, never guessed: a day whose last line has no start list (lines before ready.mjs recorded it), one made without reading GitHub, and today until it is over. Not seen: days with no ready.mjs run; the hours between runs; a helper that started the row that day in a worktree but opened its pull request on a later day (it counts as idle).`, '');
   return out;
 }
 
@@ -596,7 +588,7 @@ function weeksIn(win) {
  * → { keep: { wait, dups, live, top, days, topFile, ...why }, failed }
  */
 export async function keepsGoing({ io, repo, root, win, merged, home, readFile, notes }) {
-  const keep = { wait: null, dups: null, live: null, top: null, idle: null, over: null, days: daysIn(win).length, topFile: topRecordFile(home) };
+  const keep = { wait: null, dups: null, live: null, top: null, idle: null, days: daysIn(win).length, topFile: topRecordFile(home) };
   let failed = false;
   const { rows, problems, blueprint } = loadRows(root, realFs);
   for (const p of problems) notes.push(`roadmap row skipped: ${p}`);
@@ -625,10 +617,8 @@ export async function keepsGoing({ io, repo, root, win, merged, home, readFile, 
     notes.push(`pull requests in ${repo} opened ${localDay(addDays(win.from, -1))} to ${localDay(addDays(win.to, 1))}, and every open one: ${opened.length}${got.partial ? ' (read in part)' : ''}`);
     if (got.partial) failed = true;
   } catch (e) { failed = true; notes.push(`pull requests opened in ${repo}: FAILED (${e.message})`); }
-  if (opened && merged) {
-    keep.dups = duplicateBuilds([...merged, ...opened], win);
-    keep.over = overCap([...merged, ...opened], win);
-  } else keep.prsWhy = 'the pull requests could not be read';
+  if (opened && merged) keep.dups = duplicateBuilds([...merged, ...opened], win);
+  else keep.prsWhy = 'the pull requests could not be read';
   let text = null;
   try { text = readFile(keep.topFile); } catch (e) {
     if (e?.code !== 'ENOENT') { failed = true; keep.topWhy = `${keep.topFile} could not be read (${e.message})`; notes.push(`${keep.topFile}: FAILED (${e.message})`); }
@@ -638,10 +628,10 @@ export async function keepsGoing({ io, repo, root, win, merged, home, readFile, 
     else {
       const rec = readTopRecords(text ?? '');
       keep.top = { ...topCardTaken(rec.records, [...(merged ?? []), ...opened], { repo, ...win, doneAt }), bad: rec.bad };
-      // Without the merged pull requests, those opened before the window and merged in it are missing, so running
-      // would read too low and idle too high: not counted then.
-      if (merged) keep.idle = idleSlots(rec.records, [...merged, ...opened], { repo, ...win, doneAt });
-      else keep.idleWhy = 'the merged pull requests could not be read, so the running work is not known';
+      // Without the merged pull requests, when each row was done is not known, so a row already done would read as
+      // idle: not counted then.
+      if (merged) keep.idle = idleReady(rec.records, [...merged, ...opened], { repo, ...win, doneAt });
+      else keep.idleWhy = 'the merged pull requests could not be read, so which rows were already done is not known';
       notes.push(text === null ? `${keep.topFile}: not there yet` : `${keep.topFile}: ${rec.records.length} lines${rec.bad ? `, ${rec.bad} unreadable` : ''}`);
     }
   }

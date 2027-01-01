@@ -10,7 +10,7 @@
 //   topRecordFile(home)         → ~/.bob/next/ready-top.jsonl, where ready.mjs adds one dated line each time it prints
 //                                 its list (the one thing it writes: what topped READY TO START, for the scorecard)
 //   realFs                      → { exists, read, list, isDir, real }
-//   CAPS, isBuildingPr(pr)      → Rule 35's caps on helpers that edit files, and which pull requests count against them
+//   isBuildingPr(pr)            → does this open pull request count as editing work in flight (all but a roadmap tick)
 
 import { existsSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -91,15 +91,9 @@ export const realFs = {
 };
 
 /**
- * Rule 35's caps ("Shape the work", D-061): helpers that edit files at once, per project and per machine. Merge and
- * review are the bottleneck, so a fourth writer on one project mostly waits or collides. ready.mjs sizes its "start"
- * list by the project cap; measures/maximizer.mjs counts the days over a cap and the free slots left idle.
- */
-export const CAPS = Object.freeze({ editingPerProject: 3, editingPerMachine: 5 });
-
-/**
- * Does this pull request count as editing work in flight against the caps? Every one does (a helper's, the front
- * door's own, a draft), except a roadmap tick (branch bob/tick-…), which merge-pr.mjs opens after a merge and which
- * edits only the row it ticks. Reads headRefName (the listing's field) or branch (the gate's openPrs shape).
+ * Does this pull request count as editing work in flight? Every one does (a helper's, the front door's own, a draft),
+ * except a roadmap tick (branch bob/tick-…), which merge-pr.mjs opens after a merge and which edits only the row it
+ * ticks. Reads headRefName (the listing's field) or branch (the gate's openPrs shape). There is no fixed count of
+ * helpers at once (the owner, 1 Jan 2027): ready.mjs holds new starts only for a live reason it can name.
  */
 export const isBuildingPr = (pr) => !String(pr?.headRefName ?? pr?.branch ?? '').startsWith(TICK_BRANCH_PREFIX);

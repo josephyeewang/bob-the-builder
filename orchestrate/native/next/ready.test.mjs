@@ -4,7 +4,7 @@ import '../../shared/test-tmp.mjs';
 import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterCheck, rankRows, sortRows, loadRows, ready, render, main, runPlan, planLines, sharesFile, rowFromBranch, knownFilesOf } from './ready.mjs';
+import { afterCheck, rankRows, sortRows, loadRows, ready, render, main, runPlan, planLines, sharesFile, rowFromBranch, knownFilesOf, machineLoad, statusPaths, topRecordLine } from './ready.mjs';
 import { fakeIo, tempCheckout, row } from './fake.test-helper.mjs';
 import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-helper.mjs';
 import { nativeGh } from '../review/fake-native.test-helper.mjs';
@@ -272,75 +272,159 @@ test('R-RT-1: at session start the ready list shows the review timer\'s stuck wo
 
 const work = (prs = [], worktrees = []) => ({ count: prs.length + worktrees.length, prs, worktrees, why: null });
 
-test('runPlan: rows sharing no file run side by side, sized by the free slots under the cap of 3', () => {
+test('runPlan: no fixed count: every ready row sharing no file with running work or the others starts, however many are running', () => {
   const rows = [
-    R('R-1', { files: ['src/a.mjs'] }), R('R-2', { files: ['src/b.mjs', 'docs'] }), R('R-3', { files: ['docs/page.md'] }),
-    R('R-4', { files: ['src/c.mjs'] }), R('R-5', { files: ['src/d.mjs'] }), R('R-RUN', { files: ['src/c.mjs'] }),
+    ...[1, 2, 3, 4, 5, 6].map((n) => R(`R-${n}`, { files: n === 2 ? ['src/f2.mjs', 'docs'] : [`src/f${n}.mjs`] })),
+    R('R-X', { files: ['docs/page.md'] }), R('R-Y', { files: ['src/c.mjs'] }), R('R-RUN', { files: ['src/c.mjs'] }),
   ];
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const start = ['R-1', 'R-2', 'R-3', 'R-4', 'R-5'].map((id) => ({ id }));
-  const running = work([{ number: 9, rows: ['R-RUN'] }]);
+  const start = ['R-1', 'R-2', 'R-X', 'R-3', 'R-Y', 'R-4', 'R-5', 'R-6'].map((id) => ({ id }));
+  // Four pull requests already open: more than the old cap of 3, and it holds nothing back.
+  const running = work([9, 10, 11, 12].map((number) => ({ number, rows: ['R-RUN'], changed: null })));
   const p = runPlan({ start, byId, work: running });
-  // R-3 sits in R-2's folder ("docs", no trailing slash needed); R-4 shares a file with the row already in a pull request.
-  assert.deepEqual(p.sideBySide, ['R-1', 'R-2', 'R-5']);
-  assert.deepEqual(p.clash, [{ id: 'R-3', file: 'docs/page.md', with: 'R-2' }, { id: 'R-4', file: 'src/c.mjs', with: 'R-RUN' }]);
-  assert.equal(p.free, 2);
-  assert.deepEqual(p.start, ['R-1', 'R-2']);
+  // R-X sits in R-2's folder ("docs", no trailing slash needed); R-Y shares a file with the row already in a pull request.
+  assert.deepEqual(p.sideBySide, ['R-1', 'R-2', 'R-3', 'R-4', 'R-5', 'R-6']);
+  assert.deepEqual(p.start, ['R-1', 'R-2', 'R-3', 'R-4', 'R-5', 'R-6'], 'all six start: no slice to free slots');
+  assert.deepEqual(p.clash, [{ id: 'R-X', file: 'docs/page.md', with: 'R-2' }, { id: 'R-Y', file: 'src/c.mjs', with: 'R-RUN' }]);
+  assert.equal(p.hold, null);
+  assert.ok(!('cap' in p) && !('free' in p));
   const text = planLines(p, running).join('\n');
-  assert.match(text, /how to run: Can run side by side now: R-1, R-2, R-5 \(no shared files\); running: 1 of cap 3 \(#9\); start: R-1, R-2/);
-  assert.match(text, /not side by side: R-3 shares docs\/page\.md with R-2/);
+  assert.match(text, /how to run: Can run side by side now: R-1, R-2, R-3, R-4, R-5, R-6 \(no shared files\); running: 4 \(#9, #10, #11, #12\); start: R-1, R-2, R-3, R-4, R-5, R-6/);
+  assert.match(text, /not side by side: R-X shares docs\/page\.md with R-2/);
+  assert.doesNotMatch(text, /cap|slot|until one merges/);
   assert.equal(sharesFile('docs', 'docs-old/x'), false);
   assert.equal(sharesFile('docs/', 'docs/x'), true);
 });
 
-test('runPlan: a top row with no files: starts only when nothing is running, and alone', () => {
-  const byId = new Map([R('R-1'), R('R-2', { files: ['a.mjs'] }), R('R-3'), R('R-RUN', { files: ['z.mjs'] })].map((r) => [r.id, r]));
-  const start = [{ id: 'R-1' }, { id: 'R-2' }, { id: 'R-3' }];
-  const idle = runPlan({ start, byId, work: work() });
-  assert.equal(idle.solo, 'R-1');
+test('runPlan: a row with no files: starts only alone, and never holds back the rows behind it that list theirs', () => {
+  const byId = new Map([R('R-1'), R('R-2', { files: ['a.mjs'] }), R('R-3'), R('R-4', { files: ['b.mjs'] }), R('R-RUN', { files: ['z.mjs'] })].map((r) => [r.id, r]));
+  const start = [{ id: 'R-1' }, { id: 'R-2' }, { id: 'R-3' }, { id: 'R-4' }];
+  // The top row lists no files: the rows behind it that do still start, with nothing running or with something running.
+  for (const running of [work(), work([{ number: 4, rows: ['R-RUN'], changed: null }])]) {
+    const p = runPlan({ start, byId, work: running });
+    assert.deepEqual([p.start, p.alone], [['R-2', 'R-4'], ['R-1', 'R-3']]);
+    const text = planLines(p, running).join('\n');
+    assert.match(text, /how to run: Can run side by side now: R-2, R-4 \(no shared files\); running: \d.*; start: R-2, R-4/);
+    assert.match(text, /\n {2}runs alone: R-1, R-3: add a files list to run it side by side/);
+  }
+  // Only rows with no files, nothing running: the top one starts, alone.
+  const only = [{ id: 'R-1' }, { id: 'R-3' }];
+  const idle = runPlan({ start: only, byId, work: work() });
   assert.deepEqual(idle.start, ['R-1']);
-  // A row below it that lists files waits for it; one that lists none is said to list none.
-  assert.deepEqual([idle.afterSolo, idle.unlisted], [['R-2'], ['R-3']]);
   const quiet = planLines(idle, work()).join('\n');
-  assert.match(quiet, /how to run: R-1: files not listed — runs alone; running: 0 of cap 3; start: R-1/);
-  assert.match(quiet, /R-2: waits for R-1, which lists no files/);
-  assert.match(quiet, /R-3: files not listed — waits until running work finishes, or list its files/);
-  // Something running, even with its files listed: the unlisted top row waits.
-  const busy = work([{ number: 4, rows: ['R-RUN'] }]);
-  const p = runPlan({ start, byId, work: busy });
-  assert.equal(p.free, 2);
+  assert.match(quiet, /how to run: R-1: files not listed — runs alone; running: 0; start: R-1/);
+  assert.match(quiet, /runs alone: R-3: add a files list to run it side by side/);
+  // Something running, even with its files listed: it waits, and says how to stop waiting.
+  const busy = work([{ number: 4, rows: ['R-RUN'], changed: null }]);
+  const p = runPlan({ start: only, byId, work: busy });
   assert.deepEqual(p.start, []);
-  assert.match(planLines(p, busy).join('\n'), /how to run: R-1: files not listed — waits until running work finishes, or list its files; running: 1 of cap 3 \(#4\); start: nothing until running work finishes \(R-1 runs alone\)/);
+  const waits = planLines(p, busy).join('\n');
+  assert.match(waits, /how to run: R-1: files not listed — runs alone; running: 1 \(#4\); start: nothing until running work finishes \(R-1 runs alone\)/);
+  assert.match(waits, /runs alone: R-1, R-3: add a files list to run it side by side/);
 });
 
-test('runPlan: running work whose files are not known blocks every side-by-side start, and is named', () => {
-  const byId = new Map([R('R-1', { files: ['a'] }), R('R-2', { files: ['b'] }), R('R-OLD')].map((r) => [r.id, r]));
+test('runPlan: running work is unknown, and blocks side-by-side starts, only with no row files and no changed file that can be read', () => {
+  const byId = new Map([R('R-1', { files: ['a'] }), R('R-2', { files: ['b'] }), R('R-OLD'), R('R-LISTED', { files: ['q'] })].map((r) => [r.id, r]));
   const start = [{ id: 'R-1' }, { id: 'R-2' }];
-  // A pull request whose row lists no files, one that names no row, and a helper worktree with no pull request.
   for (const [running, named] of [
-    [work([{ number: 5, rows: ['R-OLD'] }]), '#5 \\(R-OLD\\)'],
-    [work([{ number: 6, rows: [] }]), '#6'],
-    [work([], [{ branch: 'wt-x', path: '/w/x', rows: ['R-OLD'] }]), 'worktree wt-x \\(R-OLD\\)'],
+    // A pull request whose row lists no files, with its changed files unread.
+    [work([{ number: 5, rows: ['R-OLD'], changed: null }]), '#5 \\(R-OLD\\): its row lists no files and its changed files could not be read'],
+    // One that names no row and has changed nothing yet; a helper worktree in the same state.
+    [work([{ number: 6, rows: [], changed: [] }]), '#6: it names no row and it has changed nothing yet'],
+    [work([], [{ branch: 'wt-x', path: '/w/x', rows: ['R-OLD'], changed: [] }]), 'worktree wt-x \\(R-OLD\\): its row lists no files and it has changed nothing yet'],
+    // A worktree git could not read at all is unknown whatever its row lists.
+    [work([], [{ branch: 'wt-b', path: '/w/b', rows: ['R-LISTED'], reason: 'git could not read it', changed: null, unreadable: true }]), 'worktree wt-b \\(R-LISTED\\): git could not read it'],
     [{ ...work(), why: 'worktrees not read: boom' }, 'helper worktrees \\(they could not be read\\)'],
   ]) {
     const p = runPlan({ start, byId, work: running });
     assert.deepEqual(p.start, [], named);
-    assert.match(planLines(p, running).join('\n'), new RegExp(`how to run: can't show these share nothing: ${named} lists no files; running: .*; start: nothing beside it until that work finishes, or it lists its files`));
+    assert.match(planLines(p, running).join('\n'), new RegExp(`how to run: can't show these share nothing: ${named}; running: .*; start: nothing beside it until it changes a file, lists its files, or finishes`));
   }
   // A row a worktree is already building is never offered, even if the rest were safe.
-  const p = runPlan({ start, byId, work: work([], [{ branch: 'wt-1', path: '/w/1', rows: ['R-1'] }]) });
+  const p = runPlan({ start, byId, work: work([], [{ branch: 'wt-1', path: '/w/1', rows: ['R-1'], changed: ['a'] }]) });
   assert.ok(!p.sideBySide.includes('R-1') && !p.start.includes('R-1'));
+  assert.deepEqual(p.start, ['R-2']);
 });
 
-test('runPlan: at the cap nothing new starts; with the open pull requests not read nothing is offered', () => {
-  const byId = new Map([R('R-1', { files: ['a'] }), R('R-2', { files: ['b'] }), R('R-R', { files: ['r'] })].map((r) => [r.id, r]));
+test('runPlan: running work\'s file set is its row files plus what it has changed so far; a set from changes is said to be able to grow', () => {
+  const byId = new Map([R('R-1', { files: ['a'] }), R('R-2', { files: ['src/x.mjs'] }), R('R-3', { files: ['lib'] }), R('R-4', { files: ['extra.mjs'] }), R('R-OLD'), R('R-RUN', { files: ['r'] })].map((r) => [r.id, r]));
+  const start = [{ id: 'R-1' }, { id: 'R-2' }, { id: 'R-3' }, { id: 'R-4' }];
+  const running = work(
+    // #7 names no row: known by its changed files. #8's row lists files, and it has also changed one more.
+    [{ number: 7, rows: [], changed: ['src/x.mjs'] }, { number: 8, rows: ['R-RUN'], changed: ['r', 'extra.mjs'] }],
+    // A helper worktree with no pull request, whose row lists no files: known by what it has changed so far.
+    [{ branch: 'wt-y', path: '/w/y', rows: ['R-OLD'], reason: null, changed: ['lib/y.mjs'] }],
+  );
+  const p = runPlan({ start, byId, work: running });
+  assert.deepEqual(p.unknown, []);
+  assert.deepEqual(p.start, ['R-1'], 'the old rule blocked every start beside such a worktree');
+  assert.deepEqual(p.clash, [{ id: 'R-2', file: 'src/x.mjs', with: '#7' }, { id: 'R-3', file: 'lib', with: 'worktree wt-y' }, { id: 'R-4', file: 'extra.mjs', with: '#8' }]);
+  // Only the sets that rest on changes so far can grow; #8's row lists its files.
+  assert.deepEqual(p.grows, ['#7', 'worktree wt-y']);
+  const text = planLines(p, running).join('\n');
+  assert.match(text, /how to run: Can run side by side now: R-1 \(no shared files\); running: 3 \(#7, #8, worktree wt-y\); start: R-1/);
+  assert.match(text, /\(file set taken from changes so far: #7, worktree wt-y; it can grow, and a collision then shows as a merge conflict\)/);
+  // A row with files listed and its changes unread is known by its row, as before; nothing is said to grow.
+  const listed = runPlan({ start, byId, work: work([{ number: 8, rows: ['R-RUN'], changed: null }]) });
+  assert.deepEqual([listed.unknown, listed.grows, listed.start], [[], [], ['R-1', 'R-2', 'R-3', 'R-4']]);
+});
+
+test('the one hold: an overloaded machine (load above 1 per core) empties the start list and says so with the numbers', async () => {
+  const os = (load, cores) => ({ loadavg: () => [load, 1, 1], cpus: () => Array.from({ length: cores }, () => ({})) });
+  assert.deepEqual(machineLoad(os(9.456, 8)), { load: 9.46, cores: 8, over: true });
+  assert.deepEqual(machineLoad(os(8, 8)), { load: 8, cores: 8, over: false }, 'exactly 1 per core is not over');
+  assert.equal(machineLoad(os(2, 8)).over, false);
+  // Where load can't be read (Windows gives 0s), or the read throws, nothing is held.
+  assert.equal(machineLoad(os(0, 8)), null);
+  assert.equal(machineLoad({ loadavg: () => { throw new Error('no'); }, cpus: () => [] }), null);
+  assert.equal(machineLoad({ loadavg: () => [3], cpus: () => [] }), null);
+  const byId = new Map([R('R-1', { files: ['a'] }), R('R-2', { files: ['b'] })].map((r) => [r.id, r]));
   const start = [{ id: 'R-1' }, { id: 'R-2' }];
-  const four = work([1, 2, 3, 4].map((n) => ({ number: n, rows: ['R-R'] })));
-  const full = runPlan({ start, byId, work: four });
-  assert.equal(full.free, 0);
-  assert.deepEqual(full.start, []);
-  assert.match(planLines(full, four).join('\n'), /running: 4 of cap 3 \(#1, #2, #3, #4\); start: nothing new until one merges \(at the cap of 3\)/);
-  const unknown = runPlan({ start, byId, work: null });
+  const held = runPlan({ start, byId, work: work(), load: machineLoad(os(9.5, 8)) });
+  assert.deepEqual(held.start, []);
+  assert.deepEqual(held.hold, { load: 9.5, cores: 8 });
+  assert.match(planLines(held, work()).join('\n'), /how to run: Can run side by side now: R-1, R-2 \(no shared files\); running: 0; hold new starts: this machine is overloaded, load 9\.5 on 8 cores; run ready\.mjs again when it drops/);
+  for (const load of [null, machineLoad(os(0, 8)), machineLoad(os(7.9, 8))]) {
+    const p = runPlan({ start, byId, work: work(), load });
+    assert.deepEqual([p.start, p.hold], [['R-1', 'R-2'], null]);
+  }
+  // Through ready() and main(): the machine is read only when an os is given (the command line gives node's).
+  const { root, io } = runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'] });
+  assert.deepEqual((await ready({ root, io })).plan.start, ['R-A', 'R-B']);
+  const busy = await ready({ root, io, load: machineLoad(os(20, 8)) });
+  assert.deepEqual(busy.plan.start, []);
+  assert.equal(JSON.parse(topRecordLine(busy, io.now())).start.length, 0, 'a held look records no row to start, so none counts as idle');
+  const out = [];
+  assert.equal(await main([root], { io, print: (l) => out.push(l), stuckFile: NO_STUCK, os: os(20, 8) }), 0);
+  assert.match(out.join('\n'), /hold new starts: this machine is overloaded, load 20 on 8 cores; run ready\.mjs again when it drops/);
+  const calm = [];
+  assert.equal(await main([root], { io, print: (l) => calm.push(l), stuckFile: NO_STUCK }), 0);
+  assert.match(calm.join('\n'), /start: R-A, R-B/);
+});
+
+test('finish first: open pull requests to review or merge are a line above the start line, never a block on it', async () => {
+  const byId = new Map([R('R-1', { files: ['a'] })].map((r) => [r.id, r]));
+  const p = runPlan({ start: [{ id: 'R-1' }], byId, work: work([{ number: 1, rows: [], changed: ['z'] }, { number: 4, rows: [], changed: ['y'] }]) });
+  const lines = planLines(p, null, { merge: [1], review: [4] });
+  assert.equal(lines[0], '  finish first: merge #1; review #4 (review and merge these before starting more)');
+  assert.match(lines[1], /^ {2}how to run: .*start: R-1$/);
+  assert.deepEqual(p.start, ['R-1']);
+  assert.ok(!planLines(p, null, { merge: [], review: [] }).join('\n').includes('finish first'));
+  // From the report: #1 is ready to merge, #4 has green checks and no review yet.
+  const { root, io } = world();
+  const r = await ready({ root, io });
+  // #1 is ready to merge; #4 was never reviewed and #5's pass is from someone not trusted, so both wait for a review.
+  // Checks still running (#2), a draft (#3), the owner's yes (#6) and the rest are not a review away: not on the line.
+  assert.deepEqual(r.finishFirst, { merge: [1], review: [4, 5] });
+  const text = render(r).join('\n');
+  assert.match(text, /READY TO START\n {2}1\. R-A .*\n {2}finish first: merge #1; review #4, #5 \(review and merge these before starting more\)\n {2}how to run: /);
+  // With GitHub not read there is nothing to name, and no line.
+  assert.ok(!render(await ready({ root, io: fakeIo({ ghDown: true }) })).join('\n').includes('finish first'));
+});
+
+test('runPlan: with the open pull requests not read nothing is offered', () => {
+  const byId = new Map([R('R-1', { files: ['a'] }), R('R-2', { files: ['b'] })].map((r) => [r.id, r]));
+  const unknown = runPlan({ start: [{ id: 'R-1' }, { id: 'R-2' }], byId, work: null });
   assert.deepEqual(unknown.start, []);
   assert.match(planLines(unknown).join('\n'), /running: not known \(open pull requests not read\); start: nothing until the open pull requests can be read/);
 });
@@ -353,7 +437,9 @@ test('rowFromBranch: a row id in a branch name, only when that row exists', () =
   assert.equal(rowFromBranch(null, ids), null);
 });
 
-function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {}, prs = [], landed = [], landedDown = false, heads = {}, ancestors = {} } = {}) {
+// prFiles: { number: [path] }, a pull request's changed files on GitHub; diffs: { worktree: [path] }, a worktree's
+// commits against origin/main. One with no entry can't be read, as when GitHub or git fails.
+function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {}, prs = [], landed = [], landedDown = false, heads = {}, ancestors = {}, prFiles = {}, diffs = {} } = {}) {
   const files = {};
   for (const [id, f] of Object.entries(rowFiles)) files[`docs/blueprint/rows/${id}.yaml`] = row(id, { value: '5', size: 'S' }).replace('receipts: []', `${f ? `files: [${f.join(', ')}]\n` : ''}receipts: []`);
   const root = tempCheckout(files);
@@ -366,6 +452,7 @@ function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {},
     const n = names.find((x) => args[1] === wt(x));
     if (n && args[2] === 'log') return logs[n] === undefined ? { code: 1, stdout: '', stderr: 'no log' } : { code: 0, stdout: logs[n], stderr: '' };
     if (n && args[2] === 'rev-parse') return heads[n] ? { code: 0, stdout: `${heads[n]}\n`, stderr: '' } : { code: 128, stdout: '', stderr: 'fatal' };
+    if (n && args[2] === 'diff' && args[4] === 'origin/main...HEAD') return diffs[n] ? { code: 0, stdout: diffs[n].map((f) => `${f}\n`).join(''), stderr: '' } : { code: 128, stdout: '', stderr: 'fatal: bad revision' };
     if (n && args[2] === 'merge-base') return (ancestors[n] ?? []).includes(args[5]) ? { code: 0, stdout: '', stderr: '' } : { code: 1, stdout: '', stderr: '' };
     return plainGit(args);
   };
@@ -374,34 +461,49 @@ function runningWorld(rowFiles, { worktrees: names = [], states = {}, logs = {},
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('all')) return landedDown ? { code: 1, stdout: '', stderr: 'gh: network down' } : { code: 0, stdout: JSON.stringify(landed.filter((p) => p.headRefName === args[args.indexOf('--head') + 1])), stderr: '' };
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('number,body,author')) return { code: 0, stdout: JSON.stringify(prs.map((p) => ({ number: p.number, body: p.body, author: { login: 'sample-owner' } }))), stderr: '' };
     if (args[0] === 'pr' && args[1] === 'list') return { code: 0, stdout: JSON.stringify(prs.map((p) => ({ number: p.number, headRefOid: 'a'.repeat(40), headRefName: p.branch, baseRefName: 'main', isDraft: true, title: 't', statusCheckRollup: [] }))), stderr: '' };
+    const filesOfPr = args[0] === 'api' ? /\/pulls\/(\d+)\/files/.exec(args.join(' ')) : null;
+    if (filesOfPr) return prFiles[filesOfPr[1]] ? { code: 0, stdout: prFiles[filesOfPr[1]].map((f) => `${JSON.stringify({ status: 'modified', filename: f })}\n`).join(''), stderr: '' } : { code: 1, stdout: '', stderr: 'gh: not found' };
     if (args[0] === 'api' && String(args[1]).startsWith('repos/')) return { code: 0, stdout: JSON.stringify({ default_branch: 'main' }), stderr: '' };
     return plainGh(args);
   };
   return { root, io };
 }
 
-test('ready: running work is the open pull requests but roadmap ticks, plus helper worktrees with work not yet in one, each named', async () => {
-  const { root, io } = runningWorld({ 'R-A': ['src/a.mjs'], 'R-W-2': ['src/b.mjs'], 'R-C': ['src/c.mjs'] }, {
+test('ready: running work is the open pull requests but roadmap ticks, plus helper worktrees with work not yet in one, each with the files it has changed so far', async () => {
+  const { root, io } = runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/x.mjs'], 'R-D': ['src/d.mjs'], 'R-W-2': null, 'R-C': ['src/c.mjs'] }, {
     worktrees: ['bob/r-w-2-work', 'wt-clean', 'wt-in-pr', 'wt-logged'],
-    states: { 'bob/r-w-2-work': { status: ' M x.mjs\n' }, 'wt-in-pr': { ahead: 1 }, 'wt-logged': { ahead: 2 } },
+    states: { 'bob/r-w-2-work': { status: ' M src/x.mjs\n?? notes/\nR  old.mjs -> new.mjs\n' }, 'wt-in-pr': { ahead: 1 }, 'wt-logged': { ahead: 2 } },
     logs: { 'wt-logged': 'Builds C\n\nRow: R-C\n' },
+    diffs: { 'bob/r-w-2-work': ['lib/w.mjs'] },
     prs: [{ number: 7, branch: 'wt-in-pr', body: 'Row: R-OTHER' }, { number: 8, branch: 'bob/tick-R-X-6', body: 'No row: tick' }],
+    prFiles: { 7: ['src/p.mjs'] },
   });
   const r = await ready({ root, io });
   assert.equal(r.github.reachable, true, r.github.why);
-  // #7 counts (#8 is a roadmap tick); the worktree with uncommitted work is R-W-2's by its branch name, the one with
-  // unpushed commits R-C's by their Row: line; the clean one is not running, and #7's worktree is #7.
-  assert.deepEqual(r.running.prs, [{ number: 7, rows: ['R-OTHER'] }]);
-  assert.deepEqual(r.running.worktrees.map((w) => [w.branch, w.rows]), [['bob/r-w-2-work', ['R-W-2']], ['wt-logged', ['R-C']]]);
+  // #7 counts (#8 is a roadmap tick), with its changed files from GitHub; the worktree with uncommitted work is R-W-2's
+  // by its branch name, with its commits against main and its uncommitted changes from git; the one with unpushed
+  // commits is R-C's by their Row: line (git could not read its changes here); the clean one is not running.
+  assert.deepEqual(r.running.prs, [{ number: 7, rows: ['R-OTHER'], changed: ['src/p.mjs'] }]);
+  assert.deepEqual(r.running.worktrees.map((w) => [w.branch, w.rows, w.changed]), [
+    ['bob/r-w-2-work', ['R-W-2'], ['lib/w.mjs', 'src/x.mjs', 'notes/', 'old.mjs', 'new.mjs']],
+    ['wt-logged', ['R-C'], null],
+  ]);
   assert.equal(r.plan.running, 3);
-  // Rows being built in a worktree are in progress, never ready to start; their files are unknown, so nothing starts.
-  assert.deepEqual(r.start.map((x) => x.id), ['R-A']);
+  // Rows being built in a worktree are in progress, never ready to start.
+  assert.deepEqual(r.start.map((x) => x.id), ['R-A', 'R-B', 'R-D']);
   assert.deepEqual(r.inWorktree.map((x) => [x.id, x.branch]), [['R-W-2', 'bob/r-w-2-work'], ['R-C', 'wt-logged']]);
-  assert.deepEqual(r.plan.start, []);
+  // Nothing is unknown: #7 and the R-W-2 worktree by what they changed, the R-C worktree by its row's files. So the
+  // ready rows that share no file with them start beside them; R-B shares a file the worktree has changed.
+  assert.deepEqual(r.plan.unknown, []);
+  assert.deepEqual(r.plan.start, ['R-A', 'R-D']);
+  assert.deepEqual(r.plan.clash, [{ id: 'R-B', file: 'src/x.mjs', with: 'worktree bob/r-w-2-work' }]);
   const text = render(r).join('\n');
-  assert.match(text, /how to run: can't show these share nothing: #7 \(R-OTHER\), worktree bob\/r-w-2-work \(R-W-2\), worktree wt-logged \(R-C\) lists no files; running: 3 of cap 3 \(#7, worktree bob\/r-w-2-work, worktree wt-logged\); start: nothing new until one merges/);
+  assert.match(text, /how to run: Can run side by side now: R-A, R-D \(no shared files\); running: 3 \(#7, worktree bob\/r-w-2-work, worktree wt-logged\); start: R-A, R-D\n/);
+  assert.match(text, /not side by side: R-B shares src\/x\.mjs with worktree bob\/r-w-2-work/);
+  assert.match(text, /\(file set taken from changes so far: #7, worktree bob\/r-w-2-work; it can grow, and a collision then shows as a merge conflict\)/);
   assert.match(text, /in progress: R-W-2 \(worktree bob\/r-w-2-work, no pull request yet\)/);
   assert.ok(!r.start.some((x) => x.id === 'R-W-2'));
+  assert.deepEqual(statusPaths(' M a.mjs\n?? "with space.txt"\nR  x -> y\n\n'), ['a.mjs', 'with space.txt', 'x', 'y']);
 });
 
 test('ready: running work with its files listed lets ready rows run beside it', async () => {
@@ -409,27 +511,52 @@ test('ready: running work with its files listed lets ready rows run beside it', 
     prs: [{ number: 7, branch: 'feat-7', body: 'Row: R-RUN' }],
   });
   const r = await ready({ root, io });
-  assert.match(render(r).join('\n'), /how to run: Can run side by side now: R-A, R-B \(no shared files\); running: 1 of cap 3 \(#7\); start: R-A, R-B\n/);
+  assert.match(render(r).join('\n'), /how to run: Can run side by side now: R-A, R-B \(no shared files\); running: 1 \(#7\); start: R-A, R-B\n/);
 });
 
-test('ready: a helper worktree git cannot read counts as running, is named, and blocks every side-by-side start', async () => {
-  const { root, io } = runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'], 'R-W-3': ['src/w.mjs'] }, {
+test('ready: six ready rows with no shared file all start, beside four pull requests already open', async () => {
+  const rows = { 'R-RUN': ['src/r.mjs'] };
+  for (const n of [1, 2, 3, 4, 5, 6]) rows[`R-N${n}`] = [`src/n${n}.mjs`];
+  const { root, io } = runningWorld(rows, { prs: [11, 12, 13, 14].map((number) => ({ number, branch: `feat-${number}`, body: 'Row: R-RUN' })) });
+  const r = await ready({ root, io });
+  assert.equal(r.plan.running, 4);
+  assert.deepEqual([...r.plan.start].sort(), ['R-N1', 'R-N2', 'R-N3', 'R-N4', 'R-N5', 'R-N6']);
+  assert.doesNotMatch(render(r).join('\n'), /cap|until one merges/);
+});
+
+test('ready: a helper worktree that is truly unknown still blocks every side-by-side start, and is named with why', async () => {
+  // git cannot read it at all: unknown whatever the row its branch names lists.
+  const broken = runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'], 'R-W-3': ['src/w.mjs'] }, {
     worktrees: ['bob/r-w-3-x'], states: { 'bob/r-w-3-x': { broken: true } },
   });
-  const r = await ready({ root, io });
-  assert.deepEqual(r.running.worktrees.map((w) => [w.branch, w.rows, w.reason]), [['bob/r-w-3-x', ['R-W-3'], 'git could not read it']]);
+  const r = await ready(broken);
+  assert.deepEqual(r.running.worktrees.map((w) => [w.branch, w.rows, w.reason, w.unreadable]), [['bob/r-w-3-x', ['R-W-3'], 'git could not read it', true]]);
   assert.equal(r.plan.running, 1);
   assert.deepEqual(r.plan.start, []);
   assert.deepEqual(r.inWorktree.map((x) => x.id), ['R-W-3']); // the row it is building, from its branch name, is never offered
-  assert.match(render(r).join('\n'), /how to run: can't show these share nothing: bob\/r-w-3-x \(R-W-3\): git could not read it lists no files; running: 1 of cap 3 \(worktree bob\/r-w-3-x\); start: nothing beside it/);
+  assert.match(render(r).join('\n'), /how to run: can't show these share nothing: worktree bob\/r-w-3-x \(R-W-3\): git could not read it; running: 1 \(worktree bob\/r-w-3-x \(git could not read it\)\); start: nothing beside it until it changes a file, lists its files, or finishes/);
+  // No row, and its commits against main can't be read: nothing says what it touches.
+  const noDiff = await ready(runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'] }, { worktrees: ['wt-new'], states: { 'wt-new': { ahead: 1 } } }));
+  assert.deepEqual(noDiff.plan.start, []);
+  assert.deepEqual(noDiff.plan.unknown, ['worktree wt-new: it names no row and its changed files could not be read']);
+  // No row, unpushed commits that change no file against main: nothing changed yet.
+  const empty = await ready(runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'] }, { worktrees: ['wt-new'], states: { 'wt-new': { ahead: 1 } }, diffs: { 'wt-new': [] } }));
+  assert.deepEqual(empty.plan.start, []);
+  assert.deepEqual(empty.plan.unknown, ['worktree wt-new: it names no row and it has changed nothing yet']);
+  // The same worktree once it has changed a file: known, and the ready rows start beside it.
+  const known = await ready(runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'] }, { worktrees: ['wt-new'], states: { 'wt-new': { ahead: 1 } }, diffs: { 'wt-new': ['src/other.mjs'] } }));
+  assert.deepEqual(known.plan.start, ['R-A', 'R-B']);
 });
 
 test('knownFilesOf: a pattern is not a path, so a row listing one counts as listing no files', () => {
   assert.deepEqual(knownFilesOf({ files: ['src/*.mjs', 'docs'] }), []);
   assert.deepEqual(knownFilesOf({ files: ['src/a.mjs', 'docs/'] }), ['src/a.mjs', 'docs/']);
   const byId = new Map([R('R-1', { files: ['src/a.mjs'] }), R('R-RUN', { files: ['src/*.mjs'] })].map((x) => [x.id, x]));
-  const running = work([{ number: 4, rows: ['R-RUN'] }]);
-  assert.deepEqual(runPlan({ start: [{ id: 'R-1' }], byId, work: running }).unknown, ['#4 (R-RUN)']);
+  const running = work([{ number: 4, rows: ['R-RUN'], changed: null }]);
+  assert.deepEqual(runPlan({ start: [{ id: 'R-1' }], byId, work: running }).unknown, ['#4 (R-RUN): its row lists no files and its changed files could not be read']);
+  // With its changed files read, they are its file set.
+  const read = runPlan({ start: [{ id: 'R-1' }], byId, work: work([{ number: 4, rows: ['R-RUN'], changed: ['src/b.mjs'] }]) });
+  assert.deepEqual([read.unknown, read.start, read.grows], [[], ['R-1'], ['#4']]);
 });
 
 test('ready: a leftover worktree counts as landed only when provable: merged, HEAD within its head commit, nothing uncommitted', async () => {
@@ -473,12 +600,18 @@ test('ready: a leftover worktree counts as landed only when provable: merged, HE
   const text = render(r).join('\n');
   assert.match(text, /leftover copies \(landed, nothing unsaved\): wt-landed \(#50 merged\)/);
   assert.doesNotMatch(text, /safe to remove/);
-  assert.match(text, /can't show these share nothing: wt-dirty: uncommitted changes after #51 merged, bob\/r-w-4-more \(R-W-4\): commits after #52 merged, wt-closed: #53 closed without merging, bob\/r-w-5-rework \(R-W-5\): commits after #54 closed without merging, wt-nosha: can't compare with #55: GitHub gave no head commit lists no files/);
+  // Those whose row lists files are known by it; the three with no row, and changes git could not read here, block.
+  assert.match(text, /can't show these share nothing: worktree wt-dirty: it names no row and its changed files could not be read; worktree wt-closed: it names no row and its changed files could not be read; worktree wt-nosha: it names no row and its changed files could not be read; running: 5 \(worktree wt-dirty \(uncommitted changes after #51 merged\), worktree bob\/r-w-4-more \(commits after #52 merged\), worktree wt-closed \(#53 closed without merging\), worktree bob\/r-w-5-rework \(commits after #54 closed without merging\), worktree wt-nosha \(can't compare with #55: GitHub gave no head commit\)\); start: nothing beside it/);
+  // With what each has changed read from git, none is unknown: the ready rows that share no file with them start.
+  const read = await ready(runningWorld(rows, { ...opts, diffs: { 'wt-dirty': [], 'wt-closed': ['src/b.mjs'], 'wt-nosha': ['docs/n.md'] } }));
+  assert.deepEqual(read.plan.unknown, []);
+  assert.deepEqual(read.plan.start, ['R-A']);
+  assert.deepEqual(read.plan.clash, [{ id: 'R-B', file: 'src/b.mjs', with: 'worktree wt-closed' }]);
   // An ancestor of the merged head is landed too; only the landed copy left: nothing runs, the ready rows start.
   const only = await ready(runningWorld(rows, { ...opts, worktrees: ['wt-landed', 'bob/r-w-4-more'], heads: { 'wt-landed': S('a'), 'bob/r-w-4-more': S('d') }, ancestors: { 'bob/r-w-4-more': [S('c')] } }));
   assert.deepEqual(only.running.leftover.map((x) => x.branch), ['wt-landed', 'bob/r-w-4-more']);
   assert.equal(only.plan.running, 0);
-  assert.deepEqual(only.plan.start, ['R-A', 'R-B', 'R-W-4']);
+  assert.deepEqual(only.plan.start, ['R-A', 'R-B', 'R-W-4', 'R-W-5'], 'all four: the list no longer stops at 3');
   // The lookup fails: it still counts, named with why.
   const down = await ready(runningWorld(rows, { ...opts, worktrees: ['wt-landed'], landedDown: true }));
   assert.deepEqual(down.running.worktrees.map((w) => w.branch), ['wt-landed']);

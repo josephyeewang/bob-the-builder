@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
-import { KINDS, NO_CHECKS_MIN, UNREVIEWED_HOURS, READY_HOURS, ago, asJson, describe, main, newlyStuck, nextStuck, readStuck, writeStuck } from './stuck.mjs';
+import { KINDS, NO_CHECKS_MIN, UNREVIEWED_HOURS, READY_MIN, ago, asJson, describe, main, newlyStuck, nextStuck, readStuck, writeStuck } from './stuck.mjs';
 import { nativeConfig, parseRepos, readRepos, stuckFile } from './config.mjs';
 
 const T0 = new Date('2026-12-16T10:00:00Z');
@@ -12,7 +12,7 @@ const at = (min) => new Date(T0.getTime() + min * 60_000);
 const see = (kind, o = {}) => ({ repo: 'acme/app', pr: 4, title: 'Adds export', head: 'a'.repeat(40), kind, ...o });
 
 test('the clock starts on the first run that sees it, and a pull request is stuck only past its kind\'s limit', () => {
-  assert.deepEqual([UNREVIEWED_HOURS, NO_CHECKS_MIN, READY_HOURS], [1, 10, 4]);
+  assert.deepEqual([UNREVIEWED_HOURS, NO_CHECKS_MIN, READY_MIN], [1, 10, 30]);
   assert.deepEqual(Object.keys(KINDS).sort(), ['no-checks', 'ready', 'unreviewed'], 'nothing about sessions or failing checks');
   const r1 = nextStuck({ before: { items: [] }, seen: [see('unreviewed')], now: T0 });
   assert.equal(r1.items[0].since, T0.toISOString());
@@ -35,9 +35,12 @@ test('the clock starts on the first run that sees it, and a pull request is stuc
   assert.equal(nextStuck({ before: r3, seen: [], failed: new Set(['acme/app']), now: at(70) }).items.length, 1);
   assert.deepEqual(nextStuck({ before: r3, seen: [], failed: new Set(['acme/other']), now: at(70) }).items, []);
   // The other two kinds.
-  const ready = nextStuck({ before: nextStuck({ before: { items: [] }, seen: [see('ready')], now: T0 }), seen: [see('ready')], now: at(4 * 60) });
+  // Ready to merge is stuck after 30 minutes (the owner's number, 1 Jan 2027), not before.
+  const readyFirst = nextStuck({ before: { items: [] }, seen: [see('ready')], now: T0 });
+  assert.equal(nextStuck({ before: readyFirst, seen: [see('ready')], now: at(29) }).items[0].stuck, false);
+  const ready = nextStuck({ before: readyFirst, seen: [see('ready')], now: at(30) });
   assert.equal(ready.items[0].stuck, true);
-  assert.match(ready.items[0].reason, /green and reviewed, but not merged within 4 hours/);
+  assert.match(ready.items[0].reason, /green and reviewed, but not merged within 30 minutes/);
   const none = nextStuck({ before: nextStuck({ before: { items: [] }, seen: [see('no-checks')], now: T0 }), seen: [see('no-checks')], now: at(10) });
   assert.equal(none.items[0].stuck, true);
   // A pull request whose state this run could not read keeps its clock (it is not dropped and started again).
@@ -55,7 +58,8 @@ test('stuck.mjs says it in plain English, or "Nothing stuck.", and warns when th
   assert.match(lines[0], /has not recorded anything yet/);
   assert.equal(lines[1], 'Nothing stuck.');
   const first = nextStuck({ before: { items: [] }, seen: [see('unreviewed'), see('ready', { pr: 5, title: 'Fix' })], now: T0 });
-  writeStuck(file, nextStuck({ before: first, seen: [see('unreviewed'), see('ready', { pr: 5, title: 'Fix' })], now: at(150) }));
+  // #5 became ready on a new commit only now, so its clock has just started: not stuck yet, and not printed.
+  writeStuck(file, nextStuck({ before: first, seen: [see('unreviewed'), see('ready', { pr: 5, title: 'Fix', head: 'b'.repeat(40) })], now: at(150) }));
   const out = [];
   main([], { file, now: at(160), print: (l) => out.push(l) });
   assert.deepEqual(out, ['1 pull request(s) stuck:', '- acme/app#4 "Adds export": open more than 1 hour with no bob/review result (for 3 hours). https://github.com/acme/app/pull/4']);
