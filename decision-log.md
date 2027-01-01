@@ -1109,3 +1109,24 @@ Owner's words (2026-12-31): "sure do what you htink is best". This answered the 
 **What it does not do.** It does not judge whether a report is honest: a product that saves a report claiming a live run it never made will show as run. It reads only reports saved in the repo, so a check that runs on a server and saves nothing to the repo shows as no run until it does.
 
 **What would change it:** products whose checks cannot save a report to the repo, which would call for a second source for the line; or the owner changing the exit test.
+
+### D-067: The front door reports on one board, the same streams in the same order
+
+**Date:** 2027-01-01
+
+Owner's words (2027-01-01, Bob main session): "for a project, one tab orchestrates it all but the tab eneds to playback the various streams of work in a consistent easy to udnrestand way so taht its not giving random updates across multipel sub-streams that make it impossible to follow. probably worth incorproating into defaualt orchestrate instead of it being custom to thta project? pls investigate and maek a call / feel free to improve it".
+
+**What happened.** Rule 35 gave the owner one tab to talk to and said nothing about how that tab reports. One project's front door ran six streams at once and told the owner about each as it moved. The owner, in that project: "feels like im getting 4-5 random updates on different streams all the time at random times, very painful to keep track of". That front door then wrote its own rule (one board, the same streams in the same order, at fixed times), and its first list of streams drew three more questions from the owner: where the stream on the overall approach was, what one stream's name meant, and whether another reached further than he had asked.
+
+**Decision:** the rule becomes Bob's default, as a new part of Rule 35, with those three corrections built in.
+
+- **The streams are named once**, in the project's `.bob/streams.md` (template `templates/bob-streams.md`; the front door writes it the first time more than one stream runs at once). Seven at most. Each is named for its outcome in the owner's words, with one line on what it covers and where it ends. The first is always the overall goal and finish line. A check or a measurement sits with the stream it measures. Every open piece of work is in exactly one stream.
+- **The board** lists every stream, in that order, every time, with the same four lines each (stands, changed, next, waiting on). A stream with nothing new says "no change". What is waiting on the owner comes first.
+- **When:** when the owner asks, at session start, when a stream reaches its finish line, and at times of day the owner picks while work runs across days (twice a day until they say otherwise).
+- **Between boards:** one line at most, starting with the stream's name; the front door breaks in only for a decision that is the owner's or something broken that the owner would see.
+
+**Why these choices.** A list kept in a file survives a restart or a new session, so the streams and their order do not change from one report to the next. The file holds the list only: status stays in the Blueprint (D-059), so there is still one place that says where things stand. A cap of seven keeps the board to one screen. Listing a quiet stream as "no change" lets the owner tell "nothing moved" from "forgotten". The file is written when first needed, not by `bob-init.sh`, so a project with one stream of work gets no empty file.
+
+**What it does not do.** It is wording the front door follows (`PROSE`); no script builds or checks the board. Timed boards need the AI's own timer where it has one; without one the board comes at session start and on request.
+
+**What would change it:** boards that drift from the file in practice, which would call for a script that prints the board from the streams file and the Blueprint; or the owner finding seven streams too many or too few.
