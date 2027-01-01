@@ -10,7 +10,7 @@
 // What counts as stuck, each timed from the first run of the timer that saw it (a new commit starts the clock again):
 //   - open more than UNREVIEWED_HOURS hours with no bob/review result on its head (checks still running included);
 //   - no checks at all for more than NO_CHECKS_MIN minutes (not counted for a timer run with --allow-no-checks);
-//   - green checks and a counting review pass, but not merged within READY_HOURS hours.
+//   - green checks and a counting review pass, but not merged within READY_MIN minutes.
 // Only what Claude Code's own agent view does not show: sessions waiting, failed or stopped, and pull requests with
 // failing checks, are left to it.
 // A repository the timer could not read keeps what it had; a pull request that is no longer in one of these states
@@ -25,7 +25,8 @@ import { pastTime } from '../../shared/still-waiting.mjs';
 
 export const UNREVIEWED_HOURS = 1;
 export const NO_CHECKS_MIN = 10;
-export const READY_HOURS = 4;
+// 30 minutes is the owner's number (1 Jan 2027, down from 4 hours), not a measurement: ready work should merge at once.
+export const READY_MIN = 30;
 export const STALE_HOURS = 2;
 const MINUTE_MS = 60_000;
 
@@ -33,7 +34,7 @@ const MINUTE_MS = 60_000;
 export const KINDS = Object.freeze({
   unreviewed: { after: UNREVIEWED_HOURS * 60 * MINUTE_MS, reason: `open more than ${UNREVIEWED_HOURS} hour${UNREVIEWED_HOURS === 1 ? '' : 's'} with no bob/review result` },
   'no-checks': { after: NO_CHECKS_MIN * MINUTE_MS, reason: 'no checks have run on it at all' },
-  ready: { after: READY_HOURS * 60 * MINUTE_MS, reason: `green and reviewed, but not merged within ${READY_HOURS} hours` },
+  ready: { after: READY_MIN * MINUTE_MS, reason: `green and reviewed, but not merged within ${READY_MIN} minutes` },
 });
 
 const keyOf = (i) => `${i.repo}#${i.pr}@${i.head}:${i.kind}`;

@@ -13,6 +13,10 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 
 import { join } from 'node:path';
 import { duration, localDay, percent } from './common.mjs';
 import { isoWeek } from './touches.mjs';
+import { OVER_MS } from './maximizer.mjs';
+
+/** The line a merge's wait was counted against on pages saved before 1 Jan 2027 (they keep no readyWaitOverMs). */
+export const OLD_OVER_MS = 4 * 3_600_000;
 
 const SAVED = /^scorecard-(?:\d{4}-\d{2}-full|\d{4}-W\d{2}-light)(?:-[A-Za-z0-9_.-]+)?\.json$/;
 export const kindOf = (light) => (light ? 'light' : 'full');
@@ -81,7 +85,12 @@ export function trendLines(prev, cur) {
   num('Repeats in the audit ledger', p.ledgerRepeats, c.ledgerRepeats);
   num('Repeats in the lessons lists', p.lessonRepeats, c.lessonRepeats);
   if (Number.isFinite(p.mergeWaitMedianMs) && Number.isFinite(c.mergeWaitMedianMs)) out.push(`Merge wait (median): ${duration(p.mergeWaitMedianMs)} → ${duration(c.mergeWaitMedianMs)}.`);
-  num('Merges that waited over 4 hours after ready, no named reason', p.readyWaitOver, c.readyWaitOver);
+  // Each page keeps the line it counted waits against (readyWaitOverMs); a page saved before that was kept counted at
+  // 4 hours. Two pages counted against different lines are not compared: the numbers are not the same measure.
+  const was = Number.isFinite(p.readyWaitOverMs) ? p.readyWaitOverMs : OLD_OVER_MS;
+  const now = Number.isFinite(c.readyWaitOverMs) ? c.readyWaitOverMs : OVER_MS;
+  if (was === now) num(`Merges that waited over ${duration(now)} after ready, no named reason`, p.readyWaitOver, c.readyWaitOver);
+  else if (Number.isFinite(p.readyWaitOver) && Number.isFinite(c.readyWaitOver)) out.push(`Merges that waited after ready, no named reason: not comparable (the earlier page counted waits over ${duration(was)}: ${p.readyWaitOver}; this one counts waits over ${duration(now)}: ${c.readyWaitOver}).`);
   num('Rows built twice', p.duplicateBuilds, c.duplicateBuilds);
   num('Go to live (median days)', p.goToLiveMedianDays, c.goToLiveMedianDays);
   pct('Lessons made into checks', p.intoChecks, c.intoChecks);
