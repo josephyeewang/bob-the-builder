@@ -153,7 +153,7 @@ Which? (1 / 2 / 3 / 4)
 ### Step 6 — Confirm and run
 
 After user picks:
-- If Same / Complementary / Full → run sequentially per `_aggregation.md`
+- If Same / Complementary / Full → run per `modes/audit.md` A7.1, then aggregate per `_aggregation.md`
 - If Custom → ask which lenses (numbers, bands, or named), confirm, then run
 
 ## First-audit experience (no history)
