@@ -173,6 +173,6 @@ Standard lens sidecar (see README schema) plus:
 
 ## Cross-lens handoff
 
-- **Upstream:** L06 (Supply Chain & Configuration) — same instinct, different surface: L06 covers the product's dependencies, L38 covers the agent's extensions.
+- **Upstream:** L04 (Security; its report is read in setup), L06 (Supply Chain & Configuration) — same instinct, different surface: L06 covers the product's dependencies, L38 covers the agent's extensions.
 - **Downstream:** L04 (Security & Threat Surface) — its AI/agent attack classes (method step 9) apply to any agent capability this lens finds; L05 (Data Protection) for anything crossing a privacy zone.
 - **Adjacent:** L13 (AI Interaction & Safety) — L13 audits how the *product's* AI behaves toward users; L38 audits what the *builder's* agent has been given.
