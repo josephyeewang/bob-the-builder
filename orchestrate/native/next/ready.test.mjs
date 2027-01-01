@@ -656,7 +656,23 @@ test('ready: a helper worktree that is truly unknown still blocks every side-by-
   // No row, and its commits against main can't be read: nothing says what it touches.
   const noDiff = await ready(runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'] }, { worktrees: ['wt-new'], states: { 'wt-new': { ahead: 1 } } }));
   assert.deepEqual(noDiff.plan.start, []);
-  assert.deepEqual(noDiff.plan.unknown, ['worktree wt-new: it names no row and its changed files could not be read']);
+  assert.deepEqual(noDiff.plan.unknown, ['worktree wt-new: it names no row and its commits could not be read']);
+  // Its row lists files, its commits against main can't be read, but git status named an uncommitted file outside the
+  // row's list: that file is held too (it used to be thrown away with the failed read), and the failed read is named.
+  const partial = await ready(runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'], 'R-W-3': ['src/w.mjs'] }, {
+    worktrees: ['bob/r-w-3-x'], states: { 'bob/r-w-3-x': { status: ' M src/b.mjs\n?? notes.md\n', ahead: 1 } },
+  }));
+  assert.deepEqual(partial.running.worktrees.map((w) => [w.changed, w.uncommitted]), [[null, ['src/b.mjs', 'notes.md']]]);
+  assert.deepEqual([partial.plan.unknown, partial.plan.partial, partial.plan.start], [[], ['worktree bob/r-w-3-x'], ['R-A']]);
+  assert.deepEqual(partial.plan.clash, [{ id: 'R-B', file: 'src/b.mjs', with: 'worktree bob/r-w-3-x' }]);
+  const partialText = render(partial).join('\n');
+  assert.match(partialText, /not side by side: R-B shares src\/b\.mjs with worktree bob\/r-w-3-x/);
+  assert.match(partialText, /\(commits not read: worktree bob\/r-w-3-x: git could not compare it with the default branch, so only its row's files and its uncommitted changes are held; a file it has committed outside them is not seen\)/);
+  // With both reads good nothing is said, and the entry carries no uncommitted list.
+  const whole = await ready(runningWorld({ 'R-A': ['src/a.mjs'], 'R-W-3': ['src/w.mjs'] }, { worktrees: ['bob/r-w-3-x'], states: { 'bob/r-w-3-x': { status: ' M src/w.mjs\n' } }, diffs: { 'bob/r-w-3-x': [] } }));
+  assert.ok(!('uncommitted' in whole.running.worktrees[0]));
+  assert.deepEqual(whole.plan.partial, []);
+  assert.doesNotMatch(render(whole).join('\n'), /commits not read/);
   // No row, unpushed commits that change no file against main: nothing changed yet.
   const empty = await ready(runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'] }, { worktrees: ['wt-new'], states: { 'wt-new': { ahead: 1 } }, diffs: { 'wt-new': [] } }));
   assert.deepEqual(empty.plan.start, []);
@@ -720,7 +736,7 @@ test('ready: a leftover worktree counts as landed only when provable: merged, HE
   assert.match(text, /leftover copies \(landed, nothing unsaved\): wt-landed \(#50 merged\)/);
   assert.doesNotMatch(text, /safe to remove/);
   // Those whose row lists files are known by it; the three with no row, and changes git could not read here, block.
-  assert.match(text, /can't show these share nothing: worktree wt-dirty: it names no row and its changed files could not be read; worktree wt-closed: it names no row and its changed files could not be read; worktree wt-nosha: it names no row and its changed files could not be read; running: 5 \(worktree wt-dirty \(uncommitted changes after #51 merged\), worktree bob\/r-w-4-more \(commits after #52 merged\), worktree wt-closed \(#53 closed without merging\), worktree bob\/r-w-5-rework \(commits after #54 closed without merging\), worktree wt-nosha \(can't compare with #55: GitHub gave no head commit\)\); start: nothing beside it/);
+  assert.match(text, /can't show these share nothing: worktree wt-dirty: it names no row and its commits could not be read; worktree wt-closed: it names no row and its commits could not be read; worktree wt-nosha: it names no row and its commits could not be read; running: 5 \(worktree wt-dirty \(uncommitted changes after #51 merged\), worktree bob\/r-w-4-more \(commits after #52 merged\), worktree wt-closed \(#53 closed without merging\), worktree bob\/r-w-5-rework \(commits after #54 closed without merging\), worktree wt-nosha \(can't compare with #55: GitHub gave no head commit\)\); start: nothing beside it/);
   // With what each has changed read from git, none is unknown: the ready rows that share no file with them start.
   const read = await ready(runningWorld(rows, { ...opts, diffs: { 'wt-dirty': [], 'wt-closed': ['src/b.mjs'], 'wt-nosha': ['docs/n.md'] } }));
   assert.deepEqual(read.plan.unknown, []);

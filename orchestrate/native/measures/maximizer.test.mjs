@@ -324,6 +324,32 @@ test('ready work left idle: judged against the start list ready.mjs recorded; ro
   assert.deepEqual(readTopRecords(`${JSON.stringify({ at: at(2, 8), repo: 'o/r', top: null, ready: [] })}\n`, NOW).records[0].start, null);
 });
 
+test('ready work left idle: a line is read as older by its shape (no in-progress field), never by its date, and the page says which days', () => {
+  // Both lines are dated after 1 Jan 2027. The first came from the older ready.mjs (no inProgress field, as it wrote
+  // them until the new code merged); the second from the new one. Read through readTopRecords, as the scorecard does.
+  const jan = (day, hour) => new Date(2027, 0, day, hour).toISOString();
+  const text = [
+    { at: jan(5, 9), repo: 'o/r', top: 'R-1', ready: ['R-1', 'R-2'], start: ['R-1'], prsKnown: true },
+    { at: jan(6, 9), repo: 'o/r', top: 'R-1', start: ['R-1', 'R-2'], inProgress: ['R-2'], prsKnown: true },
+  ].map((x) => JSON.stringify(x)).join('\n');
+  const now = new Date(2027, 0, 10, 12);
+  const { records, bad } = readTopRecords(text, now);
+  assert.equal(bad, 0);
+  assert.deepEqual(records.map((x) => x.inProgress), [null, ['R-2']]);
+  const r = idleReady(records, [], { repo: 'o/r', from: new Date(2027, 0, 1), to: now });
+  assert.deepEqual(r.days.map((d) => [d.day, d.older, d.idle]), [['2027-01-05', true, ['R-1']], ['2027-01-06', false, ['R-1']]]);
+  const page = renderKeepsGoing({ keep: { wait: null, dups: null, live: null, idle: r, days: 31, topFile: '/f' } }).join('\n');
+  assert.match(page, /\nJudged from a look written by the older ready\.mjs \(its line has no in-progress field: its start list stopped at 3 per project and it recorded no rows in progress\): 2027-01-05\.\n/);
+  assert.match(page, /a line with no in-progress field was written by the older ready\.mjs, whose list stopped at 3 per project, so a day judged from one could count at most 3/);
+  assert.match(page, /a line with no in-progress field does not record this, whatever its date/);
+  assert.doesNotMatch(page, /before 1 Jan 2027|lines written before/);
+  // A day whose every look has the field says nothing of older lines; one older look among newer ones still names the day.
+  const newer = idleReady(records.slice(1), [], { repo: 'o/r', from: new Date(2027, 0, 1), to: now });
+  assert.doesNotMatch(renderKeepsGoing({ keep: { wait: null, dups: null, live: null, idle: newer, days: 31, topFile: '/f' } }).join('\n'), /Judged from a look written by the older/);
+  const mixed = idleReady([{ ...records[0], at: Date.parse(jan(6, 8)) }, records[1]], [], { repo: 'o/r', from: new Date(2027, 0, 1), to: now });
+  assert.deepEqual(mixed.days.map((d) => [d.day, d.older]), [['2027-01-06', true]]);
+});
+
 test('ready work left idle: no ceiling of 3: every listed row that nothing started counts, whatever else was open or opened', () => {
   const rec = (day, hour, start) => ({ at: Date.parse(at(day, hour)), repo: 'o/r', top: start[0], ready: start, start, prsKnown: true });
   const six = ['R-a', 'R-b', 'R-c', 'R-d', 'R-e', 'R-f'];
