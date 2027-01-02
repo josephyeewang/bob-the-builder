@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS, WORKER_TURN, WORKER_START, HELPER_COMMITS } from './generate.mjs';
+import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS, WORKER_TURN, WORKER_START, WORKER_TRUTH, HELPER_COMMITS } from './generate.mjs';
 import { WORKER_JOB, WORKER_RULES, WORKER_REPORT } from '../../modules/M5-review-audit/worker-prompt.mjs';
 import { LEAD_WORDING, PLAN_FORMAT, HANDOFF_WORDING } from '../../modules/M3-lead/lead-wording.mjs';
 
@@ -15,6 +15,11 @@ test('worker rules: Bob\'s worker wording copied whole, plus never merge, never 
   const t = workerRules();
   for (const s of [WORKER_JOB, ...WORKER_RULES, HELPER_COMMITS, WORKER_REPORT, ...WORKER_LIMITS]) assert.ok(t.includes(s), s);
   for (const re of [/Never merge a pull request/, /Never push to main/, /\.github\/workflows\//, /open one pull request, and stop/]) assert.match(t, re);
+  // Who merges today: the front door (the main tab), not the parked layer's merge gate.
+  assert.match(t, /Merging is the front door's job \(the main tab\), after review/);
+  assert.doesNotMatch(t, /merge gate/);
+  assert.match(t, /Never force-push/);
+  assert.match(t, /default branch/);
 });
 
 test('worker rules: run tests through the test-summary wrapper, read its file, and stop on a block (D-048)', () => {
@@ -43,6 +48,21 @@ test('worker rules: read the owner\'s grants first and carry the card\'s Row lin
   assert.match(WORKER_START, /\.bob\/grants\.md/);
   assert.match(WORKER_START, /never widen these hard limits/);
   assert.match(WORKER_START, /`Row: R-…` line, or a `No row: <reason>` line/);
+  assert.match(WORKER_START, /the merge ticks that roadmap row from it/);
+});
+
+test('worker rules: "the blueprint" is the one file .bob/truth.json names (D-059)', () => {
+  assert.ok(workerRules().includes(WORKER_TRUTH));
+  assert.match(WORKER_TRUTH, /\.bob\/truth\.json/);
+  assert.match(WORKER_TRUTH, /never generate or open another Blueprint/);
+  assert.match(WORKER_TRUTH, /never from a build manifest or a handoff note/);
+});
+
+test('agents/bob-helper.md is only a pointer: every helper requirement is in the worker rules', () => {
+  const helper = readFileSync(new URL('../../../agents/bob-helper.md', import.meta.url), 'utf8');
+  assert.match(helper, /orchestrate\/ao\/rules\/worker-rules\.md/);
+  // A requirement retyped there would drift from this file, as it did before.
+  for (const re of [/never merge/i, /force-push/i, /grants/i, /truth\.json/, /default branch/i]) assert.doesNotMatch(helper, re);
 });
 
 test('planner rules: cards only from the approved plan, and the Lead\'s wording without the engine\'s file formats', () => {

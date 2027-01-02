@@ -1689,7 +1689,7 @@ fdinit() { (cd "$FD" && GIT_CONFIG_GLOBAL="$FD/gitconfig" GIT_CONFIG_NOSYSTEM=1 
 fdup() { local d="$1"; shift; (cd "$FD/$d" && GIT_CONFIG_GLOBAL="$FD/gitconfig" GIT_CONFIG_NOSYSTEM=1 node "$HERE/bob-upgrade.mjs" --today 2031-04-01 "$@"); }
 fdtree() { (cd "$1" && find . -path ./.git -prune -o -type f -print | LC_ALL=C sort | while read -r f; do printf '%s ' "$f"; cksum < "$f"; done); }
 # The same text on every machine: Bob named through the skill link, never this machine's folder.
-FD_LINE="Build method: Bob (Rule 34, front door and helpers) — ~/.claude/skills/bob/../rules.md"
+FD_LINE="Build method: Bob (Rules 34 and 35, front door and helpers) — ~/.claude/skills/bob/../rules.md"
 if python3 -c 'import tomllib' 2>/dev/null; then FD_TOML=1; else FD_TOML=0; fi
 # toml <file> <python expression on d> — reads the file as TOML (Codex's own format) and prints the expression
 toml() { python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb")); print(eval(sys.argv[2]))' "$1" "$2"; }
@@ -1834,7 +1834,7 @@ printf '# linked\n\nAgent facts.\n' > "$F2/linked/AGENTS.md"; printf '# Notes\n@
 # AGENTS.md already has the one-line Bob pointer (setup on an existing project, or an earlier upgrade): that line names
 # Bob, but it is not the section, so the unlinked CLAUDE.md still gets the section. (Review of #752.)
 mkdir -p "$F2/lined"; git -C "$F2/lined" init -q
-printf '# lined\n\nAgent facts.\n\n<!-- bob:pointer (written by Bob; /bob UPGRADE keeps it current) -->\nBuild method: Bob (Rule 34, front door and helpers) — ~/.claude/skills/bob/../rules.md\n<!-- /bob:pointer -->\n' > "$F2/lined/AGENTS.md"
+printf '# lined\n\nAgent facts.\n\n<!-- bob:pointer (written by Bob; /bob UPGRADE keeps it current) -->\nBuild method: Bob (Rules 34 and 35, front door and helpers) — ~/.claude/skills/bob/../rules.md\n<!-- /bob:pointer -->\n' > "$F2/lined/AGENTS.md"
 printf '# Our own Claude notes\n' > "$F2/lined/CLAUDE.md"
 expect "AGENTS.md has only the Bob line, CLAUDE.md unlinked: the section is reported missing" 0 "\\[bob-pointer\\]" -- bash -c "cd '$F2/lined' && node '$HERE/bob-upgrade.mjs' --today 2031-05-01 | sed -n '/^Missing/,/^\$/p'"
 (cd "$F2/lined" && node "$HERE/bob-upgrade.mjs" --today 2031-05-01 --apply all >/dev/null 2>&1)
@@ -1851,7 +1851,7 @@ expect "... and --apply all appends no second section anywhere" 0 "" -- bash -c 
 # AGENTS.md holds only the one-line Bob pointer (what bob-init writes into an existing AGENTS.md), with no CLAUDE.md or a
 # CLAUDE.md that imports it: the pointer names Bob but is not the section, so the section is missing, and --apply all
 # writes it into AGENTS.md once. (Second re-review of #752: these fail if the pointer block is not left out.)
-F2_LINE=$'<!-- bob:pointer (written by Bob; /bob UPGRADE keeps it current) -->\nBuild method: Bob (Rule 34, front door and helpers) — ~/.claude/skills/bob/../rules.md\n<!-- /bob:pointer -->'
+F2_LINE=$'<!-- bob:pointer (written by Bob; /bob UPGRADE keeps it current) -->\nBuild method: Bob (Rules 34 and 35, front door and helpers) — ~/.claude/skills/bob/../rules.md\n<!-- /bob:pointer -->'
 for d in onlyline onlyline-linked; do mkdir -p "$F2/$d"; git -C "$F2/$d" init -q; printf '# %s\n\nAgent facts.\n\n%s\n' "$d" "$F2_LINE" > "$F2/$d/AGENTS.md"; done
 printf '@AGENTS.md\n' > "$F2/onlyline-linked/CLAUDE.md"
 for d in onlyline onlyline-linked; do

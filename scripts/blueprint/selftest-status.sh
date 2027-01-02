@@ -155,11 +155,12 @@ expect "a path outside the product is a setup error" 2 "path outside the product
 
 # A bare "Status" label: a long status paragraph counts, a short decision field does not.
 clean "$TMP/s13"; mkdir -p "$TMP/s13/orchestrate"
-# The review's case: the paragraph orchestrate/README.md carried before it became a pointer, word for word.
+# The review's case: the status paragraph orchestrate/README.md carried before it became a pointer, word for word
+# (the line above it is only filler for the test; what ORCHESTRATE is has one home, orchestrate/README.md).
 cat > "$TMP/s13/orchestrate/README.md" <<'EOF'
 # Bob ORCHESTRATE
 
-ORCHESTRATE runs a Bob product through one loop: talk, roadmap, build, check, back to the roadmap. This folder holds its code, every module except M8. M8, the Blueprint & Roadmap, is Bob's `templates/blueprint-roadmap/` and `scripts/blueprint/`.
+This folder holds ORCHESTRATE's code, every module except M8. M8, the Blueprint & Roadmap, is Bob's `templates/blueprint-roadmap/` and `scripts/blueprint/`.
 
 **Status (D-041; dates and the roadmap: [the Blueprint](../docs/blueprint/BLUEPRINT.md)): ORCHESTRATE is Bob's Rule 34, on by default in the owner's own Claude Code and Codex tabs.** It builds on the native tools (helpers, worktrees, background runs, alerts, tab-to-tab messages) and adds only what they lack: the review before merge and the roadmap tick, in `native/`. The usage slow-down and phone or email alerts are dropped by the owner (D-050); the slow-down's code was removed. A second AI's card path (Codex) is parked until Codex can stop a run's leftover programs itself (PR #710, closed unmerged, branch kept). The earlier engine (`modules/` M2, M4, M6, M9–M13, `setup/`, `wiring/`) and the AO layer (`ao/`, apart from the rules, reviewer and roadmap pieces `native/` reuses) are parked: kept, not run.
 

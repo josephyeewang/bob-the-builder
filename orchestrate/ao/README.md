@@ -1,5 +1,7 @@
 # The AO layer
 
+**Mostly parked; three pieces still run.** This layer was built to sit on top of an outside orchestrator (AO), and that way of working is parked: kept, not run. Still running today, because `../native/` uses them: `rules/` (the helper rules every helper reads first, `worker-rules.md`, and their generator), `review/` (the reviewer that `native/review/` calls before every merge) and `blueprint/` (writing roadmap rows and landing them), along with the small GitHub, lock and timer helpers in `gate/` and the settings reader in `front-door/config.mjs` that `native/` imports. Everything else below (AO itself, its `/idea` front door, its merge gate, the `main` guard, the upstream build and setup) is history. What ORCHESTRATE is and where each part lives: [`../README.md`](../README.md).
+
 The owner's own layer on top of an off-the-shelf agent orchestrator (Orchestrator.inc's agent-orchestrator, "AO"), which takes a task to a merged pull request. AO runs the workers; this folder adds what it lacks: Bob's rules for workers and the planner, a review stamp before merge, a merge gate, a guard on `main`, and the roadmap update after a merge. The home-made engine in `../modules/` is parked; pieces here reuse its tested code where they can.
 
 Same rules as the rest of `orchestrate/` (see `../README.md`): plain Node ES modules, no dependencies, tests beside the code, and nothing particular to one product or owner. Per-product values (allowed logins, repo names) are read as data.
