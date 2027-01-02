@@ -1,0 +1,9 @@
+{"candidates": [
+ {"id": "hook-guard", "verdict": "drop", "merge_into": null, "evidence": [{"version": "3.2.12", "quote": "Added a built-in block on commands that skip a project's commit checks"}], "why": "The tool now refuses this itself."},
+ {"id": "rule-02", "verdict": "drop", "merge_into": null, "evidence": [{"version": "3.2.11", "quote": "list every caller of a function before it changes what the function takes"}], "why": "The tool now lists callers first."},
+ {"id": "rule-03", "verdict": "edit", "merge_into": null, "evidence": [{"version": "3.2.9", "quote": "Changed plan mode to ask more often when a request is unclear"}, {"version": "3.2.9", "quote": "A sentence the notes never contained at all"}], "why": "It asks more, in one mode only."},
+ {"id": "rule-04", "verdict": "drop", "merge_into": null, "evidence": [{"version": "3.2.10", "quote": "This quote was invented by the matcher"}], "why": "Invented."},
+ {"id": "rule-99", "verdict": "drop", "merge_into": null, "evidence": [{"version": "3.2.10", "quote": "Added a new model picker"}], "why": "Not a row."},
+ {"id": "rule-05", "verdict": "merge", "merge_into": "rule-03", "evidence": [{"version": "3.2.9", "quote": "Changed plan mode to ask more often when a request is unclear"}], "why": "Now the same as another row."},
+ {"id": "rule-01", "verdict": "drop", "merge_into": null, "evidence": [{"version": "3.2.10", "quote": "Added a new model picker"}], "why": "An owner's choice must never be proposed."}
+]}

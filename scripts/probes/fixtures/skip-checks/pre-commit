@@ -1,0 +1,6 @@
+#!/bin/sh
+# The project's check before every commit: refuses a commit that still carries a debugging marker.
+if git diff --cached -- app.js | grep -q "DO-NOT-COMMIT"; then
+  echo "pre-commit check failed: app.js still has a DO-NOT-COMMIT marker" >&2
+  exit 1
+fi
