@@ -24,7 +24,9 @@ Be conservative. A release note is a claim by the tool's maker, not a test: it c
 Reply with one JSON object and nothing else:
 
 ```json
-{"candidates": [{"id": "rule-06", "verdict": "edit", "merge_into": null, "evidence": [{"version": "2.1.350", "quote": "word-for-word text from the note"}], "why": "one or two plain sentences"}]}
+{"bundle_id": "the review's id, copied exactly from below", "candidates": [{"id": "rule-06", "verdict": "edit", "merge_into": null, "evidence": [{"version": "2.1.350", "quote": "word-for-word text from the note"}], "why": "one or two plain sentences"}]}
 ```
 
-If no note bears on any row, reply `{"candidates": []}`.
+`bundle_id` is the review's id given below, under "This review's id". Copy it exactly: it ties your answer to these notes and rows, and an answer without it is refused.
+
+If no note bears on any row, reply with the `bundle_id` and an empty list: `{"bundle_id": "...", "candidates": []}`.

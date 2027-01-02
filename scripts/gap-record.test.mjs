@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FILE, compareVersions, isMain, load, read, recheckDateIn, versionIn, write } from './lib/gap-fillers.mjs';
-import { check, run as runCheck } from './gap-record-check.mjs';
+import { check, probeResultProblems, run as runCheck } from './gap-record-check.mjs';
 import { run as runSeed, seed, wanted } from './gap-seed.mjs';
 
 const BOB = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -315,6 +315,40 @@ test('shape: duplicate ids and values outside the allowed words fail; a retired 
       'row principle-01: the id is used twice',
       'row lens-band-1: a retired row names its decision and its commit (retired: decision, commit)',
     ], 'the renamed row still points at Principle 2, so nothing is reported as having no row');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('what is typed in by hand is well formed: a probe run names the probe of its row, a verdict, a version and a date; a stamp never names Codex', () => {
+  const root = fixture();
+  try {
+    runSeed({ argv: ['--root', root], ...quiet });
+    mkdirSync(join(root, 'scripts/probes'), { recursive: true });
+    writeFileSync(join(root, 'scripts/probes/callers.mjs'), '// a probe\n');
+    const run = (over = {}) => ({ probe: 'callers', result: 'pass', claude_code: '3.2.11', model: 'm', date: '2027-01-02', ...over });
+    judge(root, (r) => ({
+      'rule-01': { ...r, probe: 'callers', probe_results: [run(), run({ claude_code: '3.2.12', result: 'could not tell' })] },
+      'rule-02': { ...r, backstop: 'yes', probe: 'callers', probe_results: [run({ claude_code: '' }), run({ claude_code: 'latest' }), run({ claude_code: '3.2' }), run({ result: 'passed' }), run({ date: 'today' }), run({ probe: 'other' }), run({ model: '' })] },
+      'principle-01': { ...r, checked: { claude_code: '3.2', model: '', codex: '', date: '2027-01-02' } },
+      'principle-02': { ...r, checked: { claude_code: '3.2.11', model: '', codex: '', date: '' } },
+      'lens-band-1': { ...r, checked: { claude_code: '3.2.11', model: '', codex: '0.6.1', date: '2027-01-02' } },
+      'lens-band-2': { ...r, checked: { claude_code: '3.2.11', model: '', codex: '', date: '2027-01-02' } },
+    }[r.id] ?? r));
+    const { problems } = check({ root, today: '2027-01-02' });
+    assert.deepEqual(problems, [
+      'row rule-02: probe_results 1: claude_code "" is not a version (x.y.z)',
+      'row rule-02: probe_results 2: claude_code "latest" is not a version (x.y.z)',
+      'row rule-02: probe_results 3: claude_code "3.2" is not a version (x.y.z)',
+      'row rule-02: probe_results 4: result "passed" is not one of pass, fail, could not tell',
+      'row rule-02: probe_results 5: date "today" is not a date (YYYY-MM-DD)',
+      'row rule-02: probe_results 6: names the probe "other", but the row\'s probe is "callers"',
+      'row rule-02: probe_results 7: model is empty',
+      'row principle-01: checked.claude_code "3.2" is not a version (x.y.z)',
+      'row principle-02: checked names a version but no date',
+      'row lens-band-1: checked.codex is set, but Codex\'s release notes are not read yet, so no row can have been checked against a Codex version',
+    ], 'well-formed runs (rule-01) and a well-formed stamp (lens-band-2) pass');
+    assert.deepEqual(probeResultProblems({ probe: 'callers', probe_results: 'pass' }), ['probe_results is not a list']);
+    assert.deepEqual(probeResultProblems({ probe: 'callers', probe_results: ['pass'] }), ['probe_results 1 is not a run (probe, result, claude_code, model, date)']);
+    assert.deepEqual(probeResultProblems({ probe: 'none' }), []);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

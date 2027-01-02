@@ -135,7 +135,8 @@ export function compareVersions(a, b) {
   return 0;
 }
 export const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
-export const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+// The local calendar day: one definition, the weekly lessons job's.
+export { localDay } from '../../orchestrate/native/lessons/config.mjs';
 export function daysBetween(from, to) {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }

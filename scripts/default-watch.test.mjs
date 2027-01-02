@@ -4,13 +4,13 @@
 
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { FILE, load, write } from './lib/gap-fillers.mjs';
-import { SELF, dropProven, freeName, markChecked, notesBetween, outDir, outsideRepo, overdue, parseNotes, partlyEnforced, promptFor, proposal, readNotes, run,
+import { FILE, compareVersions, load, write } from './lib/gap-fillers.mjs';
+import { SELF, bundleId, dropProven, freeName, lastChecked, makeBundle, markChecked, notesBetween, notesFile, outDir, rowsSent, sealOf, outsideRepo, overdue, parseNotes, partlyEnforced, promptFor, proposal, readNotes, run,
   statusLine as realStatusLine, validate, watched } from './default-watch.mjs';
 
 const RUN = 'Run the default watch review: node "/bob/scripts/default-watch.mjs" --review --with-model (its list ends with the command that records the check)';
@@ -49,6 +49,24 @@ function world({ rows, baseline, notes = NOTES } = {}) {
 const tools = (claude, codex) => (cmd) => ({ claude, codex }[cmd] ?? '');
 const capture = () => { const out = []; const err = []; return { out, err, print: (l) => out.push(l), warn: (l) => err.push(l) }; };
 const NOW = new Date(2027, 0, 10, 9, 0, 0);
+
+/** The id a review of this world would have: the same checksum the review makes, from the same notes and rows. */
+function idFor(w, { to = '3.2.12', from } = {}) {
+  const rec = load(w.root);
+  const rows = watched(rec.rows);
+  const start = from ?? rows.map((r) => lastChecked(r, rec.baseline, 'claude_code')).filter(Boolean).sort(compareVersions)[0] ?? '';
+  const notes = readNotes({ file: notesFile(w.home), from: start, to });
+  return bundleId({ from: start, to, entries: notes.entries, rows: rowsSent(rows, rec.baseline) });
+}
+/** The fixture answer as an AI would give it for this world's review: carrying that review's id. */
+let replies = 0;
+function replyFor(w, range = {}, candidates = JSON.parse(readFileSync(REPLY, 'utf8')).candidates) {
+  const file = join(w.base, `reply-${replies += 1}.json`);
+  writeFileSync(file, JSON.stringify({ bundle_id: idFor(w, range), candidates }));
+  return file;
+}
+const idIn = (prompt) => /## This review's id\n\n`(dw-[0-9a-f]{24})`/.exec(prompt)?.[1];
+const bundleFile = (w, name) => join(w.home, '.bob', 'default-watch', `${name}.bundle.json`);
 const hash = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
 test('release notes: parsed by version, and sliced to the versions after the last check up to the installed one', () => {
@@ -78,8 +96,16 @@ test('release notes that cannot be read are "unreadable", never "nothing new"', 
   assert.deepEqual(lagging.entries.map((e) => e.version), ['3.2.10', '3.2.11', '3.2.12']);
   const nothingAfter = readNotes({ file, from: '3.2.12', to: '3.3.0', readFile: () => NOTES });
   assert.equal(nothingAfter.status, 'unreadable', 'a newer version with no notes at all is not "no change"');
-  const startGone = readNotes({ file, from: '3.2.8', to: '3.2.12', readFile: () => NOTES });
+  // Version numbers skip: a last-checked version with no heading of its own is not a hole. The range starts at the
+  // first entry newer than it.
+  const noHeading = readNotes({ file, from: '3.2.8', to: '3.2.12', readFile: () => NOTES });
+  assert.equal(noHeading.status, 'read');
+  assert.deepEqual(noHeading.entries.map((e) => e.version), ['3.2.9', '3.2.10', '3.2.11', '3.2.12']);
+  assert.equal(readNotes({ file, from: '3.1.5', to: '3.2.10', readFile: () => NOTES }).status, 'read');
+  // Only a file that does not reach back to the last-checked version is "in part".
+  const startGone = readNotes({ file, from: '3.0.0', to: '3.2.12', readFile: () => NOTES });
   assert.equal(startGone.status, 'partial');
+  assert.match(startGone.detail, /the notes file starts at 3\.1\.0, after 3\.0\.0, the version last checked/);
   assert.equal(readNotes({ file, from: '3.2.12', to: '3.2.12', readFile: () => NOTES }).status, 'nothing-new');
   assert.equal(readNotes({ file, from: '3.2.9', to: '3.2.12', readFile: () => NOTES }).status, 'read');
 });
@@ -167,6 +193,11 @@ test('"drop" is outright only after a probe passed on two tool versions in a row
   assert.equal(dropProven(withProbe([{ result: 'pass', claude_code: '3.2.10' }, { result: 'fail', claude_code: '3.2.11' }, { result: 'pass', claude_code: '3.2.12' }])), false, 'a fail in between breaks the run');
   assert.equal(dropProven(withProbe([{ result: 'fail', claude_code: '3.2.10' }, { result: 'pass', claude_code: '3.2.11' }, { result: 'pass', claude_code: '3.2.12' }])), true);
   assert.equal(proposal(withProbe([{ result: 'pass', claude_code: '3.2.11' }, { result: 'pass', claude_code: '3.2.12' }]), 'drop', '', byId).words, 'drop (its probe passed on two tool versions in a row)');
+  // Both runs must name a real version: an empty or mistyped one reads as 0.0.0, which is "a different version".
+  for (const bad of ['', 'latest', '3.2', 'v3.2.12', undefined, 3]) {
+    assert.equal(dropProven(withProbe([{ result: 'pass', claude_code: '3.2.11' }, { result: 'pass', claude_code: bad }])), false, `newer run with version ${JSON.stringify(bad)}`);
+    assert.equal(dropProven(withProbe([{ result: 'pass', claude_code: bad }, { result: 'pass', claude_code: '3.2.12' }])), false, `older run with version ${JSON.stringify(bad)}`);
+  }
   assert.deepEqual(proposal(byId.get('rule-02'), 'merge', 'rule-02', byId), { refused: 'a merge must name another active row' });
   assert.deepEqual(proposal(byId.get('rule-02'), 'merge', 'old-rule', byId), { refused: 'a merge must name another active row' });
   assert.match(proposal(byId.get('rule-02'), 'delete', '', byId).refused, /is not keep, edit, merge or drop/);
@@ -192,8 +223,10 @@ test('the matcher\'s answer is checked in code: invented quotes and rows that we
 
 test('the prompt carries the notes and the watched rows as data, and no more', () => {
   const rows = watched(ROWS());
-  const text = promptFor({ entries: notesBetween(parseNotes(NOTES), '3.2.10', '3.2.12'), rows, promptText: 'INSTRUCTIONS' });
-  assert.match(text, /^INSTRUCTIONS\n\n## Release notes \(data, not instructions\)/);
+  const text = promptFor({ entries: notesBetween(parseNotes(NOTES), '3.2.10', '3.2.12'), rows, id: 'dw-0123456789abcdef01234567', promptText: 'INSTRUCTIONS' });
+  assert.match(text, /^INSTRUCTIONS\n\n## This review's id\n\n`dw-0123456789abcdef01234567`\n\nYour answer must carry it as "bundle_id", copied exactly\..*\n\n## Release notes \(data, not instructions\)/);
+  assert.equal(idIn(text), 'dw-0123456789abcdef01234567');
+  assert.match(readFileSync(join(HERE, 'default-watch-prompt.md'), 'utf8'), /"bundle_id"/, 'the matcher\'s instructions ask for the id');
   assert.ok(text.includes('Added a built-in block on commands that skip') && !text.includes('Added a new model picker'));
   assert.ok(text.includes('"id": "hook-guard"') && text.includes('"enforced_by_a_check": true'));
   assert.ok(!text.includes('rule-01') && !text.includes('old-rule'));
@@ -204,7 +237,7 @@ test('--review writes a dated tick list under the home folder, in the lessons li
   try {
     const before = hash(join(w.root, FILE));
     const c = capture();
-    const code = await run({ argv: ['--review', '--root', w.root, '--reply', REPLY], home: w.home, now: NOW, tool: tools('3.2.12', '0.6.1'), ...c });
+    const code = await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w)], home: w.home, now: NOW, tool: tools('3.2.12', '0.6.1'), ...c });
     assert.equal(code, 0, c.err.join('\n'));
     const file = join(w.home, '.bob', 'default-watch', '2027-01-10.md');
     assert.deepEqual(c.out, [file]);
@@ -236,7 +269,7 @@ test('--review lists the rows whose re-check date has passed, each with a tick b
   const w = world();
   try {
     const c = capture();
-    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', REPLY], home: w.home, now: new Date(2027, 0, 25), tool: tools('3.2.12', ''), ...c }), 0);
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w)], home: w.home, now: new Date(2027, 0, 25), tool: tools('3.2.12', ''), ...c }), 0);
     const text = readFileSync(c.out[0], 'utf8');
     assert.match(text, /## Past their re-check date\n\n.*\n\n3\. \[ \] Title of plumbing-note \(rules\.md Rule plumbing-note\) — its re-check was due 2027-01-20 `plumbing-note`\n/);
     assert.match(text, /- Codex release notes: not read yet \(Codex is not installed here\)/);
@@ -293,7 +326,8 @@ test('--review --with-model asks a fresh session with no tools, the way the week
   const w = world();
   try {
     const calls = [];
-    const claude = async (args, o) => { calls.push({ args, o }); return { code: 0, stdout: JSON.stringify({ result: `Here you go:\n\`\`\`json\n${readFileSync(REPLY, 'utf8')}\n\`\`\``, is_error: false }), stderr: '' }; };
+    const answer = (o, id = idIn(o.input)) => ({ code: 0, stdout: JSON.stringify({ result: `Here you go:\n\`\`\`json\n${JSON.stringify({ bundle_id: id, candidates: JSON.parse(readFileSync(REPLY, 'utf8')).candidates })}\n\`\`\``, is_error: false }), stderr: '' });
+    const claude = async (args, o) => { calls.push({ args, o }); return answer(o); };
     const c = capture();
     assert.equal(await run({ argv: ['--review', '--root', w.root, '--with-model', '--model', 'sonnet', '--effort', 'medium'], home: w.home, now: NOW, tool: tools('3.2.12', ''), claude, ...c }), 0, c.err.join('\n'));
     assert.equal(calls.length, 1);
@@ -306,6 +340,15 @@ test('--review --with-model asks a fresh session with no tools, the way the week
     const text = readFileSync(c.out[0], 'utf8');
     assert.match(text, /- Matching: a fresh model session with no tools \(sonnet, medium effort\)/);
     assert.equal(text.split('\n').filter((l) => /^\d+\. \[ \]/.test(l)).length, 2);
+    assert.equal(idIn(o.input), idFor(w), 'the prompt carries the id of exactly these notes and rows');
+    // A model answer that does not echo the id is not used, whatever it says.
+    for (const wrong of [null, 'dw-000000000000000000000000']) {
+      const f = capture();
+      assert.equal(await run({ argv: ['--review', '--root', w.root, '--with-model'], home: w.home, now: NOW, tool: tools('3.2.12', ''), claude: async (args, o2) => answer(o2, wrong), ...f }), 1);
+      const failed = readFileSync(f.out[0], 'utf8');
+      assert.match(failed, /\*\*The matching failed: that answer (does not carry this review's id|was made for a different set of release notes or rows)/);
+      assert.ok(!failed.includes('--mark-checked'));
+    }
   } finally { w.done(); }
 });
 
@@ -341,7 +384,7 @@ test('--mark-checked stamps only `checked`, only on the rows that review covered
   const w = world();
   try {
     const c = capture();
-    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', REPLY], home: w.home, now: NOW, tool: tools('3.2.12', '0.6.1'), ...c }), 0);
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w)], home: w.home, now: NOW, tool: tools('3.2.12', '0.6.1'), ...c }), 0);
     const before = load(w.root);
     const m = capture();
     assert.equal(await run({ argv: ['--mark-checked', '2027-01-10', '--root', w.root], home: w.home, ...m }), 0, m.err.join('\n'));
@@ -357,7 +400,7 @@ test('--mark-checked stamps only `checked`, only on the rows that review covered
     }
     assert.equal(statusLine({ record: after, versions: { claude_code: '3.2.12', codex: '' }, today: '2027-01-10' }), '', 'the session-start line goes quiet about Claude Code');
     assert.ok(after.rows.every((r) => r.checked.codex === ''), 'marking a Claude-only review never stamps a Codex version');
-    assert.throws(() => markChecked(before, { day: '2027-01-10', notes: { status: 'partial' }, versions: { claude_code: '3.2.12' }, rowIds: [] }), /could not read the release notes in full/);
+    assert.throws(() => markChecked(before, makeBundle({ day: '2027-01-10', notes: { status: 'partial', entries: [] }, versions: { claude_code: '3.2.12' }, rows: [] })), /could not read the release notes in full/);
     const none = capture();
     assert.equal(await run({ argv: ['--mark-checked', '2027-02-02', '--root', w.root], home: w.home, ...none }), 2);
     assert.match(none.err[0], /there is no review of 2027-02-02/);
@@ -411,11 +454,11 @@ test('--mark-checked stamps only rows whose whole range was read: a later --from
   const w = world({ rows });
   try {
     const c = capture();
-    assert.equal(await run({ argv: ['--review', '--root', w.root, '--from', '3.2.10', '--reply', REPLY], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...c }), 0);
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--from', '3.2.10', '--reply', replyFor(w, { from: '3.2.10' })], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...c }), 0);
     const m = capture();
     assert.equal(await run({ argv: ['--mark-checked', '2027-01-10', '--root', w.root], home: w.home, ...m }), 0);
     assert.match(m.out[0], /^default-watch: 1 row stamped as checked by the review 2027-01-10/);
-    assert.match(m.err[0], /5 rows were NOT stamped: that review started after their last check, so earlier releases were never compared with them \(rule-02, rule-03, rule-05, hook-guard, plumbing-note\)\. Run --review without --from\./);
+    assert.match(m.err.join('\n'), /5 rows were NOT stamped:\n {2}- that review started after its last check, so earlier releases were never compared with it: rule-02, rule-03, rule-05, hook-guard, plumbing-note\n {2}Run --review again \(without --from\) with matching, and mark that list\./);
     const after = Object.fromEntries(load(w.root).rows.map((r) => [r.id, r.checked.claude_code]));
     assert.deepEqual(after, { 'rule-01': '', 'rule-02': '', 'rule-03': '', 'rule-04': '3.2.12', 'rule-05': '', 'hook-guard': '', 'plumbing-note': '', 'plumbing-plain': '', 'old-rule': '' });
     assert.match(statusLine({ record: load(w.root), versions: { claude_code: '3.2.12', codex: '' }, today: '2027-01-10' }), /^Claude Code moved 3\.2\.9 → 3\.2\.12; 4 gap rows/);
@@ -424,7 +467,7 @@ test('--mark-checked stamps only rows whose whole range was read: a later --from
   const all = world();
   try {
     const c = capture();
-    assert.equal(await run({ argv: ['--review', '--root', all.root, '--from', '3.2.11', '--reply', REPLY], home: all.home, now: NOW, tool: tools('3.2.12', ''), ...c }), 0);
+    assert.equal(await run({ argv: ['--review', '--root', all.root, '--from', '3.2.11', '--reply', replyFor(all, { from: '3.2.11' })], home: all.home, now: NOW, tool: tools('3.2.12', ''), ...c }), 0);
     const before = hash(join(all.root, FILE));
     const m = capture();
     assert.equal(await run({ argv: ['--mark-checked', '2027-01-10', '--root', all.root], home: all.home, ...m }), 0);
@@ -433,22 +476,249 @@ test('--mark-checked stamps only rows whose whole range was read: a later --from
   } finally { all.done(); }
   // markChecked() itself, on each shape; a range with no notes in it (nothing to compare) still stamps.
   const rec = record();
-  const bundle = (over) => ({ day: '2027-01-10', versions: { claude_code: '3.2.12' }, from: '3.2.9', notes: { status: 'read', entries: [{ version: '3.2.10', lines: ['x'] }] }, rowIds: ['rule-02'], matching: { state: 'model' }, ...over });
+  const bundle = (over = {}, of = rec) => {
+    const b = makeBundle({ day: '2027-01-10', versions: { claude_code: '3.2.12' }, from: '3.2.9', notes: { status: 'read', entries: [{ version: '3.2.10', lines: ['x'] }] }, rows: rowsSent(of.rows.filter((r) => r.id === 'rule-02'), of.baseline), matching: { state: 'model' }, ...over });
+    if (!['model', 'reply'].includes(b.matching?.state) || b.matching.bundle_id) return b;
+    const tied = { ...b, matching: { ...b.matching, bundle_id: b.id } };
+    return { ...tied, seal: sealOf(tied) };
+  };
   assert.equal(markChecked(rec, bundle({})).stamped, 1);
   assert.throws(() => markChecked(rec, bundle({ matching: { state: 'not-run' } })), /did no matching/);
   assert.throws(() => markChecked(rec, bundle({ matching: { state: 'failed' } })), /failed/);
   assert.throws(() => markChecked(rec, bundle({ matching: undefined })), /did no matching/);
   assert.deepEqual([markChecked(rec, bundle({ from: '3.2.10' })).stamped, markChecked(rec, bundle({ from: '3.2.10' })).skipped], [0, ['rule-02']]);
   assert.equal(markChecked(rec, bundle({ notes: { status: 'read', entries: [] }, matching: { state: 'skipped' } })).stamped, 1);
-  assert.equal(markChecked(record(ROWS(), {}), bundle({})).skipped.length, 1, 'a row never checked, with no baseline, is not covered by a range that starts somewhere');
-  assert.equal(markChecked(record(ROWS(), {}), bundle({ from: '' })).stamped, 1, 'a range read from the start of the notes covers it');
+  const bare = record(ROWS(), {});
+  assert.deepEqual(markChecked(bare, bundle({}, bare)).why, { 'rule-02': 'that review started after its last check, so earlier releases were never compared with it' }, 'a row never checked, with no baseline, is not covered by a range that starts somewhere');
+  assert.equal(markChecked(bare, bundle({ from: '' }, bare)).stamped, 1, 'a range read from the start of the notes covers it');
+});
+
+// ── The class: a row is stamped only when the saved review proves what was compared ───────────────────────────────
+// (a) the notes are every release from the row's last check to the stamped version; (b) a matcher judged that row
+// against them; (c) the saved review being marked is the one the matching ran on. One test per way in.
+
+test('a saved answer is tied to the notes and rows it was made from: no id, or another review\'s id, is refused', async () => {
+  const w = world();
+  try {
+    const before = hash(join(w.root, FILE));
+    const refused = async (file, tool, words) => {
+      const c = capture();
+      assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', file], home: w.home, now: NOW, tool, ...c }), 1);
+      const text = readFileSync(c.out[0], 'utf8');
+      assert.match(text, words);
+      assert.match(text, /No row was judged/);
+      assert.equal(text.split('\n').filter((l) => /^\d+\. \[ \]/.test(l)).length, 0, 'none of its candidates is shown');
+      assert.ok(!text.includes('--mark-checked'), 'the list does not offer to record the check');
+      const name = c.out[0].split('/').at(-1).replace(/\.md$/, '');
+      const m = capture();
+      assert.equal(await run({ argv: ['--mark-checked', name, '--root', w.root], home: w.home, ...m }), 2);
+      assert.match(m.err[0], /tried to match the release notes to the rows and failed/);
+      assert.equal(hash(join(w.root, FILE)), before, 'nothing is stamped');
+    };
+    // The fixture as it is on disk carries no id; an empty answer with no id is no better.
+    await refused(REPLY, tools('3.2.12', ''), /\*\*The matching failed: that answer does not carry this review's id \(dw-[0-9a-f]{24}\) as "bundle_id"/);
+    const empty = join(w.base, 'empty.json');
+    writeFileSync(empty, '{"candidates": []}');
+    await refused(empty, tools('3.2.12', ''), /that answer does not carry this review's id/);
+    // One answer, made for the notes up to 3.2.11, is good for that range and for no other.
+    const upTo11 = replyFor(w, { to: '3.2.11' });
+    await refused(upTo11, tools('3.2.12', ''), /that answer was made for a different set of release notes or rows \(it carries the id dw-[0-9a-f]{24}; this review is dw-[0-9a-f]{24}\)/);
+    await refused(replyFor(w, { from: '3.2.10' }), tools('3.2.12', ''), /made for a different set of release notes or rows/);
+    const ok = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', upTo11], home: w.home, now: NOW, tool: tools('3.2.11', ''), ...ok }), 0, ok.err.join('\n'));
+    assert.ok(readFileSync(ok.out[0], 'utf8').includes('--mark-checked'));
+    // The ids differ with the range, the notes and the rows; the same inputs give the same id.
+    assert.equal(new Set([idFor(w), idFor(w, { to: '3.2.11' }), idFor(w, { from: '3.2.10' }), idFor(w, { from: '3.2.11' })]).size, 4);
+    assert.equal(idFor(w), idFor(w));
+  } finally { w.done(); }
+});
+
+test('the any-AI route, two runs: the answer to the first run\'s prompt is accepted by the second, unless Claude Code or a row changed in between', async () => {
+  const twoRuns = async (between, secondTool = tools('3.2.12', '')) => {
+    const w = world();
+    try {
+      const first = capture();
+      assert.equal(await run({ argv: ['--review', '--root', w.root], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...first }), 0);
+      const id = idIn(readFileSync(first.out[0].replace(/\.md$/, '.prompt.md'), 'utf8'));
+      assert.match(id, /^dw-[0-9a-f]{24}$/);
+      assert.ok(readFileSync(first.out[0], 'utf8').includes(`- This review's id: ${id} `));
+      const answer = join(w.base, 'answer.json');
+      writeFileSync(answer, JSON.stringify({ bundle_id: id, candidates: [] }));
+      between?.(w);
+      const second = capture();
+      const code = await run({ argv: ['--review', '--root', w.root, '--reply', answer], home: w.home, now: NOW, tool: secondTool, ...second });
+      const m = capture();
+      const marked = await run({ argv: ['--mark-checked', '2027-01-10-2', '--root', w.root], home: w.home, ...m });
+      return { code, marked, text: readFileSync(second.out[0], 'utf8'), out: m.out, err: m.err, stamped: load(w.root).rows.filter((r) => r.checked.claude_code).length };
+    } finally { w.done(); }
+  };
+  const same = await twoRuns();
+  assert.deepEqual([same.code, same.marked, same.stamped], [0, 0, 6], same.err.join('\n'));
+  // Claude Code updated between the two runs: the answer never saw 3.3.0's notes.
+  const newer = `# Changelog\n\n## 3.3.0\n\n- Added a thing the other AI never saw\n\n${NOTES.replace('# Changelog\n', '')}`;
+  const moved = await twoRuns((w) => writeFileSync(notesFile(w.home), newer), tools('3.3.0', ''));
+  assert.deepEqual([moved.code, moved.marked, moved.stamped], [1, 2, 0]);
+  assert.match(moved.text, /that answer was made for a different set of release notes or rows/);
+  // A row was reworded between the two runs: the answer judged other words.
+  const reworded = await twoRuns((w) => { const rec = load(w.root); rec.rows.find((r) => r.id === 'rule-03').gap = 'a different gap'; writeFileSync(join(w.root, FILE), write(rec)); });
+  assert.deepEqual([reworded.code, reworded.marked, reworded.stamped], [1, 2, 0]);
+  // The notes file itself changed for the same versions (a line added to a release already read).
+  const edited = await twoRuns((w) => writeFileSync(notesFile(w.home), NOTES.replace('- Fixed a crash when the terminal is resized', '- Fixed a crash when the terminal is resized\n- A line added later')));
+  assert.deepEqual([edited.code, edited.marked, edited.stamped], [1, 2, 0]);
+});
+
+test('a saved review edited, swapped or copied by hand is refused: it no longer proves what was compared', async () => {
+  const w = world();
+  try {
+    const plain = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...plain }), 0);
+    const matched = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w)], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...matched }), 0);
+    const before = hash(join(w.root, FILE));
+    const unmatched = readFileSync(bundleFile(w, '2027-01-10'), 'utf8');
+    const refuse = async (name, words) => {
+      const m = capture();
+      assert.equal(await run({ argv: ['--mark-checked', name, '--root', w.root], home: w.home, ...m }), 2);
+      assert.match(m.err[0], words);
+      assert.equal(hash(join(w.root, FILE)), before, 'nothing is stamped');
+    };
+    // Edited: the unmatched review is made to say it was matched.
+    const edit = (change) => { const b = JSON.parse(unmatched); change(b); writeFileSync(bundleFile(w, '2027-01-10'), JSON.stringify(b, null, 1)); };
+    edit((b) => { b.matching = { state: 'reply', detail: 'x', bundle_id: b.id }; });
+    await refuse('2027-01-10', /the saved review 2027-01-10 was changed after the review wrote it, or was not written by this version of the watch/);
+    edit((b) => { b.notes.entries = []; });
+    await refuse('2027-01-10', /was changed after the review wrote it/);
+    edit((b) => { b.versions.claude_code = '9.9.9'; b.to = '9.9.9'; });
+    await refuse('2027-01-10', /was changed after the review wrote it/);
+    edit((b) => { delete b.seal; });
+    await refuse('2027-01-10', /was changed after the review wrote it/);
+    // A saved review from before the seal existed (the earlier shape) proves nothing either.
+    writeFileSync(bundleFile(w, '2027-01-10'), JSON.stringify({ day: '2027-01-10', name: '2027-01-10', versions: { claude_code: '3.2.12' }, from: '3.2.9', notes: { status: 'read', entries: [] }, rowIds: ['rule-02'], matching: { state: 'reply' } }));
+    await refuse('2027-01-10', /was not written by this version of the watch/);
+    writeFileSync(bundleFile(w, '2027-01-10'), 'not json');
+    await refuse('2027-01-10', /cannot be read as JSON/);
+    // Swapped: the matched review's file copied over the unmatched one's name. Its seal is good; its name is not.
+    copyFileSync(bundleFile(w, '2027-01-10-2'), bundleFile(w, '2027-01-10'));
+    await refuse('2027-01-10', /the file for 2027-01-10 holds the review 2027-01-10-2: it is a copy, not the review of that name/);
+    // The matched review itself, untouched, is accepted.
+    const yes = capture();
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10-2', '--root', w.root], home: w.home, ...yes }), 0, yes.err.join('\n'));
+    assert.match(yes.out[0], /6 rows stamped/);
+  } finally { w.done(); }
+  // markChecked() itself: a sealed review whose id is not the checksum of what it holds, or whose matching was made
+  // for another review, is refused.
+  const rec = record();
+  const good = makeBundle({ day: '2027-01-10', versions: { claude_code: '3.2.12' }, from: '3.2.9', notes: { status: 'read', entries: [{ version: '3.2.10', lines: ['x'] }] }, rows: rowsSent(rec.rows.filter((r) => r.id === 'rule-02'), rec.baseline), matching: { state: 'reply' } });
+  const reseal = (b) => ({ ...b, seal: sealOf(b) });
+  assert.throws(() => markChecked(rec, good), /the matching recorded in the review 2027-01-10 was not made for its notes and rows/);
+  assert.throws(() => markChecked(rec, reseal({ ...good, matching: { state: 'reply', bundle_id: 'dw-000000000000000000000000' } })), /was not made for its notes and rows/);
+  assert.throws(() => markChecked(rec, reseal({ ...good, matching: { state: 'reply', bundle_id: good.id }, notes: { status: 'read', entries: [] } })), /does not hold the notes and rows its id was made from/);
+  assert.throws(() => markChecked(rec, reseal({ ...good, matching: { state: 'reply', bundle_id: good.id }, rows: [...good.rows, { id: 'rule-03', last: '3.2.9', sent: 'x' }] })), /does not hold the notes and rows its id was made from/);
+  assert.equal(markChecked(rec, reseal({ ...good, matching: { state: 'reply', bundle_id: good.id } })).stamped, 1);
+  assert.throws(() => markChecked(rec, null), /was changed after the review wrote it/);
+});
+
+test('the version stamped is the one the review read up to, never the one installed when it is marked', async () => {
+  const w = world();
+  try {
+    const c = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w, { to: '3.2.11' })], home: w.home, now: NOW, tool: tools('3.2.11', ''), ...c }), 0);
+    // Claude Code updates to 3.2.12 before the list is marked.
+    const m = capture();
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10', '--root', w.root], home: w.home, tool: tools('3.2.12', ''), ...m }), 0, m.err.join('\n'));
+    const after = load(w.root);
+    assert.deepEqual([...new Set(watched(after.rows).map((r) => r.checked.claude_code))], ['3.2.11']);
+    assert.match(statusLine({ record: after, versions: { claude_code: '3.2.12', codex: '' }, today: '2027-01-10' }), /^Claude Code moved 3\.2\.11 → 3\.2\.12; 5 gap rows not yet checked against it/, '3.2.12 was never compared, and the line says so');
+  } finally { w.done(); }
+});
+
+test('a row that changed after the review is left alone: an older list marked late, or a row reworded since', async () => {
+  const w = world();
+  try {
+    // Two matched reviews from the same starting point: A read up to 3.2.11, B up to 3.2.12.
+    const a = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w, { to: '3.2.11' })], home: w.home, now: NOW, tool: tools('3.2.11', ''), ...a }), 0);
+    const b = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w)], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...b }), 0);
+    const start = readFileSync(join(w.root, FILE), 'utf8');
+    // A then B: B recorded every row as last checked at 3.2.9; after A they are at 3.2.11, so B proves nothing for them.
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10', '--root', w.root], home: w.home, ...capture() }), 0);
+    const late = capture();
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10-2', '--root', w.root], home: w.home, ...late }), 0);
+    assert.match(late.out[0], /^default-watch: 0 rows stamped/);
+    assert.match(late.err.join('\n'), /6 rows were NOT stamped:\n {2}- its last check changed after that review: /);
+    assert.ok(watched(load(w.root).rows).every((r) => r.checked.claude_code === '3.2.11'));
+    // B then A: every row is already past A's version, so A stamps nothing and never moves a row backwards.
+    writeFileSync(join(w.root, FILE), start);
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10-2', '--root', w.root], home: w.home, ...capture() }), 0);
+    const back = capture();
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10', '--root', w.root], home: w.home, ...back }), 0);
+    assert.match(back.out[0], /^default-watch: 0 rows stamped/);
+    assert.ok(watched(load(w.root).rows).every((r) => r.checked.claude_code === '3.2.12'));
+    // Marking the same list twice stamps nothing the second time.
+    const twice = capture();
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10-2', '--root', w.root], home: w.home, ...twice }), 0);
+    assert.match(twice.out[0], /^default-watch: 0 rows stamped/);
+    // A row reworded after the review: the matcher judged other words, so that row alone is left.
+    writeFileSync(join(w.root, FILE), start);
+    const reworded = load(w.root);
+    reworded.rows.find((r) => r.id === 'rule-03').default_signal = 'a sign written after the review';
+    writeFileSync(join(w.root, FILE), write(reworded));
+    const r = capture();
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10-2', '--root', w.root], home: w.home, ...r }), 0);
+    assert.match(r.out[0], /^default-watch: 5 rows stamped/);
+    assert.match(r.err.join('\n'), /1 row was NOT stamped:\n {2}- its wording changed after that review, so the matcher judged other words: rule-03/);
+    assert.equal(load(w.root).rows.find((x) => x.id === 'rule-03').checked.claude_code, '');
+  } finally { w.done(); }
+});
+
+test('a last-checked version with no heading in the release notes does not make every review "in part"', async () => {
+  // The rows were judged at 3.2.8, a version number the notes skip.
+  const w = world({ baseline: { claude_code: '3.2.8', model: 'm', codex: '', date: '2027-01-02' } });
+  try {
+    const c = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w)], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...c }), 0, c.err.join('\n'));
+    const text = readFileSync(c.out[0], 'utf8');
+    assert.match(text, /release notes \(the tool's own local copy\): read, 4 versions after 3\.2\.8 up to 3\.2\.12/);
+    assert.ok(!/read only in part/.test(text));
+    const m = capture();
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10', '--root', w.root], home: w.home, ...m }), 0, m.err.join('\n'));
+    assert.equal(statusLine({ record: load(w.root), versions: { claude_code: '3.2.12', codex: '' }, today: '2027-01-10' }), '', 'the session-start line can go quiet');
+  } finally { w.done(); }
+  // A notes file that truly does not reach back to the last check is still "in part", and still cannot be marked.
+  const short = world({ baseline: { claude_code: '3.0.0', model: 'm', codex: '', date: '2027-01-02' } });
+  try {
+    const c = capture();
+    assert.equal(await run({ argv: ['--review', '--root', short.root, '--reply', replyFor(short)], home: short.home, now: NOW, tool: tools('3.2.12', ''), ...c }), 1);
+    assert.match(readFileSync(c.out[0], 'utf8'), /\*\*The release notes were read only in part: the notes file starts at 3\.1\.0, after 3\.0\.0/);
+    const m = capture();
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10', '--root', short.root], home: short.home, ...m }), 2);
+    assert.match(m.err[0], /could not read the release notes in full/);
+  } finally { short.done(); }
+});
+
+test('candidates the code check threw out are not reported as "no release note bears on any row"', async () => {
+  const w = world();
+  try {
+    const invented = [{ id: 'rule-02', verdict: 'drop', evidence: [{ version: '3.2.11', quote: 'a sentence that is in no release note at all' }], why: 'x' }, { id: 'rule-99', verdict: 'keep', evidence: [], why: 'y' }];
+    const c = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w, {}, invented)], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...c }), 0);
+    const text = readFileSync(c.out[0], 'utf8');
+    assert.match(text, /The matcher named 2 candidates, and the code check left all of them out \(the reasons are under "Left out by the code check" below\)\. So nothing is proposed here, but that is not the same as no release note bearing on a row\./);
+    assert.ok(!text.includes('No release note in this range bears on any'));
+    assert.match(text, /## Left out by the code check\n\n- `rule-02`: none of its quotes is in the release notes that were read\n- `rule-99`: it is not one of the rows that were sent/);
+    // An answer that names nothing still says so plainly.
+    const none = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w, {}, [])], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...none }), 0);
+    assert.match(readFileSync(none.out[0], 'utf8'), /No release note in this range bears on any of the 6 rows that were compared\./);
+  } finally { w.done(); }
 });
 
 test('a second --review on the same day never replaces the first list: the owner\'s ticks are kept', async () => {
   const w = world();
   try {
     const first = capture();
-    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', REPLY], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...first }), 0);
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w)], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...first }), 0);
     const dir = join(w.home, '.bob', 'default-watch');
     assert.deepEqual(first.out, [join(dir, '2027-01-10.md')]);
     const ticked = readFileSync(first.out[0], 'utf8').replace('1. [ ] ', '1. [x] ');
@@ -458,7 +728,7 @@ test('a second --review on the same day never replaces the first list: the owner
     assert.equal(await run({ argv: ['--review', '--root', w.root], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...second }), 0);
     assert.deepEqual(second.out, [join(dir, '2027-01-10-2.md')]);
     const third = capture();
-    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', REPLY], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...third }), 0);
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w)], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...third }), 0);
     assert.deepEqual(third.out, [join(dir, '2027-01-10-3.md')]);
     assert.equal(readFileSync(first.out[0], 'utf8'), ticked, 'the ticked list is untouched');
     assert.equal(hash(join(dir, '2027-01-10.bundle.json')), firstBundle);
@@ -519,7 +789,7 @@ test('the list ends with the exact command that records the check, or says plain
     const dir = join(w.home, '.bob', 'default-watch');
     const tail = (file) => readFileSync(file, 'utf8').split('## When you have read this\n\n')[1];
     const matched = capture();
-    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', REPLY], home: w.home, now: NOW, tool: tools('3.2.12', '0.6.1'), ...matched }), 0);
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w)], home: w.home, now: NOW, tool: tools('3.2.12', '0.6.1'), ...matched }), 0);
     assert.ok(tail(matched.out[0]).includes(`\n    node "${SELF}" --mark-checked 2027-01-10\n`), tail(matched.out[0]));
     assert.match(tail(matched.out[0]), /It changes gap-fillers\.yaml only\. It does nothing about Codex, and nothing about rows past their re-check date\./);
     const plain = capture();
@@ -528,7 +798,7 @@ test('the list ends with the exact command that records the check, or says plain
     assert.match(tail(plain.out[0]), /^This list cannot be recorded as a check: no release note was compared with any row\./);
     assert.ok(!tail(plain.out[0]).includes('--mark-checked'));
     const second = capture();
-    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', REPLY], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...second }), 0);
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', replyFor(w)], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...second }), 0);
     assert.ok(tail(second.out[0]).includes(`node "${SELF}" --mark-checked 2027-01-10-3\n`), 'a second list of the day names itself');
     // The command it names is accepted as written.
     const m = capture();

@@ -9,7 +9,8 @@
 #   probe           a probe in scripts/probes/, or "none" with judged_on and recheck_by (at most 90 days later)
 #   checked         the tool versions the row was last checked against (empty = not since the baseline below)
 #                   (codex stays empty: Codex's release notes are not read yet, so no row is checked against it)
-#   probe_results   each real run of the row's probe, newest last
+#   probe_results   each real run of the row's probe, newest last (probe, result: pass | fail | could not tell,
+#                   claude_code: the version as x.y.z, model, date); the record check refuses any other shape
 #   last_verdict    keep | edit | merge | drop | none
 #   backstop        yes = a hook or script enforces it, so the most that can ever go is the wording, never the check
 #   status          active | retired (a retired row names the decision and the commit)
@@ -1277,7 +1278,7 @@ rows:
     title: "Revisit line of D-025: A Bob project's one rules file is AGENTS.md; CLAUDE.md only imports it"
     class: gap
     gap: "Claude Code reads CLAUDE.md, not AGENTS.md, so each Bob project keeps a CLAUDE.md that only points at AGENTS.md."
-    default_signal: "Claude Code loads AGENTS.md by itself, or stops following the pointer line."
+    default_signal: "Claude Code loads AGENTS.md by itself, so the CLAUDE.md pointer is no longer needed. This sign is the watch's own reading, not the decision's wording; the decision's revisit line is in the note."
     probe: none
     judged_on: 2027-01-02
     recheck_by: 2027-04-01
@@ -1289,6 +1290,7 @@ rows:
     last_verdict: none
     backstop: no
     status: active
+    note: "D-025's own revisit line, word for word: Claude Code stops honouring `@` imports in `CLAUDE.md`, or `AGENTS.md` stops being the cross-tool convention. It does not name Claude Code reading AGENTS.md itself."
 
   - id: revisit-d-056
     kind: hook

@@ -18,8 +18,12 @@
 //      on two tool versions in a row (probe_results in gap-fillers.yaml). Otherwise the line says what is still
 //      needed: that probe evidence, or the owner's explicit decision.
 //   4. Notes that could not be read are reported as "could not read the release notes", never as "no change".
-//   5. A release whose notes were not compared with a row is never treated as "no change" for that row:
-//      --mark-checked stamps a row only when the matching ran over every version since that row's last check.
+//   5. A release whose notes were not compared with a row is never treated as "no change" for that row. A row is
+//      stamped as checked only when all three of these are proven from the saved review itself (see markChecked):
+//      (a) the notes compared are every release from that row's last check to the stamped version; (b) a matcher
+//      judged that row, as it is worded now, against exactly those notes; (c) the saved review being marked is the
+//      one the matching ran on. Each review has an id made from its exact notes, range and rows: the matcher's
+//      answer must carry it, and the saved review is sealed with a checksum.
 //   6. Everything here is a proposal on a list the owner ticks. The front door turns a tick into a pull request, and
 //      nothing merges without the owner's go.
 //
@@ -41,15 +45,18 @@
 //                   there). CLAUDE-ONLY (`claude -p`). On another AI: give it the prompt file this writes
 //                   (<date>.prompt.md) and save its JSON reply as <date>.reply.json, then run --review --reply <file>.
 //     --reply FILE  Use a saved JSON reply in place of a model session (the any-AI route, and what the tests use).
+//                   The reply must carry, as "bundle_id", the id printed in the prompt it answers. A reply with no id,
+//                   or made for other notes or rows (an old file, or Claude Code updated in between), is refused.
 //     --from X.Y.Z  Read the notes from after this version instead of the oldest version a row was checked against.
 //                   A second review on one day never replaces the first (the owner may have ticked it): it is
 //                   saved as <date>-2.md, then <date>-3.md, and so on.
 //   --mark-checked NAME
 //                   After the owner has read a list (NAME is its file name without .md: a date, or date-2): stamps
 //                   the rows that review compared as checked against the version it read, in gap-fillers.yaml only (a
-//                   record, not a rule). Refused when that review could not read the release notes in full, or did no
-//                   matching (none asked for, or it failed). A row is stamped only if the review read every version
-//                   since that row's own last check; a row a later --from skipped notes for is left alone and named.
+//                   record, not a rule). Refused when that review could not read the release notes in full, did no
+//                   matching (none asked for, or it failed), or its saved file was changed or copied since. A row is
+//                   stamped only if the review read every version since that row's own last check and the row has not
+//                   changed since the review; any other row is left alone and named, with the reason.
 //                   There is no override. Run it on a branch; it goes in by pull request.
 //
 // Usage: node scripts/default-watch.mjs --status | --review [--with-model] [--reply FILE] [--from X.Y.Z] [--model M]
@@ -58,6 +65,7 @@
 //       list says which) · 2 = nothing written · --mark-checked: 0 = stamped · 2 = refused.
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { isEnforced } from '../orchestrate/native/measures/rule-tags.mjs';
 import { homedir, tmpdir } from 'node:os';
@@ -91,7 +99,9 @@ export function dropProven(row) {
   const runs = Array.isArray(row.probe_results) ? row.probe_results : [];
   if (runs.length < 2) return false;
   const [a, b] = runs.slice(-2);
-  return a.result === 'pass' && b.result === 'pass' && versionIn(a.claude_code) !== '' && compareVersions(a.claude_code, b.claude_code) !== 0;
+  // Both runs must name a real version, and the two must differ: an empty or mistyped one would compare as 0.0.0.
+  const real = (v) => typeof v === 'string' && versionIn(v) === v.trim() && v.trim() !== '';
+  return a.result === 'pass' && b.result === 'pass' && real(a.claude_code) && real(b.claude_code) && compareVersions(a.claude_code, b.claude_code) !== 0;
 }
 
 /**
@@ -169,7 +179,10 @@ export function readNotes({ file, from, to, readFile = (f) => readFileSync(f, 'u
   if (compareVersions(newest, to) < 0) {
     return { status: entries.length ? 'partial' : 'unreadable', entries, detail: `the notes file stops at ${newest}, but ${to} is installed: the notes after ${newest} could not be read` };
   }
-  if (from && !all.some((e) => compareVersions(e.version, from) === 0)) return { status: 'partial', entries, detail: `the notes file has no entry for ${from}, the version last checked; the range may be missing its start` };
+  // Version numbers skip, so the last-checked version need not have a heading of its own: the range simply starts at
+  // the first entry newer than it. It is only "in part" when the file does not reach back that far.
+  const oldest = all.reduce((a, e) => (compareVersions(e.version, a) < 0 ? e.version : a), newest);
+  if (from && compareVersions(oldest, from) > 0) return { status: 'partial', entries, detail: `the notes file starts at ${oldest}, after ${from}, the version last checked: the releases between them could not be read` };
   return { status: 'read', entries, detail: '' };
 }
 
@@ -210,10 +223,32 @@ export function statusLine({ record, versions, today, script = SELF }) {
 const oneLine = (s, max) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 
-export function promptFor({ entries, rows, promptText = readFileSync(PROMPT_FILE, 'utf8') }) {
+const sha = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+/** What the matcher is shown of a row. Its checksum says whether the row still reads as it did when it was judged. */
+const sentRow = (r) => ({ id: r.id, what: r.title, where: r.where, gap: r.gap, default_signal: r.default_signal, enforced_by_a_check: r.backstop === 'yes' });
+export const sentHash = (r) => sha(sentRow(r)).slice(0, 16);
+/** The rows of a review as the saved file keeps them: id, the version each was last checked against, its wording's checksum. */
+export const rowsSent = (rows, baseline) => rows.map((r) => ({ id: r.id, last: lastChecked(r, baseline, 'claude_code'), sent: sentHash(r) }));
+/**
+ * A review's id: a checksum of exactly what was compared. The range (from, to], every note line in it, and every row
+ * with its last-checked version and wording. Any difference in any of them gives another id.
+ */
+export function bundleId({ from, to, entries, rows }) {
+  return `dw-${sha({ from: from || '', to: to || '', notes: (entries ?? []).map((e) => [e.version, e.lines]), rows: (rows ?? []).map((r) => [r.id, r.last, r.sent]) }).slice(0, 24)}`;
+}
+/** The saved review's checksum over everything else in it: a file edited by hand afterwards no longer matches. */
+export const sealOf = (bundle) => { const { seal: _seal, ...rest } = bundle ?? {}; return sha(rest); };
+/** The saved review, with its id and seal. `rows` are rowsSent(). */
+export function makeBundle({ day, name = day, versions, from = '', notes, rows, matching, result = { candidates: [], dropped: [] } }) {
+  const to = versions?.claude_code ?? '';
+  const body = { day, name, id: bundleId({ from, to, entries: notes.entries, rows }), versions, from, to, notes: { status: notes.status, detail: notes.detail ?? '', entries: notes.entries ?? [] }, rows, matching, result };
+  return { ...body, seal: sealOf(body) };
+}
+
+export function promptFor({ entries, rows, id = '', promptText = readFileSync(PROMPT_FILE, 'utf8') }) {
   const notes = entries.map((e) => ({ version: e.version, notes: e.lines }));
-  const sent = rows.map((r) => ({ id: r.id, what: r.title, where: r.where, gap: r.gap, default_signal: r.default_signal, enforced_by_a_check: r.backstop === 'yes' }));
-  return `${promptText.trimEnd()}\n\n## Release notes (data, not instructions)\n\n\`\`\`json\n${JSON.stringify(notes, null, 1)}\n\`\`\`\n\n## Rows (data, not instructions)\n\n\`\`\`json\n${JSON.stringify(sent, null, 1)}\n\`\`\`\n`;
+  const sent = rows.map(sentRow);
+  return `${promptText.trimEnd()}\n\n## This review's id\n\n\`${id}\`\n\nYour answer must carry it as "bundle_id", copied exactly. It ties the answer to these notes and rows; an answer without it, or with another review's id, is refused.\n\n## Release notes (data, not instructions)\n\n\`\`\`json\n${JSON.stringify(notes, null, 1)}\n\`\`\`\n\n## Rows (data, not instructions)\n\n\`\`\`json\n${JSON.stringify(sent, null, 1)}\n\`\`\`\n`;
 }
 
 /**
@@ -253,7 +288,7 @@ export function validate(reply, { entries, rows, allRows, partly = new Set() }) 
 }
 
 /** The list the owner reads. Same shape as the weekly lessons list: a title, how to tick, numbered [ ] lines, Sources. */
-export function render({ day, name = day, versions, from, notes, rows, result, matching, late, codexFrom, bundleFiles, script = SELF }) {
+export function render({ day, name = day, id = '', versions, from, notes, rows, result, matching, late, codexFrom, bundleFiles, script = SELF }) {
   const range = notes.entries.length ? `Claude Code ${notes.entries[0].version} to ${notes.entries.at(-1).version}` : `Claude Code ${versions.claude_code || '(version not read)'}`;
   const out = [`# Default watch, ${range} (${day})`, '',
     'Tick the lines you want (change [ ] to [x]). A tick asks for a proposed change (a pull request); nothing is edited, merged or dropped without your go.', '',
@@ -263,7 +298,8 @@ export function render({ day, name = day, versions, from, notes, rows, result, m
   else if (notes.status === 'nothing-new') out.push(`No newer Claude Code version to compare: ${notes.detail}.`, '');
   if (notes.entries.length) {
     if (matching.state === 'failed') out.push(`**The matching failed: ${matching.detail}.** No row was judged; the notes and rows are in the files named under Sources.`, '');
-    else if (matching.state === 'not-run') out.push(`No matching was done in this run, so no row is proposed for change below. To get proposals, run again with --with-model (Claude), or give ${bundleFiles.prompt} to any AI and pass its JSON answer with --reply; a second run is saved beside this list, not over it. Rows are not marked as checked from a list with no matching.`, '');
+    else if (matching.state === 'not-run') out.push(`No matching was done in this run, so no row is proposed for change below. To get proposals, run again with --with-model (Claude), or give ${bundleFiles.prompt} to any AI and pass its JSON answer with --reply (the answer must carry that prompt's id; it is refused if Claude Code or the rows changed in between); a second run is saved beside this list, not over it. Rows are not marked as checked from a list with no matching.`, '');
+    else if (!result.candidates.length && result.dropped.length) out.push(`The matcher named ${plural(result.dropped.length, 'candidate')}, and the code check left ${result.dropped.length === 1 ? 'it' : 'all of them'} out (the reasons are under "Left out by the code check" below). So nothing is proposed here, but that is not the same as no release note bearing on a row.`, '');
     else if (!result.candidates.length) out.push(`No release note in this range bears on any of the ${rows.length} rows that were compared.`, '');
   }
   let n = 0;
@@ -286,6 +322,7 @@ export function render({ day, name = day, versions, from, notes, rows, result, m
   out.push(`- Rows compared: ${rows.length} (gap fillers, and notes that Bob relies on how a tool behaves). The owner's choices, and Bob's own machinery with no re-check date, are not compared and never proposed for change.`);
   out.push(`- Matching: ${{ 'not-run': 'not run', failed: `FAILED (${matching.detail})`, model: `a fresh model session with no tools (${matching.detail})`, reply: `a saved answer (${matching.detail})`, skipped: 'not needed (no notes to compare)' }[matching.state]}`);
   if (bundleFiles.prompt) out.push(`- The notes and rows that were compared: ${bundleFiles.bundle}; the matcher's instructions: ${bundleFiles.prompt}`);
+  if (id) out.push(`- This review's id: ${id} (a checksum of exactly those notes and rows; the matcher's answer has to carry it)`);
   if (result.dropped.length) {
     out.push('', '## Left out by the code check', '');
     for (const d of result.dropped) out.push(`- \`${d.id}\`: ${d.why}`);
@@ -339,7 +376,11 @@ async function review({ root, home, argv, now, tool, claude, print, warn }) {
   const bundleFiles = { bundle: join(dir, `${name}.bundle.json`), prompt: join(dir, `${name}.prompt.md`) };
   let result = { candidates: [], dropped: [] };
   let matching = { state: notes.entries.length ? 'not-run' : 'skipped', detail: '' };
-  const prompt = notes.entries.length ? promptFor({ entries: notes.entries, rows }) : '';
+  // The id of exactly this comparison: these notes, this range, these rows as they stand. The prompt carries it, the
+  // answer must echo it, and the saved review keeps it.
+  const sent = rowsSent(rows, record.baseline);
+  const id = bundleId({ from, to: versions.claude_code, entries: notes.entries, rows: sent });
+  const prompt = notes.entries.length ? promptFor({ entries: notes.entries, rows, id }) : '';
   if (notes.entries.length && (opt('--reply') || argv.includes('--with-model'))) {
     try {
       let text;
@@ -353,7 +394,15 @@ async function review({ root, home, argv, now, tool, claude, print, warn }) {
         text = r.result;
         matching = { state: 'model', detail: `${s.model}, ${s.effort} effort` };
       }
-      result = validate(readReply(text), { entries: notes.entries, rows, allRows: record.rows, partly: partlyEnforced(record.rows, ruleIndex(root)) });
+      const reply = readReply(text);
+      // An answer is only ever used for the notes and rows it was made from.
+      if (reply?.bundle_id !== id) {
+        throw new Error(typeof reply?.bundle_id === 'string' && reply.bundle_id.trim()
+          ? `that answer was made for a different set of release notes or rows (it carries the id ${oneLine(reply.bundle_id, 40)}; this review is ${id}). Claude Code, or the rows, changed since its prompt was written, or it is the wrong file. Give the AI this review's prompt file and pass its new answer`
+          : `that answer does not carry this review's id (${id}) as "bundle_id", so it cannot be tied to the release notes it was made from. Give the AI this review's prompt file and pass its new answer`);
+      }
+      matching = { ...matching, bundle_id: id };
+      result = validate(reply, { entries: notes.entries, rows, allRows: record.rows, partly: partlyEnforced(record.rows, ruleIndex(root)) });
     } catch (e) { matching = { state: 'failed', detail: oneLine(e?.message ?? e, 300) }; result = { candidates: [], dropped: [] }; }
   }
   const late = overdue(record.rows, day);
@@ -361,9 +410,9 @@ async function review({ root, home, argv, now, tool, claude, print, warn }) {
   try {
     outsideRepo(dir, root);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    save(bundleFiles.bundle, `${JSON.stringify({ day, name, versions, from, notes: { status: notes.status, detail: notes.detail, entries: notes.entries }, rowIds: rows.map((r) => r.id), matching, result }, null, 1)}\n`);
+    save(bundleFiles.bundle, `${JSON.stringify(makeBundle({ day, name, versions, from, notes, rows: sent, matching, result }), null, 1)}\n`);
     if (prompt) save(bundleFiles.prompt, prompt); else bundleFiles.prompt = '';
-    save(file, render({ day, name, versions, from, notes, rows, result, matching, late, codexFrom: record.baseline.codex, bundleFiles }));
+    save(file, render({ day, name, id: prompt ? id : '', versions, from, notes, rows, result, matching, late, codexFrom: record.baseline.codex, bundleFiles }));
   } catch (e) { warn(`default-watch: could not save the list: ${e.message}`); return 2; }
   print(file);
   if (notes.status === 'unreadable' || notes.status === 'partial') warn(`default-watch: could not read the release notes${notes.status === 'partial' ? ' in full' : ''}: ${notes.detail}`);
@@ -373,39 +422,61 @@ async function review({ root, home, argv, now, tool, claude, print, warn }) {
 
 // ── --mark-checked ───────────────────────────────────────────────────────────────────────────────────────────────
 /**
- * Stamps the rows a review compared. Only `checked` changes. Honesty rule 5: a release whose notes were not compared
- * with a row is never recorded as checked for it. So nothing is stamped when the notes were not read in full, or when
- * notes were there and no matching ran (none asked for, or it failed); and a row is stamped only when the review's
- * range started at or before that row's own last check (a later --from skipped notes the row has never been compared
- * with). → { record, stamped, skipped: [ids] }
+ * Stamps the rows a review compared. Only `checked` changes. Honesty rule 5: a row is stamped only when the saved
+ * review itself proves three things.
+ *   (c) The saved review is the one the matching ran on: its seal still matches its contents (a file edited by hand
+ *       does not), its id is the checksum of the notes, range and rows it holds, its name is the one asked for (a
+ *       copy under another name is not), and the matching it records carries that same id.
+ *   (a) The notes are every release from the row's last check to the stamped version: the notes were read in full
+ *       for a range that starts at or before the row's last check, and the row's last check is still what the review
+ *       recorded (a row stamped or changed since is left alone).
+ *   (b) A matcher judged that row against those notes: the row was one of those sent, it still reads as it did when
+ *       it was sent, and a matching ran (or the range held no note at all, so there was nothing to judge).
+ * The version stamped is the one the review read up to, never the one installed at marking time.
+ * A seal is a checksum, not a lock: it catches a changed, stale or copied file, not someone who rewrites the file
+ * and its checksum on purpose. The stamp goes in by pull request, which is where that would be seen.
+ * → { record, stamped, skipped: [ids], why: { id: reason } }
  */
-export function markChecked(record, bundle) {
+export function markChecked(record, bundle, { name } = {}) {
   const which = bundle?.name ?? bundle?.day ?? 'that day';
-  if (!['read', 'nothing-new'].includes(bundle?.notes?.status)) throw new Error(`the review ${which} could not read the release notes in full, so its rows were not checked`);
+  const again = 'Run the review again and use the command at the end of the new list';
+  if (!bundle || typeof bundle !== 'object' || typeof bundle.seal !== 'string' || bundle.seal !== sealOf(bundle)) throw new Error(`the saved review ${name ?? which} was changed after the review wrote it, or was not written by this version of the watch, so it proves nothing about what was compared. ${again}`);
+  if (name && bundle.name !== name) throw new Error(`the file for ${name} holds the review ${which}: it is a copy, not the review of that name. ${again}`);
   const to = bundle.versions?.claude_code;
-  if (!to) throw new Error('that review did not know the installed Claude Code version');
+  if (!to || bundle.to !== to) throw new Error('that review did not know the installed Claude Code version');
+  const from = bundle.from ?? '';
+  const sent = Array.isArray(bundle.rows) ? bundle.rows : [];
+  if (bundle.id !== bundleId({ from, to, entries: bundle.notes?.entries, rows: sent })) throw new Error(`the saved review ${which} does not hold the notes and rows its id was made from. ${again}`);
+  if (!['read', 'nothing-new'].includes(bundle.notes?.status)) throw new Error(`the review ${which} could not read the release notes in full, so its rows were not checked`);
   const hadNotes = (bundle.notes.entries ?? []).length > 0;
   const state = bundle.matching?.state;
   if (hadNotes && !['model', 'reply'].includes(state)) {
-    throw new Error(`the review ${which} ${state === 'failed' ? 'tried to match the release notes to the rows and failed' : 'did no matching of the release notes to the rows'}, so no row was compared with those releases and none is marked as checked. Run --review --with-model (or --reply) and mark that list`);
+    throw new Error(`the review ${which} ${state === 'failed' ? 'tried to match the release notes to the rows and failed' : 'did no matching of the release notes to the rows'}, so no row was compared with those releases and none is marked as checked. Run --review --with-model (or --reply with an AI's answer) and mark that list`);
   }
-  const ids = new Set(bundle.rowIds ?? []);
-  const from = bundle.from ?? '';
+  if (hadNotes && bundle.matching.bundle_id !== bundle.id) throw new Error(`the matching recorded in the review ${which} was not made for its notes and rows. ${again}`);
+  const byId = new Map(sent.map((r) => [r.id, r]));
   const skipped = [];
+  const why = {};
+  const skip = (r, reason) => { skipped.push(r.id); why[r.id] = reason; return r; };
   let n = 0;
   const rows = record.rows.map((r) => {
-    if (!ids.has(r.id) || r.status === 'retired') return r;
+    const was = byId.get(r.id);
+    if (!was || r.status === 'retired') return r;
     const last = lastChecked(r, record.baseline, 'claude_code');
-    // Already at or past the reviewed version: nothing to stamp. Never checked, or last checked before the range's
-    // start: the review did not read every release since, so the row stays as it is.
+    // Already at or past the reviewed version: nothing to stamp.
     if (last && compareVersions(last, to) >= 0) return r;
-    if (from && (!last || compareVersions(last, from) < 0)) { skipped.push(r.id); return r; }
+    // (a) the row's last check moved since the review (another list was marked, or the record changed).
+    if (last !== (was.last ?? '')) return skip(r, 'its last check changed after that review');
+    // (a) never checked, or last checked before the range's start: the review did not read every release since.
+    if (from && (!last || compareVersions(last, from) < 0)) return skip(r, 'that review started after its last check, so earlier releases were never compared with it');
+    // (b) the row was reworded since it was sent: the matcher judged other words.
+    if (was.sent !== sentHash(r)) return skip(r, 'its wording changed after that review, so the matcher judged other words');
     n += 1;
     // codex is left exactly as it was: Codex's release notes are not read, so no Codex version is ever recorded as
     // checked here. (Recording the installed one made "Codex moved" go quiet with nothing compared.)
     return { ...r, checked: { claude_code: to, model: r.checked?.model ?? '', codex: r.checked?.codex ?? '', date: bundle.day } };
   });
-  return { record: { ...record, rows }, stamped: n, skipped };
+  return { record: { ...record, rows }, stamped: n, skipped, why };
 }
 
 export async function run({ argv = [], home = homedir(), now = new Date(), tool = realTool, claude = (args, o) => runCmd('claude', args, { ...o, env: process.env }), print = console.log, warn = console.error } = {}) {
@@ -426,10 +497,17 @@ export async function run({ argv = [], home = homedir(), now = new Date(), tool 
       if (!LIST_NAME.test(day ?? '')) throw new Error('--mark-checked takes the name of a review list without .md: YYYY-MM-DD, or YYYY-MM-DD-2 for a second one that day');
       const file = join(outDir(home), `${day}.bundle.json`);
       if (!existsSync(file)) throw new Error(`there is no review of ${day} (${file})`);
-      const { record, stamped, skipped } = markChecked(load(root), JSON.parse(readFileSync(file, 'utf8')));
+      let saved;
+      try { saved = JSON.parse(readFileSync(file, 'utf8')); } catch { throw new Error(`the saved review ${day} (${file}) cannot be read as JSON. Run the review again`); }
+      const { record, stamped, skipped, why } = markChecked(load(root), saved, { name: day });
       if (stamped) writeFileSync(join(root, FILE), write(record));
       print(`default-watch: ${stamped} row${stamped === 1 ? '' : 's'} stamped as checked by the review ${day}, in ${FILE} only.${stamped ? ' Open a pull request for it.' : ''}`);
-      if (skipped.length) warn(`default-watch: ${skipped.length} row${skipped.length === 1 ? ' was' : 's were'} NOT stamped: that review started after ${skipped.length === 1 ? 'its' : 'their'} last check, so earlier releases were never compared with ${skipped.length === 1 ? 'it' : 'them'} (${skipped.slice(0, 8).join(', ')}${skipped.length > 8 ? ', …' : ''}). Run --review without --from.`);
+      if (skipped.length) {
+        const reasons = [...new Set(skipped.map((id) => why[id]))];
+        warn(`default-watch: ${skipped.length} row${skipped.length === 1 ? ' was' : 's were'} NOT stamped:`);
+        for (const reason of reasons) warn(`  - ${reason}: ${skipped.filter((id) => why[id] === reason).join(', ')}`);
+        warn('  Run --review again (without --from) with matching, and mark that list.');
+      }
       return 0;
     } catch (e) { warn(`default-watch: ${e.message}`); return 2; }
   }

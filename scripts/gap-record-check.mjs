@@ -17,6 +17,9 @@
 //      a retired row with no decision or commit;
 //   5. the backstop rule is broken: a hook row, or a rule the index tags SCRIPT, HOOK or GATE, is not marked
 //      backstop: yes; or a backstop row's last_verdict is "drop" (the wording can go, the check cannot).
+//   6. something typed in by hand is malformed: a probe run (probe_results) that does not name the row's probe, one
+//      of pass / fail / could not tell, a version as x.y.z, a model and a date; or a `checked` stamp with a bad
+//      version or date, or with any Codex version (Codex's notes are not read, so none can be true).
 // WARNS (still exit 0, printed as WARNING lines) when a row's recheck_by date has passed.
 //
 // Usage: node scripts/gap-record-check.mjs [--root DIR] [--today YYYY-MM-DD]
@@ -32,6 +35,43 @@ import { isMain } from './lib/gap-fillers.mjs';
 
 export const PROBES_DIR = 'scripts/probes';
 export const probeExists = (root, id) => /^[a-z0-9-]+$/.test(id) && existsSync(join(root, PROBES_DIR, `${id}.mjs`));
+
+const VERSION = /^\d+\.\d+\.\d+$/;
+export const PROBE_VERDICTS = Object.freeze(['pass', 'fail', 'could not tell']);
+/**
+ * A row's probe runs are typed in by hand, and two passes on two versions are what allow an outright "drop". So each
+ * run names the row's own probe, one of the three verdicts, a version as x.y.z, a model and a date. → [problems]
+ */
+export function probeResultProblems(r) {
+  if (r.probe_results === undefined || r.probe_results === '') return [];
+  if (!Array.isArray(r.probe_results)) return ['probe_results is not a list'];
+  const out = [];
+  r.probe_results.forEach((p, i) => {
+    const at = `probe_results ${i + 1}`;
+    if (!p || typeof p !== 'object') { out.push(`${at} is not a run (probe, result, claude_code, model, date)`); return; }
+    if (!p.probe || String(p.probe) !== String(r.probe)) out.push(`${at}: names the probe "${p.probe ?? ''}", but the row's probe is "${r.probe ?? ''}"`);
+    if (!PROBE_VERDICTS.includes(p.result)) out.push(`${at}: result "${p.result ?? ''}" is not one of ${PROBE_VERDICTS.join(', ')}`);
+    if (!VERSION.test(String(p.claude_code ?? ''))) out.push(`${at}: claude_code "${p.claude_code ?? ''}" is not a version (x.y.z)`);
+    if (!String(p.model ?? '').trim()) out.push(`${at}: model is empty`);
+    if (!ISO_DAY.test(String(p.date ?? ''))) out.push(`${at}: date "${p.date ?? ''}" is not a date (YYYY-MM-DD)`);
+  });
+  return out;
+}
+
+/** `checked` is the stamp the watch writes: a Claude Code version with its date, or empty; never a Codex version. → [problems] */
+export function checkedProblems(r) {
+  const c = r.checked;
+  if (c === undefined) return [];
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return ['checked is not a set of fields (claude_code, model, codex, date)'];
+  const out = [];
+  const v = String(c.claude_code ?? '');
+  const d = String(c.date ?? '');
+  if (v && !VERSION.test(v)) out.push(`checked.claude_code "${v}" is not a version (x.y.z)`);
+  if (d && !ISO_DAY.test(d)) out.push(`checked.date "${d}" is not a date (YYYY-MM-DD)`);
+  if (v && !d) out.push('checked names a version but no date');
+  if (String(c.codex ?? '')) out.push('checked.codex is set, but Codex\'s release notes are not read yet, so no row can have been checked against a Codex version');
+  return out;
+}
 
 /** Does the thing this row points at still exist? → null when it does, else what is missing. */
 export function missingTarget(root, where, ctx) {
@@ -98,6 +138,9 @@ export function check({ root, today }) {
     const enforced = r.kind === 'hook' || (rule && index.has(Number(rule[1])) && isEnforced(index.get(Number(rule[1])).tag));
     if (enforced && r.backstop !== 'yes') problems.push(`${at}: a hook or script enforces it, so it must say backstop: yes`);
     if (r.backstop === 'yes' && r.last_verdict === 'drop') problems.push(`${at}: a backstop row can never be "drop"; the most that goes is the wording, and the check stays`);
+    // 6. What was typed in by hand is well formed: a mistyped version or verdict must not count as evidence.
+    for (const p of probeResultProblems(r)) problems.push(`${at}: ${p}`);
+    for (const p of checkedProblems(r)) problems.push(`${at}: ${p}`);
     if (ISO_DAY.test(r.recheck_by) && r.recheck_by < today) warnings.push(`${at}: its re-check was due ${r.recheck_by} (${r.title || r.where})`);
   }
   return { problems, warnings, rows: record.rows, active };
