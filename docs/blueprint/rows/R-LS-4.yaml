@@ -1,0 +1,13 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-LS-4"
+what: "Default watch: more probes, starting with reproduce-before-fixing (a bug with a plausible wrong cause)"
+module: "LS"
+milestone:
+capability:
+owner: "owner"
+date:
+trigger: "listed by D-071 as not built yet; it waits for the owner's go"
+done_when: "the reproduce-before-fixing probe is in scripts/probes/ with a control that fails when the behaviour is absent, its rows name it, and one real run is recorded"
+serves: ["O10"]
+status: "planned"
+receipts: []

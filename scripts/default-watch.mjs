@@ -36,6 +36,8 @@
 //                   how many gap rows are behind, how many re-check dates have passed, and which probes have not
 //                   been run on the installed version. Prints nothing when all is
 //                   current. Never blocks: it always exits 0, and a missing tool is passed over quietly.
+//   --measure       One line of counts for the Blueprint's Learning measure, worked out from the record (never typed):
+//                   gap rows with a probe, rows past their re-check date, probes due on the installed Claude Code.
 //   --review        Notes-only, in this first version. Reads Claude Code's release notes between the last checked
 //                   version and the installed one from the tool's own local copy (~/.claude/cache/changelog.md),
 //                   writes a prompt bundle (those notes plus the watched rows) and a dated tick list to
@@ -60,9 +62,9 @@
 //                   changed since the review; any other row is left alone and named, with the reason.
 //                   There is no override. Run it on a branch; it goes in by pull request.
 //
-// Usage: node scripts/default-watch.mjs --status | --review [--with-model] [--reply FILE] [--from X.Y.Z] [--model M]
+// Usage: node scripts/default-watch.mjs --status | --measure | --review [--with-model] [--reply FILE] [--from X.Y.Z] [--model M]
 //        [--effort E] | --mark-checked NAME   (all take [--root DIR])
-// Exit: --status always 0 · --review: 0 = list written · 1 = list written, but the notes or the matching failed (the
+// Exit: --status always 0 · --measure: 0 = printed · 2 = the record could not be read · --review: 0 = list written · 1 = list written, but the notes or the matching failed (the
 //       list says which) · 2 = nothing written · --mark-checked: 0 = stamped · 2 = refused.
 
 import { spawnSync } from 'node:child_process';
@@ -265,6 +267,17 @@ export function statusLine({ record, versions, today, script = SELF }) {
   if (!parts.length) return '';
   const codex = versions.codex ? ` Codex ${versions.codex} is not covered by this watch yet (its release notes are not read).` : '';
   return `${parts.join('. ')}.${codex} Run the default watch review: node "${script}" --review --with-model (its list ends with the command that records the check)`;
+}
+
+// ── --measure ────────────────────────────────────────────────────────────────────────────────────────────────────
+/** The counts behind the Blueprint's Learning measure. → { gaps, probed, late, due: number | null, claude_code } */
+export function measure({ record, versions, today }) {
+  const gaps = gapRows(record.rows);
+  const now = versions.claude_code;
+  return { gaps: gaps.length, probed: gaps.filter((r) => r.probe && r.probe !== 'none').length, late: overdue(record.rows, today).length, due: now ? probesDue(record.rows, now).length : null, claude_code: now };
+}
+export function measureLine(m) {
+  return `gap rows with a probe: ${m.probed} of ${m.gaps} · rows past their re-check date: ${m.late} · probes due: ${m.due === null ? 'not known (Claude Code is not installed here)' : `${m.due} (on Claude Code ${m.claude_code})`}`;
 }
 
 // ── --review ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -552,6 +565,14 @@ export async function run({ argv = [], home = homedir(), now = new Date(), tool 
     } catch { /* an unreadable record is the record check's job to report, not session start's */ }
     return 0;
   }
+  if (argv.includes('--measure')) {
+    try {
+      const record = load(root);
+      if (record.missing) throw new Error(`${FILE} does not exist; run node scripts/gap-seed.mjs first`);
+      print(measureLine(measure({ record, versions: installed(tool), today: localDay(now) })));
+      return 0;
+    } catch (e) { warn(`default-watch: ${e.message}`); return 2; }
+  }
   if (argv.includes('--review')) return review({ root, home, argv, now, tool, claude, print, warn });
   if (argv.includes('--mark-checked')) {
     const day = opt('--mark-checked');
@@ -573,7 +594,7 @@ export async function run({ argv = [], home = homedir(), now = new Date(), tool 
       return 0;
     } catch (e) { warn(`default-watch: ${e.message}`); return 2; }
   }
-  warn('usage: default-watch.mjs --status | --review [--with-model] [--reply FILE] [--from X.Y.Z] [--model M] [--effort E] | --mark-checked NAME   (all take [--root DIR])');
+  warn('usage: default-watch.mjs --status | --measure | --review [--with-model] [--reply FILE] [--from X.Y.Z] [--model M] [--effort E] | --mark-checked NAME   (all take [--root DIR])');
   return 2;
 }
 

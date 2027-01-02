@@ -1,0 +1,13 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+id: "R-LS-8"
+what: "Default watch: test whether Claude Code loads AGENTS.md without the CLAUDE.md pointer (D-025)"
+module: "LS"
+milestone:
+capability:
+owner: "owner"
+date:
+trigger: "listed by D-071 as not built yet; it waits for the owner's go"
+done_when: "a probe or a recorded manual test says whether a project with AGENTS.md and no CLAUDE.md gets its rules loaded, and the D-025 row carries the result"
+serves: ["O10"]
+status: "planned"
+receipts: []

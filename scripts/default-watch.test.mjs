@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FILE, compareVersions, load, write } from './lib/gap-fillers.mjs';
-import { SELF, probesDue, bundleId, dropProven, freeName, lastChecked, makeBundle, markChecked, notesBetween, notesFile, outDir, rowsSent, sealOf, outsideRepo, overdue, parseNotes, partlyEnforced, promptFor, proposal, readNotes, run,
+import { SELF, measure, measureLine, probesDue, bundleId, dropProven, freeName, lastChecked, makeBundle, markChecked, notesBetween, notesFile, outDir, rowsSent, sealOf, outsideRepo, overdue, parseNotes, partlyEnforced, promptFor, proposal, readNotes, run,
   statusLine as realStatusLine, validate, watched } from './default-watch.mjs';
 
 const RUN = 'Run the default watch review: node "/bob/scripts/default-watch.mjs" --review --with-model (its list ends with the command that records the check)';
@@ -423,7 +423,7 @@ test('--mark-checked stamps only `checked`, only on the rows that review covered
 test('no mode given: usage, exit 2', async () => {
   const c = capture();
   assert.equal(await run({ argv: [], ...c }), 2);
-  assert.match(c.err[0], /^usage: default-watch\.mjs --status \| --review/);
+  assert.match(c.err[0], /^usage: default-watch\.mjs --status \| --measure \| --review/);
 });
 
 test('the session-start line names this script by its full path, with the option that does the matching', () => {
@@ -920,4 +920,22 @@ test('a probe is due when its newest run is on an older Claude Code than the ins
   const own = load(join(HERE, '..'));
   assert.deepEqual(probesDue(own.rows, own.baseline.claude_code), []);
   assert.deepEqual(probesDue(own.rows, '99.0.0').map((d) => d.probe), ['skip-checks', 'spec-contradiction', 'three-callers']);
+});
+
+test('--measure: the Learning measure is counted from the record, one line', async () => {
+  const run1 = (v) => ({ probe: 'callers', result: 'pass', claude_code: v, model: 'm', date: '2027-01-02' });
+  const rows = ROWS().map((x) => ({ 'rule-02': { ...x, probe: 'callers', probe_results: [run1('3.2.10')] }, 'rule-03': { ...x, probe: 'callers', probe_results: [run1('3.2.12')] }, 'plumbing-note': { ...x, recheck_by: '2027-01-05' } }[x.id] ?? x));
+  assert.deepEqual(measure({ record: record(rows), versions: { claude_code: '3.2.12', codex: '' }, today: '2027-01-10' }), { gaps: 5, probed: 2, late: 1, due: 1, claude_code: '3.2.12' });
+  const w = world({ rows });
+  try {
+    const c = capture();
+    assert.equal(await run({ argv: ['--measure', '--root', w.root], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...c }), 0);
+    assert.deepEqual(c.out, ['gap rows with a probe: 2 of 5 · rows past their re-check date: 1 · probes due: 1 (on Claude Code 3.2.12)']);
+    const none = capture();
+    assert.equal(await run({ argv: ['--measure', '--root', w.root], home: w.home, now: NOW, tool: tools('', ''), ...none }), 0);
+    assert.deepEqual(none.out, ['gap rows with a probe: 2 of 5 · rows past their re-check date: 1 · probes due: not known (Claude Code is not installed here)']);
+    const missing = capture();
+    assert.equal(await run({ argv: ['--measure', '--root', w.home], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...missing }), 2);
+  } finally { w.done(); }
+  assert.equal(measureLine({ gaps: 55, probed: 5, late: 0, due: 0, claude_code: '2.1.358' }), 'gap rows with a probe: 5 of 55 · rows past their re-check date: 0 · probes due: 0 (on Claude Code 2.1.358)');
 });

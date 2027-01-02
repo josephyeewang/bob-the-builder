@@ -17,6 +17,7 @@ Read `<repo>/.bob/truth.json` first (Rule 35, One truth), then `.bob/grants.md`,
 - the ready list: `node <bob>/orchestrate/native/next/ready.mjs <repo>`
 - the stuck list: `node <bob>/orchestrate/native/review/stuck.mjs`
 - the restart list: `node <bob>/orchestrate/native/next/restart.mjs <repo>`
+- the default watch line: `node <bob>/scripts/default-watch.mjs --status`. It is about Bob itself, not the project: it prints one line only when the installed Claude Code is newer than the version Bob's capabilities were last compared with, a re-check date has passed, or a probe has not been run on the installed version (D-071). Show the line when it prints one; it names the command to run. It prints nothing otherwise and never stops a session.
 
 A script that is missing or errors gets one line, never a stop. After each merge, run `ready.mjs` again and start what it lists as ready.
 
