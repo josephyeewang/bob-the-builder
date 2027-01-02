@@ -47,9 +47,9 @@ modules:
   - id: SK
     name: Skill and helpers
     plane: Method
-    role: "The /bob front door, Rule 34's always-on coordination and the helper each card runs on"
+    role: "The /bob skill every session loads, the always-on coordination of Rules 34 and 35 and the helper each card runs on"
     parts:
-      - name: Front door
+      - name: Skill entry
         light: green
         line: "skill/SKILL.md loads the core and asks one question"
       - name: Helper definition

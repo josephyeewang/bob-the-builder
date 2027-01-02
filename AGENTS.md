@@ -23,8 +23,8 @@ For daily use, load `build-protocol-core.md` (compact reference). Load `build-pr
 
 ```
 VERSION                     ← Bob's version, one line (D-032)
-skill/SKILL.md              ← The front door: what /bob loads first
-agents/bob-helper.md        ← The helper Bob gives each independent card (Rule 34); points at the one worker-rules file
+skill/SKILL.md              ← The skill's entry: what /bob loads first ("front door" now means the one tab the owner talks to, Rule 35)
+agents/bob-helper.md        ← The helper Bob gives each independent card (Rule 34); only a pointer to the one helper-rules file, orchestrate/ao/rules/worker-rules.md
 build-protocol-core.md      ← Loaded into every session: modes, steps, gates, and a one-line index of the rules
 rules.md                    ← Every numbered rule, filed by when it is needed
 build-protocol.md           ← Full reference: foundation, the NEW mode, the project checklist, session start, protocol evolution; points to the files below
