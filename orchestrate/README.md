@@ -1,10 +1,48 @@
 # Bob ORCHESTRATE
 
-ORCHESTRATE runs a Bob product through one loop: talk, roadmap, build, check, back to the roadmap. This folder holds its code, every module except M8. M8, the Blueprint & Roadmap, is Bob's `templates/blueprint-roadmap/` and `scripts/blueprint/`.
+ORCHESTRATE is the part of Bob that coordinates the AI's work on a project for an owner who does not write code. The owner says what they want to one tab, the front door; it plans the work, splits it across helpers, has a fresh reviewer check every change, merges it, and keeps one live Blueprint up to date. The owner steers and decides, and never manages the AI sessions. It does not run the product: the product's own code and hosting do that.
 
 **Status:** what is running, parked or dropped, and every date, is on the one Blueprint that [`.bob/truth.json`](../.bob/truth.json) names.
 
-**What it is (D-041):** ORCHESTRATE is Bob's Rule 34. It builds on the native tools (helpers, worktrees, background runs, tab-to-tab messages) and adds only what they lack, in `native/`: the review before merge and the roadmap tick. The other folders (`modules/`, `setup/`, `wiring/`, and `ao/` apart from the rules, reviewer and roadmap pieces `native/` reuses) hold the earlier engine.
+## ORCHESTRATE does six things, inside two guard rails
+
+The promise, target and measure of each are objectives O6 to O11 in [`docs/blueprint/decided.yaml`](../docs/blueprint/decided.yaml), their one home; its `ladder` says which wins when two pull against each other. This list only names them and shows what each looks like.
+
+1. **One front door (O7).** The owner talks to one tab per project and pastes nothing between tabs.
+   - The owner says "add an export button and fix the slow page"; the front door reads back a two-card plan, waits for the go, and starts a helper for each card.
+   - A helper that needs a decision tells the front door, which asks the owner once; helpers and other tabs do not ask the owner for approvals themselves.
+2. **One live Blueprint (O8).** One page per project says what is being built, where it stands and what is next, and it updates itself.
+   - On the owner's go the front door adds a roadmap row; when the change merges, the row is marked done with a receipt and the page is rebuilt, with no hand step.
+3. **Keeps going (O9).** Ready work starts without the owner saying "next", side by side where that is safe, and nothing waits silently.
+   - After a merge the ready list names the rows that can start now, and the front door starts them.
+   - A pull request that passed its review and is still not merged shows up as stuck, with how long.
+4. **Minimizer (O11).** The most progress for the allowance: the right model at the right effort for each job.
+   - A file lookup goes to a small model; a review of a number goes to the best one at high effort.
+   - The weekly scorecard shows how much work ran in very long conversations.
+5. **Learning (O10).** A mistake is caught once and turned into a check, and the AI never edits its own instructions.
+   - The weekly lessons list groups repeated review findings and the owner's corrections, and proposes a check for each; the ones the owner ticks become roadmap rows.
+6. **Any AI (O6).** The work and the record do not depend on one AI or one machine.
+   - The helper rules are one plain file that any AI's sub-agent reads first.
+   - When the Claude reviewer can't run, a second AI reviews with the same checklist; after a restart, the work that was in flight is listed to pick up.
+
+The two guard rails, kept light (D-051):
+- **Safety.** A fresh review before every merge; the owner's own yes before production changes, deletes, messages to people and first launches; no secrets in chat.
+- **Quality.** Material findings are fixed and reviewed again until there are none; work on numbers gets a fresh audit before it merges.
+
+## Where things live
+
+| What | Where |
+|---|---|
+| The requirements: what the front door and helpers must do | [`rules.md`](../rules.md) Rules 34 and 35 |
+| How the front door operates: the steps, the commands and the file formats | [`front-door.md`](front-door.md), which is part of Rules 34 and 35 (D-069) |
+| The promises, targets and measures | [`docs/blueprint/decided.yaml`](../docs/blueprint/decided.yaml), objectives O6 to O11 |
+| The tools that run today | [`native/`](native/README.md): `review/` (the review before a merge, the merge, the roadmap row and its tick), `lessons/` (the weekly lessons list), `measures/` (the scorecard) and `next/` (the ready list, the restart list and the test turn) |
+| Pieces under `ao/` that still run | `ao/rules/` (the helper rules, `worker-rules.md`, and their generator), `ao/review/` (the reviewer `native/review/` calls), `ao/blueprint/` (writing roadmap rows and landing them) and the single files `native/` imports from `ao/gate/` (GitHub, lock and timer helpers) and `ao/front-door/config.mjs` (the settings reader) |
+| The Blueprint | the template in [`templates/blueprint-roadmap/`](../templates/blueprint-roadmap/README.md) and its scripts in `scripts/blueprint/` |
+| The helper | [`agents/bob-helper.md`](../agents/bob-helper.md), a pointer to the helper rules |
+| Parked: kept, not run | the earlier engine (`modules/`, `setup/`, `wiring/`) and the rest of the AO layer (`ao/`). `native/` and the `ao/` pieces above still import single files from `modules/` and `shared/` (the reviewer's checklist and verdict format among them); nothing starts the engine itself. `LANES.md` is that engine's history. |
+
+**How it is built (D-041):** on the AI tools' own features (helpers, worktrees, background runs, tab-to-tab messages), adding only what they lack.
 
 ## Rules for this folder
 - **Code:** plain Node with **no dependencies**, written as ES modules (`.mjs`). Tests sit beside the code as `*.test.mjs`. Run them with `node --test $(find orchestrate -name '*.test.mjs')`.

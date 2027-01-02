@@ -141,13 +141,13 @@ Bob writes the important stuff to disk so context survives session boundaries:
 - Every Bob-built project ships with both `CLAUDE.md` and `AGENTS.md` so you can switch to Codex, Cursor, or Aider later without losing context
 ### 7. Coordination (on by default, no command)
 
-When you ask for something with several independent parts, Bob splits it across Claude Code's own helpers, each in its own copy of the code, and keeps the work honest on top of the native tools:
+This part of Bob is called ORCHESTRATE. It coordinates the AI's work on a project for an owner who does not write code: you say what you want to one tab, the front door, and it plans the work, splits it across helpers (your AI's own sub-agents, each in its own copy of the code), has a fresh reviewer check every change, merges it, and keeps one live Blueprint up to date. You steer and decide; you never manage the AI sessions. It does not run your product: the product's own code and hosting do that.
 
 - Anything medium or larger is read back as a short plan and waits for your go
-- Helpers open pull requests; only your main tab merges, and only a version a fresh reviewer passed
+- Helpers open pull requests; only the front door merges, and only a version a fresh reviewer passed
 - The roadmap row is ticked when the work merges
 
-Details: `rules.md` Rule 34 and `orchestrate/README.md`.
+Details: `orchestrate/README.md` (what ORCHESTRATE is and where each part lives), `rules.md` Rules 34 and 35 (what must always be true) and `orchestrate/front-door.md` (how the front door does it).
 
 ---
 

@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2027-01-01, built from `537078d2273b`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2027-01-01, built from `9d6754758fff`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -21,7 +21,7 @@
 - **As of 2027-01-01;** newer changes are written down in the row files and the changelog
 - **Live re-check of shown numbers:** not needed: Bob takes in no outside data; the counts on this page are built from the fact files beside it
 - **Biggest risk:** Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user.
-- **The one-line read:** ORCHESTRATE runs as Bob always on, with a review before every merge; each of the owner's promises (any AI, one front door, one live Blueprint, keeps going, learning, minimizer) now has a weekly measure, and the first readings show where to work next: too many very long conversations, and tabs still asking the owner to run things.
+- **The one-line read:** ORCHESTRATE, the part of Bob that coordinates the AI's work for the owner, is on by default in every tab, with a review before every merge; each of the six things it does (one front door, one live Blueprint, keeps going, minimizer, learning, any AI) now has a weekly measure, and the first readings show where to work next: too many very long conversations, and tabs still asking the owner to run things.
 
 <a id="s-2"></a>
 ## 2 · Objectives
@@ -95,7 +95,7 @@ Each box: ID · name · one-line role · light. Tap a box to open its card.
 ```mermaid
 flowchart TB
   subgraph z0["Method"]
-    n0["<code>SK</code> · <b>Skill and helpers</b><br/>The /bob front door, Rule 34's always-on coordination and the helper each card runs on<br/>● Green"]
+    n0["<code>SK</code> · <b>Skill and helpers</b><br/>The /bob skill every session loads, the always-on coordination of Rules 34 and 35 and the helper each card runs on<br/>● Green"]
     n1["<code>MT</code> · <b>Protocol and rules</b><br/>The build method: core, full protocol, modes, reference and rules.md<br/>◐ Amber"]
     n2["<code>AU</code> · <b>Audit lenses</b><br/>The lens library an audit panel is chosen from<br/>● Green"]
     n3["<code>TS</code> · <b>Templates and scripts</b><br/>The templates a project copies and the checks and tools Bob runs<br/>● Green"]
@@ -134,7 +134,7 @@ flowchart TB
 
 ### `SK` · **Skill and helpers** · Method · ● Green · owns step 1, 2
 
-**Role:** The /bob front door, Rule 34's always-on coordination and the helper each card runs on
+**Role:** The /bob skill every session loads, the always-on coordination of Rules 34 and 35 and the helper each card runs on
 
 **0 · Where it sits in the loop**
 
@@ -147,7 +147,7 @@ flowchart TB
 
 | Part | Light | In one line |
 |---|---|---|
-| Front door | ● Green | skill/SKILL.md loads the core and asks one question |
+| Skill entry | ● Green | skill/SKILL.md loads the core and asks one question |
 | Helper definition | ● Green | agents/bob-helper.md points at the one worker-rules file |
 
 <a id="card-SK-next"></a>
@@ -648,6 +648,6 @@ Rows done or dropped more than 30 days before the as-of day (2027-01-01), by the
 
 ---
 
-_Generated from the fact files as of 2027-01-01, built from `537078d2273b`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2027-01-01, built from `9d6754758fff`. Never deleted: the research library and history keep every entry._
 
 _Page weight: 653 lines, 34 rows shown, 1 collapsed._

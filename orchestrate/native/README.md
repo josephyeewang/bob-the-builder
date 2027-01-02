@@ -1,6 +1,6 @@
 # ORCHESTRATE, native
 
-Since the 1 Dec 2026 re-plan (design v4 §0.1), ORCHESTRATE is Bob always on in the owner's normal Claude and Codex tabs, built on native Claude Code with no extra machinery. Each folder here is one small native piece.
+What ORCHESTRATE is, the six things it does and where each part lives: [`../README.md`](../README.md), the one home of that definition. This folder holds the tools that run today. Since the 1 Dec 2026 re-plan (design v4 §0.1) they run in the owner's normal AI tabs, on the AI tools' own features with no extra machinery. Each folder here is one small piece.
 
 ## review/ — the review before every merge
 

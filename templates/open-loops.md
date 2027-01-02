@@ -12,9 +12,9 @@
 ## The rules (the loop check enforces the mechanical ones)
 
 1. **One coordinator.** Exactly one session — named in the header below — owns this list, assigns work, and is the
-   **only** session that merges pull requests and writes to production (database writes, switches, deploys). The other
-   sessions propose: branches, pull requests, reports. A write refused in one session is never re-routed through
-   another.
+   **only** session that merges pull requests (Bob Rule 34). Who may write to production, what the other sessions may
+   do and a refused write never being re-routed are Bob Rule 35, "Only the front door writes to production", which
+   names the one exception.
 2. **Every finding gets a home in the same change.** An audit, review or overnight run is not done until each finding
    is either a row here (owner + due date), an item in the plan of record with a date, or a written "won't do" with
    the reason. *(A diagnosis isn't done until every finding has a home.)*

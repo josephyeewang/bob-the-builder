@@ -69,7 +69,7 @@ What must be true before a merge is Rule 34, "Only the main tab merges, and only
 
 **The owner's ask-first list.** The list is public pages, production data or settings, deletes, messages to people and first customer launches. `merge-pr.mjs` holds two more kinds the same way: a change to rules or instructions files (this file is one), and a change it could not read. The reviewer records which kinds from the list it saw on the reviewed version; `merge-pr.mjs` finds the two further kinds itself from the changed files (`risk.mjs`). For any of these, `merge-pr.mjs` refuses the merge until given `--owner-approved "<his words>"`, which it records on the pull request. The main tab passes `--owner-approved` only with the owner's own words from the chat, never its own (Rule 34, D-045).
 
-**After each merge,** `merge-pr.mjs` ticks the row the pull request's `Row:` line names. It refuses, before anything else, a pull request whose description has neither a `Row: R-…` line nor a `No row: <why>` line with a reason of at least 10 characters (Rule 35: every card carries one); record anything learned where Rule 31 says. Then run `ready.mjs` again (section 1).
+**After each merge,** `merge-pr.mjs` ticks the row the pull request's `Row:` line names. It refuses, before it looks at checks or the review, a pull request whose description has neither a `Row: R-…` line nor a `No row: <why>` line with a reason of at least 10 characters (Rule 35: every card carries one); record anything learned where Rule 31 says. Then run `ready.mjs` again (section 1).
 
 ## 7. Grants, and relaying the owner's yes
 

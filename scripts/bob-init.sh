@@ -84,7 +84,7 @@ fi
 # machine writes the same text and the line never flips between machines. One marked block; bob-upgrade.mjs reads it
 # from a reference copy of this script's output.
 BOB_POINTER_BLOCK="<!-- bob:pointer (written by Bob; /bob UPGRADE keeps it current) -->
-Build method: Bob (Rule 34, front door and helpers) — ~/.claude/skills/bob/../rules.md
+Build method: Bob (Rules 34 and 35, front door and helpers) — ~/.claude/skills/bob/../rules.md
 <!-- /bob:pointer -->"
 
 # Is <item> listed in the project's .bob/differences.md? Then this script leaves it alone, as /bob UPGRADE does

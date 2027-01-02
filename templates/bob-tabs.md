@@ -3,12 +3,13 @@
 How to restart each of this project's long-lived tabs. This is not the list of what is running now: that comes from
 the AI's own session list (in Claude Code, its list of running sessions and agents). This file keeps only what that
 list cannot: each long-lived tab's role, AI, folder and start line, so the front door can start again a tab that is
-not running. The **front door** comes first: it is the one tab the owner talks to (Bob Rule 34). The front door starts
+not running. The **front door** comes first: it is the one tab the owner talks to (Bob Rule 35). The front door starts
 and checks these tabs itself; the owner never pastes into them.
 
 Helpers and swarms the front door runs inside its own tab are never listed here: they end with their card.
 
-A long-lived tab is only for work the owner steers separately over days (Bob Rule 35, "Shape the work", case 2): the
+A long-lived tab is only for work the owner steers separately over days (Bob Rule 35, "Shape the work"; it is case 2
+of the six in Bob's `orchestrate/front-door.md`, section 3): the
 front door (one), one lead per active product, or a thinking room while the owner is in it. Anything else runs as
 helpers inside the front door's tab. When the front door opens a tab, it fills **Why its own tab** with which of those
 holds; a tab with no such reason is closed and its work goes back to helpers.
