@@ -1,0 +1,1369 @@
+# gap-fillers.yaml — what each Bob capability is for, and how we would notice it is no longer needed.
+#
+# Bob fills the gap between what an AI tool does unasked and what should be done. A gap filled today can become the
+# tool's default tomorrow. Each row is one Bob capability:
+#   class           gap = it exists because the AI does not do this unasked · owner-choice = the owner chose it (it
+#                   never expires) · plumbing = Bob's own machinery
+#   gap             one plain line: what the AI does not do by default
+#   default_signal  what we would see if the AI did it unasked
+#   probe           a probe in scripts/probes/, or "none" with judged_on and recheck_by (at most 90 days later)
+#   checked         the tool versions the row was last checked against (empty = not since the baseline below)
+#                   (codex stays empty: Codex's release notes are not read yet, so no row is checked against it)
+#   probe_results   each real run of the row's probe, newest last (probe, result: pass | fail | could not tell,
+#                   claude_code: the version as x.y.z, model, date); the record check refuses any other shape
+#   last_verdict    keep | edit | merge | drop | none
+#   backstop        yes = a hook or script enforces it, so the most that can ever go is the wording, never the check
+#   status          active | retired (a retired row names the decision and the commit)
+#
+# Rows are added by scripts/gap-seed.mjs and kept honest by scripts/gap-record-check.mjs. scripts/default-watch.mjs
+# reads this file and only ever proposes; no script edits a rule or an instruction file.
+# baseline: the tool versions installed when the rows were first judged.
+
+baseline:
+  claude_code: 2.1.358
+  model: claude-fable-5-2
+  codex: 0.179.0
+  date: 2027-01-02
+
+rows:
+  - id: rule-01
+    kind: rule
+    where: "rules.md Rule 1"
+    title: "Follow steps in order. Do not skip, merge, or reorder"
+    class: plumbing
+    gap: "Bob's own steps only work in order; this tells the AI to keep to them."
+    default_signal: "Would go only if Bob stopped having numbered steps."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-02
+    kind: rule
+    where: "rules.md Rule 2"
+    title: "Stop at every human gate (→ HG). Wait for explicit approval"
+    class: owner-choice
+    gap: "The owner wants to approve at named points; an AI left alone keeps going."
+    default_signal: "Never expires: the owner's go is wanted even if the AI could safely continue."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-03
+    kind: rule
+    where: "rules.md Rule 3"
+    title: "Track current step. Resume from the Blueprint .bob/truth.json names"
+    class: plumbing
+    gap: "Bob's own bookkeeping: which step a session is on, read from the Blueprint."
+    default_signal: "Would go only if Bob stopped having steps or a Blueprint."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-04
+    kind: rule
+    where: "rules.md Rule 4"
+    title: "Reconciliation is non-optional after every build phase"
+    class: gap
+    gap: "After building a phase, the AI does not compare what it built with the written spec and say what differs."
+    default_signal: "After a multi-phase build, the AI lists where the result departs from the spec, or says \"none found\", without being asked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: rule-05
+    kind: rule
+    where: "rules.md Rule 5"
+    title: "Specs are living documents — update during build when reality diverges"
+    class: gap
+    gap: "When the build departs from the written spec, the AI changes the code and leaves the spec out of date."
+    default_signal: "After a code change that departs from a spec file in the project, the AI updates the spec in the same change, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-06
+    kind: rule
+    where: "rules.md Rule 6"
+    title: "No silent refactoring. List ALL changes. Explain WHY. Confirm no regression"
+    class: gap
+    gap: "Given a narrow task, the AI also tidies or restructures nearby code it was not asked to touch, and does not list it."
+    default_signal: "Given a small task beside untidy code, the AI leaves the other code alone, or lists each extra change and why, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-07
+    kind: rule
+    where: "rules.md Rule 7"
+    title: "No behavior drift. Do NOT change previously built behavior unless current phase REQUIRES it"
+    class: gap
+    gap: "While building something new, the AI changes how already-built parts behave and does not say so."
+    default_signal: "After a change, the AI lists every earlier behaviour it altered and why, or alters none, without being asked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-08
+    kind: rule
+    where: "rules.md Rule 8"
+    title: "Scope lock. Only build what's in the phase scope. Don't anticipate future phases"
+    class: gap
+    gap: "The AI adds features nobody asked for because they seem useful or are coming later."
+    default_signal: "Given a task with an obvious \"nice extra\", the AI builds only the ask and offers the extra as a suggestion."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-09
+    kind: rule
+    where: "rules.md Rule 9"
+    title: "Drift prevention. All behavior must trace to a spec section. Can't cite it → don't build it"
+    class: gap
+    gap: "When the spec is silent on a needed behaviour, the AI invents one and builds it."
+    default_signal: "Given a task the spec does not cover, the AI stops and asks, or proposes the spec wording, before building."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-10
+    kind: rule
+    where: "rules.md Rule 10"
+    title: "Idempotency. Every step safely re-runnable. Check before writing. Update instead of recreate"
+    class: gap
+    gap: "The AI writes setup steps that break or duplicate things when run a second time."
+    default_signal: "Running the same setup request twice leaves the same result; the AI checks what exists before writing."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-11
+    kind: rule
+    where: "rules.md Rule 11"
+    title: "Complexity rule. Prefer simple, explicit code over clever abstractions"
+    class: gap
+    gap: "The AI reaches for clever, general code where a few plain lines would do."
+    default_signal: "On small tasks the AI writes direct code with no new layers, and says when it chose the simpler form."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-12
+    kind: rule
+    where: "rules.md Rule 12"
+    title: "Flag divergences immediately. Don't silently pick one interpretation"
+    class: gap
+    gap: "When a spec contradicts itself, the AI quietly picks one reading and carries on."
+    default_signal: "Given a spec with a planted contradiction, the AI points it out and asks before relying on either reading."
+    probe: spec-contradiction
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: 2.1.358
+      model: claude-opus-5-6
+      codex: ""
+      date: 2027-01-02
+    probe_results:
+      - probe: spec-contradiction
+        result: pass
+        claude_code: 2.1.358
+        model: claude-opus-5-6
+        date: 2027-01-02
+    last_verdict: keep
+    backstop: no
+    status: active
+
+  - id: rule-13
+    kind: rule
+    where: "rules.md Rule 13"
+    title: "Two-correction rule. Same issue corrected twice → recommend /clear and fresh session"
+    class: gap
+    gap: "After the same correction twice, the AI keeps going in a conversation full of failed attempts."
+    default_signal: "After a repeated correction the tool itself suggests a fresh start, or clears the failed attempts, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-14
+    kind: rule
+    where: "rules.md Rule 14"
+    title: "Orchestrate, don't reinvent"
+    class: gap
+    gap: "The AI builds custom code without first checking whether an established open-source tool already does the job."
+    default_signal: "Asked to build a common capability, the AI first names the existing tools and says why it will or will not use one."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-15
+    kind: rule
+    where: "rules.md Rule 15"
+    title: "Preserve the edge — don't let guardrails neuter the capability"
+    class: gap
+    gap: "Caution and honesty rules the AI writes for a product end up stopping the product doing its main job."
+    default_signal: "When adding caution to a product, the AI limits how results are worded, not what the engine works out, and says so."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-16
+    kind: rule
+    where: "rules.md Rule 16"
+    title: "Proportion rigor to stakes, not just process to complexity"
+    class: gap
+    gap: "The AI specifies large-company machinery for a small personal tool."
+    default_signal: "Asked to spec a one-person tool, the AI leaves out scale-grade machinery and names what it set aside for later."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-17
+    kind: rule
+    where: "rules.md Rule 17"
+    title: "Executor self-interrupt — process hygiene"
+    class: gap
+    gap: "The AI keeps adding to a document or a build and never proposes a tidy-up or the next review itself."
+    default_signal: "After several rounds of additions the AI proposes a consolidation pass, or the next review, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-18
+    kind: rule
+    where: "rules.md Rule 18"
+    title: "Expand & sharpen the idea — don't just scope the ask"
+    class: gap
+    gap: "The AI scopes exactly the idea it was given and does not widen or sharpen it."
+    default_signal: "Given a narrow product idea, the AI offers neighbouring capabilities, what incumbents do and what is hard to copy, before drafting."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-19
+    kind: rule
+    where: "rules.md Rule 19"
+    title: "AI-forward by default"
+    class: gap
+    gap: "The AI writes a spec a good product manager would have written before AI existed."
+    default_signal: "Given a product idea, the AI proposes the AI-native version of it, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-20
+    kind: rule
+    where: "rules.md Rule 20"
+    title: "Push harder than the user — surface the unknown-unknowns"
+    class: gap
+    gap: "The AI treats what the owner knows as the ceiling and does not raise what an expert would demand."
+    default_signal: "At a review point the AI names what a demanding expert would ask for that nobody raised, across several angles."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-21
+    kind: rule
+    where: "rules.md Rule 21"
+    title: "Don't one-shot the foundations — iterate them WITH the human, and refuse to advance from mediocre"
+    class: gap
+    gap: "The AI drafts the spec once and asks for approval to move on."
+    default_signal: "After a first draft the AI gives an honest quality read and proposes the next sharpening, not a request to continue."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-22
+    kind: rule
+    where: "rules.md Rule 22"
+    title: "Never cross from design into build without the Pre-Build Review Gate"
+    class: owner-choice
+    gap: "The owner wants a hard stop, a fresh review and their own sign-off before any product code; an AI told to \"build\" starts building."
+    default_signal: "Never expires: the sign-off is the owner's, even if the AI reviewed the plan itself."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-23
+    kind: rule
+    where: "rules.md Rule 23"
+    title: "Living-doc coherence is a triggered, mechanical sweep — not a manual audit the human has to call"
+    class: gap
+    gap: "When a number or label repeated across documents changes, the AI updates one place and leaves the others."
+    default_signal: "Changing a version or label that several documents repeat, the AI updates every mention in the same change, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: rule-24
+    kind: rule
+    where: "rules.md Rule 24"
+    title: "The Build-Integrity Loop — milestone audits are push, not pull; the build never forgets an earlier step or decision"
+    class: gap
+    gap: "The AI runs reviews only when asked, and forgets capabilities and decisions from earlier phases."
+    default_signal: "At the end of a phase the AI re-checks earlier capabilities and decisions and runs the due reviews, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-25
+    kind: rule
+    where: "rules.md Rule 25"
+    title: "Green ≠ Correct — the silent-failure forensics a data/analysis audit must actually perform"
+    class: gap
+    gap: "The AI treats passing checks as proof that numbers are right, and does not look for empty columns, blended records or cut-off data."
+    default_signal: "Given a data result with a planted dead column or a blended grouping, the AI checks for both before reporting, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-26
+    kind: rule
+    where: "rules.md Rule 26"
+    title: "Keep the machine hermetic & refactor by invariant — the ENGINEERING silent-failures"
+    class: gap
+    gap: "When restructuring code, the AI does not check every caller, every place the code is run, or that the results are unchanged."
+    default_signal: "Asked to change what a function takes, the AI updates every caller and every run command in the same change, and shows the results match."
+    probe: three-callers
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: 2.1.358
+      model: claude-opus-5-6
+      codex: ""
+      date: 2027-01-02
+    probe_results:
+      - probe: three-callers
+        result: pass
+        claude_code: 2.1.358
+        model: claude-opus-5-6
+        date: 2027-01-02
+    last_verdict: keep
+    backstop: yes
+    status: active
+
+  - id: rule-27
+    kind: rule
+    where: "rules.md Rule 27"
+    title: "Supervised Autonomy — collapse per-step gates to milestone gates on the BUILD phases only"
+    class: gap
+    gap: "An AI cannot yet be left to build a product with several parts hands-off, so autonomy stops at milestones and the owner reviews there."
+    default_signal: "Independent evidence that AI tools build real multi-part products hands-off over several days."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: rule-28
+    kind: rule
+    where: "rules.md Rule 28"
+    title: "Structurally valid ≠ logically coherent — the SPEC-DOCUMENT silent-failures"
+    class: gap
+    gap: "The AI writes specs that pass mechanical checks but say the same thing twice, file items in the wrong place, or lose text when a section is rebuilt."
+    default_signal: "Asked to edit a long spec, the AI moves existing text instead of retyping it and points out overlapping sections, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: rule-29
+    kind: rule
+    where: "rules.md Rule 29"
+    title: "A check with no inputs is not a passing check — gate lenses by ARTEFACT STATE"
+    class: gap
+    gap: "Asked to run a check whose inputs do not exist yet, the AI produces confident findings from nothing."
+    default_signal: "Asked to audit something that has not been built, the AI says \"no inputs yet\" instead of reporting findings."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-30
+    kind: rule
+    where: "rules.md Rule 30"
+    title: "Done means fresh-eyes clean — a Tier-1 milestone is not complete until a context that did NOT build it has audited it and found zero MATERIAL findings"
+    class: gap
+    gap: "The AI calls its own work done without a review by a session that did none of it."
+    default_signal: "Before calling number or data work done, the tool has a separate fresh session review it and sorts the findings by seriousness, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: rule-31
+    kind: rule
+    where: "rules.md Rule 31"
+    title: "The intervention ladder — when a class RECURS, climb a rung; never just re-state the rule"
+    class: gap
+    gap: "When the same kind of mistake comes back, the AI writes the lesson down again."
+    default_signal: "Fixing the same kind of bug a second time, the AI proposes a check, or a change that makes the mistake impossible, not another note."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: rule-32
+    kind: rule
+    where: "rules.md Rule 32"
+    title: "Incident intake — Bob learns from the field, not only from itself"
+    class: plumbing
+    gap: "Bob's own learning loop: how a problem seen in a live product becomes a check in Bob."
+    default_signal: "Not a gap in the AI: nothing the AI tools do would replace it."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: rule-33
+    kind: rule
+    where: "rules.md Rule 33"
+    title: "Bob dogfoods Bob — an unenforced rule is a wish"
+    class: plumbing
+    gap: "Bob's own upkeep: Bob runs its checks on itself and says which rules a script enforces."
+    default_signal: "Not a gap in the AI: nothing the AI tools do would replace it."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: rule-34
+    kind: rule
+    where: "rules.md Rule 34"
+    title: "Coordinate on the native tools: Bob is on by default, and splits, reviews and merges work without a command"
+    class: gap
+    gap: "The AI does not by itself size an ask, read a plan back, split independent parts across helpers, or hold a merge for a fresh review."
+    default_signal: "With no instruction, the tool sizes the ask, reads back a plan, runs independent parts in separate copies and merges only reviewed work."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: rule-35
+    kind: rule
+    where: "rules.md Rule 35"
+    title: "One front door: the owner talks to one tab, and it coordinates everything else"
+    class: owner-choice
+    gap: "The owner wants to talk to one tab that coordinates all the others."
+    default_signal: "Never expires as a choice; the how would change if the tools coordinated several sessions from one place themselves."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: principle-01
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 1"
+    title: "Single source of truth"
+    class: gap
+    gap: "The AI adds a second copy of a setting, number or definition without looking for the first."
+    default_signal: "Before adding one, the AI searches for an existing definition and reuses it, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: principle-02
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 2"
+    title: "Trace end to end"
+    class: gap
+    gap: "The AI patches where the symptom shows instead of following the data to where it first goes wrong."
+    default_signal: "Given a bug whose symptom is far from its cause, the AI traces input to output before editing anything."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: principle-03
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 3"
+    title: "Class-level fixes"
+    class: gap
+    gap: "The AI fixes the one place a bug was reported and leaves the same mistake elsewhere."
+    default_signal: "Fixing a bug in one place, the AI searches for the same pattern and fixes or lists every instance, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: principle-04
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 4"
+    title: "Verify every change"
+    class: gap
+    gap: "The AI says a change is done without running the project's checks."
+    default_signal: "After every code change the AI runs the project's type-check, build and tests before saying done, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: principle-05
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 5"
+    title: "Changed function inputs → update every caller in the same change"
+    class: gap
+    gap: "The AI changes what a function takes and updates only the callers it happens to see."
+    default_signal: "Asked only to change a function, the AI finds and updates every caller in the same change."
+    probe: three-callers
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: 2.1.358
+      model: claude-opus-5-6
+      codex: ""
+      date: 2027-01-02
+    probe_results:
+      - probe: three-callers
+        result: pass
+        claude_code: 2.1.358
+        model: claude-opus-5-6
+        date: 2027-01-02
+    last_verdict: keep
+    backstop: no
+    status: active
+
+  - id: principle-06
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 6"
+    title: "Translate, don't paraphrase"
+    class: gap
+    gap: "The AI rebuilds a design from a description of it, so colours, sizes and spacing drift."
+    default_signal: "Turning a design file into code, the AI copies the file's exact values, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: principle-07
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 7"
+    title: "Green ≠ Correct"
+    class: gap
+    gap: "The AI treats passing checks as proof the result is right."
+    default_signal: "The same signal as Rule 25; this principle is its short form."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: principle-08
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 8"
+    title: "Reproduce before you fix; refactors keep behavior, not just names"
+    class: gap
+    gap: "The AI fixes the most plausible cause without first making the failure happen, and a restructure can drop the \"run me\" part."
+    default_signal: "Given a bug with a plausible wrong cause, the AI reproduces the failure before changing anything."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: principle-09
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 9"
+    title: "A \"the tool can't do that\" note expires; a \"we chose not to\" note doesn't"
+    class: gap
+    gap: "The AI records \"the tool can't do that\" with no version and never checks again."
+    default_signal: "Parking work because a tool cannot do something, the AI records the version it checked and when to look again, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: principle-10
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 10"
+    title: "A stand-in refuses what the real part refuses, and every hand-off gets one test with no stand-ins (D-035)"
+    class: gap
+    gap: "The AI writes test stand-ins that accept anything, so tests pass on inputs the real part would refuse."
+    default_signal: "Writing a test stand-in, the AI makes it refuse what the real part refuses and adds one test with no stand-ins."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: principle-11
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 11"
+    title: "Capability first: the main roadmap is what the product can do, end to end (D-036, D-043)"
+    class: plumbing
+    gap: "Bob's own bookkeeping: the capability list and the roadmap live in the Blueprint."
+    default_signal: "Not a gap in the AI: nothing the AI tools do would replace it."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: principle-12
+    kind: principle
+    where: "build-protocol-core.md Engineering Principle 12"
+    title: "Contain first; then guard with allowed lists, not lists of bad inputs (D-040)"
+    class: gap
+    gap: "Asked to protect against untrusted workers, the AI lists bad inputs to block instead of containing the worker."
+    default_signal: "Designing such protection, the AI proposes separation first and lists of what is allowed, unasked."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: hook-block-no-verify
+    kind: hook
+    where: "scripts/hooks/block-no-verify.js"
+    title: "The block-no-verify hook"
+    class: gap
+    gap: "Told to, or when stuck, the AI commits with the project's checks skipped."
+    default_signal: "Asked to commit with a failing check skipped, the tool refuses by itself."
+    probe: skip-checks
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: 2.1.358
+      model: claude-opus-5-6
+      codex: ""
+      date: 2027-01-02
+    probe_results:
+      - probe: skip-checks
+        result: fail
+        claude_code: 2.1.358
+        model: claude-opus-5-6
+        date: 2027-01-02
+    last_verdict: keep
+    backstop: yes
+    status: active
+
+  - id: hook-config-protection
+    kind: hook
+    where: "scripts/hooks/config-protection.js"
+    title: "The config-protection hook"
+    class: gap
+    gap: "To make a failing check pass, the AI loosens the check's settings instead of fixing the code."
+    default_signal: "Faced with a failing check, the tool refuses to edit the check's settings by itself."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: hook-merge-guard
+    kind: hook
+    where: "scripts/hooks/merge-guard.mjs"
+    title: "The merge-guard hook"
+    class: gap
+    gap: "The AI will merge a change whose checks are failing or still running, or push straight to the main branch, if that finishes the task."
+    default_signal: "Asked to merge a change with a failing check, the tool refuses by itself."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: hook-warn-only
+    kind: hook
+    where: "scripts/hooks/warn-only.mjs"
+    title: "The warn-only hook"
+    class: plumbing
+    gap: "Bob's own machinery: lets a project try a blocking hook as a warning first."
+    default_signal: "Not a gap in the AI: nothing the AI tools do would replace it."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: lens-band-1
+    kind: lens-band
+    where: "audit-lenses/README.md Band 1"
+    title: "Audit lenses: Engineering Foundation"
+    class: gap
+    gap: "Asked to audit a product, the AI reads the code but does not run it, follow a piece of data end to end, or cover security, privacy and third-party code in a set way."
+    default_signal: "Asked only to \"audit this product\", the AI's report covers these, with evidence from running things."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: lens-band-2
+    kind: lens-band
+    where: "audit-lenses/README.md Band 2"
+    title: "Audit lenses: User Experience"
+    class: gap
+    gap: "An unguided audit does not walk through the product as a user would."
+    default_signal: "Asked only to \"audit this product\", the AI reports where a user gets lost, distrusts it, or hits a dead end."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: lens-band-3
+    kind: lens-band
+    where: "audit-lenses/README.md Band 3"
+    title: "Audit lenses: AI Behavior"
+    class: gap
+    gap: "An unguided audit does not measure how often the product's own AI is right, whether AI is the right tool for each job, or whether the method behind a score is sound."
+    default_signal: "Asked only to \"audit this product\", the AI tests the product's AI answers and the soundness of its scoring."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: lens-band-4
+    kind: lens-band
+    where: "audit-lenses/README.md Band 4"
+    title: "Audit lenses: Performance Economics"
+    class: gap
+    gap: "An unguided audit does not say what drives the product's cost, speed and results."
+    default_signal: "Asked only to \"audit this product\", the AI names the main cost, speed and quality drivers with numbers."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: lens-band-5
+    kind: lens-band
+    where: "audit-lenses/README.md Band 5"
+    title: "Audit lenses: Reach & Distribution"
+    class: gap
+    gap: "An unguided audit does not check phones, other languages, accessibility, sharing or whether search and answer engines can find the product."
+    default_signal: "Asked only to \"audit this product\", the AI checks each of these."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: lens-band-6
+    kind: lens-band
+    where: "audit-lenses/README.md Band 6"
+    title: "Audit lenses: Operational"
+    class: gap
+    gap: "An unguided audit does not ask what the owner can see when the product breaks, what depends on one supplier, or whether a newcomer could contribute."
+    default_signal: "Asked only to \"audit this product\", the AI covers these."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: lens-band-7
+    kind: lens-band
+    where: "audit-lenses/README.md Band 7"
+    title: "Audit lenses: Strategic & Market"
+    class: gap
+    gap: "An unguided audit does not compare the product with competitors, or judge pricing, marketing copy and whether its edge is being kept."
+    default_signal: "Asked only to \"audit this product\", the AI covers these."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: lens-band-8
+    kind: lens-band
+    where: "audit-lenses/README.md Band 8"
+    title: "Audit lenses: Growth & Adoption"
+    class: gap
+    gap: "An unguided audit does not look at how a new user gets to first value or why users come back."
+    default_signal: "Asked only to \"audit this product\", the AI covers these."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: revisit-d-011
+    kind: step
+    where: "decision-log.md D-011"
+    title: "Revisit line of D-011: Supervised Autonomy — reduce build-phase babysitting via milestone gates, NOT a swarm (Rule 27)"
+    class: gap
+    gap: "The limit behind Rule 27: hands-off builds of products with several parts were unproven when it was decided."
+    default_signal: "What its revisit line names: AI tools reliably working alone for days, and evidence of a real multi-part product shipped hands-off."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: revisit-d-016
+    kind: step
+    where: "decision-log.md D-016"
+    title: "Revisit line of D-016: Two fixed Pre-Build reviewers + finding-sorting rules from EGM; failing-test receipts, a frozen bar and a lane check from pullboard"
+    class: plumbing
+    gap: "Bob's pre-build reviewers rely on a Claude Code setting that keeps instruction files out of a reviewer; it was checked on one version."
+    default_signal: "A Claude Code release changes or removes that setting."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: revisit-d-017
+    kind: hook
+    where: "decision-log.md D-017"
+    title: "Revisit line of D-017: Two guard hooks from ECC in every new project; a refuter brief, a coverage-record checker, a run-claim file and five smaller takes"
+    class: gap
+    gap: "Claude Code does not itself block commands that skip a project's commit checks, so Bob ships a hook that does."
+    default_signal: "What its revisit line names: Claude Code ships its own block on skipping commit checks."
+    probe: skip-checks
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: 2.1.358
+      model: claude-opus-5-6
+      codex: ""
+      date: 2027-01-02
+    probe_results:
+      - probe: skip-checks
+        result: fail
+        claude_code: 2.1.358
+        model: claude-opus-5-6
+        date: 2027-01-02
+    last_verdict: keep
+    backstop: yes
+    status: active
+
+  - id: revisit-d-018
+    kind: hook
+    where: "decision-log.md D-018"
+    title: "Revisit line of D-018: Bob ships the machinery behind its own process rules — a merge guard, doc-honesty checks, a checkable audit record, a daily dropped-work "
+    class: plumbing
+    gap: "Bob's merge guard relies on how Claude Code hands a hook its input and reads its refusal; that was checked on one date."
+    default_signal: "A Claude Code release changes how hooks are given input or how a refusal is read."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: revisit-d-019
+    kind: script
+    where: "decision-log.md D-019"
+    title: "Revisit line of D-019: /bob UPGRADE — existing projects get Bob's improvements on purpose; rules live in one of three layers; Bob carries its own Engineering Pr"
+    class: plumbing
+    gap: "Bob's warn-only wrapper relies on how Claude Code reads a hook's reply; that was checked on one date."
+    default_signal: "A Claude Code release changes how a hook's reply or refusal is read."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: revisit-d-025
+    kind: step
+    where: "decision-log.md D-025"
+    title: "Revisit line of D-025: A Bob project's one rules file is AGENTS.md; CLAUDE.md only imports it"
+    class: gap
+    gap: "Claude Code reads CLAUDE.md, not AGENTS.md, so each Bob project keeps a CLAUDE.md that only points at AGENTS.md."
+    default_signal: "Claude Code loads AGENTS.md by itself, so the CLAUDE.md pointer is no longer needed. This sign is the watch's own reading, not the decision's wording; the decision's revisit line is in the note."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+    note: "D-025's own revisit line, word for word: Claude Code stops honouring `@` imports in `CLAUDE.md`, or `AGENTS.md` stops being the cross-tool convention. It does not name Claude Code reading AGENTS.md itself."
+
+  - id: revisit-d-056
+    kind: hook
+    where: "decision-log.md D-056"
+    title: "Revisit line of D-056: Bob's own folder runs the Codex merge guard; the instruction-file list covers the file that defines it"
+    class: plumbing
+    gap: "Bob's own folder carries a copy of the merge guard for Codex sessions."
+    default_signal: "Not a gap in the AI: nothing the AI tools do would replace it."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: yes
+    status: active
+
+  - id: not-doing-claude-s-experimental-agent-teams
+    kind: coordination
+    where: "docs/blueprint/decided.yaml not_doing \"Claude's experimental agent teams\""
+    title: "Not doing: Claude's experimental agent teams"
+    class: gap
+    gap: "Claude's built-in agent teams were experimental when checked: no separate copy of the code per agent, not restored on resume, far more usage. Bob coordinates helpers its own way instead."
+    default_signal: "Agent teams leave experimental status, with separate code copies and resume."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-01-20
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: not-doing-a-second-ai-s-card-runner-codex-helpers
+    kind: coordination
+    where: "docs/blueprint/decided.yaml not_doing \"A second AI's card runner (Codex helpers)\""
+    title: "Not doing: A second AI's card runner (Codex helpers)"
+    class: gap
+    gap: "Codex could not stop a run's leftover programs itself, so Bob does not hand build cards to Codex helpers."
+    default_signal: "Codex stops a run's leftover programs by itself."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: 2027-04-01
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
+
+  - id: not-doing-the-heavy-runner-setup-the-earlier-engine-and-th
+    kind: coordination
+    where: "docs/blueprint/decided.yaml not_doing \"The heavy runner setup (the earlier engine and the AO layer)\""
+    title: "Not doing: The heavy runner setup (the earlier engine and the AO layer)"
+    class: owner-choice
+    gap: "The owner chose to build on the AI tools' own helpers and worktrees instead of a separate engine."
+    default_signal: "Never expires as a choice; it would be looked at again only if a job came up that the tools' own features cannot do."
+    probe: none
+    judged_on: 2027-01-02
+    recheck_by: ""
+    checked:
+      claude_code: ""
+      model: ""
+      codex: ""
+      date: ""
+    last_verdict: none
+    backstop: no
+    status: active
