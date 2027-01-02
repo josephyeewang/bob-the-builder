@@ -4,7 +4,7 @@ ORCHESTRATE is the part of Bob that coordinates the AI's work on a project for a
 
 **When to read this.** The front door reads this file when it coordinates: at session start in a project, and before splitting, merging or reporting. Other tabs and helpers do not need it: a helper's rules are `orchestrate/ao/rules/worker-rules.md`, and everything a tab other than the front door must do is in Rules 34 and 35 themselves.
 
-**What is here and what is not (D-069).** `rules.md` Rules 34 and 35 say what must always be true, and each requirement is written there once. This file says how the front door does it: the steps, the commands, the file formats and what each tool does. It does not repeat a requirement; it names the rule line it serves. What this file says must happen is part of those two rules and binds the same way, so a change to it needs the owner's yes and a decision entry, as a change to `rules.md` does. The text below was moved from Rules 34 and 35 word for word, grouped by when the front door needs it.
+**What is here and what is not (D-069).** `rules.md` Rules 34 and 35 say what must always be true, and each requirement is written there once. This file says how the front door does it: the steps, the commands, the file formats and what each tool does. It does not repeat a requirement; it names the rule line it serves. What this file says must happen is part of those two rules and binds the same way, so a change to it needs the owner's yes and a decision entry, as a change to `rules.md` does. The text below was moved from Rules 34 and 35, word for word where possible, grouped by when the front door needs it.
 
 **Paths.** Below, `<bob>` is Bob's folder (`realpath ~/.claude/skills/bob/..`) and `<repo>` the project's.
 
@@ -67,9 +67,9 @@ Once a helper opens its pull request, the front door turns on Claude's auto-fix 
 
 What must be true before a merge is Rule 34, "Only the main tab merges, and only a reviewed version". The fresh reviewer is in `orchestrate/native/review/`. Merge oldest first, naming the reviewed version, so nothing slips in after the review.
 
-**The owner's ask-first list.** The list is public pages, production data or settings, deletes, messages to people and first customer launches. `merge-pr.mjs` holds two more kinds the same way: a change to rules or instructions files (this file is one), and a change it could not read. For any of these, the reviewer records which kinds it saw on the reviewed version, and `merge-pr.mjs` refuses it until given `--owner-approved "<his words>"`, which it records on the pull request. The main tab passes `--owner-approved` only with the owner's own words from the chat, never its own (Rule 34, D-045).
+**The owner's ask-first list.** The list is public pages, production data or settings, deletes, messages to people and first customer launches. `merge-pr.mjs` holds two more kinds the same way: a change to rules or instructions files (this file is one), and a change it could not read. The reviewer records which kinds from the list it saw on the reviewed version; `merge-pr.mjs` finds the two further kinds itself from the changed files (`risk.mjs`). For any of these, `merge-pr.mjs` refuses the merge until given `--owner-approved "<his words>"`, which it records on the pull request. The main tab passes `--owner-approved` only with the owner's own words from the chat, never its own (Rule 34, D-045).
 
-**After each merge,** `merge-pr.mjs` ticks the row the pull request's `Row:` line names (a pull request with none still merges, with a note); record anything learned where Rule 31 says. Then run `ready.mjs` again (section 1).
+**After each merge,** `merge-pr.mjs` ticks the row the pull request's `Row:` line names. It refuses, before anything else, a pull request whose description has neither a `Row: R-…` line nor a `No row: <why>` line with a reason of at least 10 characters (Rule 35: every card carries one); record anything learned where Rule 31 says. Then run `ready.mjs` again (section 1).
 
 ## 7. Grants, and relaying the owner's yes
 
