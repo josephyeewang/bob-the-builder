@@ -197,7 +197,7 @@ test('merge-pr: a rules file, a message sender or a new public page passed with 
   ]) {
     const w = mergeWorld(files, { patchFor });
     assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1, w.out.join('\n'));
-    assert.equal(w.out[0], `Not merged: ${REPO}#1: This change needs Joe's yes first (${why}). Ask him; then re-run with --owner-approved "his words".`);
+    assert.equal(w.out[0], `Not merged: ${REPO}#1: This change needs the owner's yes first (${why}). Ask the owner; then re-run with --owner-approved "the owner's words".`);
     assert.equal(w.github.mergeCalls().length, 0);
     assert.equal(w.fileReads(), 1, 'one decision reads the file list once');
     const ok = mergeWorld(files, { patchFor });

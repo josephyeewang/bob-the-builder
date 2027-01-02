@@ -17,7 +17,8 @@ export const REPO = /^[A-Za-z0-9-]{1,39}\/(?!\.\.?$)[A-Za-z0-9._-]{1,100}$/;
 export const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
 /**
- * Joe's deploy rule (global CLAUDE.md, Deploy flow): these wait for his "/merge"; everything else merges on its own.
+ * The owner's ask-first list (Rule 34; orchestrate/front-door.md section 6): these wait for the owner's yes; everything
+ * else merges on its own.
  * A pull request is ask-type when it carries one of a class's labels, touches one of its paths, removes a file (when the
  * class says `removedFiles`), or the reviewer names the class.
  */

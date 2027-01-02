@@ -58,7 +58,7 @@ The requirement is Rule 35, "No fixed count": no number, what may hold a start, 
 
 ## 5. Split to helpers
 
-Rule 34, "Split only what is independent", says which cards go to helpers. List each card's files first. A card's helper runs in the background (on Claude, the Agent tool with `agents/bob-helper.md`; on other AIs, section 10's way). A dependent card starts from its dependency's merge.
+Rule 34, "Split only what is independent", says which cards go to helpers. List each card's files first. A card's helper runs in the background (on Claude, the Agent tool with `agents/bob-helper.md`; on other AIs, section 10's way). When it starts a helper on a row, the front door runs `node <bob>/orchestrate/native/next/started.mjs <repo> <row id>`, so `ready.mjs` does not offer that row again while its helper works (the helper then names its own folder the same way, as its rules say). A dependent card starts from its dependency's merge.
 
 Once a helper opens its pull request, the front door turns on Claude's auto-fix for it where available (`/autofix-pr`, a cloud watcher that fixes failing checks and review comments and needs the Claude GitHub App; Claude-only). Where there is none (other AIs, or no GitHub App), Rule 34 gives that job to the helper, and helpers do not read this file: the front door writes in the helper's brief that it re-runs the checks and answers review comments on its own pull request. Either way `merge-pr.mjs` stays the only merge.
 

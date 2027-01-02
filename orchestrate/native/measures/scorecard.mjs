@@ -525,7 +525,10 @@ export function render({ repo, win, rw, wait, ledger, lessons, intoChecks, notes
     out.push(`Saved pages are named by the ${unit} they cover (scorecard-${windowKey(win, light)}-${light ? 'light' : 'full'}); saving this ${unit} again replaces its earlier page.`, '');
     if (!trend.prev) out.push(`No earlier saved ${light ? 'light weekly' : 'full monthly'} scorecard of this repository covering a whole ${unit} before this one, so there is no trend yet. A ${light ? 'weekly' : 'monthly'} page is compared only with an earlier ${light ? 'weekly' : 'monthly'} page.`);
     else {
-      out.push(`Against ${trend.prev.label} (saved ${trend.prev.made.slice(0, 10)}).${win.toDate ? ` This page covers the ${unit} only to date, so its totals are for fewer days; the shares and the per-day figure compare fairly.` : ''}`, '');
+      // The day the earlier page was saved, in the Mac's own time zone like every other day on the page. The saved
+      // record holds a UTC time, and its first ten letters are the UTC day: east of UTC a page saved at 08:30 on
+      // Monday read "saved" the Sunday before.
+      out.push(`Against ${trend.prev.label} (saved ${localDay(new Date(trend.prev.made))}).${win.toDate ? ` This page covers the ${unit} only to date, so its totals are for fewer days; the shares and the per-day figure compare fairly.` : ''}`, '');
       if (trend.incomplete) out.push(`The touch and One Door lines are incomplete: ${trend.incomplete}.`, '');
       if (!trend.lines.length) out.push('No measure was counted on both.');
       for (const l of trend.lines) out.push(`- ${l}`);

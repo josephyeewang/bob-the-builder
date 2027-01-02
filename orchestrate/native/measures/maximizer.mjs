@@ -153,9 +153,15 @@ export function duplicateBuilds(prs, { from, to }) {
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const pad = (n) => String(n).padStart(2, '0');
 
-/** The first date a row's trigger names (2026-12-16, 16 Dec 2026 or Dec 16, 2026) as YYYY-MM-DD, or null. */
+/**
+ * The first date a row's trigger names (2026-12-16, 16 Dec 2026 or Dec 16, 2026) as YYYY-MM-DD, or null. A trigger
+ * that starts "needs your go" names no go, whatever date follows: it is a row nobody has approved yet (a proposed
+ * check's trigger names the day of the lesson it came from, lessons/propose.mjs), so it reads as no go date.
+ */
+export const NO_GO_YET = /^\s*needs your go\b/i;
 export function goDay(trigger) {
   const t = str(trigger);
+  if (NO_GO_YET.test(t)) return null;
   const found = [];
   for (const m of t.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) found.push({ i: m.index, day: `${m[1]}-${m[2]}-${m[3]}` });
   for (const m of t.matchAll(/\b(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?,?\s+(\d{4})\b/g)) {

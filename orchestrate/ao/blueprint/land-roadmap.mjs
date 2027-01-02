@@ -1,8 +1,10 @@
 // land-roadmap.mjs — puts roadmap files on the product's base branch, as the owner, straight to the branch (L1375).
 //
-// Roadmap rows are facts about the plan, not code, so they skip the pull request: /idea's Go lands the rows it adds and
-// the merge gate lands the row it marks done after a merge. Both run as the owner, whose login is on main-guard's
-// allowed list (MAIN_GUARD_ALLOWED), so the push stands.
+// Roadmap rows are facts about the plan, not code, so they skip the pull request. Today two native tools call this:
+// add-row-native.mjs lands the row it adds on the owner's go, and merge-pr.mjs lands the row it marks done after a
+// merge; where the branch refuses direct pushes, merge-pr.mjs sends the tick as a pull request instead (tick-pr.mjs).
+// Both run as the owner. (It was built for the parked AO layer, where /idea's Go and the merge gate called it and the
+// owner's login was on main-guard's allowed list, MAIN_GUARD_ALLOWED; those callers are kept, not run.)
 //
 //   landRoadmap({ repo, base, files, message, io, gitUrl?, ghPath?, ownerLogin?, retries? })
 //     → { ok: true, commit, head, attempts, paths, notes } | { ok: true, already: true, head, paths: [], notes }

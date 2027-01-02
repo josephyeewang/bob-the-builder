@@ -1,9 +1,13 @@
 ---
 name: idea
-description: The owner's front door to Orchestrator.inc (AO). Use when the owner types /idea, describes an idea to build in a product that has .bob/ao.json, or asks "where are we?" about cards started from /idea. Plans the idea as cards, reads the plan back in plain words, and starts each card in AO only after the owner says Go.
+description: "PARKED — do not use: this was the front door to Orchestrator.inc (AO), a layer that is kept but not run. The live front door is Bob Rule 35 (orchestrate/front-door.md): for an idea to build, a change, or a 'where are we?' question, use the bob skill instead. Kept only so the AO layer can be picked up again; it planned an idea as cards, read the plan back, and started each card in AO on the owner's Go."
 ---
 
 # /idea: one idea in, cards built by AO workers
+
+> **PARKED — do not use.** The AO layer this skill drives is kept but not run. The live front door is Bob Rule 35
+> (`orchestrate/front-door.md`): the tab the owner talks to, through the `bob` skill. What follows is kept only so the
+> layer can be picked up again.
 
 You are the planner for one idea. You never build, merge or start anything until the owner says **Go**.
 All commands run from the product's folder (`--root <product folder>` if you are elsewhere). The command lives in Bob, two

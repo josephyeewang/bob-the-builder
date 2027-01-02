@@ -1,16 +1,23 @@
 #!/usr/bin/env node
-// When the owner says "go" on a card, add its roadmap row, with no AO and no /idea: the main tab runs this once per card
-// and puts the row id in the helper's brief; the helper writes `Row: <id>` in its pull request's description, and
-// merge-pr.mjs ticks the row after the merge (Rule 34).
+// When the owner says "go" on a card, add its roadmap row: the front door (the main tab) runs this once per card and
+// puts the row id in the helper's brief; the helper writes `Row: <id>` in its pull request's description, and
+// merge-pr.mjs ticks the row after the merge (orchestrate/front-door.md sections 2 and 6; Rule 35: every card carries
+// a `Row:` line).
 //
 // The row is one file, docs/blueprint/rows/<id>.yaml, in the template's shape (templates/blueprint-roadmap/rows/), written
-// with rows.mjs's own writer and checks (ROW_FIELDS, rowProblems, writeRow): status planned, no date and a trigger naming
-// the go. Its id is R-<module>-<n>, the template's scheme (R-M1-1), n one past the highest such row of that module. Then
+// with rows.mjs's own writer and checks (ROW_FIELDS, rowProblems, writeRow): no date, and status `building` with a
+// trigger naming the go. `building` is what the owner's go means (templates/blueprint-roadmap/README.md, "What a row's
+// status means"): the Blueprint page lists the row under "Ready to build" and ready.mjs offers it again if its helper
+// dies. A row nobody has said go to yet (lessons/propose.mjs's proposed check) is asked for as `planned`
+// (--status planned, or status: 'planned'): it shows under "Needs your go". Its id is R-<module>-<n>, the template's
+// scheme (R-M1-1), n one past the highest such row of that module. Then
 // the Blueprint page is rebuilt and its checks run (rows.mjs refreshBlueprint: render-blueprint.mjs runs schema-check.mjs
 // first, then fact-twice-check.mjs); a check the row breaks takes the row out again.
 //
 //   node orchestrate/native/review/add-row-native.mjs <repo-path> --title <what> --done-when <done when> --module <id>
-//        [--plan <plain-words plan>] [--owner <who>] [--milestone <id>] [--serves <ids>] [--now <ISO time>] [--json]
+//        [--plan <plain-words plan>] [--owner <who>] [--milestone <id>] [--serves <ids>] [--status building|planned]
+//        [--now <ISO time>] [--json]
+//     --status: building (the default: the owner said go) or planned (not approved yet; it needs the owner's go).
 //     --serves: what the row is for, comma-separated objective ids from decided.yaml and/or safety, quality (e.g.
 //     O8,safety). A row that serves nothing is a side quest; where decided.yaml sets rows_must_serve: true the
 //     Blueprint check refuses it, so the row is taken out again (D-052).
@@ -18,7 +25,8 @@
 //     after-merge-check.yml TICK_PATHS).
 //   node orchestrate/native/review/add-row-native.mjs --land <owner/repo> --title ... (same flags, no repo path)
 //     Adds the row on a fresh copy of the default branch and pushes it there as you (ao/blueprint/land-roadmap.mjs),
-//     so the row is on main before the helper branches off it. Pull main afterwards to see it.
+//     so the row is on main before the helper branches off it. Pull main afterwards to see it. Adding a row starts
+//     nothing: the row is ready to start until a helper is started on it (next/started.mjs says so to ready.mjs).
 //   Exit: 0 added · 1 refused · 2 usage error
 //
 // The plan in plain words has no field of its own in a row: it is kept in `what`, after the title ("<title>: <plan>").
@@ -45,20 +53,32 @@ export function nextRowId(root, module, fs = nodeFs) {
   return `${prefix}${top + 1}`;
 }
 
-/** The row as written: the template's fields, status planned, a trigger naming the go. */
-export function rowFor({ id, title, plan, pass, module, owner, milestone = null, serves = [], now }) {
+// The two statuses a new row may have. building: made on the owner's go (the default). planned: not approved yet.
+export const GO_STATUS = 'building';
+export const NEW_ROW_STATUS = Object.freeze([GO_STATUS, 'planned']);
+
+/**
+ * The row as written: the template's fields, and a status and trigger that agree. building (the default): the owner
+ * said go, and the trigger names that go. planned: nobody has said go yet, and the trigger says so.
+ */
+export function rowFor({ id, title, plan, pass, module, owner, milestone = null, serves = [], status = GO_STATUS, now }) {
   const what = plan && String(plan).trim() ? `${String(title).trim()}: ${String(plan).trim()}` : String(title ?? '').trim();
-  return { id, what, module, milestone: milestone || null, capability: null, owner, date: null, trigger: `the owner said go on ${now.slice(0, 10)}`, done_when: String(pass ?? '').trim(), serves: servesList(serves), status: 'planned', receipts: [] };
+  // A planned row's trigger names no date: the scorecard reads the first date in a done row's trigger as the day of
+  // the go (measures/maximizer.mjs goDay), and the day a row was proposed is not one.
+  const trigger = status === GO_STATUS ? `the owner said go on ${now.slice(0, 10)}` : 'needs your go';
+  return { id, what, module, milestone: milestone || null, capability: null, owner, date: null, trigger, done_when: String(pass ?? '').trim(), serves: servesList(serves), status, receipts: [] };
 }
 
 /** --serves as given ("O8,safety" or a list) → a clean list of ids. */
 export const servesList = (v) => (Array.isArray(v) ? v : String(v ?? '').split(',')).map((x) => String(x).trim()).filter(Boolean);
 
 /**
- * Adds one planned row to the Blueprint at `root`. → { ok: true, id, changed: [files], text, notes } | { ok: false, reason, text }
+ * Adds one row to the Blueprint at `root`: `building` (made on the owner's go) unless `status` says `planned`.
+ * → { ok: true, id, status, changed: [files], text, notes } | { ok: false, reason, text }
  * `commit` names the commit the page is built at (none: the checkout's own HEAD).
  */
-export function addRowNative({ root, title, plan = '', pass, module, owner, milestone = null, serves = [], now, commit = null, fs = nodeFs, run = runScript }) {
+export function addRowNative({ root, title, plan = '', pass, module, owner, milestone = null, serves = [], status = GO_STATUS, now, commit = null, fs = nodeFs, run = runScript }) {
+  if (!NEW_ROW_STATUS.includes(status)) return refuse(`a new row is ${NEW_ROW_STATUS.join(' or ')} (--status), not "${String(status).slice(0, 40)}"`);
   if (!hasBlueprint(root, fs)) return refuse(`${root} ${NO_BLUEPRINT}`);
   if (!String(title ?? '').trim()) return refuse('a row needs a title (--title)');
   if (!String(pass ?? '').trim()) return refuse('a row needs a pass test (--done-when): what must be true for it to be done');
@@ -68,7 +88,7 @@ export function addRowNative({ root, title, plan = '', pass, module, owner, mile
   if (modules === null) return refuse('docs/blueprint/blueprint.yaml can\'t be read');
   if (modules.length && !modules.includes(module)) return refuse(`the Blueprint has no module ${module} (it has ${modules.join(', ')})`);
   const id = nextRowId(root, module, fs);
-  const row = rowFor({ id, title, plan, pass, module, owner: String(owner ?? '').trim() || 'owner', milestone, serves, now });
+  const row = rowFor({ id, title, plan, pass, module, owner: String(owner ?? '').trim() || 'owner', milestone, serves, status, now });
   const before = run('fact-twice-check.mjs', [root]);
   const w = writeRow(root, row, fs);
   if (!w.ok) return refuse(`the row ${id} can't be written (${w.reason})`);
@@ -79,13 +99,16 @@ export function addRowNative({ root, title, plan = '', pass, module, owner, mile
     return refuse(`adding row ${id} broke a Blueprint check, so it was taken out again: ${checked.problems.join(' ')}`);
   }
   const changed = [w.path, ...pagePaths(root), ...checked.refilled];
-  return { ok: true, id, changed, notes: checked.notes, text: [`Row ${id} added (planned): ${row.what}. Put "Row: ${id}" in the helper's brief; its pull request's description carries that line.`, ...checked.notes].join('\n') };
+  const next = status === GO_STATUS ? `Put "Row: ${id}" in the helper's brief; its pull request's description carries that line. When you start its helper, run next/started.mjs for the row.` : 'It needs the owner\'s go before anyone builds it.';
+  return { ok: true, id, status, changed, notes: checked.notes, text: [`Row ${id} added (${status}): ${row.what}. ${next}`, ...checked.notes].join('\n') };
 }
 
 /** The same, on a fresh copy of the base branch, pushed there as the owner (land-roadmap.mjs). `land` is its landRoadmap. */
 export async function addRowLanded({ repo, base = null, io, land, gitUrl, now, ...row }) {
   if (!REPO_NAME.test(String(repo ?? ''))) return refuse(`"${String(repo).slice(0, 80)}" names no repository (write it owner/name)`);
   if (!MODULE.test(String(row.module ?? ''))) return refuse('a row needs the module it belongs to (--module, an id such as M1)');
+  const status = row.status ?? GO_STATUS;
+  if (!NEW_ROW_STATUS.includes(status)) return refuse(`a new row is ${NEW_ROW_STATUS.join(' or ')} (--status), not "${String(status).slice(0, 40)}"`);
   let added = null;
   const files = async (dir, { head }) => {
     const r = addRowNative({ ...row, root: dir, now, commit: head.slice(0, 12) });
@@ -95,7 +118,7 @@ export async function addRowLanded({ repo, base = null, io, land, gitUrl, now, .
   };
   const into = base ?? await defaultBranchOf(io, repo);
   if (!into) return refuse(`the default branch of ${repo} can't be read`);
-  const l = await land({ repo, base: into, files, message: `Roadmap: add a planned row to module ${row.module}`, io, ...(gitUrl ? { gitUrl } : {}) });
+  const l = await land({ repo, base: into, files, message: `Roadmap: add a ${status} row to module ${row.module}`, io, ...(gitUrl ? { gitUrl } : {}) });
   if (!l.ok) return refuse(l.reason);
   return { ok: true, id: added.id, commit: l.commit, text: `${added.text.split('\n')[0]} It is on ${into} (commit ${String(l.commit).slice(0, 7)}); pull ${into} to see it.` };
 }
@@ -109,7 +132,7 @@ async function defaultBranchOf(io, repo) {
 export function parseArgs(argv) {
   const o = readFlags(argv, {
     start: { json: false },
-    values: { '--title': 'title', '--plan': 'plan', '--done-when': 'pass', '--module': 'module', '--owner': 'owner', '--milestone': 'milestone', '--serves': 'serves', '--now': 'now', '--land': 'land', '--base': 'base' },
+    values: { '--title': 'title', '--plan': 'plan', '--done-when': 'pass', '--module': 'module', '--owner': 'owner', '--milestone': 'milestone', '--serves': 'serves', '--status': 'status', '--now': 'now', '--land': 'land', '--base': 'base' },
     switches: { '--json': ['json', true] },
     positional: true,
   });
@@ -120,13 +143,13 @@ export function parseArgs(argv) {
   return o;
 }
 
-const USAGE = 'usage: add-row-native.mjs <repo-path> | --land <owner/repo> [--base <branch>]  --title <what> --done-when <done when> --module <id> [--plan <words>] [--owner <who>] [--milestone <id>] [--serves <O1,safety>] [--now <ISO>] [--json]';
+const USAGE = 'usage: add-row-native.mjs <repo-path> | --land <owner/repo> [--base <branch>]  --title <what> --done-when <done when> --module <id> [--plan <words>] [--owner <who>] [--milestone <id>] [--serves <O1,safety>] [--status building|planned] [--now <ISO>] [--json]';
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.error) { console.error(`add-row-native: ${o.error}\n${USAGE}`); process.exit(2); }
   const now = o.now ?? new Date().toISOString();
-  const row = { title: o.title, plan: o.plan, pass: o.pass, module: o.module, owner: o.owner, milestone: o.milestone, serves: servesList(o.serves) };
+  const row = { title: o.title, plan: o.plan, pass: o.pass, module: o.module, owner: o.owner, milestone: o.milestone, serves: servesList(o.serves), ...(o.status ? { status: o.status } : {}) };
   let r;
   if (o.land) {
     const [{ realIo }, { nativeConfig }, { landRoadmap }] = await Promise.all([import('../../ao/review/io.mjs'), import('./config.mjs'), import('../../ao/blueprint/land-roadmap.mjs')]);

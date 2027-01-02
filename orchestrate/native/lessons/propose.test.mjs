@@ -58,11 +58,12 @@ function fakeWorld({ visibility = 'PUBLIC', fail = null, ghThrows = false, onAsk
     if (cmd === 'gh' && args[0] === 'api') { onAsk(); if (ghThrows) throw new Error('the run stopped'); return ok(JSON.stringify({ number: 7, html_url: 'https://github.com/o/demo-app/pull/7' })); }
     return ok();
   };
-  // add-row-native's path mode, as addRowNative answers: it writes the row with a go already given.
-  const addRow = ({ root: wt, title, pass, module, now }) => {
-    rows.push({ wt, title, pass, module, now });
+  // add-row-native's path mode, as addRowNative answers: unless asked for a planned row, it writes a building one,
+  // with a go already given.
+  const addRow = ({ root: wt, title, pass, module, now, status = 'building' }) => {
+    rows.push({ wt, title, pass, module, now, status });
     const id = 'R-LS-1';
-    const row = { id, what: title, module, milestone: null, capability: null, owner: 'owner', date: null, trigger: 'the owner said go on 2026-12-14', done_when: pass, status: 'planned', receipts: [] };
+    const row = { id, what: title, module, milestone: null, capability: null, owner: 'owner', date: null, trigger: status === 'building' ? 'the owner said go on 2026-12-14' : 'needs your go', done_when: pass, status, receipts: [] };
     mkdirSync(join(wt, 'docs', 'blueprint', 'rows'), { recursive: true });
     writeFileSync(rowPath(wt, id), rowYaml(row));
     return { ok: true, id, changed: [rowPath(wt, id), join(wt, 'docs', 'blueprint', 'BLUEPRINT.md')] };
@@ -118,7 +119,8 @@ test('propose: a ticked lesson opens one pull request adding a planned row that 
   const wt = join(w.root, '.claude', 'worktrees', 'lesson-missing-test-20261214');
   assert.deepEqual(w.rows.map((x) => [x.wt, x.title, x.module]), [[wt, GROUPS[0].proposal, 'LS']]);
   assert.match(w.rows[0].pass, /^the check catches a repeat of the problem of lesson 2026-12-07#1/);
-  // The row says it needs the owner's go (add-row-native writes a go already given).
+  // The row says it needs the owner's go: it is asked for as planned (add-row-native's default is a go already given).
+  assert.equal(w.rows[0].status, 'planned');
   const row = readFileSync(rowPath(wt, 'R-LS-1'), 'utf8');
   assert.match(row, /trigger: "needs your go: proposed from lesson 2026-12-07#1"/);
   assert.match(row, /status: "planned"/);

@@ -1,4 +1,5 @@
-// The native add-row: on "go", a planned row in the template's shape, a schema-valid Blueprint, and a page rebuilt.
+// The native add-row: on "go", a building row in the template's shape, a schema-valid Blueprint, and a page rebuilt;
+// a row nobody has said go to is asked for as planned.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -12,6 +13,8 @@ import { landRoadmap } from '../../ao/blueprint/land-roadmap.mjs';
 import { FakeGitHub, fakeIo } from '../../ao/gate/fake-world.test-helper.mjs';
 import { sh } from '../../ao/blueprint/land-scenarios.test-helper.mjs';
 import { addRowLanded, addRowNative, nextRowId, parseArgs } from './add-row-native.mjs';
+import { loadRows, sortRows } from '../next/ready.mjs';
+import { goDay } from '../measures/maximizer.mjs';
 import { copyBlueprintTemplate } from '../../shared/blueprint-template.test-helper.mjs';
 
 const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -28,10 +31,10 @@ test('a row is added in the template\'s shape with the next id, the page rebuilt
   const r = addRowNative({ ...ROW, root, now: NOW });
   assert.equal(r.ok, true, r.text);
   assert.equal(r.id, 'R-M1-2', 'the template already has R-M1-1');
-  assert.match(r.text, /^Row R-M1-2 added \(planned\): Export the weekly list: add a download button/);
+  assert.match(r.text, /^Row R-M1-2 added \(building\): Export the weekly list: add a download button/);
   const { row, text } = readRow(root, 'R-M1-2', nodeFs);
   assert.deepEqual(Object.keys(row), ROW_FIELDS.filter((k) => !OMIT_WHEN_EMPTY.has(k)), 'every template field, in its order (the optional value, size and why are left out when empty)');
-  assert.deepEqual([row.status, row.module, row.owner, row.done_when, row.trigger, row.date, row.receipts], ['planned', 'M1', 'the owner', ROW.pass, 'the owner said go on 2026-12-07', null, []]);
+  assert.deepEqual([row.status, row.module, row.owner, row.done_when, row.trigger, row.date, row.receipts], ['building', 'M1', 'the owner', ROW.pass, 'the owner said go on 2026-12-07', null, []]);
   assert.match(text, /^id: "R-M1-2"$/m);
   const check = schemaCheck(root);
   assert.equal(check.status, 0, check.stdout + check.stderr);
@@ -39,6 +42,51 @@ test('a row is added in the template\'s shape with the next id, the page rebuilt
   assert.ok(readFileSync(join(root, 'docs', 'blueprint', 'BLUEPRINT.md'), 'utf8').includes('R-M1-2'), 'the page names the new row');
   assert.equal(addRowNative({ ...ROW, root, now: NOW }).id, 'R-M1-3', 'the next one counts on');
   assert.equal(schemaCheck(root).status, 0);
+});
+
+// The owner's go moves a row to `building` (templates/blueprint-roadmap/README.md, "What a row's status means"). A row
+// written `planned` on a go showed under "Needs your go" and never came back to the start list when its helper died.
+test('a row made on the owner\'s go is approved work: ready.mjs lists it as ready to start and the page under "Ready to build", never under "Needs your go"', () => {
+  const root = product();
+  // It serves an objective: a row that serves nothing is a side quest, which the page lists for the owner's yes.
+  const r = addRowNative({ ...ROW, root, now: NOW, serves: ['O1'] });
+  assert.equal(r.ok, true, r.text);
+  assert.equal(r.status, 'building');
+  const sorted = sortRows(loadRows(root).rows, { named: new Map(), today: '2026-12-07' });
+  assert.ok(sorted.start.some((x) => x.id === r.id), `ready to start: ${sorted.start.map((x) => x.id).join(', ')}`);
+  assert.equal(sorted.needsGo.some((x) => x.id === r.id), false, 'not under "needs your go"');
+  // The page's two lists, each from its own heading to the next heading.
+  const page = readFileSync(join(root, 'docs', 'blueprint', 'BLUEPRINT.md'), 'utf8');
+  const list = (heading) => {
+    const at = page.indexOf(`#### ${heading}`);
+    assert.ok(at >= 0, `the page has "${heading}"`);
+    const end = page.indexOf('\n#', at + 5);
+    return page.slice(at, end < 0 ? undefined : end);
+  };
+  assert.ok(list('Ready to build').includes(r.id), 'the page lists it under "Ready to build"');
+  assert.equal(list('Needs your go').includes(r.id), false, 'and not under "Needs your go"');
+});
+
+test('a row nobody has said go to is asked for as planned: it needs the owner\'s go, and any other status is refused', () => {
+  const root = product();
+  const r = addRowNative({ ...ROW, root, now: NOW, status: 'planned' });
+  assert.equal(r.ok, true, r.text);
+  assert.match(r.text, /^Row R-M1-2 added \(planned\): .* It needs the owner's go before anyone builds it\.$/m);
+  const { row } = readRow(root, r.id, nodeFs);
+  assert.deepEqual([row.status, row.trigger], ['planned', 'needs your go'], 'the trigger claims no go');
+  // It names no date either: the scorecard takes the first date in a trigger as the day of the go.
+  assert.equal(goDay(row.trigger), null);
+  assert.equal(goDay(readRow(root, 'R-M1-1', nodeFs).row.trigger ?? ''), null);
+  const onGo = addRowNative({ ...ROW, root, now: NOW });
+  assert.equal(goDay(readRow(root, onGo.id, nodeFs).row.trigger), '2026-12-07', 'a row made on the go names its go day');
+  const sorted = sortRows(loadRows(root).rows, { named: new Map(), today: '2026-12-07' });
+  assert.ok(sorted.needsGo.some((x) => x.id === r.id));
+  assert.equal(sorted.start.some((x) => x.id === r.id), false);
+  assert.equal(schemaCheck(root).status, 0);
+  const bad = addRowNative({ ...ROW, root, now: NOW, status: 'done' });
+  assert.equal(bad.ok, false);
+  assert.match(bad.text, /a new row is building or planned \(--status\), not "done"/);
+  assert.equal(parseArgs(['/p', '--title', 't', '--done-when', 'x', '--module', 'M1', '--status', 'planned']).status, 'planned');
 });
 
 test('a template whose goal is still the placeholder refuses a new row, naming the goal (D-058)', () => {
@@ -110,11 +158,13 @@ test('--land: the row is added on a fresh copy of main and pushed there in one c
   assert.equal(r.ok, true, r.text);
   assert.equal(r.id, 'R-M1-2');
   assert.match(r.text, /It is on main \(commit [0-9a-f]{7}\)/);
-  assert.match(await sh(['-C', bare, 'show', 'main:docs/blueprint/rows/R-M1-2.yaml']), /status: "planned"/);
+  assert.match(await sh(['-C', bare, 'show', 'main:docs/blueprint/rows/R-M1-2.yaml']), /status: "building"/);
   const changed = (await sh(['-C', bare, 'diff', '--name-only', before, 'main'])).split('\n').sort();
   assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT-deck.html', 'docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-2.yaml']);
-  assert.equal(await sh(['-C', bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: add a planned row to module M1');
+  assert.equal(await sh(['-C', bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: add a building row to module M1');
   assert.match((await addRowLanded({ ...ROW, repo: 'nope', io, land: landRoadmap, now: NOW })).text, /names no repository/);
+  // Adding a row starts nothing: the tool takes no part in saying a helper was started (next/started.mjs does).
+  assert.doesNotMatch(r.text, /started\b.*ready\.mjs will not offer/);
 });
 
 test('arguments: a repo path or --land, and the title, pass test and module', () => {
@@ -126,7 +176,7 @@ test('arguments: a repo path or --land, and the title, pass test and module', ()
   assert.match(parseArgs(['--title', 't']).error, /repo path/);
 });
 
-// D-060: a new planned row shows in a spec's roadmap block, so add-row commits the refilled spec with the row.
+// D-060: a new open row shows in a spec's roadmap block, so add-row commits the refilled spec with the row.
 test('a spec with a roadmap block: add-row refills it and lists it among the files to commit', () => {
   const root = product();
   const spec = join(root, 'docs', 'product-spec.md');
