@@ -41,13 +41,15 @@
 // line of its own: `No row: <why, at least NO_ROW_MIN characters>`; the merge prints that reason.
 //
 // After the merge it ticks the pull request's roadmap rows (orchestrate/front-door.md section 6; Rule 35: every card
-// carries a `Row:` line): each `Row: R-…` line names one (add-row-native.mjs made the row on "go"). The rows are marked done on a fresh copy of the branch the merge landed on, with a receipt
+// carries a `Row:` line): each `Row: R-…` line names one (add-row-native.mjs made the row on "go"). The rows are
+// marked done on a fresh copy of the branch the merge landed on, with a receipt
 // naming the pull request and the merge commit, the Blueprint page rebuilt and its checks run (rows.mjs markRowDone,
 // as tick-row-native.mjs does by hand), and pushed there as you in one follow-up commit that changes only the roadmap
 // tick's files (ao/blueprint/land-roadmap.mjs; after-merge-check.yml lets such a commit through as TICK_PATHS). When
 // the branch refuses direct pushes (a repository rule), the same change goes to a pull request instead (tick-pr.mjs:
 // branch bob/tick-<row>-<pr>, `No row: roadmap tick for #<pr>`), merged here once its checks are green, waiting up to 45
-// minutes for them (tick-pr.mjs TICK_WAIT_MS), with --tick: a pull request that changes only those files needs green checks and no bob/review pass, as a
+// minutes for them (tick-pr.mjs TICK_WAIT_MS), with --tick: a pull request that changes only those files needs green
+// checks and no bob/review pass, as a
 // direct tick needs none; any other file means a normal review. A row that is not there, or a product with no
 // Blueprint, still merges, and one line says what was not ticked. A tick that fails leaves the merge as it is (exit 0)
 // and prints the hand command that does it, or the open tick pull request's number.

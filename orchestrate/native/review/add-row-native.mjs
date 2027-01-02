@@ -9,7 +9,8 @@
 // trigger naming the go. `building` is what the owner's go means (templates/blueprint-roadmap/README.md, "What a row's
 // status means"): the Blueprint page lists the row under "Ready to build" and ready.mjs offers it again if its helper
 // dies. A row nobody has said go to yet (lessons/propose.mjs's proposed check) is asked for as `planned`
-// (--status planned, or status: 'planned'): it shows under "Needs your go". Its id is R-<module>-<n>, the template's scheme (R-M1-1), n one past the highest such row of that module. Then
+// (--status planned, or status: 'planned'): it shows under "Needs your go". Its id is R-<module>-<n>, the template's
+// scheme (R-M1-1), n one past the highest such row of that module. Then
 // the Blueprint page is rebuilt and its checks run (rows.mjs refreshBlueprint: render-blueprint.mjs runs schema-check.mjs
 // first, then fact-twice-check.mjs); a check the row breaks takes the row out again.
 //
