@@ -51,7 +51,7 @@
 ### Coordination (ORCHESTRATE, Rules 34 and 35)
 
 - **ORCHESTRATE** — The part of Bob that coordinates the AI's work on a project for an owner who does not write code: one tab plans the work, splits it across helpers, has every change reviewed, merges it and keeps the Blueprint up to date. It is not a mode and does not run the product. Its one definition is in [`orchestrate/README.md`](../orchestrate/README.md).
-- **Front door** — The one tab the owner talks to in a project; it coordinates every other tab and helper, and is the only one that merges or asks the owner anything (Rule 35). Also called the main tab; "coordinator" in older text.
+- **Front door** — The one tab the owner talks to in a project; it coordinates every other tab and helper, and is the only one that merges or asks the owner for an approval (Rule 35). Also called the main tab; "coordinator" in older text.
 - **Helper** — An AI sub-session the front door starts to build one card in its own copy of the code; it opens one pull request and stops (Rule 34). Also called "worker" or "sub-agent".
 - **Card** — One piece of work small enough for one helper: its goal, the files it may touch and its "done when". Each card becomes one pull request.
 - **Stream** — One line of work named for its outcome in the owner's words (seven at most per project), listed in `.bob/streams.md`; every open piece of work sits in exactly one.

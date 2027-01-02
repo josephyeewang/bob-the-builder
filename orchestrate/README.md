@@ -10,7 +10,7 @@ The promise, target and measure of each are objectives O6 to O11 in [`docs/bluep
 
 1. **One front door (O7).** The owner talks to one tab per project and pastes nothing between tabs.
    - The owner says "add an export button and fix the slow page"; the front door reads back a two-card plan, waits for the go, and starts a helper for each card.
-   - A helper that needs a decision tells the front door, which asks the owner once; no other tab asks the owner anything.
+   - A helper that needs a decision tells the front door, which asks the owner once; helpers and other tabs do not ask the owner for approvals themselves.
 2. **One live Blueprint (O8).** One page per project says what is being built, where it stands and what is next, and it updates itself.
    - On the owner's go the front door adds a roadmap row; when the change merges, the row is marked done with a receipt and the page is rebuilt, with no hand step.
 3. **Keeps going (O9).** Ready work starts without the owner saying "next", side by side where that is safe, and nothing waits silently.
@@ -34,7 +34,7 @@ The two guard rails, kept light (D-051):
 | What | Where |
 |---|---|
 | The requirements: what the front door and helpers must do | [`rules.md`](../rules.md) Rules 34 and 35 |
-| How the front door operates, step by step | [`front-door.md`](front-door.md) |
+| How the front door operates: the steps, the commands and the file formats | [`front-door.md`](front-door.md), which is part of Rules 34 and 35 (D-069) |
 | The promises, targets and measures | [`docs/blueprint/decided.yaml`](../docs/blueprint/decided.yaml), objectives O6 to O11 |
 | The tools that run today | [`native/`](native/README.md): `review/` (the review before a merge, the merge, the roadmap row and its tick), `lessons/` (the weekly lessons list), `measures/` (the scorecard) and `next/` (the ready list, the restart list and the test turn) |
 | Pieces under `ao/` that still run | `ao/rules/` (the helper rules, `worker-rules.md`, and their generator), `ao/review/` (the reviewer `native/review/` calls), `ao/blueprint/` (writing roadmap rows and landing them) and the single files `native/` imports from `ao/gate/` (GitHub, lock and timer helpers) and `ao/front-door/config.mjs` (the settings reader) |

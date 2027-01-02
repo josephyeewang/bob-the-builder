@@ -147,7 +147,7 @@ This part of Bob is called ORCHESTRATE. It coordinates the AI's work on a projec
 - Helpers open pull requests; only the front door merges, and only a version a fresh reviewer passed
 - The roadmap row is ticked when the work merges
 
-Details: `orchestrate/README.md` (what ORCHESTRATE is and where each part lives) and `rules.md` Rules 34 and 35.
+Details: `orchestrate/README.md` (what ORCHESTRATE is and where each part lives), `rules.md` Rules 34 and 35 (what must always be true) and `orchestrate/front-door.md` (how the front door does it).
 
 ---
 

@@ -1215,7 +1215,13 @@ Owner's words (2 Jan 2027, Bob main session), reviewing ORCHESTRATE's Blueprint:
 - **The glossary gains** ORCHESTRATE, front door, helper, card, stream, board and ready list, with the older words for each ("main tab", "coordinator", "worker", "sub-agent").
 - **The parked folders say so first.** `orchestrate/LANES.md` and `orchestrate/ao/README.md` open with what is history and what still runs: the helper rules, the reviewer and the roadmap-row writer under `ao/`. No folder moved.
 
-**Same change set.** This is the second pull request of the change D-069 decides (Rules 34 and 35 hold only what must be true; `orchestrate/front-door.md` holds how the front door operates). The version bump and changelog entry are in that pull request and name this change.
+**Corrections to D-069's text, made here** (found when the two pull requests were read together):
+- **Rule 35, who the owner answers.** D-069's wording, "no other tab asks the owner anything", clashed with the rule's own "Shape the work", which allows a thinking room while the owner is in it and a lead for work the owner steers separately. The line now says approvals and questions about the project's work go through the front door, and names those tabs as the exception: they talk with the owner about their own work, and a yes given there still reaches other tabs only through the front door. A wording correction; what was allowed before D-069 is allowed now.
+- **`orchestrate/front-door.md`, section 6.** `merge-pr.mjs` refuses a pull request with no row line "before it looks at checks or the review", not "before anything else": it first checks the pull request is open, not a draft, has a head and the right base.
+- **The worker rules agree with Rule 34 on who fixes a pull request.** They said open the pull request and stop. Rule 34 (D-069) says that where no auto-fix watches it, the helper re-runs the checks and answers review comments. The worker rules now say so, for a brief that says no auto-fix is watching, and still forbid the helper to merge.
+- **Files D-069 left for this change** now name or follow `orchestrate/front-door.md`: `AGENTS.md`, `README.md`, `orchestrate/README.md`, `templates/bob-tabs.md` (the numbered cases), `templates/open-loops.md` (the production line points to Rule 35 and its one exception) and the self-test's copy of CI's status-check command.
+
+**Same change set.** This is the second pull request of the change D-069 decides (Rules 34 and 35 hold only what must be true; `orchestrate/front-door.md` holds how the front door operates). It merged separately, as v2.107.
 
 **Why:** a definition that says ORCHESTRATE "runs a product" points work at the wrong goal: building an engine, not helping an owner who does not write code get the AI's work coordinated. Several wordings of one thing drift, and a helper that reads two copies of its rules follows whichever it read last.
 

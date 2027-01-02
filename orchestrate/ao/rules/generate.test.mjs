@@ -20,6 +20,11 @@ test('worker rules: Bob\'s worker wording copied whole, plus never merge, never 
   assert.doesNotMatch(t, /merge gate/);
   assert.match(t, /Never force-push/);
   assert.match(t, /default branch/);
+  // Rule 34: with no auto-fix watching, the helper fixes its own pull request; the test turn stays item 7, the number
+  // orchestrate/front-door.md names.
+  assert.match(t, /where your brief says no auto-fix watches your pull request, you re-run its checks and answer its review comments yourself/);
+  assert.match(t, /^7\. When you run a project's full test suite/m);
+  assert.match(readFileSync(new URL('../../front-door.md', import.meta.url), 'utf8'), /"How you work", item 7/);
 });
 
 test('worker rules: run tests through the test-summary wrapper, read its file, and stop on a block (D-048)', () => {

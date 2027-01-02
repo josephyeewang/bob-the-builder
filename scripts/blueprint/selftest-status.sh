@@ -191,7 +191,7 @@ ln -s "$TMP/elsewhere" "$TMP/s16/docs/linked"
 expect "a linked folder under docs/ is not followed" 0 "no status section outside the Blueprint" -- node "$ST" "$TMP/s16" --strict
 
 echo "Bob's own documents (Rule 33) — read only, --strict"
-expect "Bob keeps no status section outside its Blueprint" 0 "no status section outside the Blueprint" -- node "$ST" "$BOB" --strict --also build-protocol.md --also build-protocol-core.md --also rules.md --also modes --also orchestrate/README.md
+expect "Bob keeps no status section outside its Blueprint" 0 "no status section outside the Blueprint" -- node "$ST" "$BOB" --strict --also build-protocol.md --also build-protocol-core.md --also rules.md --also modes --also orchestrate/README.md --also orchestrate/front-door.md
 
 echo ""
 echo "selftest-status: $PASS passed, $FAIL failed"

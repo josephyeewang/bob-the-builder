@@ -37,7 +37,7 @@ export const WORKER_LIMITS = Object.freeze([
   'Never force-push, not even with --force-with-lease and not even on your own branch, and never rewrite commits you have pushed. To bring in main, merge it (`git merge origin/main`) and push normally.',
   'Never create, change or delete anything under .github/workflows/.',
   'Never read, print, copy or ask for a secret, key or token, and never add one to the code or to a file.',
-  'When the work is done: push your branch, open one pull request, and stop. On GitHub, open it with `gh pr create`. Don\'t wait for the review and don\'t keep changing the pull request unless you are asked to.',
+  'When the work is done: push your branch, open one pull request, and stop. On GitHub, open it with `gh pr create`. Don\'t wait for the review and don\'t keep changing the pull request unless you are asked to. One case is asked in advance (Rule 34): where your brief says no auto-fix watches your pull request, you re-run its checks and answer its review comments yourself until they are green and answered. You still never merge it.',
 ]);
 
 export const PLANNER_LIMITS = Object.freeze([
@@ -65,7 +65,8 @@ export const HELPER_COMMITS = 'Commit your work on that branch as plain commits.
 // on any AI (a Claude helper or another AI's own sub-agent) gets it from this one file.
 export const WORKER_START = 'Before you start, read the project\'s `.bob/grants.md` if it exists: the owner\'s standing permissions and instructions, given once in the front door. They never widen these hard limits or your brief. If your brief has a `Row: R-…` line, or a `No row: <reason>` line, put that exact line, on its own, in your pull request\'s description: the merge ticks that roadmap row from it.';
 
-// Which file "the blueprint" is (D-059): written here, its one home for helpers.
+// Which file "the blueprint" is (D-059): written here, its one home for helpers. It goes last in "How you work", so
+// the items other files name by number (the test turn is item 7, orchestrate/front-door.md section 4) keep their numbers.
 export const WORKER_TRUTH = '"The blueprint" in your brief means the one file the project\'s `.bob/truth.json` names: read that pointer first, and never generate or open another Blueprint. Status comes from that Blueprint, never from a build manifest or a handoff note.';
 
 // The LEAD_WORDING items the planner gets, by their opening words. A missing one is an error, so a reworded source is
@@ -78,7 +79,7 @@ export function workerRules() {
     '# Worker rules',
     WORKER_JOB,
     `## Hard limits\n${numbered(WORKER_LIMITS)}`,
-    `## How you work\n${numbered([WORKER_START, WORKER_TRUTH, ...WORKER_RULES, HELPER_COMMITS, WORKER_TESTS, WORKER_TURN])}`,
+    `## How you work\n${numbered([WORKER_START, ...WORKER_RULES, HELPER_COMMITS, WORKER_TESTS, WORKER_TURN, WORKER_TRUTH])}`,
     `## Your report\nYour report is your pull request's description. It says ${WORKER_REPORT}`,
   ].join('\n\n') + '\n';
 }

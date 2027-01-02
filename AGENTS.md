@@ -35,6 +35,7 @@ templates/                  ← Templates a project copies (phase report, behavi
 scripts/                    ← Bob's checks and tools (scripts/blueprint/ for the Blueprint, scripts/hooks/ for guard hooks)
 skills/                     ← Portable skill modules; exports.json defines public files and EXPORTS.md defines packaging
 orchestrate/                ← ORCHESTRATE, the part of Bob that coordinates the AI's work for the owner (Rules 34 and 35); README.md says what it is and where each part lives
+orchestrate/front-door.md   ← How the front door operates: the steps, commands and formats; part of Rules 34 and 35 (D-069)
 decision-log.md, CHANGELOG.md, audit-log.md, evolutions/, retros/, lens-retros/, fixtures/  ← History: why things are the way they are
 README.md, SECURITY.md, CONTRIBUTING.md, LICENSE, third_party/, assets/                   ← The public face
 CLAUDE.md (imports this file), .github/workflows/scripts-ci.yml                           ← Instructions for Claude; the checks that run on every change
@@ -46,7 +47,7 @@ When two or more sessions work on Bob at once, each area has one writer. A chang
 
 | Area | Owner | Shared files both touch (pull first, keep edits small) |
 |---|---|---|
-| `orchestrate/` (its tools and the page on how the front door operates), `templates/blueprint-roadmap/`, `scripts/blueprint/`, and the text of Rules 34 and 35 in `rules.md` | ORCHESTRATE lead (the earlier engine's folder lanes are in `orchestrate/LANES.md`) | — |
+| `orchestrate/` (including `orchestrate/front-door.md`), `templates/blueprint-roadmap/`, `scripts/blueprint/`, and the text of Rules 34 and 35 in `rules.md` | ORCHESTRATE lead (the earlier engine's folder lanes are in `orchestrate/LANES.md`) | — |
 | Everything else, including the NEW mode and startup text (core "MODES" and "MODE: NEW", `build-protocol.md` Part II, the startup steps in `skill/SKILL.md`, `scripts/bob-init.sh`, `spec-audit.py`, `doc-pointers-check.mjs`; moved from the ORCHESTRATE lead on 2026-11-03, D-037) | Bob upkeep | `VERSION` (one bump per change set; the ORCHESTRATE lanes bump once per milestone), `CHANGELOG.md`, `decision-log.md`, `.github/workflows/scripts-ci.yml` |
 
 ## Standalone modules
