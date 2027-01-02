@@ -487,7 +487,7 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
   const loaded = loadRows(root, fs);
   const { problems, blueprint } = loaded;
   const { rows, justMerged } = withMerged(loaded.rows, merged);
-  const report = { justMerged, nowAt: io.now().toISOString(), repo: null, today, blueprint, rowProblems: problems, github: { reachable: false, why: null, cut: false }, start: [], waiting: [], stuck: [], inPr: [], needsGo: [], merge: [], yes: [], notYet: [] };
+  const report = { justMerged, repo: null, today, blueprint, rowProblems: problems, github: { reachable: false, why: null, cut: false }, start: [], waiting: [], stuck: [], inPr: [], needsGo: [], merge: [], yes: [], notYet: [] };
 
   let prs = null;
   let base = null;
@@ -527,7 +527,9 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
   const stamps = startedRows(startedFile, report.repo, { now: io.now(), exists: (p) => fs.exists(p) });
   for (const [id, h] of stamps) {
     const at = report.start.findIndex((x) => x.id === id);
-    if (at >= 0) report.justStarted.push({ ...report.start.splice(at, 1)[0], startedAt: new Date(h.at).toISOString(), worktree: h.worktree, until: h.until === null ? null : new Date(h.until).toISOString() });
+    // agoMin: minutes since the helper was started; leftMin: minutes until a stamp with no worktree stops holding.
+    const nowMs = io.now().getTime();
+    if (at >= 0) report.justStarted.push({ ...report.start.splice(at, 1)[0], agoMin: Math.max(0, Math.round((nowMs - h.at) / 60_000)), worktree: h.worktree, leftMin: h.until === null ? null : Math.max(1, Math.round((h.until - nowMs) / 60_000)) });
   }
   if (work && report.justStarted.length) {
     work.started = report.justStarted.map((x) => ({ id: x.id, worktree: x.worktree }));
@@ -625,9 +627,8 @@ export function render(r) {
   for (const x of r.inWorktree ?? []) L.push(`  in progress: ${x.id} (worktree ${x.branch}, no pull request yet)`);
   if (r.justMerged?.length) L.push(`  left out: ${r.justMerged.join(', ')} (just merged; ${r.justMerged.length === 1 ? 'its tick is' : 'their ticks are'} not in this checkout yet, so ${r.justMerged.length === 1 ? 'it counts' : 'they count'} as done here)`);
   for (const x of r.justStarted ?? []) {
-    const mins = Math.max(0, Math.round((Date.parse(r.nowAt ?? x.startedAt) - Date.parse(x.startedAt)) / 60_000));
-    const ends = x.worktree ? `offered again once its worktree ${x.worktree} is gone` : `offered again ${Math.max(1, Math.round((Date.parse(x.until) - Date.parse(r.nowAt ?? x.startedAt)) / 60_000))} min from now if no change or pull request shows`;
-    L.push(`  in progress: ${x.id} (helper started ${mins} min ago, nothing changed yet; ${ends})`);
+    const ends = x.worktree ? `offered again once its worktree ${x.worktree} is gone` : `offered again ${x.leftMin} min from now if no change or pull request shows`;
+    L.push(`  in progress: ${x.id} (helper started ${x.agoMin} min ago, nothing changed yet; ${ends})`);
   }
   if (r.running?.leftover?.length) L.push(`  leftover copies (landed, nothing unsaved): ${r.running.leftover.map((x) => `${x.branch} (#${x.number} merged)`).join(', ')}`);
   L.push('');

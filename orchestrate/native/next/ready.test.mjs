@@ -8,7 +8,8 @@ import { afterCheck, rankRows, sortRows, loadRows, ready, render, main, runPlan,
 import { fakeIo, tempCheckout, row } from './fake.test-helper.mjs';
 import { stampStarted, startedHold, startedRows, readStarted, START_GRACE_MS } from './common.mjs';
 import { main as startedMain, parseStarted } from './started.mjs';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
+import { tempDir } from '../../shared/test-tmp.mjs';
 import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-helper.mjs';
 import { nativeGh } from '../review/fake-native.test-helper.mjs';
 import { runScript } from '../../ao/blueprint/rows.mjs';
@@ -219,7 +220,7 @@ test('a row whose helper was just started, with nothing changed yet, is in progr
   assert.deepEqual(again.justStarted, []);
 
   // A stamp naming the helper's worktree holds while that folder exists, however long; gone, the row is offered again.
-  const wt = mkdtempSync(join(home, 'helper-'));
+  const wt = tempDir('orch-next-helper-');
   stampStarted({ file, repo: REPO, row: 'R-A', at, worktree: wt });
   const day = { ...io, now: () => new Date(at.getTime() + 24 * 60 * 60_000) };
   const clean = await ready({ root, io: day, startedFile: file });
@@ -247,7 +248,7 @@ test('started stamps: a stamp that no longer holds is dropped on the next write,
   stampStarted({ file, repo: 'o/r', row: 'R-NEW', at: t0 });
   assert.deepEqual(Object.keys(readStarted(file)['o/r']), ['R-NEW'], 'the expired one and the one whose worktree is gone are dropped');
   assert.equal(startedHold({ at: 'not a time' }, { now: t0 }), null);
-  assert.equal(startedHold({ at: new Date(t0.getTime() + 60_000).toISOString() }, { now: t0 }), null, 'a stamp from the future holds nothing');
+  assert.equal(startedHold({ at: new Date(t0.getTime() + 5 * 60_000).toISOString() }, { now: t0 }), null, 'a stamp from the future holds nothing');
   assert.equal(readStarted(file, () => 'not json').constructor, Object);
   // started.mjs, the hand command: the repository comes from the checkout's origin remote.
   const io = fakeIo({ remote: 'git@github.com:o/r.git' });

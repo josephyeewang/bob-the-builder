@@ -19,6 +19,7 @@ import { dirname, join, resolve } from 'node:path';
 import { openPrs, json } from '../../ao/gate/github.mjs';
 import { repoFromUrl } from '../review/config.mjs';
 import { TICK_BRANCH_PREFIX } from '../review/after-merge-check.mjs';
+import { pastTime } from '../../shared/still-waiting.mjs';
 
 /** The commands realIo (ao/review/io.mjs) runs; these scripts use only gh and git. */
 export const GH_GIT = Object.freeze({ ghPath: 'gh', gitPath: 'git', claudePath: 'claude' });
@@ -106,12 +107,13 @@ export function readStarted(file, read = (f) => readFileSync(f, 'utf8')) {
  * { at (ms), worktree, until (ms | null) }: until is when a stamp with no worktree stops holding.
  */
 export function startedHold(stamp, { now, exists = existsSync }) {
-  const at = Date.parse(String(stamp?.at ?? ''));
-  if (!Number.isFinite(at)) return null;
+  // The stored time goes through the one reader of stored times: unreadable, or more than a minute ahead, holds nothing.
+  const at = pastTime(stamp?.at, now.getTime());
+  if (at === null) return null;
   const worktree = typeof stamp.worktree === 'string' && stamp.worktree ? stamp.worktree : null;
   if (worktree) return exists(worktree) ? { at, worktree, until: null } : null;
-  const age = now.getTime() - at;
-  return age >= 0 && age < START_GRACE_MS ? { at, worktree: null, until: at + START_GRACE_MS } : null;
+  const age = Math.max(0, now.getTime() - at);
+  return age < START_GRACE_MS ? { at, worktree: null, until: at + START_GRACE_MS } : null;
 }
 
 /**
