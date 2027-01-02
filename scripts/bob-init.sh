@@ -144,7 +144,7 @@ This project uses the **Bob the Builder** protocol.
 - **Full reference:** \`$BOB_PATH_DISPLAY/build-protocol.md\` (the long version — templates, appendices, architecture patterns)
 - **Compact reference:** \`$BOB_PATH_DISPLAY/build-protocol-core.md\` (load this at session start)
 - The one Blueprint, spec and status: see .bob/truth.json.
-- **Session start:** read this file → read \`build-protocol-core.md\` → open the Blueprint named on the line above → resume.
+- **Session start:** read this file, then follow the session-start list in \`build-protocol-core.md\`: what every tab the owner may talk to does (a helper follows its brief and the worker rules), starting with the Blueprint named on the line above and the owner's standing permissions. The project's front door, the one tab the owner talks to, then does its extra steps in \`$BOB_PATH_DISPLAY/orchestrate/front-door.md\` section 1; a tab given another role does not.
 
 $BOB_POINTER_BLOCK
 
@@ -325,11 +325,11 @@ fi
 # ──────────────────────────────────────────────────────────────────────
 mkdir -p .claude/agents
 if [[ ! -f .claude/agents/reviewer.md ]]; then
-  echo "🔍 Writing .claude/agents/reviewer.md (milestone reviewer subagent)..."
+  echo "🔍 Writing .claude/agents/reviewer.md (phase-end reviewer subagent)..."
   cat > .claude/agents/reviewer.md <<'EOF'
 ---
 name: reviewer
-description: Fresh-context milestone reviewer (Bob Rule 27). Invoke at EVERY build-phase boundary — before the human gate — to check the diff against the plan for correctness, drift, and silent failures.
+description: Fresh-context phase-end reviewer (Bob Rule 27). Invoke at EVERY build-phase boundary — before the phase's pull request goes to its review — to check the diff against the plan for correctness, drift, and silent failures.
 tools: Read, Grep, Glob, Bash
 model: inherit
 omitClaudeMd: true
@@ -343,9 +343,9 @@ At each milestone:
 4. Also check: state-diff sanity (does the diff actually implement the claimed work, or is the tree ~unchanged?), drift from spec, untested/unhandled paths, anything irreversible or outward-facing that slipped in.
 5. **Failing-test receipt for every fix item** (Phase Gate 11): each fix item must name a test command — an item with none is an automatic BLOCK. For each, run `node "$(realpath ~/.claude/skills/bob/..)/scripts/prove-test-fails.mjs" --commit <sha> --test "<cmd>" --fix <file>:<from>-<to>` (fix lines removed -> test must FAIL; restored -> must PASS) and include the receipt. You are a different session from the builder; that is what makes the receipt count.
 6. **Done-criteria unchanged** (Phase Gate 12): run `node "$(realpath ~/.claude/skills/bob/..)/scripts/check-bar.mjs" <phase-report.md>`; a changed bar without a dated "bar changed because" line is a BLOCK.
-7. Verdict: PASS (ready for the human diff-review) or BLOCK (with the specific issues). Never rubber-stamp.
+7. Verdict: PASS (ready for the review before the merge, Bob Rule 34) or BLOCK (with the specific issues). Never rubber-stamp.
 
-You review; you do NOT edit. The human still owns the final diff review and any irreversible action.
+You review; you do NOT edit. You are the builder's phase-end check, not the review before a merge: that is Bob's review-pr.mjs, and the front door merges (Bob Rule 34). The owner reads the phase report, and any irreversible action stays theirs.
 EOF
 else
   echo "✓ .claude/agents/reviewer.md already exists — leaving it alone."

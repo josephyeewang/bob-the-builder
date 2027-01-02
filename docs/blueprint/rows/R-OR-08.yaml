@@ -1,5 +1,8 @@
 # One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
 # value and size: an estimate (helper session, 2026-12-07), not yet the owner's ranking; the owner may change them.
+# Until 2 Jan 2027 this row stood as building. Bob's part, the line on each product's Blueprint, is built (D-066).
+# The exit test is met inside a product, by that product's own front door, so Bob's ready list no longer offers the
+# row (D-072).
 id: R-OR-08
 what: "Live re-check of shown numbers, per product"
 module: LC
@@ -7,10 +10,11 @@ milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date:
-trigger: "the owner's go of 30 Dec 2026 (D-065) and his yes to the plan on 31 Dec 2026 (D-066)"
+trigger: "one product's Blueprint shows a run of its own check that reached the live source (D-066); this row then closes as done"
 done_when: "a product's shown numbers are re-checked against their live source"
 value: "4"
 size: M
 serves: [quality]
-status: building
+status: parked
+why: "approved by the owner (D-065, D-066) and Bob's part is built: each product's Blueprint shows whether its check exists, when it last ran and what it found. The check itself runs inside a product; it waits on a product's own front door to switch it on and save a report"
 receipts: []

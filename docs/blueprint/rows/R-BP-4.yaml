@@ -1,4 +1,7 @@
 # One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+# Until 2 Jan 2027 this row stood as building. Nothing is left to build in Bob's repo: the work is one pull request
+# in each other project, which that project's front door merges, so Bob's ready list no longer offers it (D-072).
+# R-OR-09 is the same work seen from Bob's side and closes with this row.
 id: "R-BP-4"
 what: "Every project's Blueprint is filled and is its only status home"
 module: "BP"
@@ -6,10 +9,11 @@ milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date:
-trigger: "the owner said go on 16 Dec 2026: do all 3 waves now"
+trigger: "each other project's front door merges that project's \"Blueprint is the one status home\" pull request; when all have, this row and R-OR-09 close as done"
 done_when: "each of the owner's other Bob projects has a filled Blueprint, and the status files it replaces become pointers"
 value: "3"
 size: "M"
 serves: ["O8"]
-status: "building"
+status: "parked"
+why: "approved by the owner on 16 Dec 2026 (\"do all 3 waves now\") and built as one pull request in each other project; it waits on those projects' own front doors to merge them, and only they may (Rule 35: one front door per project)"
 receipts: []

@@ -5,7 +5,7 @@
 <a id="s-0"></a>
 # Bob: Blueprint & Roadmap
 
-**As of 2027-01-01, built from `79172a6ea2b7`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
+**As of 2027-01-02, built from `d37374d54151`.** This page is the one current view, generated from the fact files in this folder. The rich page (clickable map, timeline, slip chart) is built from the same data.
 
 [Summary](#s-1) · [Objectives](#s-2) · [Not doing](#s-2a) · [Map](#s-3-0) · [Cards](#s-3-n) · [Capabilities](#s-3-c) · [Status](#s-5a) · [Plan](#s-5c) · [Next by value](#s-5c-next) · [Waiting on you](#s-5d) · [Per module](#s-5e) · [Research](#s-r) · [Older rows](#s-older)
 
@@ -16,9 +16,9 @@
 - **Overall health (counts per light):** ● Green 4 · ◐ Amber 5 · ○ Red 0 · ◌ Not scored 1
 - **Target dates for "done":** no milestones yet
 - **Recently shipped:** One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9` · A Blueprint's goal can't drift from the owner's words `R-BP-8` · The front door picks the best way to run the work, and the Maximizer checks it `R-BP-11`
-- **Late:** The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, due Tue 22 Dec 2026 · Make M8 real: the Blueprint wired into every project `R-OR-09`, due Mon 7 Dec 2026
-- **Waiting on you:** 6, listed in [5d](#s-5d); live list: kept privately by the owner, outside this public repo
-- **As of 2027-01-01;** newer changes are written down in the row files and the changelog
+- **Late:** The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, due Tue 22 Dec 2026
+- **Waiting on you:** 7, listed in [5d](#s-5d); live list: kept privately by the owner, outside this public repo
+- **As of 2027-01-02;** newer changes are written down in the row files and the changelog
 - **Live re-check of shown numbers:** not needed: Bob takes in no outside data; the counts on this page are built from the fact files beside it
 - **Biggest risk:** Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user.
 - **The one-line read:** ORCHESTRATE, the part of Bob that coordinates the AI's work for the owner, is on by default in every tab, with a review before every merge; each of the six things it does (one front door, one live Blueprint, keeps going, minimizer, learning, any AI) now has a weekly measure, and the first readings show where to work next: too many very long conversations, and tabs still asking the owner to run things.
@@ -46,7 +46,7 @@
 
 | # | Objective | Why it sits here |
 |---|---|---|
-| 1 | Safety | First, because nothing below it can reverse its failures: a row written, a message sent or a page customers saw cannot be undone. Kept light (D-051): a review before every merge; the owner's yes before production, deletes, messages and first launches; no secrets in chat. |
+| 1 | Safety | First, because nothing below it can reverse its failures: a row written, a message sent or a page customers saw cannot be undone. Kept light (D-051): a review before every merge; the owner's yes for anything on the ask-first list (rules.md, Rule 34, its one home); no secrets in chat. |
 | 2 | Quality | A wrong or badly built change can be undone or fixed, so it sits below safety. It outranks the rest, because a wrong number someone acts on, or a page that is broken or slow, costs more than any delay. Kept light (D-051). |
 | 3 | O8 One live Blueprint | Every objective below reads the record, so a wrong record makes them all misfire: the wrong card runs, the wrong thing waits, the owner approves from stale facts. |
 | 4 | O7 One front door | Above speed, because the owner's time is the scarcest resource: if going faster would take more of the owner's taps, the cards get bigger, not the owner's load. |
@@ -59,10 +59,10 @@
 
 | Conflict | Who wins | How |
 |---|---|---|
-| Safety vs speed | Safety | A risky change (production, deletes, messages, a first launch) waits for the owner's own yes; the merge step refuses an ask-first change unless the owner's words are recorded on it. |
+| Safety vs speed | Safety | A change on the owner's ask-first list (rules.md, Rule 34) waits for the owner's own yes; the merge step refuses an ask-first change unless the owner's words are recorded on it. |
 | Quality vs speed | Quality | Every change gets a fresh review of its exact version, and Material findings are fixed and re-reviewed until there are none, with no cap on rounds; number work is audited to zero Material findings before it merges. |
 | A true record vs the owner's load | O8 One live Blueprint | Decided facts and exit tests change only with the owner's yes and a decision-log entry, even though that costs the owner a tap. |
-| The owner's load vs speed | O7 One front door | A heavy week is answered with fewer, larger cards, not more taps (the design's line: about 155 touches a week). |
+| The owner's load vs speed | O7 One front door | A heavy week is answered with fewer, larger cards, not more taps. The design's line is about 155 touches a week; nothing compares a week with that line yet. What the scorecard does today is suggest larger cards when a week has more than 10 owner messages outside the front door (O7's measure says how that differs). |
 | Learning vs the owner's load | O7 on the shape; O10 keeps the content | Lessons reach the owner as one weekly list, never one ask per lesson; changes to a project's rules stay rare decisions. |
 | Learning vs speed | O10 Learning | A mistake that came back gets its make-it-a-check card ahead of new cards on that module. |
 | Keeps going vs the minimizer | O9 Keeps going | Usage limits do not pace or hold work (D-050); the minimizer still means the right model at the right effort and no runaway runs. |
@@ -84,7 +84,7 @@
 | Telemetry from projects that use Bob | Bob collects nothing by design; users report effect themselves through the PR-back template, so expect a slow trickle of reports, not statistics | the owner wants measured rather than self-reported effect |
 | Letting usage limits pace or hold work | the owner dropped it (15 Dec 2026, D-050); the slow-down's code was removed | the owner asks for usage to pace work again |
 | Phone and email alerts | the owner does not need them (15 Dec 2026, D-050); Claude Code's own notices are enough | the owner asks for alerts again |
-| A second AI's card runner (Codex helpers) | fresh reviews kept finding ways a run could reach the owner's files or leave programs running | Codex can stop a run's leftover programs itself |
+| A second AI's card runner (Codex helpers) | fresh reviews kept finding ways a run could reach the owner's files or leave programs running. This rules out a separate runner that starts Codex helpers for a Claude front door, and nothing else: a front door that is itself running on another AI gives cards to that AI's own sub-agents (Rule 35, Any AI), which is allowed and not yet proven by a merged card (O6) | Codex can stop a run's leftover programs itself |
 | The heavy runner setup (the earlier engine and the AO layer) | it needed a separate user, a second code-host login and setup per product; the native tools already do the work | a job comes up that the native tools cannot do |
 
 <a id="s-3-0"></a>
@@ -95,17 +95,17 @@ Each box: ID · name · one-line role · light. Tap a box to open its card.
 ```mermaid
 flowchart TB
   subgraph z0["Method"]
-    n0["<code>SK</code> · <b>Skill and helpers</b><br/>The /bob skill every session loads, the always-on coordination of Rules 34 and 35 and the helper each card runs on<br/>● Green"]
+    n0["<code>SK</code> · <b>Skill and helpers</b><br/>The /bob skill every session loads, the always-on coordination of Rules 34 and 35, the helper each card runs on and the front door's start tools<br/>● Green"]
     n1["<code>MT</code> · <b>Protocol and rules</b><br/>The build method: core, full protocol, modes, reference and rules.md<br/>◐ Amber"]
     n2["<code>AU</code> · <b>Audit lenses</b><br/>The lens library an audit panel is chosen from<br/>● Green"]
     n3["<code>TS</code> · <b>Templates and scripts</b><br/>The templates a project copies and the checks and tools Bob runs<br/>● Green"]
   end
   subgraph z1["ORCHESTRATE"]
-    n4["<code>BP</code> · <b>Blueprint and Roadmap (M8)</b><br/>One home for each short fact and the one status page, built from fact files<br/>◐ Amber"]
+    n4["<code>BP</code> · <b>Blueprint and Roadmap</b><br/>One home for each short fact and the one status page, built from fact files<br/>◐ Amber"]
     n5["<code>RG</code> · <b>Review and merge gate</b><br/>A fresh review of a pull request's exact head, and a merge only of what passed<br/>◐ Amber"]
     n6["<code>RT</code> · <b>Review timer</b><br/>Reviews open pull requests from other tabs on a timer<br/>● Green"]
     n7["<code>AM</code> · <b>After-merge alarm</b><br/>Opens an issue when a merge into main skipped the review<br/>◐ Amber"]
-    n8["<code>LS</code> · <b>Lessons list</b><br/>A weekly list of repeated problems, each with a proposed check<br/>◐ Amber"]
+    n8["<code>LS</code> · <b>Lessons and scorecard</b><br/>A weekly list of repeated problems, each with a proposed check, and the scorecard that measures four of the six things ORCHESTRATE does: one front door, keeps going, minimizer and learning (any AI and one live Blueprint are measured by other scripts, named in decided.yaml)<br/>◐ Amber"]
     n9["<code>LC</code> · <b>Live re-check</b><br/>Shows on each product's Blueprint whether its own re-check of shown numbers against their live source exists, when it last ran and what it found<br/>◌ Not scored"]
   end
   n0 -->|"2 · Build on helpers"| n5
@@ -134,7 +134,7 @@ flowchart TB
 
 ### `SK` · **Skill and helpers** · Method · ● Green · owns step 1, 2
 
-**Role:** The /bob skill every session loads, the always-on coordination of Rules 34 and 35 and the helper each card runs on
+**Role:** The /bob skill every session loads, the always-on coordination of Rules 34 and 35, the helper each card runs on and the front door's start tools
 
 **0 · Where it sits in the loop**
 
@@ -143,12 +143,13 @@ flowchart TB
 - **(c) Hands on:** Build on helpers, to `RG`, at step 3
 - **(d) Checkpoints held** and **(e) where you touch it:** not in the fact files yet
 
-**5 · Health:** ● Green · 2 green, 0 amber, 0 red
+**5 · Health:** ● Green · 3 green, 0 amber, 0 red
 
 | Part | Light | In one line |
 |---|---|---|
 | Skill entry | ● Green | skill/SKILL.md loads the core and asks one question |
 | Helper definition | ● Green | agents/bob-helper.md points at the one worker-rules file |
+| Ready, restart and test turn | ● Green | orchestrate/native/next/: what can start now, what was in flight after a restart, and the turn for a full test run |
 
 <a id="card-SK-next"></a>
 
@@ -280,7 +281,7 @@ flowchart TB
 
 <a id="card-BP"></a>
 
-### `BP` · **Blueprint and Roadmap (M8)** · ORCHESTRATE · ◐ Amber · owns step 5
+### `BP` · **Blueprint and Roadmap** · ORCHESTRATE · ◐ Amber · owns step 5
 
 **Role:** One home for each short fact and the one status page, built from fact files
 
@@ -297,14 +298,14 @@ flowchart TB
 |---|---|---|
 | Template and checks | ● Green | schema and fact-twice checks, with a self-test in CI |
 | Page builder | ● Green | same input, byte-identical output |
-| Wired into every project | ◐ Amber | Bob's own Blueprint is the first; new and upgraded projects not yet |
+| Wired into every project | ◐ Amber | Bob's own is live; setup and /bob UPGRADE copy it into a project; the owner's other projects' fill-ins wait in their own repos (R-BP-4) |
 
 <a id="card-BP-next"></a>
 
 **7 · Next**
 
 - **Usable on:** no date yet · **Green on:** no date yet, once `RG` is green
-- `Mon 7 Dec 2026:` Make M8 real: the Blueprint wired into every project `R-OR-09`
+- `Parked:` The Blueprint wired into every project (Bob's own part is built and merged (the receipts). The rest is the same work as R-BP-4 and is not Bob's to build: each other project's own front door builds and merges it in that project's repo) `R-OR-09`
 - `Done Wed 16 Dec 2026:` One status home: the page alone answers what's next and what waits on the owner `R-BP-1`
 - `Done Wed 16 Dec 2026:` The page stays short as the project ages `R-BP-2`
 - `Done Wed 16 Dec 2026:` Blueprint checks catch an unfilled template and status kept in a second place `R-BP-3`
@@ -315,7 +316,8 @@ flowchart TB
 - `Done Wed 23 Dec 2026:` The front door picks the best way to run the work, and the Maximizer checks it `R-BP-11`
 - `Done Wed 23 Dec 2026:` A Blueprint's goal can't drift from the owner's words `R-BP-8`
 - `Done Wed 23 Dec 2026:` One pointer per project, and Bob adopts the original Blueprint and spec instead of creating new ones `R-BP-9`
-- `Building · No date:` Every project's Blueprint is filled and is its only status home (when: the owner said go on 16 Dec 2026: do all 3 waves now) `R-BP-4`
+- `After that · No date yet:` Settle which file is ORCHESTRATE's one Blueprint: this public one, or the owner's private original design (when: listed by D-072 as untracked until now; it waits for the owner's go) `R-BP-12`
+- `Parked:` Every project's Blueprint is filled and is its only status home (approved by the owner on 16 Dec 2026 ("do all 3 waves now") and built as one pull request in each other project; it waits on those projects' own front doors to merge them, and only they may (Rule 35: one front door per project)) `R-BP-4`
 
 <details><summary>8 · More detail</summary>
 
@@ -436,9 +438,9 @@ flowchart TB
 
 <a id="card-LS"></a>
 
-### `LS` · **Lessons list** · ORCHESTRATE · ◐ Amber · owns step 6
+### `LS` · **Lessons and scorecard** · ORCHESTRATE · ◐ Amber · owns step 6
 
-**Role:** A weekly list of repeated problems, each with a proposed check
+**Role:** A weekly list of repeated problems, each with a proposed check, and the scorecard that measures four of the six things ORCHESTRATE does: one front door, keeps going, minimizer and learning (any AI and one live Blueprint are measured by other scripts, named in decided.yaml)
 
 **0 · Where it sits in the loop**
 
@@ -447,12 +449,13 @@ flowchart TB
 - **(c) Hands on:** nothing to another module
 - **(d) Checkpoints held** and **(e) where you touch it:** not in the fact files yet
 
-**5 · Health:** ◐ Amber · 1 green, 2 amber, 0 red
+**5 · Health:** ◐ Amber · 2 green, 2 amber, 0 red
 
 | Part | Light | In one line |
 |---|---|---|
 | Weekly list | ● Green | gathers, groups and proposes; changes no rule itself |
 | Scheduled job | ◐ Amber | installed: runs weekly on the owner's Mac; green after its first clean run since #789 |
+| Scorecard | ● Green | orchestrate/native/measures/: weekly and monthly counts for one front door, keeps going, minimizer and learning |
 | Default watch | ◐ Amber | one row per Bob capability; proposes an edit, merge or drop when the AI tools catch up; Claude Code only so far, and most rows are judged by reading, not by a probe (D-071) |
 
 <a id="card-LS-next"></a>
@@ -498,7 +501,7 @@ flowchart TB
 **7 · Next**
 
 - **Usable on:** no date yet · **Green on:** no date yet
-- `Building · No date:` Live re-check of shown numbers, per product (when: the owner's go of 30 Dec 2026 (D-065) and his yes to the plan on 31 Dec 2026 (D-066)) `R-OR-08`
+- `Parked:` Live re-check of shown numbers, per product (approved by the owner (D-065, D-066) and Bob's part is built: each product's Blueprint shows whether its check exists, when it last ran and what it found. The check itself runs inside a product; it waits on a product's own front door to switch it on and save a report) `R-OR-08`
 
 <details><summary>8 · More detail</summary>
 
@@ -522,19 +525,19 @@ No capabilities listed yet.
 | `MT` Protocol and rules | — | — | nothing | yes | none | Effect on other projects |
 | `AU` Audit lenses | — | — | `MT` | no | none | none |
 | `TS` Templates and scripts | — | — | nothing | yes | none | none |
-| `BP` Blueprint and Roadmap (M8) | — | — | `RG` | yes | `R-BP-4` `R-BP-7` `R-OR-09` | Wired into every project |
+| `BP` Blueprint and Roadmap | — | — | `RG` | yes | `R-BP-12` `R-BP-7` | Wired into every project |
 | `RG` Review and merge gate | — | — | nothing | yes | none | Last-second window |
 | `RT` Review timer | — | — | `RG` | yes | none | none |
 | `AM` After-merge alarm | — | — | `RG` | yes | none | Advisory only |
-| `LS` Lessons list | — | — | `RG` | yes | `R-LS-4` `R-LS-5` `R-LS-6` `R-LS-7` `R-LS-8` | Scheduled job, Default watch |
-| `LC` Live re-check | — | — | nothing | no | `R-OR-08` | — |
+| `LS` Lessons and scorecard | — | — | `RG` | yes | `R-LS-4` `R-LS-5` `R-LS-6` `R-LS-7` `R-LS-8` | Scheduled job, Default watch |
+| `LC` Live re-check | — | — | nothing | no | none | — |
 
 — = no date or answer in the fact files yet. "Usable" means the module does its job end to end; "green" means its own test passes and everything it reads from is green. Known gaps are its parts that are not green.
 
 <a id="s-5c"></a>
 ## 5c · The dated plan = the roadmap
 
-**Now:** Every project's Blueprint is filled and is its only status home `R-BP-4`, The Blueprint carries every nuance of the owner's eight pillars `R-BP-7`, Live re-check of shown numbers, per product `R-OR-08`, Make M8 real: the Blueprint wired into every project `R-OR-09` · **Next:** nothing · **Later:** Default watch: more probes, starting with reproduce-before-fixing (a bug with a plausible wrong cause) `R-LS-4` (trigger: listed by D-071 as not built yet; it waits for the owner's go), Default watch: read Codex's release notes and add a Codex probe `R-LS-5` (trigger: listed by D-071 as not built yet; it waits for the owner's go), Default watch: a weekly scheduled review with the model, beside the weekly lessons job `R-LS-6` (trigger: listed by D-071 as not built yet; it waits for the owner's go), Default watch: a ticked line becomes a pull request, the way a ticked lesson does (lessons/propose.mjs) `R-LS-7` (trigger: listed by D-071 as not built yet; it waits for the owner's go), Default watch: test whether Claude Code loads AGENTS.md without the CLAUDE.md pointer (D-025) `R-LS-8` (trigger: listed by D-071 as not built yet; it waits for the owner's go)
+**Now:** The Blueprint carries every nuance of the owner's eight pillars `R-BP-7` · **Next:** nothing · **Later:** Settle which file is ORCHESTRATE's one Blueprint: this public one, or the owner's private original design `R-BP-12` (trigger: listed by D-072 as untracked until now; it waits for the owner's go), Default watch: more probes, starting with reproduce-before-fixing (a bug with a plausible wrong cause) `R-LS-4` (trigger: listed by D-071 as not built yet; it waits for the owner's go), Default watch: read Codex's release notes and add a Codex probe `R-LS-5` (trigger: listed by D-071 as not built yet; it waits for the owner's go), Default watch: a weekly scheduled review with the model, beside the weekly lessons job `R-LS-6` (trigger: listed by D-071 as not built yet; it waits for the owner's go), Default watch: a ticked line becomes a pull request, the way a ticked lesson does (lessons/propose.mjs) `R-LS-7` (trigger: listed by D-071 as not built yet; it waits for the owner's go), Default watch: test whether Claude Code loads AGENTS.md without the CLAUDE.md pointer (D-025) `R-LS-8` (trigger: listed by D-071 as not built yet; it waits for the owner's go)
 
 <a id="s-5c-next"></a>
 ### Next, by value for size
@@ -544,9 +547,7 @@ No capabilities listed yet.
 
 Approved rows (status `building`) with every row in their `after:` list done and nothing asked of you, ranked by value (1 to 5) for size (S counts 1, M 2, L 4). Late rows come first; ties go to the earlier date.
 
-1. **Late** · Make M8 real: the Blueprint wired into every project `R-OR-09` · serves O8 · value 5, size L · Mon 7 Dec 2026
-2. Live re-check of shown numbers, per product `R-OR-08` · serves quality · value 4, size M · when: the owner's go of 30 Dec 2026 (D-065) and his yes to the plan on 31 Dec 2026 (D-066)
-3. Every project's Blueprint is filled and is its only status home `R-BP-4` · serves O8 · value 3, size M · when: the owner said go on 16 Dec 2026: do all 3 waves now
+Nothing is ready to build.
 
 **Held, not ready yet:** The Blueprint carries every nuance of the owner's eight pillars `R-BP-7` (serves O8; waits on you: the owner's review of the ORCHESTRATE Blueprint, open for him since 25 Dec 2026; the rest of this row is built)
 
@@ -557,22 +558,23 @@ Rows not yet approved (status `planned`), in the same order. Your go moves a row
 
 No row here is sized yet.
 
-**Not yet sized:** Default watch: more probes, starting with reproduce-before-fixing (a bug with a plausible wrong cause) `R-LS-4` (serves O10), Default watch: read Codex's release notes and add a Codex probe `R-LS-5` (serves O10), Default watch: a weekly scheduled review with the model, beside the weekly lessons job `R-LS-6` (serves O10), Default watch: a ticked line becomes a pull request, the way a ticked lesson does (lessons/propose.mjs) `R-LS-7` (serves O10), Default watch: test whether Claude Code loads AGENTS.md without the CLAUDE.md pointer (D-025) `R-LS-8` (serves O10)
+**Not yet sized:** Settle which file is ORCHESTRATE's one Blueprint: this public one, or the owner's private original design `R-BP-12` (serves O8), Default watch: more probes, starting with reproduce-before-fixing (a bug with a plausible wrong cause) `R-LS-4` (serves O10), Default watch: read Codex's release notes and add a Codex probe `R-LS-5` (serves O10), Default watch: a weekly scheduled review with the model, beside the weekly lessons job `R-LS-6` (serves O10), Default watch: a ticked line becomes a pull request, the way a ticked lesson does (lessons/propose.mjs) `R-LS-7` (serves O10), Default watch: test whether Claude Code loads AGENTS.md without the CLAUDE.md pointer (D-025) `R-LS-8` (serves O10)
 
 ### Milestones in sequence
 
 #### Rows under no milestone
 
-<details><summary>Rows (39)</summary>
+<details><summary>Rows (40)</summary>
 
 | ID | What | Module | Capability | Owner | Date or trigger | Done when | Status | Receipts |
 |---|---|---|---|---|---|---|---|---|
 | `R-BP-1` | One status home: the page alone answers what's next and what waits on the owner | `BP` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | Next splits ready-to-build from needs-your-go; rows waiting on the owner fill Waiting on you; late rows show as late and rank first; the plan doc and handoff point here | done | merged josephyeewang/bob-the-builder#745 at 2bd036d283d7 |
 | `R-BP-10` | One home per fact: the spec shows the Blueprint's facts, and a reworded copy fails | `BP` | — | ORCHESTRATE lead | Wed 23 Dec 2026 | a spec shows the goal, objectives, not-doing, modules and roadmap through blocks the page builder fills, and a stale block fails; a reworded goal, objectives, modules, roadmap or phase section outside the Blueprint fails where the project has .bob/truth.json and warns elsewhere; "Product 2 may" is not read as a date; EVOLVE updates the fact files and rows in the same change | done | merged josephyeewang/bob-the-builder#784 at cb26826732e7 |
 | `R-BP-11` | The front door picks the best way to run the work, and the Maximizer checks it | `BP` | — | ORCHESTRATE lead | Wed 23 Dec 2026 | Rule 35 asks the six cases in order with the caps; a long-lived tab is only for work the owner steers over days and its reason is written in .bob/tabs.md; ready.mjs says which ready rows can run side by side, how many helpers run against the cap and what to start; the scorecard counts free slots left idle and days over the cap, each saying how it is counted and what it can't see (O9) | done | merged josephyeewang/bob-the-builder#786 at 4fc8bc84598c |
+| `R-BP-12` | Settle which file is ORCHESTRATE's one Blueprint: this public one, or the owner's private original design | `BP` | — | owner | when: listed by D-072 as untracked until now; it waits for the owner's go | the owner has said which of the two is ORCHESTRATE's one Blueprint, .bob/truth.json's note says so, and the other is marked as history or as a chapter | planned | — |
 | `R-BP-2` | The page stays short as the project ages | `BP` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | done and dropped rows older than 30 days collapse to a count linked to history; the page shows its own weight | done | merged josephyeewang/bob-the-builder#745 at 2bd036d283d7 |
 | `R-BP-3` | Blueprint checks catch an unfilled template and status kept in a second place | `BP` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | a still-placeholder Blueprint warns instead of passing; a where-we-are or next-steps block outside the page is flagged | done | merged josephyeewang/bob-the-builder#743 at 6f3cb1e24b23 |
-| `R-BP-4` | Every project's Blueprint is filled and is its only status home | `BP` | — | ORCHESTRATE lead | when: the owner said go on 16 Dec 2026: do all 3 waves now | each of the owner's other Bob projects has a filled Blueprint, and the status files it replaces become pointers | building | — |
+| `R-BP-4` | Every project's Blueprint is filled and is its only status home | `BP` | — | ORCHESTRATE lead | parked; revisit when: each other project's front door merges that project's "Blueprint is the one status home" pull request; when all have, this row and R-OR-09 close as done | each of the owner's other Bob projects has a filled Blueprint, and the status files it replaces become pointers | Parked: approved by the owner on 16 Dec 2026 ("do all 3 waves now") and built as one pull request in each other project; it waits on those projects' own front doors to merge them, and only they may (Rule 35: one front door per project) | — |
 | `R-BP-5` | The Blueprint reads as a numbered slide deck in the owner's design, with scoping sheets | `BP` | — | ORCHESTRATE lead | Thu 17 Dec 2026 | render-deck draws every Blueprint sheet and the scoping sheets in the owner's design; Bob's own deck is generated and checked | done | merged josephyeewang/bob-the-builder#749 at f02a63e42447 |
 | `R-BP-6` | Every open roadmap row names which of the five promises it serves, so side quests show and are refused | `BP` | — | ORCHESTRATE lead | Thu 17 Dec 2026 | decided.yaml holds O6 to O10 for the five promises; every open row has serves:; the schema check fails an open row with none in Bob; the page and the deck list side quests under Needs your go | done | merged josephyeewang/bob-the-builder#762 at 95a3dbdd8b2a |
 | `R-BP-7` | The Blueprint carries every nuance of the owner's eight pillars | `BP` | — | ORCHESTRATE lead | Tue 22 Dec 2026 | decided.yaml holds the ladder and the conflicts that still apply, the rejected objectives under not doing, and each pillar's remaining targets in O6 to O11, each saying honestly what is not measured yet; the page and the deck show them; the owner has reviewed it | building | — |
@@ -596,8 +598,8 @@ No row here is sized yet.
 | `R-OR-05` | Any AI as a helper: a Codex card runner | `SK` | — | ORCHESTRATE lead | parked; revisit when: Codex can stop a run's leftover programs itself | a Codex card runs with no way to reach the owner's files | Parked: a Codex run cannot yet stop its own leftover programs, so the runner was closed unmerged | #710 (closed unmerged) |
 | `R-OR-06` | Lessons become checks: a weekly list of repeated problems | `LS` | — | ORCHESTRATE lead | Fri 4 Dec 2026 | the weekly list proposes a check for each repeated problem | done | #721, #722, #723 |
 | `R-OR-07` | First real use: a personal site's downloads, links and descriptions | `SK` | — | ORCHESTRATE lead | Thu 3 Dec 2026 | a real product change ran the whole loop | done | — |
-| `R-OR-08` | Live re-check of shown numbers, per product | `LC` | — | ORCHESTRATE lead | when: the owner's go of 30 Dec 2026 (D-065) and his yes to the plan on 31 Dec 2026 (D-066) | a product's shown numbers are re-checked against their live source | building | — |
-| `R-OR-09` | Make M8 real: the Blueprint wired into every project | `BP` | — | ORCHESTRATE lead | Mon 7 Dec 2026 | every Bob project has a Blueprint its checks keep true, Bob's own first | building | #726, #727, #728 |
+| `R-OR-08` | Live re-check of shown numbers, per product | `LC` | — | ORCHESTRATE lead | parked; revisit when: one product's Blueprint shows a run of its own check that reached the live source (D-066); this row then closes as done | a product's shown numbers are re-checked against their live source | Parked: approved by the owner (D-065, D-066) and Bob's part is built: each product's Blueprint shows whether its check exists, when it last ran and what it found. The check itself runs inside a product; it waits on a product's own front door to switch it on and save a report | — |
+| `R-OR-09` | The Blueprint wired into every project | `BP` | — | ORCHESTRATE lead | parked; revisit when: R-BP-4 closes: every other project's front door has merged its filled Blueprint; this row then closes as done with it | every Bob project has a Blueprint its checks keep true, Bob's own first | Parked: Bob's own part is built and merged (the receipts). The rest is the same work as R-BP-4 and is not Bob's to build: each other project's own front door builds and merges it in that project's repo | #726, #727, #728 |
 | `R-RG-1` | A script sorts every risky change | `RG` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | rules files, messages to people and first customer launches are flagged by a script from the changed files, as deletions, database and hosting changes already are | done | merged josephyeewang/bob-the-builder#741 at 87e9dbdd1f84 |
 | `R-RG-2` | Every merge names its roadmap step, and the tick lands though main refuses direct pushes | `RG` | — | ORCHESTRATE lead | Wed 16 Dec 2026 | merge-pr refuses a change with no Row line unless it says why; the tick lands through a tick-only change | done | merged josephyeewang/bob-the-builder#746 at cda7e7b4244b |
 | `R-RG-3` | A second reviewer when Claude is unavailable; reviews record each finding's kind | `RG` | — | ORCHESTRATE lead | Fri 18 Dec 2026 | review-pr falls back to Codex read-only, labelled, still needing 0 Material; each review appends its findings' kinds to \~/.bob/review/findings.jsonl, which the scorecard reads | done | merged josephyeewang/bob-the-builder#761 at e862da015889 |
@@ -617,7 +619,6 @@ Plus 1 under [Older rows](#s-older).
 
 | When | What |
 |---|---|
-| Mon 7 Dec 2026 | `R-OR-09` Make M8 real: the Blueprint wired into every project |
 | Tue 22 Dec 2026 | `R-BP-7` The Blueprint carries every nuance of the owner's eight pillars |
 |  | **What's queued next:** nothing |
 |  | **What's not starting, by your ruling:** Zero-touch · The cheapest possible run · A team or multi-customer product · An AI that edits its own instructions · Claude's experimental agent teams · A research role with web access inside the coordination loop · Word caps on the Blueprint · Outside model routers · Telemetry from projects that use Bob · Letting usage limits pace or hold work · Phone and email alerts · A second AI's card runner (Codex helpers) · The heavy runner setup (the earlier engine and the AO layer) |
@@ -630,9 +631,10 @@ No dated milestones yet.
 <a id="s-5d"></a>
 ## 5d · Waiting on you
 
-As of 2027-01-01. Generated from the row files: every row not yet approved (status `planned`), every row that names what you must give (`waiting_on_owner`), and every row waiting on a row that was dropped, parked or not done. Late rows first.
+As of 2027-01-02. Generated from the row files: every row not yet approved (status `planned`), every row that names what you must give (`waiting_on_owner`), and every row waiting on a row that was dropped, parked or not done. Late rows first.
 
 - **Late** · The Blueprint carries every nuance of the owner's eight pillars `R-BP-7` · the owner's review of the ORCHESTRATE Blueprint, open for him since 25 Dec 2026; the rest of this row is built
+- Settle which file is ORCHESTRATE's one Blueprint: this public one, or the owner's private original design `R-BP-12` · needs your go to start (planned, not yet approved)
 - Default watch: more probes, starting with reproduce-before-fixing (a bug with a plausible wrong cause) `R-LS-4` · needs your go to start (planned, not yet approved)
 - Default watch: read Codex's release notes and add a Codex probe `R-LS-5` · needs your go to start (planned, not yet approved)
 - Default watch: a weekly scheduled review with the model, beside the weekly lessons job `R-LS-6` · needs your go to start (planned, not yet approved)
@@ -654,7 +656,7 @@ No research entries yet.
 <a id="s-older"></a>
 ## Older rows
 
-Rows done or dropped more than 30 days before the as-of day (2027-01-01), by their newest date: the row's date or a date in a receipt. They stay in the row files; here they are folded, so the page stays short.
+Rows done or dropped more than 30 days before the as-of day (2027-01-02), by their newest date: the row's date or a date in a receipt. They stay in the row files; here they are folded, so the page stays short.
 
 <details><summary>Older rows (1)</summary>
 
@@ -666,6 +668,6 @@ Rows done or dropped more than 30 days before the as-of day (2027-01-01), by the
 
 ---
 
-_Generated from the fact files as of 2027-01-01, built from `79172a6ea2b7`. Never deleted: the research library and history keep every entry._
+_Generated from the fact files as of 2027-01-02, built from `d37374d54151`. Never deleted: the research library and history keep every entry._
 
-_Page weight: 671 lines, 39 rows shown, 1 collapsed._
+_Page weight: 673 lines, 40 rows shown, 1 collapsed._

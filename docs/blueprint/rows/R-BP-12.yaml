@@ -1,0 +1,15 @@
+# One roadmap row = one file (templates/blueprint-roadmap/rows/). Written by orchestrate (native add-row and merge-pr, or the AO /idea front door and tick-row).
+# Added by hand on 2 Jan 2027 from the ORCHESTRATE consistency audit (D-072): .bob/truth.json has said since D-059
+# that this question is open, and no row tracked it.
+id: "R-BP-12"
+what: "Settle which file is ORCHESTRATE's one Blueprint: this public one, or the owner's private original design"
+module: "BP"
+milestone:
+capability:
+owner: "owner"
+date:
+trigger: "listed by D-072 as untracked until now; it waits for the owner's go"
+done_when: "the owner has said which of the two is ORCHESTRATE's one Blueprint, .bob/truth.json's note says so, and the other is marked as history or as a chapter"
+serves: ["O8"]
+status: "planned"
+receipts: []

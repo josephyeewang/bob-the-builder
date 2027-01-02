@@ -51,11 +51,15 @@
 ### Coordination (ORCHESTRATE, Rules 34 and 35)
 
 - **ORCHESTRATE** — The part of Bob that coordinates the AI's work on a project for an owner who does not write code: one tab plans the work, splits it across helpers, has every change reviewed, merges it and keeps the Blueprint up to date. It is not a mode and does not run the product. Its one definition is in [`orchestrate/README.md`](../orchestrate/README.md).
-- **Front door** — The one tab the owner talks to in a project; it coordinates every other tab and helper, and is the only one that merges or asks the owner for an approval (Rule 35). Also called the main tab; "coordinator" in older text.
+- **Front door** — The one tab the owner talks to in a project; it coordinates every other tab and helper and is the only one that merges. The owner gives approvals and answers about the project's work only there; a tab the owner steers themselves (a lead, a thinking room) talks with the owner about its own work, and a yes given there reaches other tabs only through the front door (Rule 35). Also called the main tab; "coordinator" in older text.
+- **Long-lived tab** — A tab kept open across days and restarted from its handoff: the front door, a lead or a thinking room, and nothing else. Each is listed in `.bob/tabs.md` with its role and start line (Rule 35, "Shape the work").
+- **Lead** — A long-lived tab for one piece of work the owner steers separately over days. It is not the front door: it does not merge, write to production or give approvals for other tabs.
+- **Thinking room** — A tab the owner opens to think something through with the AI; it is long-lived only while the owner is in it, and what is decided there reaches the project through the front door.
 - **Helper** — An AI sub-session the front door starts to build one card in its own copy of the code; it opens one pull request and stops (Rule 34). Also called "worker" or "sub-agent".
 - **Card** — One piece of work small enough for one helper: its goal, the files it may touch and its "done when". Each card becomes one pull request.
 - **Stream** — One line of work named for its outcome in the owner's words (seven at most per project), listed in `.bob/streams.md`; every open piece of work sits in exactly one.
 - **Board** — The front door's status report across all streams, always in the same order: what waits on the owner first, then each stream.
+- **Lanes** — Two meanings. In `scripts/lane-check.mjs` and a project's `docs/lanes.md`, a lane is one row of the project's folder-ownership table: which session's branches own which folders (the "ownership table" Rule 34 names). In `orchestrate/LANES.md`, lanes were the parked engine's builders; that file is history.
 - **Ready list** — The roadmap rows that can be started now, ranked as the Blueprint ranks them, with which can run side by side (`orchestrate/native/next/ready.mjs`); the front door starts work from it.
 
 ### Keeping Bob current (the default watch, D-071)

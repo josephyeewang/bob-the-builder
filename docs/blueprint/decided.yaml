@@ -77,7 +77,7 @@ rows_must_serve: true
 # so they are not on it.
 ladder:
   - id: safety
-    why: "First, because nothing below it can reverse its failures: a row written, a message sent or a page customers saw cannot be undone. Kept light (D-051): a review before every merge; the owner's yes before production, deletes, messages and first launches; no secrets in chat."
+    why: "First, because nothing below it can reverse its failures: a row written, a message sent or a page customers saw cannot be undone. Kept light (D-051): a review before every merge; the owner's yes for anything on the ask-first list (rules.md, Rule 34, its one home); no secrets in chat."
   - id: quality
     why: "A wrong or badly built change can be undone or fixed, so it sits below safety. It outranks the rest, because a wrong number someone acts on, or a page that is broken or slow, costs more than any delay. Kept light (D-051)."
   - id: O8
@@ -98,7 +98,7 @@ ladder:
 conflicts:
   - between: "Safety vs speed"
     wins: "Safety"
-    how: "A risky change (production, deletes, messages, a first launch) waits for the owner's own yes; the merge step refuses an ask-first change unless the owner's words are recorded on it."
+    how: "A change on the owner's ask-first list (rules.md, Rule 34) waits for the owner's own yes; the merge step refuses an ask-first change unless the owner's words are recorded on it."
   - between: "Quality vs speed"
     wins: "Quality"
     how: "Every change gets a fresh review of its exact version, and Material findings are fixed and re-reviewed until there are none, with no cap on rounds; number work is audited to zero Material findings before it merges."
@@ -107,7 +107,7 @@ conflicts:
     how: "Decided facts and exit tests change only with the owner's yes and a decision-log entry, even though that costs the owner a tap."
   - between: "The owner's load vs speed"
     wins: "O7 One front door"
-    how: "A heavy week is answered with fewer, larger cards, not more taps (the design's line: about 155 touches a week)."
+    how: "A heavy week is answered with fewer, larger cards, not more taps. The design's line is about 155 touches a week; nothing compares a week with that line yet. What the scorecard does today is suggest larger cards when a week has more than 10 owner messages outside the front door (O7's measure says how that differs)."
   - between: "Learning vs the owner's load"
     wins: "O7 on the shape; O10 keeps the content"
     how: "Lessons reach the owner as one weekly list, never one ask per lesson; changes to a project's rules stay rare decisions."
@@ -157,7 +157,7 @@ not_doing:
     why: "the owner does not need them (15 Dec 2026, D-050); Claude Code's own notices are enough"
     revisit_if: "the owner asks for alerts again"
   - what: "A second AI's card runner (Codex helpers)"
-    why: "fresh reviews kept finding ways a run could reach the owner's files or leave programs running"
+    why: "fresh reviews kept finding ways a run could reach the owner's files or leave programs running. This rules out a separate runner that starts Codex helpers for a Claude front door, and nothing else: a front door that is itself running on another AI gives cards to that AI's own sub-agents (Rule 35, Any AI), which is allowed and not yet proven by a merged card (O6)"
     revisit_if: "Codex can stop a run's leftover programs itself"
   - what: "The heavy runner setup (the earlier engine and the AO layer)"
     why: "it needed a separate user, a second code-host login and setup per product; the native tools already do the work"
@@ -174,6 +174,6 @@ rules:
     name: Bob dogfoods Bob
     text: "See rules.md, Rule 33."
   - id: RU4
-    name: Bob always on
-    text: "See rules.md, Rule 34."
+    name: Bob always on, through one front door
+    text: "See rules.md, Rules 34 and 35."
 capabilities_adopted: []

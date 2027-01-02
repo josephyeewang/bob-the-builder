@@ -1,16 +1,20 @@
 # One ORCHESTRATE near-term roadmap step. The change that finishes the row sets its status.
 # value and size: an estimate (helper session, 2026-12-07), not yet the owner's ranking; the owner may change them.
+# Until 2 Jan 2027 this row was titled "Make M8 real: the Blueprint wired into every project" (M8 was the earlier
+# engine's name for the Blueprint module) and stood as building. Bob's own part is done (the receipts). What is left
+# is the same work as R-BP-4, in other projects' repos, so the row waits there and is not started from Bob (D-072).
 id: R-OR-09
-what: "Make M8 real: the Blueprint wired into every project"
+what: "The Blueprint wired into every project"
 module: BP
 milestone:
 capability:
 owner: "ORCHESTRATE lead"
 date: "2026-12-07"
-trigger:
+trigger: "R-BP-4 closes: every other project's front door has merged its filled Blueprint; this row then closes as done with it"
 done_when: "every Bob project has a Blueprint its checks keep true, Bob's own first"
 value: "5"
 size: L
 serves: [O8]
-status: building
+status: parked
+why: "Bob's own part is built and merged (the receipts). The rest is the same work as R-BP-4 and is not Bob's to build: each other project's own front door builds and merges it in that project's repo"
 receipts: ["#726", "#727", "#728"]

@@ -23,7 +23,7 @@ For daily use, load `build-protocol-core.md` (compact reference). Load `build-pr
 
 ```
 VERSION                     ← Bob's version, one line (D-032)
-skill/SKILL.md              ← The skill's entry: what /bob loads first ("front door" now means the one tab the owner talks to, Rule 35)
+skill/SKILL.md              ← The skill's entry: what /bob loads first
 agents/bob-helper.md        ← The helper Bob gives each independent card (Rule 34); only a pointer to the one helper-rules file, orchestrate/ao/rules/worker-rules.md
 build-protocol-core.md      ← Loaded into every session: modes, steps, gates, and a one-line index of the rules
 rules.md                    ← Every numbered rule, filed by when it is needed
@@ -49,7 +49,7 @@ When two or more sessions work on Bob at once, each area has one writer. A chang
 | Area | Owner | Shared files both touch (pull first, keep edits small) |
 |---|---|---|
 | `orchestrate/` (including `orchestrate/front-door.md`), `templates/blueprint-roadmap/`, `scripts/blueprint/`, and the text of Rules 34 and 35 in `rules.md` | ORCHESTRATE lead (the earlier engine's folder lanes are in `orchestrate/LANES.md`) | — |
-| Everything else, including the NEW mode and startup text (core "MODES" and "MODE: NEW", `build-protocol.md` Part II, the startup steps in `skill/SKILL.md`, `scripts/bob-init.sh`, `spec-audit.py`, `doc-pointers-check.mjs`; moved from the ORCHESTRATE lead on 2026-11-03, D-037) | Bob upkeep | `VERSION` (one bump per change set; the ORCHESTRATE lanes bump once per milestone), `CHANGELOG.md`, `decision-log.md`, `.github/workflows/scripts-ci.yml` |
+| Everything else, including the NEW mode and startup text (core "MODES" and "MODE: NEW", `build-protocol.md` Part II, the startup steps in `skill/SKILL.md`, `scripts/bob-init.sh`, `spec-audit.py`, `doc-pointers-check.mjs`; moved from the ORCHESTRATE lead on 2026-11-03, D-037) | Bob upkeep | `VERSION` (one bump per change set), `CHANGELOG.md`, `decision-log.md`, `.github/workflows/scripts-ci.yml` |
 
 ## Standalone modules
 <!-- fact-twice: ok Bob's portable skill modules (skills/), not the product's module list -->

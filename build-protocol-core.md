@@ -81,7 +81,7 @@ Before starting, assess project complexity:
 | 10 | **Idempotency.** Every step safely re-runnable. Check before writing. Update instead of recreate. | `PROSE` | 4 |
 | 11 | **Complexity rule.** Prefer simple, explicit code over clever abstractions. | `PROSE` | 4 |
 | 12 | **Flag divergences immediately.** Don't silently pick one interpretation. | `PROSE` | 1 |
-| 13 | **Two-correction rule.** Same issue corrected twice → recommend `/clear` and fresh session. | `PROSE` | 1 |
+| 13 | **Two-correction rule.** Same issue corrected twice → recommend a fresh session (in Claude Code, `/clear`). | `PROSE` | 1 |
 | 14 | Orchestrate, don't reinvent (v2.16). | `PROSE` | 2 |
 | 15 | Preserve the edge — don't let guardrails neuter the capability (v2.26). | `PROSE` | 2 |
 | 16 | Proportion rigor to stakes, not just process to complexity (v2.27). | `PROSE` | 2 |
@@ -234,7 +234,7 @@ Bob's own named principles. Lenses and rules cite them by these numbers, so the 
 
 **Build, then apply (D-040):** a product that acts on real repositories, data or accounts runs its first thin end-to-end slice against a disposable test target, and moves to the real one only after that slice has run end to end there.
 
-**Whole suite in CI (D-040):** locally, run the changed tests and their neighbours; the whole suite runs in CI, and every hand-in cites the CI run. A whole-suite run on a shared machine overloads it, and its timeouts then read as failures.
+**Whole suite in CI (D-040):** locally, run the changed tests and their neighbours; leave the whole suite to CI, and every hand-in cites the CI run. When a whole-suite run on the machine is needed, it takes its turn (Rule 35, "No fixed count"; the tool is in `orchestrate/front-door.md` section 4): two at once overload a shared machine, and their timeouts then read as failures.
 
 **Hot path testing:** 1-3 project-wide critical paths defined in Build Manifest, tested at EVERY phase gate. A hot path is tested from the product's real entry point, not by calling its pieces directly (D-036).
 
@@ -279,15 +279,17 @@ If anything in the last two columns was skipped during build → MUST run at har
 
 ## SESSION START PROTOCOL
 
-*Short form. The long form, with the first-time and resuming paths spelled out, is `build-protocol.md` Appendix C; keep the two in step.*
+*The one list of what every tab the owner may talk to does at session start: the front door, a lead, a thinking room. A helper follows its brief and the worker rules instead. The front door's extra steps are `orchestrate/front-door.md` section 1. `build-protocol.md` Appendix C adds the first-time and resuming narration and points here for the steps.*
 
 1. Read CLAUDE.md silently, and `rules.md` group 1 ("Every session, every step"), as the RULES section above requires.
 2. Check whether this is a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md`):
    - **NO → first-time user / fresh project.** Follow the Streamlined Startup in the MODES section above (silent detection → one narration block → single mode question). Show the Journey Map only AFTER NEW mode is selected.
-   - **YES → returning user.** Take the current phase and status from the Blueprint (step 3), never from the manifest, which keeps build notes only. Read relevant project memory. State a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." The bar is the line `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, counted from the Blueprint's rows. In a project with `.bob/streams.md`, show Rule 35's board in place of the Pulse Report. The front door also runs the session-start lists and the default watch line (D-071) in `orchestrate/front-door.md` section 1.
+   - **YES → returning user.** Take the current phase and status from the Blueprint (step 3), never from the manifest, which keeps build notes only. Read relevant project memory. State a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." The bar is the line `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, counted from the Blueprint's rows. In a project with `.bob/streams.md`, the front door shows Rule 35's board in place of the Pulse Report.
 3. **One truth (Rule 35, D-059):** read `.bob/truth.json` first and open THE Blueprint it names, never another; status comes from it (D-043). The rule is Rule 35's; how to follow it, and what to do when the pointer is missing, is `orchestrate/front-door.md` section 8.
-4. If resuming a build phase: re-read the relevant domain spec.
-5. If you keep handoff notes across sessions/machines (e.g., a synced folder pattern), check for one and surface any open questions first. A handoff note carries open questions, never status (step 3).
+4. **Grants (Rule 35):** read the project's `.bob/grants.md` if it exists: the owner's standing permissions and instructions, and any one-off row naming this tab. A tab working in a worktree reads a one-off row in the main checkout's copy.
+5. **Which tab is this?** A tab whose start line, brief or `.bob/tabs.md` entry gives it another role (lead, thinking room) is not the front door: it finishes this list and goes no further, and follows Rules 34 and 35 as another tab. The front door goes on to `orchestrate/front-door.md` section 1 (its tabs and streams files, the ready, restart and default watch lines).
+6. If resuming a build phase: re-read the relevant domain spec.
+7. If you keep handoff notes across sessions/machines (e.g., a synced folder pattern), check for one and surface any open questions first. A handoff note carries open questions, never status (step 3).
 
 ---
 
@@ -318,7 +320,7 @@ If anything in the last two columns was skipped during build → MUST run at har
 - **Audit ledger (D-018):** `templates/audit-ledger.json` (bob-init → `docs/audit-ledger.json`) + `~/.claude/skills/bob/../scripts/audit-ledger-check.mjs [--streaks] [--since YYYY-MM-DD]` (Rule 30(d)).
 - **Rule checks (D-033):** `node "$(realpath ~/.claude/skills/bob/..)/scripts/phase-report-check.mjs" <report>` (Rule 4, Phase Gate 13) · `node "$(realpath ~/.claude/skills/bob/..)/scripts/run-commands-check.mjs" [DIR] [--base REF]` (Rule 26, Phase Gate 14 — whether a run config still names what the change moved, deleted or gutted) · `node "$(realpath ~/.claude/skills/bob/..)/scripts/autonomy-check.mjs" [DIR]` (Rule 27, Supervised Autonomy runbook step 0) · `node "$(realpath ~/.claude/skills/bob/..)/scripts/recurrence-check.mjs" [DIR]` (Rule 31, Phase Gate 15; reads fix commits' `Class:` / `Rung:` lines) · `node "$(realpath ~/.claude/skills/bob/..)/scripts/rule-tags-check.mjs"` (Rule 33, Bob's own CI). Each exits 2 (cannot judge) when there is nothing to read, never 0 (Rule 29).
 - **Daily dropped-work check (D-018):** `templates/loop-check.mjs` + `templates/loop-check.yml` (bob-init → `scripts/` + `.github/workflows/`) — stale PRs without a dated hold, open loops with no owner/due date/proof, an intake list over its cap, a scheduled job failing twice or silent, a missing heartbeat.
-- **Parallel sessions (D-018, D-069):** Rule 35's front door is the coordinator; a project with a Blueprint uses its "Waiting on you" and the board as the open list. `templates/open-loops.md` is the open-items list for a project without a Blueprint; rules in `build-protocol.md` §"Parallel sessions".
+- **Parallel sessions (D-018, D-069):** Rule 35's front door coordinates; a project with a Blueprint uses its "Waiting on you" and the board as the open list. `templates/open-loops.md` is the open-items list for a project without a Blueprint; rules in `build-protocol.md` §"Parallel sessions".
 - **UPGRADE (D-019):** `~/.claude/skills/bob/../scripts/bob-upgrade.mjs` (run from the project folder; report by default, `--apply`, `--interactive`, `--enforce`) + `~/.claude/skills/bob/../scripts/hooks/warn-only.mjs` (runs a hook warn-only) + `templates/bob-differences.md` (bob-init → `.bob/differences.md`). `bob-init` records what it installed in `.bob/installed.json`. Steps: `~/.claude/skills/bob/../modes/upgrade.md`. The commit-time document check is `~/.claude/skills/bob/../scripts/commit-sweep.sh` (D-020: one script for every hook that runs it; in blocking mode it judges the staged files).
 - **Skill craft:** `~/.claude/skills/bob/../reference/skill-craft/README.md` — writing, testing, reviewing and diagnosing a skill (Bob's own, or one a self-improvement run proposes). Checks: `bash ~/.claude/skills/bob/../scripts/skill-size/test-skill-size.sh` (Bob's own skills) and `node "$(realpath ~/.claude/skills/bob/..)/scripts/skill-review-check.mjs" <skill-folder>`.
 - Architecture Patterns: `~/.claude/skills/bob/../reference/architecture-patterns.md` (was Appendix G)
