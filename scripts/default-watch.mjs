@@ -33,7 +33,8 @@
 //                   notes yet, so no row is ever recorded as checked against a Codex version, and the line never asks
 //                   for an action on Codex's account, since none could clear it; when the line prints for another
 //                   reason and Codex is installed, it says plainly that Codex is not covered), and says
-//                   how many gap rows are behind and how many re-check dates have passed. Prints nothing when all is
+//                   how many gap rows are behind, how many re-check dates have passed, and which probes have not
+//                   been run on the installed version. Prints nothing when all is
 //                   current. Never blocks: it always exits 0, and a missing tool is passed over quietly.
 //   --review        Notes-only, in this first version. Reads Claude Code's release notes between the last checked
 //                   version and the installed one from the tool's own local copy (~/.claude/cache/changelog.md),
@@ -105,6 +106,28 @@ export function dropProven(row) {
 }
 
 /**
+ * The probes that are due: a gap row names a probe, and the probe's newest recorded run is on an older Claude Code
+ * than the one installed (or it has never been run). A run on each new version is what builds the "passed on two
+ * tool versions in a row" evidence, so nothing else would say when to run one. → [{ probe, last, result, rows: [ids] }]
+ */
+export function probesDue(rows, now) {
+  if (!versionIn(now)) return [];
+  const by = new Map();
+  for (const r of gapRows(rows)) {
+    if (!r.probe || r.probe === 'none') continue;
+    const newest = (Array.isArray(r.probe_results) ? r.probe_results : []).at(-1);
+    const last = versionIn(newest?.claude_code);
+    if (last && compareVersions(last, now) >= 0) continue;
+    const e = by.get(r.probe) ?? { probe: r.probe, last, result: newest?.result ?? '', rows: [] };
+    // Several rows can share a probe: the oldest of their newest runs is the one said.
+    if (e.rows.length && compareVersions(last, e.last) < 0) { e.last = last; e.result = newest?.result ?? ''; }
+    e.rows.push(r.id);
+    by.set(r.probe, e);
+  }
+  return [...by.values()].sort((a, b) => a.probe.localeCompare(b.probe));
+}
+
+/**
  * The rows whose check covers only part of the rule: a rule the core's index tags as enforced, but "(in part)" or
  * for named clauses only. For these the wording is all that covers the rest. → Set of row ids
  */
@@ -146,15 +169,35 @@ export function proposal(row, verdict, mergeInto, byId, partly = new Set()) {
 }
 
 // ── The release notes ────────────────────────────────────────────────────────────────────────────────────────────
-/** The tool's release notes, newest first: [{ version, lines }]; null when the text has no "## x.y.z" heading. */
+/**
+ * The tool's release notes, newest first: [{ version, lines }]; null when the text has no version heading.
+ * Nothing under a version is dropped: a bullet is a line; an indented line after a bullet is joined to it;
+ * any other text under the heading is kept as a line of its own. Only deeper headings ("### Fixed") are left out:
+ * they are labels, not notes. A "## " heading that starts with a version is that version ("## 2.1.400 (4 Jan)",
+ * "## [2.1.400]", "## v2.1.400 - date"). Any other "## " heading is not guessed at: what is under it belongs to no
+ * version, it is never credited to the version above, and the heading is listed in `.unrecognised` on the result so
+ * the read is reported as "in part".
+ */
 export function parseNotes(text) {
   const out = [];
+  const unrecognised = [];
   let cur = null;
+  let bullet = false;
   for (const line of String(text ?? '').split(/\r?\n/)) {
-    const h = /^## (\d+\.\d+\.\d+)\s*$/.exec(line);
-    if (h) { cur = { version: h[1], lines: [] }; out.push(cur); } else if (cur && /^\s*[-*] /.test(line)) cur.lines.push(line.replace(/^\s*[-*] /, '').trim());
+    if (/^## /.test(line)) {
+      const h = /^##\s+\[?v?(\d+\.\d+\.\d+)\]?(?=$|[\s:,(\u2013\u2014-])/.exec(line);
+      bullet = false;
+      if (h) { cur = { version: h[1], lines: [] }; out.push(cur); } else { cur = null; unrecognised.push(line.trim().slice(0, 80)); }
+      continue;
+    }
+    if (!cur || !line.trim()) { bullet = false; continue; }
+    if (/^\s*#/.test(line)) { bullet = false; continue; }
+    if (/^\s*[-*] /.test(line)) { cur.lines.push(line.replace(/^\s*[-*] /, '').trim()); bullet = true; } else if (bullet && /^\s/.test(line)) cur.lines[cur.lines.length - 1] += ` ${line.trim()}`;
+    else { cur.lines.push(line.trim()); bullet = false; }
   }
-  return out.length ? out : null;
+  if (!out.length) return null;
+  out.unrecognised = unrecognised;
+  return out;
 }
 
 /** The entries after `from` (or every entry when from is '') up to and including `to`, oldest first. */
@@ -183,6 +226,8 @@ export function readNotes({ file, from, to, readFile = (f) => readFileSync(f, 'u
   // the first entry newer than it. It is only "in part" when the file does not reach back that far.
   const oldest = all.reduce((a, e) => (compareVersions(e.version, a) < 0 ? e.version : a), newest);
   if (from && compareVersions(oldest, from) > 0) return { status: 'partial', entries, detail: `the notes file starts at ${oldest}, after ${from}, the version last checked: the releases between them could not be read` };
+  // A heading this reader could not place: the notes under it were compared with nothing.
+  if (all.unrecognised?.length) return { status: 'partial', entries, detail: `the notes file has ${plural(all.unrecognised.length, 'heading')} that ${all.unrecognised.length === 1 ? 'is' : 'are'} not a version (${all.unrecognised.slice(0, 3).map((h) => `"${h}"`).join(', ')}), so the notes under ${all.unrecognised.length === 1 ? 'it' : 'them'} could not be placed in the range` };
   return { status: 'read', entries, detail: '' };
 }
 
@@ -199,7 +244,8 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /**
  * The one line for session start; '' when the record is current and no re-check is due.
  * Every reason it prints is one the named command can clear: a Claude Code move (review with matching, then the
- * --mark-checked command its list ends with), or a passed re-check date (the list asks for the row's fresh look).
+ * --mark-checked command its list ends with), a passed re-check date (the list asks for the row's fresh look), or
+ * a probe not yet run on the installed version (the list gives the command for each, and where its result goes).
  * Codex alone never makes it print: nothing reads Codex's notes yet, so nothing could clear it.
  */
 export function statusLine({ record, versions, today, script = SELF }) {
@@ -214,6 +260,8 @@ export function statusLine({ record, versions, today, script = SELF }) {
   }
   const late = overdue(record.rows, today);
   if (late.length) parts.push(`${plural(late.length, 'row is', 'rows are')} past ${late.length === 1 ? 'its' : 'their'} re-check date`);
+  const due = probesDue(record.rows, now);
+  if (due.length) parts.push(`${plural(due.length, 'probe is', 'probes are')} due on Claude Code ${now} (${due.map((d) => d.probe).join(', ')})`);
   if (!parts.length) return '';
   const codex = versions.codex ? ` Codex ${versions.codex} is not covered by this watch yet (its release notes are not read).` : '';
   return `${parts.join('. ')}.${codex} Run the default watch review: node "${script}" --review --with-model (its list ends with the command that records the check)`;
@@ -288,7 +336,7 @@ export function validate(reply, { entries, rows, allRows, partly = new Set() }) 
 }
 
 /** The list the owner reads. Same shape as the weekly lessons list: a title, how to tick, numbered [ ] lines, Sources. */
-export function render({ day, name = day, id = '', versions, from, notes, rows, result, matching, late, codexFrom, bundleFiles, script = SELF }) {
+export function render({ day, name = day, id = '', versions, from, notes, rows, result, matching, late, due = [], codexFrom, bundleFiles, script = SELF }) {
   const range = notes.entries.length ? `Claude Code ${notes.entries[0].version} to ${notes.entries.at(-1).version}` : `Claude Code ${versions.claude_code || '(version not read)'}`;
   const out = [`# Default watch, ${range} (${day})`, '',
     'Tick the lines you want (change [ ] to [x]). A tick asks for a proposed change (a pull request); nothing is edited, merged or dropped without your go.', '',
@@ -314,6 +362,11 @@ export function render({ day, name = day, id = '', versions, from, notes, rows, 
     for (const r of late) { n += 1; out.push(`${n}. [ ] ${r.title || r.id} (${r.where}) — its re-check was due ${r.recheck_by}${r.class === 'gap' ? ` — the gap as last judged: ${r.gap}` : ''} \`${r.id}\``); }
     out.push('');
   }
+  if (due.length) {
+    out.push(`## Probes due on Claude Code ${versions.claude_code}`, '', `A probe tests one behaviour in a session with nothing of Bob's loaded. These have not been run on the installed version. A pass on two tool versions in a row is the only evidence that allows an outright "drop", so each new version needs its run. A tick asks for the probe to be run and its result added to the rows' probe_results in gap-fillers.yaml (by pull request); the session-start line names the probe until then.`, '');
+    for (const d of due) { n += 1; out.push(`${n}. [ ] Run the probe \`${d.probe}\` — ${d.last ? `last run on ${d.last}${d.result ? ` (${d.result})` : ''}` : 'never run'} — rows: ${d.rows.map((r) => `\`${r}\``).join(', ')} — command: node "${join(dirname(script), 'probes', `${d.probe}.mjs`)}"`); }
+    out.push('');
+  }
   out.push('## Sources', '');
   const noteWords = { read: 'read', partial: 'read in part', unreadable: 'COULD NOT BE READ', 'nothing-new': 'nothing newer to read' }[notes.status];
   const count = notes.entries.reduce((a, e) => a + e.lines.length, 0);
@@ -326,6 +379,7 @@ export function render({ day, name = day, id = '', versions, from, notes, rows, 
   if (result.dropped.length) {
     out.push('', '## Left out by the code check', '');
     for (const d of result.dropped) out.push(`- \`${d.id}\`: ${d.why}`);
+    out.push('', 'A row named here was put forward by the matcher and then thrown out, so it was not judged: it is not recorded as checked from this list. Run the review again to have it judged.');
   }
   // The step that makes the session-start line go quiet, named exactly, or the plain reason it is not offered.
   out.push('', '## When you have read this', '');
@@ -406,13 +460,14 @@ async function review({ root, home, argv, now, tool, claude, print, warn }) {
     } catch (e) { matching = { state: 'failed', detail: oneLine(e?.message ?? e, 300) }; result = { candidates: [], dropped: [] }; }
   }
   const late = overdue(record.rows, day);
+  const due = probesDue(record.rows, versions.claude_code);
   const file = join(dir, `${name}.md`);
   try {
     outsideRepo(dir, root);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     save(bundleFiles.bundle, `${JSON.stringify(makeBundle({ day, name, versions, from, notes, rows: sent, matching, result }), null, 1)}\n`);
     if (prompt) save(bundleFiles.prompt, prompt); else bundleFiles.prompt = '';
-    save(file, render({ day, name, id: prompt ? id : '', versions, from, notes, rows, result, matching, late, codexFrom: record.baseline.codex, bundleFiles }));
+    save(file, render({ day, name, id: prompt ? id : '', versions, from, notes, rows, result, matching, late, due, codexFrom: record.baseline.codex, bundleFiles }));
   } catch (e) { warn(`default-watch: could not save the list: ${e.message}`); return 2; }
   print(file);
   if (notes.status === 'unreadable' || notes.status === 'partial') warn(`default-watch: could not read the release notes${notes.status === 'partial' ? ' in full' : ''}: ${notes.detail}`);
@@ -431,7 +486,8 @@ async function review({ root, home, argv, now, tool, claude, print, warn }) {
  *       for a range that starts at or before the row's last check, and the row's last check is still what the review
  *       recorded (a row stamped or changed since is left alone).
  *   (b) A matcher judged that row against those notes: the row was one of those sent, it still reads as it did when
- *       it was sent, and a matching ran (or the range held no note at all, so there was nothing to judge).
+ *       it was sent, a matching ran (or the range held no note at all, so there was nothing to judge), and the
+ *       matcher's answer about that row was not thrown out by the code check.
  * The version stamped is the one the review read up to, never the one installed at marking time.
  * A seal is a checksum, not a lock: it catches a changed, stale or copied file, not someone who rewrites the file
  * and its checksum on purpose. The stamp goes in by pull request, which is where that would be seen.
@@ -455,6 +511,11 @@ export function markChecked(record, bundle, { name } = {}) {
   }
   if (hadNotes && bundle.matching.bundle_id !== bundle.id) throw new Error(`the matching recorded in the review ${which} was not made for its notes and rows. ${again}`);
   const byId = new Map(sent.map((r) => [r.id, r]));
+  // (b) A row the matcher named, whose answer the code check then threw out (its quotes were not in the notes, its
+  // verdict was not one of the four), was not judged: nothing usable was said about it. A row also kept as a
+  // candidate (named twice; the first kept) was judged.
+  const kept = new Set((bundle.result?.candidates ?? []).map((c) => c.id));
+  const thrownOut = new Set((bundle.result?.dropped ?? []).map((d) => d.id).filter((id) => !kept.has(id)));
   const skipped = [];
   const why = {};
   const skip = (r, reason) => { skipped.push(r.id); why[r.id] = reason; return r; };
@@ -471,6 +532,7 @@ export function markChecked(record, bundle, { name } = {}) {
     if (from && (!last || compareVersions(last, from) < 0)) return skip(r, 'that review started after its last check, so earlier releases were never compared with it');
     // (b) the row was reworded since it was sent: the matcher judged other words.
     if (was.sent !== sentHash(r)) return skip(r, 'its wording changed after that review, so the matcher judged other words');
+    if (thrownOut.has(r.id)) return skip(r, 'the matcher named it, but the code check threw that answer out, so it was not judged');
     n += 1;
     // codex is left exactly as it was: Codex's release notes are not read, so no Codex version is ever recorded as
     // checked here. (Recording the installed one made "Codex moved" go quiet with nothing compared.)
