@@ -34,7 +34,7 @@
   `node "$(realpath ~/.claude/skills/bob/..)/scripts/audit-ledger-check.mjs" --streaks`) and a daily dropped-work check (`scripts/loop-check.mjs` +
   `.github/workflows/loop-check.yml`: stale PRs with no dated hold, open loops with no owner/due date/proof, an intake
   list over its cap, a scheduled job failing twice or silent). Running several sessions at once → Rule 35's
-  front door coordinates and alone merges and writes to production; the open list is the Blueprint's "Waiting on you"
+  front door coordinates, alone merges, and alone writes to production unless the owner's written yes names another tab; the open list is the Blueprint's "Waiting on you"
   and the board, or `templates/open-loops.md` in a project without a Blueprint — `build-protocol.md` §"Parallel sessions".
 - **UPGRADE mode** (2026-10-27, D-019): `/bob UPGRADE` brings a project Bob set up earlier up to date —
   `scripts/bob-upgrade.mjs` lists each Bob piece in the project as up to date / Bob has a newer version / missing /
