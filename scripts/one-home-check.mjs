@@ -13,12 +13,12 @@
 //   2. lens list   — every lens file is listed in audit-lenses/README.md and named in _selection-rubric.md (a lens
 //                    the rubric never names is never put on a panel).
 //   3. one list    — no file other than audit-lenses/README.md carries a lens band table ("| 1. Engineering … | L01").
-//   4. Bob paths   — in the files a session reads or opens (the core, rules.md, skill/SKILL.md, modes/, reference/,
-//                    templates/, audit-lenses/), a command that runs a Bob script works from the user's project:
+//   4. Bob paths   — in the files a session reads or opens (the core, rules.md, skill/SKILL.md, orchestrate/front-door.md,
+//                    modes/, reference/, templates/, audit-lenses/), a command that runs a Bob script works from the user's project:
 //                    `node "$(realpath ~/.claude/skills/bob/..)/scripts/x.mjs"` (node does not follow the link, so
 //                    `node ~/.claude/skills/bob/../…` fails) and `bash|sh|python3 ~/.claude/skills/bob/../scripts/x`,
 //                    never `scripts/x`. Lines inside fenced code blocks count too. Every path written in either form
-//                    must exist in Bob. (A plain mention of a Bob file needs neither form: the core's "Paths" note
+//                    must exist in Bob, and so must every path written `<bob>/x`. (A plain mention of a Bob file needs neither form: the core's "Paths" note
 //                    says a bare path means Bob's folder.)
 //   5. stubs       — the core, rules.md and SKILL.md cite moved appendices by their file in reference/, not as "Appendix X" (a one-line
 //                    pointer since D-030); "(was Appendix X)" is allowed.
@@ -124,7 +124,7 @@ for (const f of mdFiles) {
 const listIn = (dir, exts, deep = false) => (has(dir)
   ? fs.readdirSync(path.join(ROOT, dir), { recursive: deep }).map(String).filter((f) => exts.some((e) => f.endsWith(e))).map((f) => `${dir}/${f}`)
   : []);
-const sessionFiles = ['build-protocol-core.md', 'rules.md', 'skill/SKILL.md', 'build-protocol.md',
+const sessionFiles = ['build-protocol-core.md', 'rules.md', 'skill/SKILL.md', 'build-protocol.md', 'orchestrate/front-door.md',
   ...listIn('modes', ['.md']), ...listIn('reference', ['.md']), ...listIn('templates', ['.md', '.json']),
   ...listIn('audit-lenses', ['.md'], true), ...listIn('skills', ['.md'], true)].filter(has);
 const bobScripts = new Set(has('scripts') ? fs.readdirSync(path.join(ROOT, 'scripts'), { recursive: true }).map(String) : []);
@@ -163,6 +163,13 @@ for (const f of sessionFiles) {
       const rest = l.slice(m.index + m[0].length, m.index + m[0].length + 1);
       if (/[…<{*]/.test(p + rest)) continue;
       if (!has(p) && !skip('Bob paths')) bad('Bob paths', where, `${m[0]} names ${p}, which does not exist in Bob`);
+    }
+    // The short form `<bob>/x` (Bob's folder, as the core's "Paths" note and orchestrate/front-door.md write it) must name a real file too.
+    for (const m of l.matchAll(/<bob>\/([A-Za-z0-9_./-]+)/g)) {
+      const p = m[1].replace(/[.,;:)]+$/, '');
+      const rest = l.slice(m.index + m[0].length, m.index + m[0].length + 1);
+      if (!p || /[…<{*]/.test(p + rest)) continue;
+      if (!has(p) && !skip('Bob paths')) bad('Bob paths', where, `<bob>/${p} names ${p}, which does not exist in Bob`);
     }
     for (const m of l.matchAll(/(was )?Appendix ([AEGJKL])\b/g)) {
       if (!m[1] && sessionCoreFiles.has(f) && !skip('stubs')) bad('stubs', where, `"Appendix ${m[2]}" is a one-line pointer since D-030; name its file in reference/`);

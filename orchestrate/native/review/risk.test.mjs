@@ -47,7 +47,7 @@ test('rules: the explicit instruction files plus any *-rules.md', () => {
     'orchestrate/ao/rules/planner-rules.md', '.claude/settings.json', '.claude/agents/helper.md', '.codex/config.toml', 'scripts/hooks/pre-commit.sh',
     '.husky/pre-push', 'skill/SKILL.md', '.mcp.json', 'build-protocol.md', 'modes/audit.md', 'agents/bob-helper.md', 'skills/verdict/SKILL.md',
     'orchestrate/modules/M5-review-audit/worker-prompt.mjs', 'orchestrate/modules/M3-lead/lead-wording.mjs', 'orchestrate/ao/rules/generate.mjs',
-    'orchestrate/native/review/risk.mjs']) {
+    'orchestrate/native/review/risk.mjs', 'orchestrate/front-door.md']) {
     assert.ok(RULES(p), p);
     assert.ok(one(f(p, 'modified', ['x'])).some((x) => x.kind === 'rules' && x.ask === 'rules or instructions files'), p);
   }
