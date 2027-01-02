@@ -32,7 +32,8 @@ modes/                      ← The AUDIT, EVOLVE and UPGRADE steps in full (aud
 reference/                  ← Glossary, project profiles, architecture patterns, integration playbooks, anti-patterns, invariants, what Bob covers
 audit-lenses/               ← The audit lens library: one file per lens, the list in README.md, panel choice in _selection-rubric.md
 templates/                  ← Templates a project copies (phase report, behavioral core, etc.); blueprint-roadmap/ is the Blueprint
-scripts/                    ← Bob's checks and tools (scripts/blueprint/ for the Blueprint, scripts/hooks/ for guard hooks)
+scripts/                    ← Bob's checks and tools (scripts/blueprint/ for the Blueprint, scripts/hooks/ for guard hooks, scripts/probes/ for the default watch's probes)
+gap-fillers.yaml            ← One row per Bob capability: what it is for, and how we would notice the AI tools now do it unasked (the default watch, D-071)
 skills/                     ← Portable skill modules; exports.json defines public files and EXPORTS.md defines packaging
 orchestrate/                ← ORCHESTRATE, the part of Bob that coordinates the AI's work for the owner (Rules 34 and 35); README.md says what it is and where each part lives
 orchestrate/front-door.md   ← How the front door operates: the steps, commands and formats; part of Rules 34 and 35 (D-069)

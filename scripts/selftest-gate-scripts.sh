@@ -1677,6 +1677,17 @@ expect "UPGRADE: a project's own same-job tool is left alone" 0 "Project has its
 echo "any-ai-check.mjs"
 expect "its node:test suite (fixture passes for Claude and Codex; each missing piece fails; live without codex is can't tell)" 0 "# fail 0" -- \
   env -u NODE_TEST_CONTEXT node --test --test-reporter=tap "$HERE/any-ai-check.test.mjs"
+# D-071: the default watch. Bob's own record of what each capability is for must hold (every rule, principle, hook and
+# lens band has a row; every gap row has a probe or a dated judgement), and the three node:test suites must pass: the
+# record and its seed, the watch itself, and the probes' controls. No network and no model in any of them.
+echo "gap-record-check.mjs + default-watch.mjs + probes"
+expect "Bob's own gap-fillers.yaml holds (a rule, principle, hook or lens band with no row fails here)" 0 "^gap-record-check: OK" -- node "$HERE/gap-record-check.mjs" --root "$HERE/.."
+expect "gap-record's node:test suite (the seed, the check, the hand-typed fields)" 0 "# fail 0" -- \
+  env -u NODE_TEST_CONTEXT node --test --test-reporter=tap "$HERE/gap-record.test.mjs"
+expect "default-watch's node:test suite (status, review, mark-checked and what it refuses, the measure)" 0 "# fail 0" -- \
+  env -u NODE_TEST_CONTEXT node --test --test-reporter=tap "$HERE/default-watch.test.mjs"
+expect "the probes' node:test suite (each control fails when the behaviour is absent; the scorers)" 0 "# fail 0" -- \
+  env -u NODE_TEST_CONTEXT node --test --test-reporter=tap "$HERE/probes/probes.test.mjs"
 # Bob itself, in CI on a pull request (GITHUB_BASE_REF is set there and the checkout has full history): this very
 # change must carry a decision if it touches a rule. Run locally, there is no pull request to judge, so it is skipped.
 if [[ -n "${GITHUB_BASE_REF:-}" ]]; then

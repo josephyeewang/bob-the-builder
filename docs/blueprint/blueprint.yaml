@@ -183,6 +183,9 @@ modules:
       - name: Scheduled job
         light: amber
         line: "installed: runs weekly on the owner's Mac; green after its first clean run since #789"
+      - name: Default watch
+        light: amber
+        line: "one row per Bob capability; proposes an edit, merge or drop when the AI tools catch up; Claude Code only so far, and most rows are judged by reading, not by a probe (D-071)"
     stage:
       usable_on:
       green_on:

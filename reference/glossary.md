@@ -58,6 +58,12 @@
 - **Board** — The front door's status report across all streams, always in the same order: what waits on the owner first, then each stream.
 - **Ready list** — The roadmap rows that can be started now, ranked as the Blueprint ranks them, with which can run side by side (`orchestrate/native/next/ready.mjs`); the front door starts work from it.
 
+### Keeping Bob current (the default watch, D-071)
+
+- **Gap filler** — A Bob rule, check or step that exists because the AI tool does not do that thing unless asked. A gap filled today can become the tool's default tomorrow, so each one is re-examined. Each has one row in `gap-fillers.yaml`.
+- **Default watch** — The part of Bob that notices when an AI tool has caught up with a gap filler and proposes to edit, merge or drop it (`scripts/default-watch.mjs`). It reads the tool's release notes, writes a list the owner ticks, and never edits a rule itself.
+- **Probe** — A small fixed task given to the AI in a session with nothing of Bob's loaded, scored by a script, to see whether the tool now does something unasked (`scripts/probes/`). A release note is the maker's claim; a probe is the test.
+
 ### Narration (v2.3)
 
 - **Narrator Mode** — Default-on for NEW mode. Claude announces what's about to happen, why now, what the user will be asked, and what "done" looks like. Show progress at every step entry. Summarize at every step completion. Catch confusion signals.
