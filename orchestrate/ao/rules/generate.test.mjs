@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { FILES, stale, workerRules, plannerRules, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS, WORKER_TURN, WORKER_START, WORKER_TRUTH, HELPER_COMMITS } from './generate.mjs';
+import { FILES, stale, workerRules, plannerRules, HELPER_JOB, PARKED_NOTE, WORKER_SOURCE, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS, WORKER_TURN, WORKER_START, WORKER_TRUTH, HELPER_COMMITS } from './generate.mjs';
 import { WORKER_JOB, WORKER_RULES, WORKER_REPORT } from '../../modules/M5-review-audit/worker-prompt.mjs';
 import { LEAD_WORDING, PLAN_FORMAT, HANDOFF_WORDING } from '../../modules/M3-lead/lead-wording.mjs';
 
@@ -13,7 +13,14 @@ test('the committed rules files match the generator (run node orchestrate/ao/rul
 
 test('worker rules: Bob\'s worker wording copied whole, plus never merge, never push main, never touch workflows, PR and stop', () => {
   const t = workerRules();
-  for (const s of [WORKER_JOB, ...WORKER_RULES, HELPER_COMMITS, WORKER_REPORT, ...WORKER_LIMITS]) assert.ok(t.includes(s), s);
+  for (const s of [HELPER_JOB, ...WORKER_RULES, HELPER_COMMITS, WORKER_REPORT, ...WORKER_LIMITS]) assert.ok(t.includes(s), s);
+  // The engine's job sentence whole, but for its one word for the reader: the file is read by helpers, and says so.
+  assert.equal(HELPER_JOB, WORKER_JOB.replace('You are a worker.', 'You are a helper.'));
+  assert.match(t, /^# Helper rules$/m);
+  assert.doesNotMatch(t, /You are a worker|# Worker rules/);
+  // The header names where the text really comes from: this generator's own wording and the M5 file.
+  assert.ok(t.split('\n')[0].includes(`from ${WORKER_SOURCE}.`), t.split('\n')[0]);
+  assert.match(WORKER_SOURCE, /its own wording .* and orchestrate\/modules\/M5-review-audit\/worker-prompt\.mjs/);
   for (const re of [/Never merge a pull request/, /Never push to main/, /\.github\/workflows\//, /open one pull request, and stop/]) assert.match(t, re);
   // Who merges today: the front door (the main tab), not the parked layer's merge gate.
   assert.match(t, /Merging is the front door's job \(the main tab\), after review/);
@@ -68,6 +75,16 @@ test('agents/bob-helper.md is only a pointer: every helper requirement is in the
   assert.match(helper, /orchestrate\/ao\/rules\/worker-rules\.md/);
   // A requirement retyped there would drift from this file, as it did before.
   for (const re of [/never merge/i, /force-push/i, /grants/i, /truth\.json/, /default branch/i]) assert.doesNotMatch(helper, re);
+});
+
+test('planner rules are parked, and their first line says so: nothing reads the file, and the live rules are named', () => {
+  const first = plannerRules().split('\n')[0];
+  assert.equal(first, PARKED_NOTE);
+  assert.match(first, /PARKED — nothing reads this file/);
+  assert.match(first, /`worker-rules\.md`/);
+  assert.equal(readFileSync(new URL('planner-rules.md', import.meta.url), 'utf8').split('\n')[0], PARKED_NOTE, 'the committed file too');
+  // The live file carries no such line.
+  assert.doesNotMatch(workerRules(), /PARKED/);
 });
 
 test('planner rules: cards only from the approved plan, and the Lead\'s wording without the engine\'s file formats', () => {

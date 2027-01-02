@@ -9,7 +9,7 @@
 // "No row: proposed check from lesson <id>" (it adds a row; it builds none, so the merge ticks nothing).
 //
 // How, for each newly ticked lesson: a fresh worktree of the target's default branch at
-// <target>/.claude/worktrees/lesson-<class>-<date>, Bob's own add-row-native (its path mode, addRowNative) on it, the trigger set to
+// <target>/.claude/worktrees/lesson-<class>-<date>, Bob's own add-row-native (its path mode, addRowNative, asked for a planned row) on it, the trigger set to
 // "needs your go", the Blueprint page rebuilt and checked (a "fact written once" failure already on the default
 // branch is reported, not blamed on the row), one commit, a push of branch lesson/<class>-<date> and the pull request
 // (gh api). The worktree is removed afterwards. It never merges and never pushes to the default branch.
@@ -215,10 +215,11 @@ export async function proposeOne({ t, tg, run, now, refresh = refreshBlueprint, 
       // The "fact written once" check as it stands before the row, so a failure already there is not blamed on the row.
       const before = factTwice(wt);
       // A proposed check catches a repeated problem: quality work, a word every project's Blueprint accepts (D-052).
-      const r = addRow({ root: wt, title: fields.title, plan: '', pass: fields.doneWhen, module: MODULE, owner: 'owner', serves: ['quality'], now: now.toISOString(), fs });
+      // Nobody has said go to it yet, so it is asked for as planned (add-row-native's default, building, is for a go given).
+      const r = addRow({ root: wt, title: fields.title, plan: '', pass: fields.doneWhen, module: MODULE, owner: 'owner', serves: ['quality'], status: 'planned', now: now.toISOString(), fs });
       if (!r?.ok) throw new Error(`add-row-native refused: ${clip(r?.reason, 300)}`);
       rowId = r.id;
-      // add-row-native writes the trigger for a go already given; this row still needs the owner's go.
+      // The trigger names the lesson it came from (a same-day retry finds the row by it).
       const read = readRow(wt, rowId, fs);
       if (!read.ok) throw new Error(read.reason);
       const w = writeRow(wt, { ...read.row, trigger: fields.trigger }, fs);

@@ -411,7 +411,7 @@ test('Card S: the pass records the ask-first kinds the reviewer named, "unknown"
       const said = w.github.statuses[0].description;
       assert.ok(said.endsWith(` ask=${words}`), said);
       assert.equal(said, passedDescription('reviewer', { base: 'main', mergeBase: w.mb, ask }));
-      if (words !== 'none') assert.match(w.out.join('\n'), /merge-pr\.mjs (will wait for his yes|treats it as one)/);
+      if (words !== 'none') assert.match(w.out.join('\n'), /merge-pr\.mjs (will wait for the owner's yes|treats it as one)/);
     } finally { w.t.done(); }
   }
   // Every kind named and a base too long for all their codes: the pass says "yes" (still ask-first) and still fits.

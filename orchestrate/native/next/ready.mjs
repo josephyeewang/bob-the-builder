@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 // What can go next, so work keeps moving without the owner saying "next" (R-SK-1). Run by the front door at session
 // start and after each merge. It reports and never acts: it starts nothing and merges nothing. The front door acts on
-// it under Rule 34 (a helper per ready row, merge-pr.mjs per ready pull request, a question for each "needs your go").
+// it under Rule 35, "The next card comes from the page, and it keeps going" (orchestrate/front-door.md section 1: a
+// helper per ready row, merge-pr.mjs per ready pull request, a question for each "needs your go").
 //
-//   node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks]
+//   node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks] [--merged <row ids, comma-separated>]
+//     --merged: rows a merge just finished whose tick this checkout has not pulled yet (merge-pr.mjs's after-merge run
+//     passes them, review/ready-next.mjs). They count as done: left out of every list, named on a "left out" line, and
+//     a row waiting on one is no longer held by it.
 //
 // Three lists:
 //   READY TO START   Blueprint rows with status `building` that no open pull request names on a `Row: R-…` line, that
@@ -35,7 +39,8 @@
 // add a files list to run it side by side"), and never holds back the rows behind it that list theirs; when it is the
 // top row and waits for that reason alone, its line tells the front door to write its files: list now; a row a helper
 // worktree is already building (its unpushed commits' Row: line, or its branch name) is moved to "in progress", never
-// offered. Rule 34's other tests (no shared or single-owner file, each reviewable alone) stay the front door's call.
+// offered. The other tests of orchestrate/front-door.md section 3, case 4 (Rule 34's split test; no shared or
+// single-owner file; each reviewable alone) stay the front door's call.
 // And, when the review timer has written ~/.bob/review/stuck.json (review/stuck.mjs), a fourth:
 //   STUCK            pull requests in any watched repository waiting on checks or review too long, or reviewed and green
 //                    but not merged, as stuck.mjs words them (R-RT-1). No file, no section.
@@ -45,8 +50,9 @@
 // Each run from the command line adds one dated line to ~/.bob/next/ready-top.jsonl (common.mjs topRecordFile): the
 // repository, the row that topped READY TO START (or none), what it said to start now and the rows helper worktrees
 // were building, so the scorecard can count ready work left idle (O9). That line is the only thing it writes; a line
-// it can't write is said on stderr and the report still stands. merge-pr.mjs's after-merge run (review/ready-next.mjs) sets BOB_READY_NO_RECORD=1
-// and writes none: its checkout has not pulled the tick yet, so the row just merged can top that list.
+// it can't write is said on stderr and the report still stands. merge-pr.mjs's after-merge run (review/ready-next.mjs)
+// sets BOB_READY_NO_RECORD=1 and writes none: its checkout has not pulled the merge or its tick yet (the rows just
+// merged are left out with --merged), so that look is not the front door's own.
 //
 // The rows part reads only files, so it works offline. GitHub is read through gh as you; when it can't be read the
 // report says "GitHub not reachable" and the rows part still stands (a row an open pull request may name is then not
@@ -67,7 +73,7 @@ import { readStuck, describe as describeStuck } from '../review/stuck.mjs';
 import { stuckFile as stuckFileOf } from '../review/config.mjs';
 import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, NO_RECORD_ENV, topRecordFile, isBuildingPr } from './common.mjs';
 
-const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks]';
+const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks] [--merged <row ids, comma-separated>]';
 const str = (v) => (v === null || v === undefined ? '' : String(v));
 const DONE = 'done';
 const filled = (v) => { const t = str(v).trim(); return t && !isPlaceholder(t) ? t : ''; };
@@ -466,12 +472,16 @@ export async function judgePrs(io, repo, prs, { login, base, allowNoChecks = fal
 /**
  * The whole report. io: { gh, git, now }. stuckFile: the review timer's stuck list to read (main passes
  * ~/.bob/review/stuck.json; none given, none read). load: machineLoad's answer (the command line reads the machine;
- * none given, no busy-machine warning; it never changes what starts). → report object (render() words it).
+ * none given, no busy-machine warning; it never changes what starts). merged: row ids a merge just finished whose tick
+ * this checkout has not pulled (--merged): each still open here counts as done and is named in report.justMerged.
+ * → report object (render() words it).
  */
-export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuckFile = null, load = null }) {
+export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuckFile = null, load = null, merged = [] }) {
   const today = localDay(io.now());
-  const { rows, problems, blueprint } = loadRows(root, fs);
-  const report = { repo: null, today, blueprint, rowProblems: problems, github: { reachable: false, why: null, cut: false }, start: [], waiting: [], stuck: [], inPr: [], needsGo: [], merge: [], yes: [], notYet: [] };
+  const loaded = loadRows(root, fs);
+  const { problems, blueprint } = loaded;
+  const { rows, justMerged } = withMerged(loaded.rows, merged);
+  const report = { justMerged, repo: null, today, blueprint, rowProblems: problems, github: { reachable: false, why: null, cut: false }, start: [], waiting: [], stuck: [], inPr: [], needsGo: [], merge: [], yes: [], notYet: [] };
 
   let prs = null;
   let base = null;
@@ -515,6 +525,25 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
   }
   return report;
 }
+
+/**
+ * The rows with the ones a merge just finished counted as done. merged: row ids (--merged). A row named there that is
+ * still open in this checkout (its tick not pulled yet) gets status done for this report only; nothing is written.
+ * → { rows, justMerged: [id] } (justMerged: the ids that were changed, in the rows' order)
+ */
+export function withMerged(rows, merged = []) {
+  const ids = new Set((merged ?? []).map((x) => str(x).trim()).filter(Boolean));
+  const justMerged = [];
+  const out = rows.map((r) => {
+    if (!ids.has(str(r.id)) || CLOSED.includes(str(r.status))) return r;
+    justMerged.push(str(r.id));
+    return { ...r, status: DONE };
+  });
+  return { rows: out, justMerged };
+}
+
+/** --merged's value → row ids: comma-separated, blanks dropped. */
+export const mergedIds = (v) => str(v).split(',').map((x) => x.trim()).filter(Boolean);
 
 const rowText = (r) => `${r.id}  ${r.what}${r.value && r.size ? ` (value ${r.value}, size ${r.size})` : ' (not sized)'}${r.date ? ` · ${r.late ? 'LATE, was due' : 'due'} ${r.date}` : ''}`;
 
@@ -576,6 +605,7 @@ export function render(r) {
   for (const x of r.waiting) L.push(`  waiting: ${x.id} waits on ${x.waitsOn.join(', ')}`);
   for (const x of r.inPr) L.push(`  in progress: ${x.id} (pull request ${x.prs.map((n) => `#${n}`).join(', ')})`);
   for (const x of r.inWorktree ?? []) L.push(`  in progress: ${x.id} (worktree ${x.branch}, no pull request yet)`);
+  if (r.justMerged?.length) L.push(`  left out: ${r.justMerged.join(', ')} (just merged; this checkout has not pulled ${r.justMerged.length === 1 ? 'its' : 'their'} tick yet, so ${r.justMerged.length === 1 ? 'it counts' : 'they count'} as done here)`);
   if (r.running?.leftover?.length) L.push(`  leftover copies (landed, nothing unsaved): ${r.running.leftover.map((x) => `${x.branch} (#${x.number} merged)`).join(', ')}`);
   L.push('');
 
@@ -621,11 +651,11 @@ export const appendLine = (file, line) => { mkdirSync(dirname(file), { recursive
  * and other callers pass none or their own, so a busy test machine prints no warning).
  */
 export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l), warn = (l) => console.error(l), stuckFile = stuckFileOf(homedir()), recordFile = null, append = appendLine, os = null } = {}) {
-  const o = parseArgs(argv, USAGE, { switches: ['--allow-no-checks'] });
+  const o = parseArgs(argv, USAGE, { switches: ['--allow-no-checks'], values: ['--merged'] });
   if (o.error) { print(o.error); return 1; }
   if (!fs.isDir(o.root)) { print(`ready: ${o.root} is not a folder\n${USAGE}`); return 1; }
   if (!io) io = realIo(GH_GIT);
-  const report = await ready({ root: o.root, io, fs, allowNoChecks: o.switches['--allow-no-checks'] === true, stuckFile, load: os ? machineLoad(os) : null });
+  const report = await ready({ root: o.root, io, fs, allowNoChecks: o.switches['--allow-no-checks'] === true, stuckFile, load: os ? machineLoad(os) : null, merged: mergedIds(o.values['--merged']) });
   if (o.json) print(JSON.stringify(report, null, 2));
   else render(report).forEach((l) => print(l));
   const line = recordFile ? topRecordLine(report, io.now()) : null;

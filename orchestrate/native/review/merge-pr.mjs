@@ -40,20 +40,21 @@
 // no `Row: R-…` line of its own is refused, saying exactly what to add. Work that is on no row says so instead, on a
 // line of its own: `No row: <why, at least NO_ROW_MIN characters>`; the merge prints that reason.
 //
-// After the merge it ticks the pull request's roadmap rows (Rule 34): each `Row: R-…` line names one (add-row-native.mjs
-// made the row on "go"). The rows are marked done on a fresh copy of the branch the merge landed on, with a receipt
+// After the merge it ticks the pull request's roadmap rows (orchestrate/front-door.md section 6; Rule 35: every card
+// carries a `Row:` line): each `Row: R-…` line names one (add-row-native.mjs made the row on "go"). The rows are marked done on a fresh copy of the branch the merge landed on, with a receipt
 // naming the pull request and the merge commit, the Blueprint page rebuilt and its checks run (rows.mjs markRowDone,
 // as tick-row-native.mjs does by hand), and pushed there as you in one follow-up commit that changes only the roadmap
 // tick's files (ao/blueprint/land-roadmap.mjs; after-merge-check.yml lets such a commit through as TICK_PATHS). When
 // the branch refuses direct pushes (a repository rule), the same change goes to a pull request instead (tick-pr.mjs:
-// branch bob/tick-<row>-<pr>, `No row: roadmap tick for #<pr>`), merged here once its checks are green, up to 15
-// minutes, with --tick: a pull request that changes only those files needs green checks and no bob/review pass, as a
+// branch bob/tick-<row>-<pr>, `No row: roadmap tick for #<pr>`), merged here once its checks are green, waiting up to 45
+// minutes for them (tick-pr.mjs TICK_WAIT_MS), with --tick: a pull request that changes only those files needs green checks and no bob/review pass, as a
 // direct tick needs none; any other file means a normal review. A row that is not there, or a product with no
 // Blueprint, still merges, and one line says what was not ticked. A tick that fails leaves the merge as it is (exit 0)
 // and prints the hand command that does it, or the open tick pull request's number.
 //
 // Then, when Bob has orchestrate/native/next/ready.mjs, it runs that on the product's checkout (--path, else the
 // folder this runs in when it is that repository's checkout) and prints its output under "Ready next" (ready-next.mjs).
+// The rows this merge just finished are left out of that list, and it says so: the checkout has not pulled their tick.
 //
 // Why the poster is checked: a status's name is not proof. Anyone with write access, or a workflow in the pull request
 // itself using its GITHUB_TOKEN, can post "bob/review: success"; only the owner's login (the one review-pr.mjs runs
@@ -236,7 +237,7 @@ async function tickAskOf(io, repo, view, files, askTypes = DEFAULT_ASK_TYPES) {
 }
 
 /** The refusal for an ask-first change merged without the owner's words. */
-export const askFirstRefusal = (reason) => `This change needs Joe's yes first (${reason}). Ask him; then re-run with --owner-approved "his words"`;
+export const askFirstRefusal = (reason) => `This change needs the owner's yes first (${reason}). Ask the owner; then re-run with --owner-approved "the owner's words"`;
 
 /** The comment that records the owner's yes on the pull request: his words verbatim (quoted), the date and the head. */
 export function approvalComment({ words, head, date, reason }) {
@@ -439,8 +440,12 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
 
 /** The steps after a merge, in order: tick its roadmap rows, then say what is ready next. Neither can undo the merge. */
 async function afterMerge({ io, repo, n, into, print, tick, allowNoChecks, path, next }) {
-  await tickAfterMerge({ io, repo, n, into, print, tick: { merge: mergeOne, allowNoChecks, ...tick } });
-  try { await readyNext({ repo, path, print, ...next }); } catch (e) { print(`Ready next: not read (${e.message}).`); }
+  const t = await tickAfterMerge({ io, repo, n, into, print, tick: { merge: mergeOne, allowNoChecks, ...tick } });
+  // The rows this merge finished are left out of "Ready next": the checkout has not pulled their tick yet. tickAfterMerge
+  // names the rows it ticked, or, when the tick did not land, the rows the pull request names: their work merged
+  // either way, so none is offered for a fresh start.
+  const merged = Array.isArray(t?.ids) ? t.ids : [];
+  try { await readyNext({ repo, path, merged, print, ...next }); } catch (e) { print(`Ready next: not read (${e.message}).`); }
 }
 
 /** Takes `--owner-approved "<words>"` (or `--owner-approved=<words>`) out of the words. → { rest, words } | { error } */

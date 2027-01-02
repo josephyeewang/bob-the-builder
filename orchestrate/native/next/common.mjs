@@ -1,6 +1,6 @@
 // What ready.mjs and restart.mjs share: their arguments, the repository's GitHub name, the open pull requests with
 // their descriptions, and the outside world they read (gh and git through ao/review/io.mjs, the files through node).
-// Neither script starts, merges or pushes anything: they read and report, and the front door acts (Rule 34). The one
+// Neither script starts, merges or pushes anything: they read and report, and the front door acts (Rule 35). The one
 // write is ready.mjs's top-card record line (topRecordFile).
 //
 //   parseArgs(argv, { values }) → { root, json, values } | { error }

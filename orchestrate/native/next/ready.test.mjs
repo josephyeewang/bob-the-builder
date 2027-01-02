@@ -4,7 +4,7 @@ import '../../shared/test-tmp.mjs';
 import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterCheck, rankRows, sortRows, loadRows, ready, render, main, runPlan, planLines, sharesFile, rowFromBranch, knownFilesOf, runningClaimOf, machineLoad, statusPaths, topRecordLine } from './ready.mjs';
+import { afterCheck, rankRows, sortRows, loadRows, ready, render, main, runPlan, planLines, sharesFile, rowFromBranch, knownFilesOf, runningClaimOf, machineLoad, statusPaths, topRecordLine, withMerged, mergedIds } from './ready.mjs';
 import { fakeIo, tempCheckout, row } from './fake.test-helper.mjs';
 import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-helper.mjs';
 import { nativeGh } from '../review/fake-native.test-helper.mjs';
@@ -53,6 +53,21 @@ test('sortRows: building rows start, wait on after: rows, wait on the owner, or 
   assert.deepEqual(s.inPr.map((w) => [w.id, w.prs]), [['R-IN-PR', [12]]]);
   assert.deepEqual(ids(s.needsGo), ['R-PLAN-LATE', 'R-OPEN']);
   assert.equal(s.needsGo[0].late, true);
+});
+
+test('withMerged: a row a merge just finished counts as done here, and is named; closed rows and unknown ids are left as they are', () => {
+  const rows = [R('R-A'), R('R-B', { after: ['R-A'] }), R('R-C', { status: 'planned' }), R('R-D', { status: 'dropped' })];
+  const m = withMerged(rows, ['R-A', 'R-C', 'R-D', 'R-NOPE']);
+  assert.deepEqual(m.justMerged, ['R-A', 'R-C']);
+  assert.deepEqual(m.rows.map((r) => r.status), ['done', 'building', 'done', 'dropped']);
+  assert.equal(rows[0].status, 'building', 'the rows given are not changed');
+  const s = sortRows(m.rows, { named: new Map(), today: TODAY });
+  assert.deepEqual([ids(s.start), ids(s.needsGo), s.waiting], [['R-B'], [], []]);
+  assert.deepEqual(withMerged(rows).justMerged, []);
+  assert.deepEqual(mergedIds(' R-A, ,R-B '), ['R-A', 'R-B']);
+  assert.deepEqual(mergedIds(undefined), []);
+  const line = render({ repo: 'o/r', today: TODAY, blueprint: true, rowProblems: [], github: { reachable: true }, start: [], waiting: [], inPr: [], justMerged: ['R-A', 'R-C'], merge: [], notYet: [], needsGo: [], yes: [], stuck: [] }).find((l) => /left out/.test(l));
+  assert.equal(line, '  left out: R-A, R-C (just merged; this checkout has not pulled their tick yet, so they count as done here)');
 });
 
 test('afterCheck: an open row is a wait, a dropped one or a loop goes to the owner, done rows pass', () => {

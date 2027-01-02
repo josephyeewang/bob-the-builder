@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// The review before every merge, freed from AO (design §0.1, roadmap step 3). It reuses the built reviewer as it is
+// The review before every merge, run by the front door in the owner's own tabs (design §0.1, roadmap step 3; the AO
+// layer it was first built for is parked). It reuses the built reviewer as it is
 // (ao/review/review.mjs reviewPr: a clean temp copy of exactly the head, `claude -p --restricted` with Read, Grep and
 // Glob only, M5's checklist and verdict format; Codex read-only when Claude can't review) and posts the green or red "bob/review" status on that head. What
 // differs from the AO reviewer: the brief is the pull request's own description (no /idea card), it runs as the owner's
@@ -365,8 +366,8 @@ async function settle({ cfg, io, repo, n, head, tree, res, print, base, branch, 
     print(`0 Material — stamped ${short(head)}`);
     if (codex) print(`  ${reviewerLabel(res.reviewer)}: the same prompt and verdict format, still needing 0 Material.`);
     for (const f of [...minor, ...cosmetic]) print(`  ${f.level}${f.file ? ` ${f.file}${f.line ? `:${f.line}` : ''}` : ''}: ${f.says}`);
-    if (res.ask?.length) print(`  The reviewer says this change is one Joe asks to approve first: ${res.ask.join(', ')}. merge-pr.mjs will wait for his yes (--owner-approved).`);
-    if (!Array.isArray(res.ask)) print('  The reviewer did not say whether this change is one Joe asks to approve first; merge-pr.mjs treats it as one and will wait for his yes (--owner-approved).');
+    if (res.ask?.length) print(`  The reviewer says this change is one the owner asks to approve first: ${res.ask.join(', ')}. merge-pr.mjs will wait for the owner's yes (--owner-approved).`);
+    if (!Array.isArray(res.ask)) print('  The reviewer did not say whether this change is one the owner asks to approve first; merge-pr.mjs treats it as one and will wait for the owner\'s yes (--owner-approved).');
     return 0;
   }
   if (res.outcome === 'blocked') {

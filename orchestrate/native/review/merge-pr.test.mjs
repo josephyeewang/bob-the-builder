@@ -11,7 +11,7 @@ import { FakeGitHub, REPO, sha, green, fakeIo } from '../../ao/gate/fake-world.t
 import { failedDescription } from '../../ao/review/review.mjs';
 import { main, mayMerge, mergeOne, parseArgs, approvalComment, mergeBody, rowsNamed, tickAfterMerge, rowClaim, rowProblem, tickFilesProblem, tickMergeBody, blockOnlyEdits, NO_ROW_MIN } from './merge-pr.mjs';
 import { tickBranch, tickNoRow, isPushRefused, MERGE_MAY_CLEAR } from './tick-pr.mjs';
-import { READY_SCRIPT, readyNext, runReady } from './ready-next.mjs';
+import { READY_SCRIPT, mergedArg, readyNext, runReady } from './ready-next.mjs';
 import { nativeGh, MERGE_BASE } from './fake-native.test-helper.mjs';
 import { passedDescription } from './pr.mjs';
 import { spawnSync } from 'node:child_process';
@@ -392,7 +392,7 @@ test('Card S: a pass naming an ask-first kind is refused without the owner\'s wo
   for (const [pr, review, why] of cases) {
     const w = world(pr, { review: [['success', review]] });
     assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print }), 1, review.description);
-    assert.match(w.out[0], /^Not merged: acme\/app#1: This change needs Joe's yes first \(.*\)\. Ask him; then re-run with --owner-approved "his words"\.$/);
+    assert.match(w.out[0], /^Not merged: acme\/app#1: This change needs the owner's yes first \(.*\)\. Ask the owner; then re-run with --owner-approved "the owner's words"\.$/);
     assert.match(w.out[0], why);
     assert.equal(w.github.mergeCalls().length, 0);
     assert.equal(commentsOn(w).length, 0, 'no approval is recorded without his words');
@@ -433,7 +433,7 @@ test('Card S review Material: a change that removes a file, or adds a migration,
   ]) {
     const refused = world({ files }, { review: [['success', PASS_ASK([])]] });
     assert.equal(await mergeOne({ io: refused.io, repo: REPO, n: 1, print: refused.print }), 1);
-    assert.match(refused.out[0], /This change needs Joe's yes first/);
+    assert.match(refused.out[0], /This change needs the owner's yes first/);
     assert.equal(refused.github.mergeCalls().length, 0);
     const w = world({ files }, { review: [['success', PASS_ASK([])]] });
     assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, ownerApproved: YES, print: w.print }), 0, w.out.join('\n'));
@@ -796,6 +796,45 @@ test('Ready next runs the real next/ready.mjs on a checkout folder, as it takes 
   assert.match(text, /READY TO START\n {2}1\. R-SM-1 {2}work R-SM-1/, text);
   assert.match(text, /GitHub not reachable \(this checkout has no GitHub origin remote\)/);
   assert.ok(!out.some((l) => /ready\.mjs ended/.test(l)), out.join('\n'));
+});
+
+// The checkout has not pulled the tick when ready.mjs runs after a merge: without this the row just merged, still
+// `building` in its file, topped "ready to start".
+test('Ready next leaves out the rows the merge just ticked, says so, and offers a row that waited on one', async () => {
+  // merge-pr hands the ticked rows to the run.
+  const w = await tickWorld({ body: 'Builds the export.\n\nRow: R-M1-1\n' });
+  const runs = [];
+  const next = { exists: () => true, here: () => '/x/app', run: async (checkoutDir, o) => { runs.push([checkoutDir, o]); return { code: 0, stdout: 'x', stderr: '' }; } };
+  assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick: w.tick, next }), 0, w.out.join('\n'));
+  assert.deepEqual(runs, [['/x/app', { merged: ['R-M1-1'] }]]);
+  // A pull request on no row hands none.
+  const none = world();
+  const seen = [];
+  await mergeOne({ io: none.io, repo: REPO, n: 1, print: none.print, next: { ...next, run: async (d, o) => { seen.push(o); return { code: 0, stdout: 'x', stderr: '' }; } } });
+  assert.deepEqual(seen, [{ merged: [] }]);
+  assert.equal(mergedArg(['R-A-1', ' R-B-2 ', 'R-A-1', '--json', 'x y']), 'R-A-1,R-B-2', 'only row ids reach the command line');
+
+  // The real ready.mjs on a checkout that has not pulled the tick: R-SM-1 still says building, R-SM-2 waits on it.
+  const dir = tempDir('orch-readynext-merged-');
+  mkdirSync(join(dir, 'docs', 'blueprint', 'rows'), { recursive: true });
+  writeFileSync(join(dir, 'docs', 'blueprint', 'blueprint.yaml'), 'product: "Sample"\n');
+  writeFileSync(join(dir, 'docs', 'blueprint', 'rows', 'R-SM-1.yaml'), 'id: "R-SM-1"\nwhat: "work R-SM-1"\nmodule: "SM"\ndate:\nstatus: "building"\nreceipts: []\n');
+  writeFileSync(join(dir, 'docs', 'blueprint', 'rows', 'R-SM-2.yaml'), 'id: "R-SM-2"\nwhat: "work R-SM-2"\nmodule: "SM"\ndate:\nafter:\n  - "R-SM-1"\nstatus: "building"\nreceipts: []\n');
+  await sh(['init', '-q', '-b', 'main', dir]);
+  const home = tempDir('orch-readynext-merged-home-');
+  const look = async (merged) => {
+    const out = [];
+    await readyNext({ repo: REPO, path: dir, merged, print: (l) => out.push(l), run: (d, o) => runReady(d, { ...o, env: { ...process.env, HOME: home } }) });
+    return out.slice(1).join('\n');
+  };
+  const stale = await look([]);
+  assert.match(stale, /READY TO START\n {2}1\. R-SM-1 {2}work R-SM-1/, 'with nothing handed over, the stale row tops the list (the old fault)');
+  assert.doesNotMatch(stale, /left out/);
+  const text = await look(['R-SM-1']);
+  assert.match(text, /READY TO START\n {2}1\. R-SM-2 {2}work R-SM-2/, text);
+  assert.doesNotMatch(text, /\d\. R-SM-1 /, text);
+  assert.match(text, /^ {2}left out: R-SM-1 \(just merged; this checkout has not pulled its tick yet, so it counts as done here\)$/m, text);
+  assert.doesNotMatch(text, /waiting: R-SM-2/);
 });
 
 test('Ready next after a merge writes no top-card line (the checkout has not pulled the tick); ready.mjs run by hand does', async () => {
