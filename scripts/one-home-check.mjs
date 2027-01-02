@@ -13,8 +13,8 @@
 //   2. lens list   — every lens file is listed in audit-lenses/README.md and named in _selection-rubric.md (a lens
 //                    the rubric never names is never put on a panel).
 //   3. one list    — no file other than audit-lenses/README.md carries a lens band table ("| 1. Engineering … | L01").
-//   4. Bob paths   — in the files a session reads or opens (the core, rules.md, skill/SKILL.md, modes/, reference/,
-//                    templates/, audit-lenses/), a command that runs a Bob script works from the user's project:
+//   4. Bob paths   — in the files a session reads or opens (the core, rules.md, skill/SKILL.md, orchestrate/front-door.md,
+//                    modes/, reference/, templates/, audit-lenses/), a command that runs a Bob script works from the user's project:
 //                    `node "$(realpath ~/.claude/skills/bob/..)/scripts/x.mjs"` (node does not follow the link, so
 //                    `node ~/.claude/skills/bob/../…` fails) and `bash|sh|python3 ~/.claude/skills/bob/../scripts/x`,
 //                    never `scripts/x`. Lines inside fenced code blocks count too. Every path written in either form
@@ -124,7 +124,7 @@ for (const f of mdFiles) {
 const listIn = (dir, exts, deep = false) => (has(dir)
   ? fs.readdirSync(path.join(ROOT, dir), { recursive: deep }).map(String).filter((f) => exts.some((e) => f.endsWith(e))).map((f) => `${dir}/${f}`)
   : []);
-const sessionFiles = ['build-protocol-core.md', 'rules.md', 'skill/SKILL.md', 'build-protocol.md',
+const sessionFiles = ['build-protocol-core.md', 'rules.md', 'skill/SKILL.md', 'build-protocol.md', 'orchestrate/front-door.md',
   ...listIn('modes', ['.md']), ...listIn('reference', ['.md']), ...listIn('templates', ['.md', '.json']),
   ...listIn('audit-lenses', ['.md'], true), ...listIn('skills', ['.md'], true)].filter(has);
 const bobScripts = new Set(has('scripts') ? fs.readdirSync(path.join(ROOT, 'scripts'), { recursive: true }).map(String) : []);

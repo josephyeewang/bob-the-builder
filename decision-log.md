@@ -1160,3 +1160,31 @@ Owner's words (2027-01-01, Bob main session), on being shown a project's front d
 **What it does not do.** It does not remove the single merger, so merging can still be the slowest step; the scorecard's merge wait will show it. The load warning reads one machine and knows nothing of an AI provider's own rate limits; if test runs start failing under load, that is a measurement, and a limit sized from it would then have a reason. A size limit inside an AI's own tool is that tool's and stays.
 
 **What would change it:** measured collisions or failed merges that rise with the number running, which would justify a limit sized from that measurement; or the owner setting one.
+
+### D-069: Rules 34 and 35 hold only what must be true; how the front door operates has one home
+
+**Date:** 2027-01-02 (it edits rules.md, so it merges only with the owner's yes)
+
+Owner's words (2 Jan 2027, Bob main session), reviewing ORCHESTRATE's Blueprint: "i need you to check how ORCHESTRATE interfaces with rest of bob adn clean up any redundancies or regroup as needed - like what are the RULES vs ORCHESTRATE, or build protocol vs orchestrate, etc pls do a full audit".
+
+**What the audit found.**
+- **Two rules were most of what every session reads first.** Rules 34 and 35 were about 2,430 of the 2,925 words in group 1 of `rules.md`.
+- **They held how-to, not only rules:** tool commands, file formats, what `ready.mjs` and `merge-pr.mjs` do, which tool each AI uses.
+- **The same instructions were typed out again** in `skill/SKILL.md` (the three session-start commands, the "one truth" wording), in `build-protocol-core.md` and in `build-protocol.md` Appendix C. Copies drift.
+- **One sentence had gone stale:** Rule 35 said the worker rules would name the full-test turn tool "once it is merged". It is merged, and `orchestrate/ao/rules/worker-rules.md` names it.
+- **An older coordination model sat beside the new one.** `build-protocol.md` still described "one coordinator session" and `docs/open-loops.md` (D-018) without saying how they relate to Rule 35's front door.
+
+**Decision.**
+- **Rules 34 and 35 keep only what must always be true.** Rule 34: size the ask; read back a plan for medium and up; split independent pieces to helpers; a fresh review of the exact version before every merge; only the main tab merges, through `merge-pr.mjs`. Rule 35: one front door per project; the owner answers only there; no other tab asks the owner anything; one truth; no fixed count (D-068), with full test runs the one thing that takes turns; one board in a fixed order; the same on any AI. Every decision tag stays.
+- **`orchestrate/front-door.md` holds how the front door operates.** The how-to moved there, word for word where possible. It opens with one sentence saying what ORCHESTRATE is, and says when to read it: the front door, at session start in a project and before splitting, merging or reporting.
+- **No requirement changed.** Each rule ends with a line saying that file is part of the rule, so a sentence that moved binds as it did before. The pull request lists every sentence that left `rules.md` and where it now lives.
+- **The requirements every tab needs stay in the rule,** because tabs other than the front door do not read the new file: read `.bob/truth.json` and `.bob/grants.md` first, never ask the owner, act on the owner's yes only from a written row, merge only through `merge-pr.mjs`.
+- **Copies become pointers.** The skill, the core and Appendix C point to the new file for the session-start lists, the board's format and the "one truth" steps. The skill tells the front door to read the file at startup, so the ready, stuck and restart lists still run.
+- **The older model says where it stands.** Rule 35's front door is the coordinator. The open list is the Blueprint's "Waiting on you" plus the board. `docs/open-loops.md` and its daily check stay for a project with no Blueprint yet, or one that already keeps the file; the folder-ownership register stays as the ownership table Rule 34 names. No template was deleted.
+- **The two rules are about 740 words together, not the 300 to 500 aimed for.** Cutting further would have taken out of the rule something a tab other than the front door must know, or the "no fixed count" wording of D-068.
+
+**Same change set.** A second pull request, built alongside this one, gives ORCHESTRATE one definition across Bob's own pages, puts the helper rules in one file and updates the glossary. The two are one change and this entry is the decision for both.
+
+**What it does not do.** Nothing checks that the front door reads the new file; like the two rules, it is written-only (`PROSE`). `scripts/one-home-check.mjs` checks its commands the way it checks the other files a session reads, and nothing more.
+
+**What would change it:** a front door that skips a step because the step is no longer in the text every session reads, which would bring that one line back into the rule; or the owner asking for a different split.
