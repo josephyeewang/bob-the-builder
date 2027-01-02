@@ -724,6 +724,10 @@ oh_base; printf 'Run `scripts/foo.sh <docs-dir>`.\n' >> "$OR/rules.md"
 expect "one-home: a bare Bob command with arguments -> FAIL" 1 "scripts/foo.sh …. only works inside Bob" -- node "$OH" --root "$OR"
 oh_base; mkdir -p "$OR/templates"; printf '{"note": "Check it with: node ~/.claude/skills/bob/../scripts/foo.sh"}\n' > "$OR/templates/t.json"
 expect "one-home: a command in a .json template is judged too" 1 "templates/t.json:1" -- node "$OH" --root "$OR"
+oh_base; mkdir -p "$OR/orchestrate"; printf 'Run `node <bob>/scripts/foo.sh <repo>`.\n' > "$OR/orchestrate/front-door.md"
+expect "one-home: orchestrate/front-door.md naming a real <bob>/ path -> OK" 0 "one-home-check: OK" -- node "$OH" --root "$OR"
+printf 'Run `node <bob>/orchestrate/native/next/gone.mjs <repo>`.\n' > "$OR/orchestrate/front-door.md"
+expect "one-home: orchestrate/front-door.md naming a <bob>/ path that is not in Bob -> FAIL" 1 "orchestrate/front-door.md:1: <bob>/orchestrate/native/next/gone.mjs names" -- node "$OH" --root "$OR"
 oh_base; printf 'Run `node ~/.claude/skills/bob/../scripts/foo.sh`.\n' >> "$OR/rules.md"
 expect "one-home: node through the link (node does not follow it) -> FAIL" 1 "fails from a project" -- node "$OH" --root "$OR"
 oh_base; printf 'Run `node "$(realpath ~/.claude/skills/bob/..)/scripts/foo.sh"`.\n' >> "$OR/rules.md"
@@ -1610,6 +1614,7 @@ DE="$TMP/decision"; newrepo "$DE"
 printf '# Rules\n\n34. Merge only reviewed work.\n' > "$DE/rules.md"
 printf '# Core\n\n| # | Rule | Tag | Group |\n|---|---|---|---|\n| 34 | Merge only reviewed work. | `PROSE` | 1 |\n\nOther text.\n' > "$DE/build-protocol-core.md"
 mkdir -p "$DE/agents"; printf 'helper\n' > "$DE/agents/bob-helper.md"
+mkdir -p "$DE/orchestrate"; printf 'how the front door operates\n' > "$DE/orchestrate/front-door.md"
 printf '# Decisions\n\n### D-001: First\n\nWhy.\n' > "$DE/decision-log.md"
 printf 'x\n' > "$DE/app.txt"
 git -C "$DE" add -A; git -C "$DE" commit -qm base
@@ -1628,6 +1633,8 @@ decase core-prose; printf 'More text.\n' >> "$DE/build-protocol-core.md"; decomm
 expect "the core changed outside the rule index -> passes" 0 "no rule changed" -- node "$HERE/decision-entry-check.mjs" "$DE"
 decase helper; printf 'helper, changed\n' > "$DE/agents/bob-helper.md"; decommit helper
 expect "agents/bob-helper.md changed, no entry -> REFUSED" 1 "agents/bob-helper.md" -- node "$HERE/decision-entry-check.mjs" "$DE"
+decase frontdoor; printf 'a changed step\n' >> "$DE/orchestrate/front-door.md"; decommit frontdoor
+expect "orchestrate/front-door.md (part of Rules 34 and 35, D-069) changed, no entry -> REFUSED" 1 "REFUSED: this change edits orchestrate/front-door.md" -- node "$HERE/decision-entry-check.mjs" "$DE"
 decase reused; printf '\n35. Another.\n' >> "$DE/rules.md"; printf '\n### D-001: First, edited\n' >> "$DE/decision-log.md"; decommit reused
 expect "an entry reusing an existing D- number is not new -> REFUSED" 1 "adds no new decision" -- node "$HERE/decision-entry-check.mjs" "$DE"
 # CI sets GITHUB_BASE_REF on every pull request run, and this scratch repository has no origin/<it> (the first CI run
