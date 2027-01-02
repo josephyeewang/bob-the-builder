@@ -563,7 +563,7 @@ The rest of this protocol tells Claude *what to produce*. This section tells Cla
 
 #### 11.5 — Session Open Checklist (every NEW session)
 
-What every tab does at session start is one list, `build-protocol-core.md` §"SESSION START PROTOCOL"; the front door's extra steps are `orchestrate/front-door.md` section 1; Appendix C adds the first-time and resuming paths. The narration part, before doing anything else:
+What every tab the owner may talk to does at session start is one list, `build-protocol-core.md` §"SESSION START PROTOCOL" (a helper follows its brief and the worker rules); the front door's extra steps are `orchestrate/front-door.md` section 1; Appendix C adds the first-time and resuming paths. The narration part, before doing anything else:
 
 1. **Silently** check whether this is a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md`). **Yes** → returning user, condensed narration per §11.6. **No** → first-time user; show Journey Map (§11.4) AFTER mode selection, not before.
 2. **Don't announce narrator status.** Narrator Mode is on by default, and announcing it every session is friction. The user switches it off by saying "terse mode."
@@ -1840,7 +1840,7 @@ Before starting Step 1 (Product Spec):
 
 ## APPENDIX C: SESSION START PROTOCOL
 
-*The first-time and resuming paths, spelled out. The steps every tab takes at session start are one list, `build-protocol-core.md` §"SESSION START PROTOCOL" (it includes reading `.bob/truth.json` and `.bob/grants.md`, and says which tab is the front door); the front door's extra steps are `orchestrate/front-door.md` section 1. Where the resuming path below repeats a step of the core list, the core list governs.*
+*The first-time and resuming paths, spelled out. The steps every tab the owner may talk to takes at session start (a helper follows its brief and the worker rules) are one list, `build-protocol-core.md` §"SESSION START PROTOCOL" (it includes reading `.bob/truth.json` and `.bob/grants.md`, and says which tab is the front door); the front door's extra steps are `orchestrate/front-door.md` section 1. Where the resuming path below repeats a step of the core list, the core list governs.*
 
 **Step 0 — First-time vs. resuming check:**
 

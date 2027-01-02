@@ -144,7 +144,7 @@ This project uses the **Bob the Builder** protocol.
 - **Full reference:** \`$BOB_PATH_DISPLAY/build-protocol.md\` (the long version — templates, appendices, architecture patterns)
 - **Compact reference:** \`$BOB_PATH_DISPLAY/build-protocol-core.md\` (load this at session start)
 - The one Blueprint, spec and status: see .bob/truth.json.
-- **Session start:** read this file, then follow the session-start list in \`build-protocol-core.md\`: what every tab does, starting with the Blueprint named on the line above and the owner's standing permissions. The project's front door, the one tab the owner talks to, then does its extra steps in \`$BOB_PATH_DISPLAY/orchestrate/front-door.md\` section 1; a tab given another role does not.
+- **Session start:** read this file, then follow the session-start list in \`build-protocol-core.md\`: what every tab the owner may talk to does (a helper follows its brief and the worker rules), starting with the Blueprint named on the line above and the owner's standing permissions. The project's front door, the one tab the owner talks to, then does its extra steps in \`$BOB_PATH_DISPLAY/orchestrate/front-door.md\` section 1; a tab given another role does not.
 
 $BOB_POINTER_BLOCK
 

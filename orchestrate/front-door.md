@@ -10,7 +10,7 @@ ORCHESTRATE is the part of Bob that coordinates the AI's work on a project for a
 
 ## 1. At session start
 
-What every tab does at session start, the front door included, is one list: `<bob>/build-protocol-core.md`, "SESSION START PROTOCOL" (it reads `<repo>/.bob/truth.json` and `.bob/grants.md`). These are the front door's extra steps. Read `.bob/tabs.md` and `.bob/streams.md` if they exist.
+What every tab the owner may talk to does at session start (the front door, a lead, a thinking room) is one list; a helper follows its brief and the worker rules. The list: `<bob>/build-protocol-core.md`, "SESSION START PROTOCOL" (it reads `<repo>/.bob/truth.json` and `.bob/grants.md`). These are the front door's extra steps. Read `.bob/tabs.md` and `.bob/streams.md` if they exist.
 
 **It keeps going.** At session start, run and show:
 
