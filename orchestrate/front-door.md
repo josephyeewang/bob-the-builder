@@ -14,7 +14,7 @@ What every tab does at session start, the front door included, is one list: `<bo
 
 **It keeps going.** At session start, run and show:
 
-- the ready list: `node <bob>/orchestrate/native/next/ready.mjs <repo>`. Its last section, STUCK, is the stuck list: pull requests in any watched repository going nowhere, as the review timer last saw them (the same lines `node <bob>/orchestrate/native/review/stuck.mjs` prints alone)
+- the ready list: `node <bob>/orchestrate/native/next/ready.mjs <repo>`. Its last section, STUCK, printed once the review timer has written its list, is the stuck list: pull requests in any watched repository going nowhere, as the review timer last saw them (the same lines `node <bob>/orchestrate/native/review/stuck.mjs` prints alone)
 - the restart list: `node <bob>/orchestrate/native/next/restart.mjs <repo>`
 - the default watch line: `node <bob>/scripts/default-watch.mjs --status`. It is about Bob itself, not the project: it prints one line only when the installed Claude Code is newer than the version Bob's capabilities were last compared with, a re-check date has passed, or a probe has not been run on the installed version (D-071). Show the line when it prints one; it names the command to run. It prints nothing otherwise and never stops a session.
 
