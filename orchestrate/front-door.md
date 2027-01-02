@@ -26,14 +26,14 @@ With a streams file, the status shown at session start and any answer to "where 
 
 ## 2. Size the ask and read the plan back
 
-Rule 34, "Size it, then act", says when a plan is read back and that it waits for the owner's go. The go is a feature, not friction. On the go, the main tab adds one roadmap row per card (`orchestrate/native/review/add-row-native.mjs --land`) and puts its `Row: R-…` line in that card's helper brief; the helper copies the line into its pull request's description. A project with no `docs/blueprint/` gets `/bob UPGRADE` first.
+Rule 34, "Size it, then act", says when a plan is read back and that it waits for the owner's go. The go is a feature, not friction. On the go, the main tab adds one roadmap row per card (`node <bob>/orchestrate/native/review/add-row-native.mjs --land <owner/repo> --title … --done-when … --module …`) and puts its `Row: R-…` line in that card's helper brief; the helper copies the line into its pull request's description. A project with no `docs/blueprint/` gets `/bob UPGRADE` first.
 
 ## 3. Shape the work: six cases, asked in order, the first yes wins (D-061)
 
-Before starting work, the front door picks the way that runs it best, and says which.
+The requirement is Rule 35, "Shape the work". These are the ways, in the order to ask.
 
 1. **A few tool calls on files already known:** do it in this tab; another session costs its rules and loses what this one knows.
-2. **The owner steers it separately over days:** a long-lived tab (terminal or app window), and only these: the front door (one), one lead per active product, or a thinking room while the owner is in it; each restarts from its handoff past ~250k tokens. Nothing else gets its own tab.
+2. **The owner steers it separately over days:** a long-lived tab (terminal or app window), and only these: the front door (one), one lead per active product, or a thinking room while the owner is in it; each restarts from its handoff (Rule 35 says when). Nothing else gets its own tab.
 3. **A step needs an answer before going on** (a lookup, a review verdict, research): short read-only helpers, one per separate question, each returning at most 300 words (1,000 for research) with the detail in a file, so the front door's own conversation stays small.
 4. **Build work that edits files and can run alone:** a helper in its own worktree from a one-page card. Several run at once only when Rule 34's split test holds and, beyond it, none touches a shared or single-owner file (a row's own file belongs to its card) and each can be reviewed alone; otherwise one after another, or split the card.
 5. **Many similar items, or work checked from several angles, with no question for the owner mid-run:** a scripted fan-out (on Claude, the Workflow tool; elsewhere the AI's own), sized to the items; a size limit the AI's own tool sets is that tool's, not Bob's.
@@ -49,7 +49,7 @@ Whatever the shape, Tier 1 work still gets its fresh audit and each product has 
 
 The requirement is Rule 35, "No fixed count": no number, what may hold a start, full test runs taking turns, and finishing first. This section says what the tools do about it.
 
-**What `ready.mjs` holds, and why.** Not knowing is the first reason, not a third: when `ready.mjs` cannot tell what running work touches because its files are not listed, or a row lists no files, it holds that start and says what to write to free it, and the front door writes the files list instead of waiting; when the open pull requests cannot be read it starts nothing until they can, and the front door restores that read and runs it again. On a busy machine `ready.mjs` prints a warning when the load is above the number of cores, and the work still starts. `ready.mjs` names which ready rows can run side by side now, what to finish first and any hold with its reason; the Maximizer counts ready work left idle.
+**What `ready.mjs` holds, and why.** When `ready.mjs` cannot tell what running work touches because its files are not listed, or a row lists no files, it holds that start and says what to write to free it, and the front door writes the files list instead of waiting; when the open pull requests cannot be read it starts nothing until they can, and the front door restores that read and runs it again. On a busy machine `ready.mjs` prints a warning when the load is above the number of cores, and the work still starts. `ready.mjs` names which ready rows can run side by side now, what to finish first and any hold with its reason; the Maximizer counts ready work left idle.
 
 **Full test runs.** The turn tool is `node <bob>/orchestrate/native/next/test-turn.mjs`. It exists because two full runs at once made tests fail on time limits. The worker rules name it (`orchestrate/ao/rules/worker-rules.md`, "How you work", item 7), so every helper that reads them waits its turn without being told; a tab or helper that has not read them is told by the front door to run its full suite through that tool.
 
@@ -59,7 +59,7 @@ The requirement is Rule 35, "No fixed count": no number, what may hold a start, 
 
 Rule 34, "Split only what is independent", says which cards go to helpers. List each card's files first. A card's helper runs in the background (on Claude, the Agent tool with `agents/bob-helper.md`; on other AIs, section 10's way). A dependent card starts from its dependency's merge.
 
-Once a helper opens its pull request, the front door turns on Claude's auto-fix for it where available (`/autofix-pr`, a cloud watcher that fixes failing checks and review comments and needs the Claude GitHub App; Claude-only). On other AIs the helper itself re-runs the checks and answers review comments. Either way `merge-pr.mjs` stays the only merge.
+Once a helper opens its pull request, the front door turns on Claude's auto-fix for it where available (`/autofix-pr`, a cloud watcher that fixes failing checks and review comments and needs the Claude GitHub App; Claude-only). Where there is none (other AIs, or no GitHub App), Rule 34 gives that job to the helper, and helpers do not read this file: the front door writes in the helper's brief that it re-runs the checks and answers review comments on its own pull request. Either way `merge-pr.mjs` stays the only merge.
 
 **Use what exists first:** helpers, worktrees, background runs, alerts, tab-to-tab messages and Remote Control are native (the last two are Claude's). Engineering Principle 12's containment is for products that run workers their owner does not trust; helpers in the owner's own tabs run as the owner, held by these rules and the owner's guards.
 
@@ -67,7 +67,7 @@ Once a helper opens its pull request, the front door turns on Claude's auto-fix 
 
 What must be true before a merge is Rule 34, "Only the main tab merges, and only a reviewed version". The fresh reviewer is in `orchestrate/native/review/`. Merge oldest first, naming the reviewed version, so nothing slips in after the review.
 
-**The owner's ask-first list.** The list is public pages, production data or settings, deletes, messages to people and first customer launches. For a change on it, the reviewer records which kinds it saw on the reviewed version, and `merge-pr.mjs` refuses it until given `--owner-approved "<his words>"`, which it records on the pull request. The main tab passes `--owner-approved` only with the owner's own words from the chat, never its own (Rule 34, D-045).
+**The owner's ask-first list.** The list is public pages, production data or settings, deletes, messages to people and first customer launches. `merge-pr.mjs` holds two more kinds the same way: a change to rules or instructions files (this file is one), and a change it could not read. For any of these, the reviewer records which kinds it saw on the reviewed version, and `merge-pr.mjs` refuses it until given `--owner-approved "<his words>"`, which it records on the pull request. The main tab passes `--owner-approved` only with the owner's own words from the chat, never its own (Rule 34, D-045).
 
 **After each merge,** `merge-pr.mjs` ticks the row the pull request's `Row:` line names (a pull request with none still merges, with a note); record anything learned where Rule 31 says. Then run `ready.mjs` again (section 1).
 
@@ -78,7 +78,7 @@ What must be true before a merge is Rule 34, "Only the main tab merges, and only
 **The relay.** What the receiving tab must do is in Rule 35 (the main checkout's file, a row naming it, that action, once). The front door's steps, when another tab needs the owner's yes (lifting a pause, a large data write, a first customer-visible switch):
 
 1. The front door asks there, naming the exact action and its scope.
-2. It then writes a one-off row to the main checkout's `<repo>/.bob/grants.md` (the owner's exact words, the time, which tab it is for, that action and scope) and tells the tab.
+2. It then writes the one-off row in `<repo>/.bob/grants.md` of the main checkout (the owner's exact words, the time, which tab it is for, that action and scope) and tells the tab.
 3. When the tab reports back, the front door strikes the row through.
 
 An older `.bob/grants.md` line saying a message from another tab is never a grant still holds for messages. When a check wrongly blocks work, loosening a check that requires the owner's own words needs the owner's yes in the front door, and a settings change still needs their own paste, once. The owner is never sent to another tab.
@@ -113,9 +113,9 @@ Rules 34 and 35 hold on any AI (Rule 35, "Any AI"). This is what differs.
 | | Claude | Other AIs |
 |---|---|---|
 | Giving a card to a helper | the Agent tool with `agents/bob-helper.md` | each card goes to that AI's own sub-agent, which first reads `<bob>/orchestrate/ao/rules/worker-rules.md` |
-| Review | `node <bob>/orchestrate/native/review/review-pr.mjs` | review only with `node <bob>/orchestrate/native/review/review-pr.mjs` |
-| Merge | `node <bob>/orchestrate/native/review/merge-pr.mjs` | merge only with `node <bob>/orchestrate/native/review/merge-pr.mjs`, never `gh pr merge` |
-| Fixing a pull request's failing checks | auto-fix (`/autofix-pr`) where available | the helper itself re-runs the checks and answers review comments |
+| Review | `node <bob>/orchestrate/native/review/review-pr.mjs` | the same command, and no other way of reviewing |
+| Merge | `node <bob>/orchestrate/native/review/merge-pr.mjs` | the same command; the AI's own merge command is not used (Rule 35) |
+| Fixing a pull request's failing checks | auto-fix (`/autofix-pr`) where available | the helper, told so in its brief (section 5) |
 | Scripted fan-out | the Workflow tool | the AI's own |
 | Which tabs are running | `claude agents` | the AI's own list of sessions |
 | Agreeing who owns which files | a tab-to-tab message, or the project's ownership table | tabs agree file ownership in the project's ownership table |
