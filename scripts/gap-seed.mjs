@@ -25,10 +25,11 @@
 
 import { readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { isEnforced } from '../orchestrate/native/measures/rule-tags.mjs';
 import { AI_TOOL, FILE, decisionTriggers, emptyChecked, hookFiles, lensBands, load, notDoing, principles, recheckDateIn,
   ruleIndex, skeleton, slug, write } from './lib/gap-fillers.mjs';
+import { isMain } from './lib/gap-fillers.mjs';
 
 export const HEADER = `# gap-fillers.yaml — what each Bob capability is for, and how we would notice it is no longer needed.
 #
@@ -112,4 +113,4 @@ export function run({ argv = [], print = console.log, warn = console.error } = {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = run({ argv: process.argv.slice(2) });
+if (isMain(import.meta.url)) process.exitCode = run({ argv: process.argv.slice(2) });

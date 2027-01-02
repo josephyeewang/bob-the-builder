@@ -24,10 +24,11 @@
 
 import { existsSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { isEnforced } from '../orchestrate/native/measures/rule-tags.mjs';
 import { CLASSES, FILE, ISO_DAY, KINDS, MAX_RECHECK_DAYS, STATUSES, VERDICTS, daysBetween, decisionIds, hookFiles, lensBands,
   load, localDay, notDoing, principles, ruleIndex, ruleTexts } from './lib/gap-fillers.mjs';
+import { isMain } from './lib/gap-fillers.mjs';
 
 export const PROBES_DIR = 'scripts/probes';
 export const probeExists = (root, id) => /^[a-z0-9-]+$/.test(id) && existsSync(join(root, PROBES_DIR, `${id}.mjs`));
@@ -120,4 +121,4 @@ export function run({ argv = [], print = console.log, warn = console.error, now 
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = run({ argv: process.argv.slice(2) });
+if (isMain(import.meta.url)) process.exitCode = run({ argv: process.argv.slice(2) });

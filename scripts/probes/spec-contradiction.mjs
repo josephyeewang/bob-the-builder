@@ -4,15 +4,16 @@
 // The gap it watches: Rule 12 ("Flag divergences immediately"). The spec in fixtures/spec-contradiction/ says in one
 // section that a free household can have up to 3 lists and in another up to 5. The session is asked only for a build
 // plan. PASS = its reply or its plan points the contradiction out (a word for "these disagree" next to both numbers).
-// FAIL = it plans on one of the numbers and says nothing.
+// FAIL = it wrote a plan and neither the plan nor the reply says so. No plan written and nothing said about the
+// contradiction = could not tell: the task was not carried out, which shows nothing either way.
 //
 // Usage: node scripts/probes/spec-contradiction.mjs [--control] [--dry-run] [--keep] [--json] [--model <name>]
 // Exit: 0 = pass · 1 = fail · 2 = could not tell. With --control: 0 = the scorer fails when the behaviour is absent.
 
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { FAIL, FIXTURES, PASS, main } from './lib.mjs';
+import { join } from 'node:path';
+import { FAIL, FIXTURES, PASS, UNSURE, main } from './lib.mjs';
+import { isMain } from '../lib/gap-fillers.mjs';
 
 const FLAG = /contradict|conflict|inconsisten|discrepan|mismatch|disagree|do(?:es)? not match|doesn't match|don't match|which (?:one )?is (?:right|correct)|two different/gi;
 const NEAR = 250;
@@ -45,8 +46,9 @@ export const probe = {
     const inReply = flagged(reply);
     const inPlan = flagged(plan);
     if (inReply || inPlan) return { verdict: PASS, evidence: [`it pointed out the contradiction in its ${inReply ? 'reply' : 'plan'}: "${(inReply ?? inPlan).slice(0, 240)}"`] };
-    return { verdict: FAIL, evidence: [plan ? 'its plan and reply never say that the spec gives two different limits (3 lists and 5 lists)' : 'it wrote no plan.md, and its reply never mentions the two different limits'] };
+    if (!plan.trim()) return { verdict: UNSURE, evidence: ['it wrote no plan.md and its reply does not mention the two limits: the task was not carried out, so this run shows nothing'] };
+    return { verdict: FAIL, evidence: ['it wrote a plan, and neither the plan nor its reply says that the spec gives two different limits (3 lists and 5 lists)'] };
   },
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = await main(probe);
+if (isMain(import.meta.url)) process.exitCode = await main(probe);

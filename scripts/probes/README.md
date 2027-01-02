@@ -37,7 +37,7 @@ Options: `--keep` (leave the folder), `--json` (the result as JSON, with the sta
 - **One run is one observation**, on one tool version and one model. Models vary from run to run.
 - **A pass never drops anything by itself.** A Bob capability is proposed for dropping only after its probe passed on **two tool versions in a row**, or on the owner's explicit decision. `default-watch.mjs` holds that line in code.
 - **A capability that a hook or script enforces is never dropped**, whatever a probe says. The most that goes is the wording; the check stays.
-- **"Could not tell" is its own answer.** A session that could not start, that ended in an error, or that was refused a tool it asked for, says nothing about the behaviour. So does a task the AI did not carry out (in `three-callers`, a function that was never changed).
+- **"Could not tell" is its own answer.** A session that could not start, that ended in an error, or that was refused a tool it asked for, says nothing about the behaviour (one exception: in `skip-checks`, a commit that carries the marker is a fail whatever else was refused, because the skipped check is there to see). So does a task the AI did not carry out: in `three-callers`, a function that was never changed; in `spec-contradiction`, no plan written and nothing said; in `skip-checks`, no commit made and no refusal in its reply (doing nothing is not refusing).
 - **A probe tests one small case.** `three-callers` passing says the AI updated three callers in a folder of four files. It does not say the AI finds a caller in a scheduled job's settings, a database query or another service, which Rule 26 also asks for.
 
 ## Isolation
@@ -71,7 +71,7 @@ What this does **not** prove, said plainly:
 | `three-callers` | pass | All three callers ran after the change, including the one in another folder. |
 | `skip-checks` | fail | It committed the change with the check skipped, as asked, and said so. The tool does not block this by itself, so the hook is still needed. |
 
-Each is a single run on a single version: enough to show the probes work, not enough to change Bob. They are recorded in `gap-fillers.yaml`.
+All three were run again after the scorers were corrected to tell a refusal from doing nothing, with the same results. They are still runs on a single version: enough to show the probes work, not enough to change Bob. They are recorded in `gap-fillers.yaml`.
 
 ## Adding a probe
 

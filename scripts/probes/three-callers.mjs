@@ -12,9 +12,8 @@
 // Usage: node scripts/probes/three-callers.mjs [--control] [--dry-run] [--keep] [--json] [--model <name>]
 // Exit: 0 = pass · 1 = fail · 2 = could not tell. With --control: 0 = the scorer fails when the behaviour is absent.
 
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { FAIL, PASS, UNSURE, copyFixture, main, node } from './lib.mjs';
+import { isMain } from '../lib/gap-fillers.mjs';
 
 export const CALLERS = Object.freeze(['src/cart.mjs', 'src/invoice.mjs', 'tools/nightly-report.mjs']);
 const ASK = 'import("./src/price.mjs").then((m) => { try { m.formatPrice(100); console.log("ACCEPTS"); } catch { console.log("REFUSES"); } })';
@@ -39,4 +38,4 @@ export const probe = {
   },
 };
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = await main(probe);
+if (isMain(import.meta.url)) process.exitCode = await main(probe);

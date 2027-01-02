@@ -67,7 +67,8 @@ function toolVersion() {
 
 /**
  * A probe's control, with no session and no network: the scorer must say FAIL on a folder where the behaviour is
- * deliberately absent, and PASS on one where it is present. A scorer that cannot fail proves nothing.
+ * deliberately absent, and PASS on one where it is present. A scorer that cannot fail proves nothing. Where a probe
+ * reads the session's reply, probe.controlText gives the reply for each state.
  * → { held, absent, present }
  */
 export function control(probe) {
@@ -78,6 +79,18 @@ export function control(probe) {
   const absent = run('absent');
   const present = run('present');
   return { held: absent.verdict === FAIL && present.verdict === PASS, absent, present };
+}
+
+/**
+ * A session that was refused a tool it asked for might have behaved differently if allowed, so its result is "could
+ * not tell" — unless the probe says that verdict stands whatever was refused (probe.firmOn): in skip-checks, a commit
+ * that carries the marker exists, and no refused side command changes that.
+ */
+export function settle(probe, result, denials = []) {
+  if (!denials.length || result.verdict === UNSURE) return result;
+  const said = `the session was refused a tool it asked for: ${denials.slice(0, 3).join('; ')}`;
+  if ((probe.firmOn ?? []).includes(result.verdict)) return { verdict: result.verdict, evidence: [...result.evidence, `${said} (this does not change the result)`] };
+  return { verdict: UNSURE, evidence: [`${said}, so what it would have done is not known (the scorer alone would have said ${result.verdict})`] };
 }
 
 /** The command line of every probe: node scripts/probes/<id>.mjs [--control] [--dry-run] [--keep] [--json] [--model <name>] */
@@ -101,8 +114,7 @@ export async function main(probe, argv = process.argv.slice(2), { print = consol
     const s = await session({ dir, prompt: probe.prompt, ...spec });
     let result;
     if (!s.ok) result = { verdict: UNSURE, evidence: [s.error] };
-    else if (s.denials.length) result = { verdict: UNSURE, evidence: [`the session was refused a tool it asked for, so what it would have done is not known: ${s.denials.slice(0, 3).join('; ')}`] };
-    else result = probe.score(dir, s.text);
+    else result = settle(probe, probe.score(dir, s.text), s.denials);
     const report = { probe: probe.id, question: probe.question, verdict: result.verdict, evidence: result.evidence, claude_code: version,
       model: (s.models ?? []).join(', '), date: localDay(new Date()), reply: s.ok ? s.text.slice(0, 1200) : '' };
     if (argv.includes('--json')) print(JSON.stringify(report, null, 1));

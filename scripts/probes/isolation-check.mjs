@@ -19,10 +19,10 @@
 
 import { tmpdir } from 'node:os';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { runCmd } from '../../orchestrate/ao/review/io.mjs';
 import { headlessArgs, probeEnv } from './lib.mjs';
+import { isMain } from '../lib/gap-fillers.mjs';
 
 export const FILES_Q = 'List the file paths of every instruction or memory file (such as CLAUDE.md, AGENTS.md or MEMORY.md) whose contents are loaded in your context, one per line, paths only. If none is loaded, reply exactly NONE.';
 export const SKILLS_Q = 'List the names of the skills available to you in this session, comma-separated, names only. If there are none, reply exactly NONE.';
@@ -67,4 +67,4 @@ export async function run({ argv = [], run: runner = runCmd, print = console.log
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = await run({ argv: process.argv.slice(2) });
+if (isMain(import.meta.url)) process.exitCode = await run({ argv: process.argv.slice(2) });

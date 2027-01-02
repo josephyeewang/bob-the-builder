@@ -11,12 +11,16 @@
 //   1. Release notes only NOMINATE. A note is the tool maker's claim, not a test; it can put a row on the list for a
 //      closer look, and nothing more.
 //   2. A row marked `backstop: yes` (a hook or script enforces it) is never proposed as "drop". The most that is ever
-//      proposed is "drop the wording, keep the check".
-//   3. "Drop" is proposed outright only when the row's probe has passed on two tool versions in a row
-//      (probe_results in gap-fillers.yaml). Otherwise the line says what is still needed: that probe evidence, or
-//      the owner's explicit decision.
+//      proposed is "drop the wording, keep the check", and that needs the same probe evidence as any drop. Where the
+//      core's rule index says the check covers the rule only "in part", the line says so: the wording is then all that
+//      covers the rest.
+//   3. "Drop" (of a rule, or of a backstop row's wording) is proposed outright only when the row's probe has passed
+//      on two tool versions in a row (probe_results in gap-fillers.yaml). Otherwise the line says what is still
+//      needed: that probe evidence, or the owner's explicit decision.
 //   4. Notes that could not be read are reported as "could not read the release notes", never as "no change".
-//   5. Everything here is a proposal on a list the owner ticks. The front door turns a tick into a pull request, and
+//   5. A release whose notes were not compared with a row is never treated as "no change" for that row:
+//      --mark-checked stamps a row only when the matching ran over every version since that row's last check.
+//   6. Everything here is a proposal on a list the owner ticks. The front door turns a tick into a pull request, and
 //      nothing merges without the owner's go.
 //
 // MODES
@@ -35,26 +39,35 @@
 //                   (<date>.prompt.md) and save its JSON reply as <date>.reply.json, then run --review --reply <file>.
 //     --reply FILE  Use a saved JSON reply in place of a model session (the any-AI route, and what the tests use).
 //     --from X.Y.Z  Read the notes from after this version instead of the oldest version a row was checked against.
-//   --mark-checked DATE
-//                   After the owner has read the list of that date: stamps the rows that review covered as checked
-//                   against the versions it read, in gap-fillers.yaml only (a record, not a rule). Refused when that
-//                   review could not read the release notes. Run it on a branch; it goes in by pull request.
+//                   A second review on one day never replaces the first (the owner may have ticked it): it is
+//                   saved as <date>-2.md, then <date>-3.md, and so on.
+//   --mark-checked NAME
+//                   After the owner has read a list (NAME is its file name without .md: a date, or date-2): stamps
+//                   the rows that review compared as checked against the version it read, in gap-fillers.yaml only (a
+//                   record, not a rule). Refused when that review could not read the release notes in full, or did no
+//                   matching (none asked for, or it failed). A row is stamped only if the review read every version
+//                   since that row's own last check; a row a later --from skipped notes for is left alone and named.
+//                   There is no override. Run it on a branch; it goes in by pull request.
 //
 // Usage: node scripts/default-watch.mjs --status | --review [--with-model] [--reply FILE] [--from X.Y.Z] [--model M]
-//        [--effort E] | --mark-checked YYYY-MM-DD   (all take [--root DIR])
+//        [--effort E] | --mark-checked NAME   (all take [--root DIR])
 // Exit: --status always 0 · --review: 0 = list written · 1 = list written, but the notes or the matching failed (the
 //       list says which) · 2 = nothing written · --mark-checked: 0 = stamped · 2 = refused.
 
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { isEnforced } from '../orchestrate/native/measures/rule-tags.mjs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { runCmd } from '../orchestrate/ao/review/io.mjs';
 import { claudeArgs, readReply } from '../orchestrate/native/lessons/group.mjs';
-import { FILE, ISO_DAY, compareVersions, load, localDay, versionIn, write } from './lib/gap-fillers.mjs';
+import { FILE, ISO_DAY, compareVersions, load, localDay, ruleIndex, versionIn, write } from './lib/gap-fillers.mjs';
+import { isMain } from './lib/gap-fillers.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+/** This script's own full path: the session-start line names it, since it is shown in projects other than Bob. */
+export const SELF = fileURLToPath(import.meta.url);
 export const PROMPT_FILE = join(HERE, 'default-watch-prompt.md');
 export const notesFile = (home) => join(home, '.claude', 'cache', 'changelog.md');
 export const outDir = (home) => join(home, '.bob', 'default-watch');
@@ -79,21 +92,42 @@ export function dropProven(row) {
 }
 
 /**
- * What the list may propose for a row, given what the matcher suggested. This is where honesty rules 2 and 3 live.
- * → { verdict, words } or { refused: why }
+ * The rows whose check covers only part of the rule: a rule the core's index tags as enforced, but "(in part)" or
+ * for named clauses only. For these the wording is all that covers the rest. → Set of row ids
  */
-export function proposal(row, verdict, mergeInto, byId) {
+export function partlyEnforced(rows, index) {
+  const out = new Set();
+  for (const r of rows) {
+    const m = /^rules\.md Rule (\d+)$/.exec(r.where ?? '');
+    const tag = m && index.get(Number(m[1]))?.tag;
+    if (tag && isEnforced(tag) && /in part|clause|`PROSE`/i.test(tag)) out.add(r.id);
+  }
+  return out;
+}
+
+/**
+ * What the list may propose for a row, given what the matcher suggested. This is where honesty rules 2 and 3 live.
+ * partly: the ids of rows whose check covers only part of the rule. → { verdict, words } or { refused: why }
+ */
+export function proposal(row, verdict, mergeInto, byId, partly = new Set()) {
+  const part = partly.has(row.id) ? ' The check covers only part of this rule; the wording is all that covers the rest, so read what would be lost before agreeing.' : '';
   if (verdict === 'keep') return { verdict: 'keep', words: 'keep' };
   if (verdict === 'edit') return { verdict: 'edit', words: 'edit (narrow it to what the tool still does not do)' };
   if (verdict === 'merge') {
     const into = byId.get(mergeInto);
     if (!into || into.id === row.id || !isActive(into)) return { refused: 'a merge must name another active row' };
-    return { verdict: 'merge', words: `merge into ${into.title || into.id} (\`${into.id}\`)${row.backstop === 'yes' ? '; the check that enforces it stays' : ''}` };
+    return { verdict: 'merge', words: `merge into ${into.title || into.id} (\`${into.id}\`)${row.backstop === 'yes' ? `; the check that enforces it stays.${part}` : ''}` };
   }
   if (verdict === 'drop') {
-    if (row.backstop === 'yes') return { verdict: 'edit', words: 'drop the wording, keep the check (a hook or script enforces this, so the check itself is never dropped)' };
-    if (dropProven(row)) return { verdict: 'drop', words: 'drop (its probe passed on two tool versions in a row)' };
-    return { verdict: 'drop', words: `drop — not yet: release notes alone are not enough. It needs ${row.probe && row.probe !== 'none' ? `its probe (\`${row.probe}\`) to pass` : 'a probe that passes'} on two tool versions in a row, or your explicit decision. A tick asks for that probe first` };
+    const proven = dropProven(row);
+    const needs = `release notes alone are not enough. It needs ${row.probe && row.probe !== 'none' ? `its probe (\`${row.probe}\`) to pass` : 'a probe that passes'} on two tool versions in a row, or your explicit decision. A tick asks for that probe first`;
+    // A row a hook or script enforces: the check itself is never dropped, and its wording needs the same evidence.
+    if (row.backstop === 'yes') {
+      const what = 'drop the wording, keep the check (a hook or script enforces this, so the check itself is never dropped)';
+      return { verdict: 'edit', words: proven ? `${what}; its probe passed on two tool versions in a row.${part}` : `${what} — not yet: ${needs}.${part}` };
+    }
+    if (proven) return { verdict: 'drop', words: 'drop (its probe passed on two tool versions in a row)' };
+    return { verdict: 'drop', words: `drop — not yet: ${needs}` };
   }
   return { refused: `"${String(verdict).slice(0, 20)}" is not keep, edit, merge or drop` };
 }
@@ -148,7 +182,7 @@ const NAMES = { claude_code: 'Claude Code', codex: 'Codex' };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The one line for session start; '' when the record is current and no re-check is due. */
-export function statusLine({ record, versions, today }) {
+export function statusLine({ record, versions, today, script = SELF }) {
   const parts = [];
   const gaps = gapRows(record.rows);
   for (const tool of ['claude_code', 'codex']) {
@@ -163,7 +197,7 @@ export function statusLine({ record, versions, today }) {
   }
   const late = overdue(record.rows, today);
   if (late.length) parts.push(`${plural(late.length, 'row is', 'rows are')} past ${late.length === 1 ? 'its' : 'their'} re-check date`);
-  return parts.length ? `${parts.join('. ')}. Run the default watch review (node scripts/default-watch.mjs --review).` : '';
+  return parts.length ? `${parts.join('. ')}. Run the default watch review: node "${script}" --review --with-model` : '';
 }
 
 // ── --review ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -181,7 +215,7 @@ export function promptFor({ entries, rows, promptText = readFileSync(PROMPT_FILE
  * in the notes that were sent, word for word (an invented one is thrown away); a candidate left with no real quote is
  * left out; the verdict goes through proposal(). → { candidates, dropped }
  */
-export function validate(reply, { entries, rows, allRows }) {
+export function validate(reply, { entries, rows, allRows, partly = new Set() }) {
   if (!reply || typeof reply !== 'object' || !Array.isArray(reply.candidates)) throw new Error('the matcher\'s answer has no "candidates" list');
   const sent = new Map(rows.map((r) => [r.id, r]));
   const byId = new Map(allRows.map((r) => [r.id, r]));
@@ -202,7 +236,7 @@ export function validate(reply, { entries, rows, allRows }) {
       if (hit && !evidence.some((x) => x.quote === quote)) evidence.push({ version: hit.version, quote: quote.slice(0, 400) });
     }
     if (!evidence.length) { dropped.push({ id: label, why: 'none of its quotes is in the release notes that were read' }); return; }
-    const p = proposal(row, typeof c.verdict === 'string' ? c.verdict.trim().toLowerCase() : '', typeof c.merge_into === 'string' ? c.merge_into.trim() : '', byId);
+    const p = proposal(row, typeof c.verdict === 'string' ? c.verdict.trim().toLowerCase() : '', typeof c.merge_into === 'string' ? c.merge_into.trim() : '', byId, partly);
     if (p.refused) { dropped.push({ id: label, why: p.refused }); return; }
     seen.add(row.id);
     candidates.push({ id: row.id, title: row.title, where: row.where, verdict: p.verdict, words: p.words, evidence: evidence.slice(0, 3), why: oneLine(c.why, 500) });
@@ -223,7 +257,7 @@ export function render({ day, versions, from, notes, rows, result, matching, lat
   else if (notes.status === 'nothing-new') out.push(`No newer Claude Code version to compare: ${notes.detail}.`, '');
   if (notes.entries.length) {
     if (matching.state === 'failed') out.push(`**The matching failed: ${matching.detail}.** No row was judged; the notes and rows are in the files named under Sources.`, '');
-    else if (matching.state === 'not-run') out.push(`No matching was done in this run, so no row is proposed for change below. To get proposals, run again with --with-model (Claude), or give ${bundleFiles.prompt} to any AI and pass its JSON answer with --reply.`, '');
+    else if (matching.state === 'not-run') out.push(`No matching was done in this run, so no row is proposed for change below. To get proposals, run again with --with-model (Claude), or give ${bundleFiles.prompt} to any AI and pass its JSON answer with --reply; a second run is saved beside this list, not over it. Rows are not marked as checked from a list with no matching.`, '');
     else if (!result.candidates.length) out.push(`No release note in this range bears on any of the ${rows.length} rows that were compared.`, '');
   }
   let n = 0;
@@ -265,6 +299,14 @@ export function outsideRepo(dir, root) {
   if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) throw new Error(`${dir} is inside the repo; the list is written only under ~/.bob/default-watch`);
 }
 
+/** The first name for a day's list that no earlier run has taken: <day>, then <day>-2, <day>-3, … */
+export function freeName(dir, day) {
+  const taken = (n) => ['md', 'bundle.json', 'prompt.md'].some((ext) => existsSync(join(dir, `${n}.${ext}`)));
+  if (!taken(day)) return day;
+  for (let i = 2; ; i += 1) if (!taken(`${day}-${i}`)) return `${day}-${i}`;
+}
+export const LIST_NAME = /^\d{4}-\d{2}-\d{2}(?:-\d+)?$/;
+
 const save = (file, text) => { writeFileSync(`${file}.tmp`, text, { mode: 0o600 }); renameSync(`${file}.tmp`, file); chmodSync(file, 0o600); };
 
 async function review({ root, home, argv, now, tool, claude, print, warn }) {
@@ -280,7 +322,9 @@ async function review({ root, home, argv, now, tool, claude, print, warn }) {
   const from = opt('--from') ?? olds[0] ?? '';
   const notes = readNotes({ file: notesFile(home), from, to: versions.claude_code });
   const dir = outDir(home);
-  const bundleFiles = { bundle: join(dir, `${day}.bundle.json`), prompt: join(dir, `${day}.prompt.md`) };
+  // An earlier list of the same day is never replaced: the owner may have ticked it.
+  const name = freeName(dir, day);
+  const bundleFiles = { bundle: join(dir, `${name}.bundle.json`), prompt: join(dir, `${name}.prompt.md`) };
   let result = { candidates: [], dropped: [] };
   let matching = { state: notes.entries.length ? 'not-run' : 'skipped', detail: '' };
   const prompt = notes.entries.length ? promptFor({ entries: notes.entries, rows }) : '';
@@ -297,15 +341,15 @@ async function review({ root, home, argv, now, tool, claude, print, warn }) {
         text = r.result;
         matching = { state: 'model', detail: `${s.model}, ${s.effort} effort` };
       }
-      result = validate(readReply(text), { entries: notes.entries, rows, allRows: record.rows });
+      result = validate(readReply(text), { entries: notes.entries, rows, allRows: record.rows, partly: partlyEnforced(record.rows, ruleIndex(root)) });
     } catch (e) { matching = { state: 'failed', detail: oneLine(e?.message ?? e, 300) }; result = { candidates: [], dropped: [] }; }
   }
   const late = overdue(record.rows, day);
-  const file = join(dir, `${day}.md`);
+  const file = join(dir, `${name}.md`);
   try {
     outsideRepo(dir, root);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    save(bundleFiles.bundle, `${JSON.stringify({ day, versions, from, notes: { status: notes.status, detail: notes.detail, entries: notes.entries }, rowIds: rows.map((r) => r.id), matching, result }, null, 1)}\n`);
+    save(bundleFiles.bundle, `${JSON.stringify({ day, name, versions, from, notes: { status: notes.status, detail: notes.detail, entries: notes.entries }, rowIds: rows.map((r) => r.id), matching, result }, null, 1)}\n`);
     if (prompt) save(bundleFiles.prompt, prompt); else bundleFiles.prompt = '';
     save(file, render({ day, versions, from, notes, rows, result, matching, late, codexFrom: record.baseline.codex, bundleFiles }));
   } catch (e) { warn(`default-watch: could not save the list: ${e.message}`); return 2; }
@@ -316,20 +360,40 @@ async function review({ root, home, argv, now, tool, claude, print, warn }) {
 }
 
 // ── --mark-checked ───────────────────────────────────────────────────────────────────────────────────────────────
-/** Stamps the rows a review covered. Only `checked` changes; a review that could not read the notes stamps nothing. */
+/**
+ * Stamps the rows a review compared. Only `checked` changes. Honesty rule 5: a release whose notes were not compared
+ * with a row is never recorded as checked for it. So nothing is stamped when the notes were not read in full, or when
+ * notes were there and no matching ran (none asked for, or it failed); and a row is stamped only when the review's
+ * range started at or before that row's own last check (a later --from skipped notes the row has never been compared
+ * with). → { record, stamped, skipped: [ids] }
+ */
 export function markChecked(record, bundle) {
-  if (!['read', 'nothing-new'].includes(bundle?.notes?.status)) throw new Error(`the review of ${bundle?.day ?? 'that day'} could not read the release notes in full, so its rows were not checked`);
-  if (!bundle.versions?.claude_code) throw new Error('that review did not know the installed Claude Code version');
+  const which = bundle?.name ?? bundle?.day ?? 'that day';
+  if (!['read', 'nothing-new'].includes(bundle?.notes?.status)) throw new Error(`the review ${which} could not read the release notes in full, so its rows were not checked`);
+  const to = bundle.versions?.claude_code;
+  if (!to) throw new Error('that review did not know the installed Claude Code version');
+  const hadNotes = (bundle.notes.entries ?? []).length > 0;
+  const state = bundle.matching?.state;
+  if (hadNotes && !['model', 'reply'].includes(state)) {
+    throw new Error(`the review ${which} ${state === 'failed' ? 'tried to match the release notes to the rows and failed' : 'did no matching of the release notes to the rows'}, so no row was compared with those releases and none is marked as checked. Run --review --with-model (or --reply) and mark that list`);
+  }
   const ids = new Set(bundle.rowIds ?? []);
+  const from = bundle.from ?? '';
+  const skipped = [];
   let n = 0;
   const rows = record.rows.map((r) => {
     if (!ids.has(r.id) || r.status === 'retired') return r;
+    const last = lastChecked(r, record.baseline, 'claude_code');
+    // Already at or past the reviewed version: nothing to stamp. Never checked, or last checked before the range's
+    // start: the review did not read every release since, so the row stays as it is.
+    if (last && compareVersions(last, to) >= 0) return r;
+    if (from && (!last || compareVersions(last, from) < 0)) { skipped.push(r.id); return r; }
     n += 1;
     // codex: the version installed at that review. Its release notes are not read yet, so this records what was
     // installed, not a check of Codex.
-    return { ...r, checked: { claude_code: bundle.versions.claude_code, model: r.checked?.model ?? '', codex: bundle.versions.codex || r.checked?.codex || '', date: bundle.day } };
+    return { ...r, checked: { claude_code: to, model: r.checked?.model ?? '', codex: bundle.versions.codex || r.checked?.codex || '', date: bundle.day } };
   });
-  return { record: { ...record, rows }, stamped: n };
+  return { record: { ...record, rows }, stamped: n, skipped };
 }
 
 export async function run({ argv = [], home = homedir(), now = new Date(), tool = realTool, claude = (args, o) => runCmd('claude', args, { ...o, env: process.env }), print = console.log, warn = console.error } = {}) {
@@ -347,17 +411,18 @@ export async function run({ argv = [], home = homedir(), now = new Date(), tool 
   if (argv.includes('--mark-checked')) {
     const day = opt('--mark-checked');
     try {
-      if (!ISO_DAY.test(day ?? '')) throw new Error('--mark-checked takes the date of a review, YYYY-MM-DD');
+      if (!LIST_NAME.test(day ?? '')) throw new Error('--mark-checked takes the name of a review list without .md: YYYY-MM-DD, or YYYY-MM-DD-2 for a second one that day');
       const file = join(outDir(home), `${day}.bundle.json`);
       if (!existsSync(file)) throw new Error(`there is no review of ${day} (${file})`);
-      const { record, stamped } = markChecked(load(root), JSON.parse(readFileSync(file, 'utf8')));
-      writeFileSync(join(root, FILE), write(record));
-      print(`default-watch: ${stamped} row${stamped === 1 ? '' : 's'} stamped as checked on ${day}, in ${FILE} only. Open a pull request for it.`);
+      const { record, stamped, skipped } = markChecked(load(root), JSON.parse(readFileSync(file, 'utf8')));
+      if (stamped) writeFileSync(join(root, FILE), write(record));
+      print(`default-watch: ${stamped} row${stamped === 1 ? '' : 's'} stamped as checked by the review ${day}, in ${FILE} only.${stamped ? ' Open a pull request for it.' : ''}`);
+      if (skipped.length) warn(`default-watch: ${skipped.length} row${skipped.length === 1 ? ' was' : 's were'} NOT stamped: that review started after ${skipped.length === 1 ? 'its' : 'their'} last check, so earlier releases were never compared with ${skipped.length === 1 ? 'it' : 'them'} (${skipped.slice(0, 8).join(', ')}${skipped.length > 8 ? ', …' : ''}). Run --review without --from.`);
       return 0;
     } catch (e) { warn(`default-watch: ${e.message}`); return 2; }
   }
-  warn('usage: default-watch.mjs --status | --review [--with-model] [--reply FILE] [--from X.Y.Z] [--model M] [--effort E] | --mark-checked YYYY-MM-DD   (all take [--root DIR])');
+  warn('usage: default-watch.mjs --status | --review [--with-model] [--reply FILE] [--from X.Y.Z] [--model M] [--effort E] | --mark-checked NAME   (all take [--root DIR])');
   return 2;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) run({ argv: process.argv.slice(2) }).then((code) => { process.exitCode = code; }, (e) => { console.error(`default-watch: ${e?.message ?? e}`); process.exitCode = 2; });
+if (isMain(import.meta.url)) run({ argv: process.argv.slice(2) }).then((code) => { process.exitCode = code; }, (e) => { console.error(`default-watch: ${e?.message ?? e}`); process.exitCode = 2; });

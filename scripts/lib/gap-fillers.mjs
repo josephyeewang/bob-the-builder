@@ -9,8 +9,9 @@
 // The record is read with the Blueprint's strict YAML reader (scripts/blueprint/yaml-lite.mjs), so it must stay inside
 // that reader's subset; write() below only produces that subset.
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseYaml } from '../blueprint/yaml-lite.mjs';
 import { readIndex, ruleBodies } from '../../orchestrate/native/measures/rule-tags.mjs';
 
@@ -25,6 +26,15 @@ export const MAX_RECHECK_DAYS = 90;
 export const FIELD_ORDER = Object.freeze(['id', 'kind', 'where', 'title', 'class', 'gap', 'default_signal', 'probe', 'judged_on',
   'recheck_by', 'checked', 'probe_results', 'last_verdict', 'backstop', 'status', 'retired', 'note']);
 const CHECKED_ORDER = Object.freeze(['claude_code', 'model', 'codex', 'date']);
+
+/**
+ * Was this file started as a command? The started path is resolved through any link first, as Node resolves the
+ * file it runs: compared unresolved, a script started through a linked path would do nothing and exit 0.
+ */
+export function isMain(metaUrl, argv1 = process.argv[1]) {
+  if (!argv1) return false;
+  try { return metaUrl === pathToFileURL(realpathSync(argv1)).href; } catch { return false; }
+}
 
 export const emptyChecked = () => ({ claude_code: '', model: '', codex: '', date: '' });
 

@@ -3,12 +3,13 @@
 // Run: node --test scripts/gap-record.test.mjs   (no network, no model; a made-up Bob folder in a temp folder)
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { FILE, compareVersions, load, read, recheckDateIn, versionIn, write } from './lib/gap-fillers.mjs';
+import { FILE, compareVersions, isMain, load, read, recheckDateIn, versionIn, write } from './lib/gap-fillers.mjs';
 import { check, run as runCheck } from './gap-record-check.mjs';
 import { run as runSeed, seed, wanted } from './gap-seed.mjs';
 
@@ -334,4 +335,36 @@ test('Bob\'s own record: the seed has nothing to add, and the check passes', () 
   assert.equal(runCheck({ argv: ['--root', BOB], ...said }), 0, said.out.join('\n'));
   assert.equal(readFileSync(join(BOB, FILE), 'utf8'), before);
   assert.equal(write(read(before)), before, 'the record is in the form the writer produces');
+});
+
+test('started through a linked path, each script still runs (it does not exit 0 having done nothing)', () => {
+  const root = fixture();
+  const links = mkdtempSync(join(tmpdir(), 'gap-links-'));
+  try {
+    // A linked folder on the way to the script, and a link to the script itself.
+    symlinkSync(join(BOB, 'scripts'), join(links, 'tools'));
+    const viaFolder = (rel, args) => spawnSync(process.execPath, [join(links, 'tools', rel), ...args], { encoding: 'utf8', timeout: 60_000 });
+    const check = viaFolder('gap-record-check.mjs', ['--root', root]);
+    assert.equal(check.status, 1, 'no record in the folder: a failure, not a silent 0');
+    assert.match(check.stderr, /gap-fillers\.yaml does not exist/);
+    const seeded = viaFolder('gap-seed.mjs', ['--root', root, '--dry-run']);
+    assert.equal(seeded.status, 0);
+    assert.match(seeded.stdout, /^gap-seed: 10 rows added/);
+    const watch = viaFolder('default-watch.mjs', []);
+    assert.equal(watch.status, 2);
+    assert.match(watch.stderr, /^usage: default-watch\.mjs/);
+    const probe = viaFolder('probes/three-callers.mjs', ['--control']);
+    assert.equal(probe.status, 0);
+    assert.match(probe.stdout, /^three-callers control: held/);
+    symlinkSync(join(BOB, 'scripts', 'gap-record-check.mjs'), join(links, 'check-link.mjs'));
+    const viaFile = spawnSync(process.execPath, [join(links, 'check-link.mjs'), '--root', root], { encoding: 'utf8', timeout: 60_000 });
+    assert.equal(viaFile.status, 1);
+    // The helper itself: a linked path to the same file counts; another file, a missing one and no path do not.
+    const url = new URL('./gap-record-check.mjs', import.meta.url).href;
+    assert.equal(isMain(url, join(links, 'tools', 'gap-record-check.mjs')), true);
+    assert.equal(isMain(url, join(links, 'check-link.mjs')), true);
+    assert.equal(isMain(url, join(BOB, 'scripts', 'gap-seed.mjs')), false);
+    assert.equal(isMain(url, join(links, 'no-such-file.mjs')), false);
+    assert.equal(isMain(url, undefined), false);
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(links, { recursive: true, force: true }); }
 });
