@@ -31,10 +31,12 @@ objectives:
     promise: "A non-engineer finishes a build end to end without an engineer's help."
     target: "yes (qualitative)"
     measured_by: "users' own reports through the PR-back channel; the author is the only verified case so far"
-  # O6 to O11: the five things the owner said ORCHESTRATE must do (D-051), each following the matching pillar of the
-  # owner's ORCHESTRATE design (its eight pillars, decided 28 Oct 2026, with the targets the owner has since dropped
-  # left out; D-054). The fifth promise names three pillars, so it is three objectives: Learning (O10), the maximizer
-  # (O9) and the minimizer (O11). Every open roadmap row names the objective it serves (serves:), or safety or
+  # O6 to O11: the six things ORCHESTRATE does (what ORCHESTRATE is: orchestrate/README.md). How the counts fit: the
+  # owner named five promises on 16 Dec 2026 (D-051): any AI (O6), one front door (O7), one live Blueprint (O8), keep
+  # going (O9), and a fifth that covers learning (O10), the maximizer (O9, with keep going) and the minimizer (O11).
+  # That makes six objectives. With the two guard rails, safety and quality, they are the eight pillars of the owner's
+  # ORCHESTRATE design (decided 28 Oct 2026); each objective follows its pillar, with the targets the owner has since
+  # dropped left out (D-054). Every open roadmap row names the objective it serves (serves:), or safety or
   # quality; a row that serves none is a side quest and needs the owner's yes (D-052). Each "measured by" names the
   # script that measures it today, or says plainly that nothing does yet and what would.
   - id: O6
@@ -69,9 +71,9 @@ objectives:
     measured_by: "node orchestrate/native/measures/usage.mjs, shown as the Minimizer section of measures/scorecard.mjs (weekly with --light, monthly by default), counts from every project's local Claude Code and Codex chat records, usage fields only: the share of calls above 300k tokens of conversation, overall, in the owner's own tabs and in helpers; calls by model and effort, with any helper off the model its type expects flagged (building and correctness types the main model, a writer Sonnet, a scout Haiku), and correctness work (helper types named review, audit or verify) with its share at high effort; workers past 300k that never compacted, and those that compacted later; and runs whose usage cannot be read, counted as failed attempts (usage.test.mjs). It measures; it does not pace. Not measured yet: status-only replies at low effort; the owner's tabs past 250k without compaction (the share over 300k is counted, not the 250k point, and compaction is left to the tool's automatic setting); lead or thinking tabs past 250k or 400k; a worker compacted twice without a split; usage per card rather than per run, and correctness work run headless or by a general helper such as bob-helper, which is told apart from other work only by its type"
 # true: an open row (planned or building) with no serves: fails schema-check.mjs, instead of a warning (D-052).
 rows_must_serve: true
-# The ladder (D-057): when two of the owner's eight design pillars pull against each other, the higher one wins. The
-# order is the owner's (decided 28 Oct 2026): safety, quality, one truth, one door, learning, maximizer, minimizer,
-# anywhere. Safety and quality stay light (D-051) but still rank first. O1 to O5 are Bob's method metrics, not pillars,
+# The ladder (D-057): the eight pillars in order, which are the two guard rails and then the six objectives O6 to O11.
+# When two pull against each other, the higher one wins. The order is the owner's (decided 28 Oct 2026): safety,
+# quality, one truth (O8), one door (O7), learning (O10), maximizer (O9), minimizer (O11), anywhere (O6). Safety and quality stay light (D-051) but still rank first. O1 to O5 are Bob's method metrics, not pillars,
 # so they are not on it.
 ladder:
   - id: safety

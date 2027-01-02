@@ -48,6 +48,16 @@
 - **EVOLVE mode** — Add features or change an existing product. Classified Small/Medium/Large; the bigger the change, the more of the build discipline applies.
 - **Light / Standard / Heavy track** — Project complexity tier set at intake. Light skips Behavioral Core and some adversarial reviews; Heavy adds mandatory deploy verification per phase and second-model review at every gate.
 
+### Coordination (ORCHESTRATE, Rules 34 and 35)
+
+- **ORCHESTRATE** — The part of Bob that coordinates the AI's work on a project for an owner who does not write code: one tab plans the work, splits it across helpers, has every change reviewed, merges it and keeps the Blueprint up to date. It is not a mode and does not run the product. Its one definition is in [`orchestrate/README.md`](../orchestrate/README.md).
+- **Front door** — The one tab the owner talks to in a project; it coordinates every other tab and helper, and is the only one that merges or asks the owner for an approval (Rule 35). Also called the main tab; "coordinator" in older text.
+- **Helper** — An AI sub-session the front door starts to build one card in its own copy of the code; it opens one pull request and stops (Rule 34). Also called "worker" or "sub-agent".
+- **Card** — One piece of work small enough for one helper: its goal, the files it may touch and its "done when". Each card becomes one pull request.
+- **Stream** — One line of work named for its outcome in the owner's words (seven at most per project), listed in `.bob/streams.md`; every open piece of work sits in exactly one.
+- **Board** — The front door's status report across all streams, always in the same order: what waits on the owner first, then each stream.
+- **Ready list** — The roadmap rows that can be started now, ranked as the Blueprint ranks them, with which can run side by side (`orchestrate/native/next/ready.mjs`); the front door starts work from it.
+
 ### Narration (v2.3)
 
 - **Narrator Mode** — Default-on for NEW mode. Claude announces what's about to happen, why now, what the user will be asked, and what "done" looks like. Show progress at every step entry. Summarize at every step completion. Catch confusion signals.

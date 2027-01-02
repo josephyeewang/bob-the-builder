@@ -1,5 +1,7 @@
 # Lanes: who builds which folder
 
+**Parked history, with one part still in force.** This file set out who built which folder of the earlier engine (`modules/`, `setup/`, `wiring/`) and of the AO layer (`ao/`). That engine and layer are parked: kept, not run. What runs today is `native/`, plus the pieces it reuses: the helper rules (`ao/rules/`), the reviewer (`ao/review/`), the roadmap-row writer (`ao/blueprint/`) and single files it imports from `ao/gate/`, `modules/` and `shared/`. Still in force: a folder has one writer at a time, and the ORCHESTRATE lead owns all of `orchestrate/` (`AGENTS.md`, "Who changes what"). What ORCHESTRATE is and where each part lives: [`README.md`](README.md).
+
 **20 Nov 2026: the lanes' targets change; the folder owners do not.** Until now every lane worked on milestones of the safety-rails phase (0b), so building in parallel sped up safety, not what the owner uses. From now on the lanes build four tracks, on the plain test product first:
 
 | Track | What it delivers | Modules |
