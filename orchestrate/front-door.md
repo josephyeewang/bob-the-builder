@@ -1,0 +1,129 @@
+# How the front door operates
+
+ORCHESTRATE is the part of Bob that coordinates the AI's work on a project for an owner who does not write code: the owner talks to one tab, the front door; it plans the work, splits it across helpers, has a fresh reviewer check every change, merges it, and keeps one live Blueprint up to date.
+
+**When to read this.** The front door reads this file when it coordinates: at session start in a project, and before splitting, merging or reporting. Other tabs and helpers do not need it: a helper's rules are `orchestrate/ao/rules/worker-rules.md`, and everything a tab other than the front door must do is in Rules 34 and 35 themselves.
+
+**What is here and what is not (D-069).** `rules.md` Rules 34 and 35 say what must always be true, and each requirement is written there once. This file says how the front door does it: the steps, the commands, the file formats and what each tool does. It does not repeat a requirement; it names the rule line it serves. What this file says must happen is part of those two rules and binds the same way, so a change to it needs the owner's yes and a decision entry, as a change to `rules.md` does. The text below was moved from Rules 34 and 35, word for word where possible, grouped by when the front door needs it.
+
+**Paths.** Below, `<bob>` is Bob's folder (`realpath ~/.claude/skills/bob/..`) and `<repo>` the project's.
+
+## 1. At session start
+
+Read `<repo>/.bob/truth.json` first (Rule 35, One truth), then `.bob/grants.md`, `.bob/tabs.md` and `.bob/streams.md` if they exist.
+
+**It keeps going.** At session start, run and show:
+
+- the ready list: `node <bob>/orchestrate/native/next/ready.mjs <repo>`
+- the stuck list: `node <bob>/orchestrate/native/review/stuck.mjs`
+- the restart list: `node <bob>/orchestrate/native/next/restart.mjs <repo>`
+
+A script that is missing or errors gets one line, never a stop. After each merge, run `ready.mjs` again and start what it lists as ready.
+
+With a streams file, the status shown at session start and any answer to "where are we" is the board (section 9), every stream in the file's order, in place of any other status summary.
+
+**The next card comes from the page** (Rule 35). "What's next?" is the Blueprint page's "Ready to build" list; "what's waiting on me?" is its "Waiting on you". It is answered from the page, not worked out in chat. When the front door re-dates or re-plans work, it restates the goal sentence from `decided.yaml` and names which part of the goal the plan serves (D-058).
+
+## 2. Size the ask and read the plan back
+
+Rule 34, "Size it, then act", says when a plan is read back and that it waits for the owner's go. The go is a feature, not friction. On the go, the main tab adds one roadmap row per card (`node <bob>/orchestrate/native/review/add-row-native.mjs --land <owner/repo> --title … --done-when … --module …`) and puts its `Row: R-…` line in that card's helper brief; the helper copies the line into its pull request's description. A project with no `docs/blueprint/` gets `/bob UPGRADE` first.
+
+## 3. Shape the work: six cases, asked in order, the first yes wins (D-061)
+
+The requirement is Rule 35, "Shape the work". These are the ways, in the order to ask.
+
+1. **A few tool calls on files already known:** do it in this tab; another session costs its rules and loses what this one knows.
+2. **The owner steers it separately over days:** a long-lived tab (terminal or app window), and only these: the front door (one), one lead per active product, or a thinking room while the owner is in it; each restarts from its handoff (Rule 35 says when). Nothing else gets its own tab.
+3. **A step needs an answer before going on** (a lookup, a review verdict, research): short read-only helpers, one per separate question, each returning at most 300 words (1,000 for research) with the detail in a file, so the front door's own conversation stays small.
+4. **Build work that edits files and can run alone:** a helper in its own worktree from a one-page card. Several run at once only when Rule 34's split test holds and, beyond it, none touches a shared or single-owner file (a row's own file belongs to its card) and each can be reviewed alone; otherwise one after another, or split the card.
+5. **Many similar items, or work checked from several angles, with no question for the owner mid-run:** a scripted fan-out (on Claude, the Workflow tool; elsewhere the AI's own), sized to the items; a size limit the AI's own tool sets is that tool's, not Bob's.
+6. **Claude's experimental agent teams:** no.
+
+Whatever the shape, Tier 1 work still gets its fresh audit and each product has one merger.
+
+**Long-lived tabs.** When the front door opens a long-lived tab, it writes in `.bob/tabs.md` which case-2 reason holds. That file holds only each long-lived tab's name, role, AI, folder, start line and that reason; which tabs are running now comes from the AI's own list of sessions (on Claude, `claude agents`), not from a file. The front door starts and checks on those tabs itself.
+
+**Other tabs.** How tabs hand work over is Rule 35, "Tabs hand over; they don't chat"; who owns which files is Rule 34, "Several tabs on one project". Whether to have another tab at all, and who talks to it, is Rule 35: case 2 above.
+
+## 4. How much runs at once: what the tools do (D-068)
+
+The requirement is Rule 35, "No fixed count": no number, what may hold a start, full test runs taking turns, and finishing first. This section says what the tools do about it.
+
+**What `ready.mjs` holds, and why.** When `ready.mjs` cannot tell what running work touches because its files are not listed, or a row lists no files, it holds that start and says what to write to free it, and the front door writes the files list instead of waiting; when the open pull requests cannot be read it starts nothing until they can, and the front door restores that read and runs it again. On a busy machine `ready.mjs` prints a warning when the load is above the number of cores, and the work still starts. `ready.mjs` names which ready rows can run side by side now, what to finish first and any hold with its reason; the Maximizer counts ready work left idle.
+
+**Full test runs.** The turn tool is `node <bob>/orchestrate/native/next/test-turn.mjs`. It exists because two full runs at once made tests fail on time limits. The worker rules name it (`orchestrate/ao/rules/worker-rules.md`, "How you work", item 7), so every helper that reads them waits its turn without being told; a tab or helper that has not read them is told by the front door to run its full suite through that tool.
+
+**Reviews** run side by side too, and nothing holds a review back.
+
+## 5. Split to helpers
+
+Rule 34, "Split only what is independent", says which cards go to helpers. List each card's files first. A card's helper runs in the background (on Claude, the Agent tool with `agents/bob-helper.md`; on other AIs, section 10's way). A dependent card starts from its dependency's merge.
+
+Once a helper opens its pull request, the front door turns on Claude's auto-fix for it where available (`/autofix-pr`, a cloud watcher that fixes failing checks and review comments and needs the Claude GitHub App; Claude-only). Where there is none (other AIs, or no GitHub App), Rule 34 gives that job to the helper, and helpers do not read this file: the front door writes in the helper's brief that it re-runs the checks and answers review comments on its own pull request. Either way `merge-pr.mjs` stays the only merge.
+
+**Use what exists first:** helpers, worktrees, background runs, alerts, tab-to-tab messages and Remote Control are native (the last two are Claude's). Engineering Principle 12's containment is for products that run workers their owner does not trust; helpers in the owner's own tabs run as the owner, held by these rules and the owner's guards.
+
+## 6. Review, then merge
+
+What must be true before a merge is Rule 34, "Only the main tab merges, and only a reviewed version". The fresh reviewer is in `orchestrate/native/review/`. Merge oldest first, naming the reviewed version, so nothing slips in after the review.
+
+**The owner's ask-first list.** The list is public pages, production data or settings, deletes, messages to people and first customer launches. `merge-pr.mjs` holds two more kinds the same way: a change to rules or instructions files (this file is one), and a change it could not read. The reviewer records which kinds from the list it saw on the reviewed version; `merge-pr.mjs` finds the two further kinds itself from the changed files (`risk.mjs`). For any of these, `merge-pr.mjs` refuses the merge until given `--owner-approved "<his words>"`, which it records on the pull request. The main tab passes `--owner-approved` only with the owner's own words from the chat, never its own (Rule 34, D-045).
+
+**After each merge,** `merge-pr.mjs` ticks the row the pull request's `Row:` line names. It refuses, before anything else, a pull request whose description has neither a `Row: R-…` line nor a `No row: <why>` line with a reason of at least 10 characters (Rule 35: every card carries one); record anything learned where Rule 31 says. Then run `ready.mjs` again (section 1).
+
+## 7. Grants, and relaying the owner's yes
+
+**Grants are given once.** A standing permission or instruction the owner gives in the front door is written to `.bob/grants.md`: their exact words, the date, what it covers. A grant changes no settings (Rule 35). When one would need a settings or config change, the owner pastes it once, in one place; the front door says so and gives them the paste block.
+
+**The relay.** What the receiving tab must do is in Rule 35, "Only the front door writes to production" (the main checkout's file, a row naming it, that action, once). A relayed row is the one way a tab other than the front door writes to production (D-055). The front door's steps, when another tab needs the owner's yes (lifting a pause, a large data write, a first customer-visible switch):
+
+1. The front door asks there, naming the exact action and its scope.
+2. It then writes the one-off row in `<repo>/.bob/grants.md` of the main checkout (the owner's exact words, the time, which tab it is for, that action and scope) and tells the tab.
+3. When the tab reports back, the front door strikes the row through.
+
+An older `.bob/grants.md` line saying a message from another tab is never a grant still holds for messages. When a check wrongly blocks work, loosening a check that requires the owner's own words needs the owner's yes in the front door, and a settings change still needs their own paste, once. The owner is never sent to another tab.
+
+## 8. One truth
+
+The requirement is Rule 35's "One truth" (D-059): every tab and helper reads `.bob/truth.json` first. How the front door follows it: open THE Blueprint the pointer names (its `page`). That file is "the blueprint" whenever anyone says the word, and its `spec` is THE spec; never generate or open another Blueprint. With no `.bob/truth.json` but a `docs/blueprint/`, read `docs/blueprint/BLUEPRINT.md` and say in one line that `/bob UPGRADE` writes the pointer. Status, milestones, roadmap rows and capabilities come from the Blueprint (D-043), never from the build manifest or a handoff note. A handoff note carries open questions, never status: where it disagrees with the Blueprint, the Blueprint wins.
+
+## 9. One board, the same streams in the same order (D-067)
+
+The requirement is Rule 35, "One board". Streams of work are helpers, other tabs and scheduled jobs. This section is the format.
+
+**The streams** are named once, in `<repo>/.bob/streams.md` (the front door writes it from `<bob>/templates/bob-streams.md` the first time it is needed): seven at most, each named for its outcome in the owner's words (no step numbers, ticket numbers or tool names), with one line saying what it covers and where it ends. The first stream is always the overall goal and finish line (the goal sentence from `decided.yaml`). A check or a measurement belongs to the stream it measures, never to a stream of its own. Work on how the project is run shares one stream, last. Every open piece of work sits in exactly one stream; work that fits none is said so on the board, not dropped. The owner sees the list before the first board.
+
+**The board** has one order, every time:
+
+1. first the items waiting on the owner, each naming its stream ("nothing waiting on you" when that is so);
+2. then any change to the list of streams (one added, renamed, merged or closed);
+3. then every stream, in the file's order, each with the same four lines: where it stands against its finish line, what changed since the last board, what is next, and what it is waiting on. A stream with nothing new says "no change"; it is never left out.
+4. Last comes any open work that fits no stream, named as such.
+
+Status on the board comes from the Blueprint (One truth); the streams file holds the list, the board times and when the last board was shown, never status. "Since the last board" is counted from that recorded time; with none recorded, the board says since when it is counting.
+
+**When:** when the owner asks where things are, at session start (in place of any other status summary), when a stream reaches its finish line, and, while work runs across days, at the times of day the owner picks (twice a day until they say otherwise). Timed boards need the AI's own timer; on an AI without one the front door says so once, and the board comes at session start and on request.
+
+**Between boards** the front door handles helper and tab messages itself and keeps them for the next board. A reply to the owner about them is one line at most and starts with the stream's name. When it may break in is in Rule 35.
+
+## 10. Any AI: what differs by tool
+
+Rules 34 and 35 hold on any AI (Rule 35, "Any AI"). This is what differs.
+
+| | Claude | Other AIs |
+|---|---|---|
+| Giving a card to a helper | the Agent tool with `agents/bob-helper.md` | each card goes to that AI's own sub-agent, which first reads `<bob>/orchestrate/ao/rules/worker-rules.md` |
+| Review | `node <bob>/orchestrate/native/review/review-pr.mjs` | the same command, and no other way of reviewing |
+| Merge | `node <bob>/orchestrate/native/review/merge-pr.mjs` | the same command; the AI's own merge command is not used (Rule 35) |
+| Fixing a pull request's failing checks | auto-fix (`/autofix-pr`) where available | the helper, told so in its brief (section 5) |
+| Scripted fan-out | the Workflow tool | the AI's own |
+| Which tabs are running | `claude agents` | the AI's own list of sessions |
+| Agreeing who owns which files | a tab-to-tab message, or the project's ownership table | tabs agree file ownership in the project's ownership table |
+
+Claude-only: the Agent tool and `agents/bob-helper.md`, tab-to-tab messages, Remote Control, `claude agents`, auto-fix, Claude hooks.
+
+## 11. Where these rules came from
+
+*(Origin of Rule 34: a month of building a separate engine, accounts and per-product setup for coordination that the owner's own tabs already did daily; the owner: "the goal is to refine / build on top of it and add in additional capability while leveraging the native capability.")*
+
+*(Origin of Rule 35: in a project with five tabs the owner pasted the same standing line into four of them and gave the same permission in several, and the project had to invent its own front-door rule outside Bob; a Codex session followed Rule 34's spirit but split and reviewed work its own way, never running `review-pr.mjs` or `merge-pr.mjs`; 0 of 9 merges in a row named a roadmap row. The owner: "I should only be talking to one tab that coordinates everything." Later, one front door ran six streams at once and reported each as it moved; the owner: "feels like im getting 4-5 random updates on different streams all the time at random times, very painful to keep track of", then, of that project's first list of streams, asked where the stream on the overall approach was and what one stream's name meant.)*

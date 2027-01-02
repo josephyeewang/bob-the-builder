@@ -5,7 +5,8 @@
 // there leaves the next reader with the rule and no reason, and nothing checked it: a fresh pillar audit found rule
 // edits that skipped the log.
 //
-// WHAT. It compares the change with a base commit. When the change touches rules.md, agents/bob-helper.md or the rule
+// WHAT. It compares the change with a base commit. When the change touches rules.md, agents/bob-helper.md,
+// orchestrate/front-door.md (part of Rules 34 and 35 since D-069) or the rule
 // index in build-protocol-core.md (its "| <n> | ... |" rows; other edits to that file do not count), decision-log.md
 // must gain a new decision heading ("## D-<n>" or "### D-<n>") whose ID the base's log does not already have. It reads
 // committed history only (base...HEAD), as CI sees the pull request.
@@ -52,7 +53,9 @@ if (!base) {
 if (tryGit('rev-parse', '--verify', '--quiet', `${base}^{commit}`) === null) stop(2, `the base ${base} is not a commit here`);
 
 const changed = git('diff', '--name-only', `${base}...HEAD`).split('\n').filter(Boolean);
-const ruleFiles = changed.filter((f) => f === 'rules.md' || f === 'agents/bob-helper.md');
+// orchestrate/front-door.md is part of Rules 34 and 35 (D-069): it holds how the front door follows them.
+const RULE_FILES = ['rules.md', 'agents/bob-helper.md', 'orchestrate/front-door.md'];
+const ruleFiles = changed.filter((f) => RULE_FILES.includes(f));
 // The rule index: the core's "| <n> | ... |" rows. A changed row shows as an added or removed line in the diff.
 const indexRow = /^[+-]\| *\d+ *\|/;
 if (changed.includes('build-protocol-core.md')) {
