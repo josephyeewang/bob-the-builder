@@ -11,8 +11,8 @@
 
 ## The rules (the loop check enforces the mechanical ones)
 
-1. **One coordinator.** Exactly one session — named in the header below — owns this list, assigns work, and is the
-   **only** session that merges pull requests (Bob Rule 34). Who may write to production, what the other sessions may
+1. **The front door owns this list.** Exactly one session, the project's front door (Bob Rule 35), named in the
+   header below, owns this list, assigns work, and is the **only** session that merges pull requests (Bob Rule 34). Who may write to production, what the other sessions may
    do and a refused write never being re-routed are Bob Rule 35, "Only the front door writes to production", which
    names the one exception.
 2. **Every finding gets a home in the same change.** An audit, review or overnight run is not done until each finding
@@ -23,15 +23,15 @@
    in Next action) · `closed` (has its proof). Nothing else — "in progress", "blocked", "done?" make the list
    uncountable.
 5. **Unique IDs, never reused.** `L-001`, `L-002`, … in order. A closed row keeps its ID; a new item gets the next one.
-   When two sessions add rows at once, the coordinator renumbers the later one before merging.
+   When two sessions add rows at once, the front door renumbers the later one before merging.
 6. **One row ≤ ~600 bytes.** One line each: what, who, next step, when. Detail goes in a linked note or the pull
    request. A long row is a row nobody reads, and a list of long rows stops being a list.
-7. **Archive.** Closed rows older than two weeks move to `docs/open-loops-archive.md` at the coordinator's weekly
+7. **Archive.** Closed rows older than two weeks move to `docs/open-loops-archive.md` at the front door's weekly
    pass, so the live list shows what is live.
 8. **Re-read before you report.** Before telling the owner what they still owe, re-read this list — never answer from
    memory; it may have been closed an hour ago in another session.
 
-**Coordinator:** {session name, e.g. "coordinator tab"} · **Last pass:** {YYYY-MM-DD}
+**Front door:** {session name, e.g. "front door tab"} · **Last pass:** {YYYY-MM-DD}
 
 ## Open loops
 

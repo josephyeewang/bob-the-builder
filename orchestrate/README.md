@@ -26,7 +26,7 @@ The promise, target and measure of each are objectives O6 to O11 in [`docs/bluep
    - When the Claude reviewer can't run, a second AI reviews with the same checklist; after a restart, the work that was in flight is listed to pick up.
 
 The two guard rails, kept light (D-051):
-- **Safety.** A fresh review before every merge; the owner's own yes before production changes, deletes, messages to people and first launches; no secrets in chat.
+- **Safety.** A fresh review before every merge; the owner's own yes for anything on the ask-first list ([`rules.md`](../rules.md) Rule 34, its one home); no secrets in chat.
 - **Quality.** Material findings are fixed and reviewed again until there are none; work on numbers gets a fresh audit before it merges.
 
 ## Where things live
@@ -54,8 +54,7 @@ The two guard rails, kept light (D-051):
 ## Rules for this folder
 - **Code:** plain Node with **no dependencies**, written as ES modules (`.mjs`). Tests sit beside the code as `*.test.mjs`. Run them with `node --test $(find orchestrate -name '*.test.mjs')`.
 - **Generic only:** this folder is part of public Bob. It holds no product names, numbers, accounts, keys or machine paths. Everything particular to one product or one owner (its rules entry, its accounts, its schedule) lives in that product's own repo or the owner's private setup, and is read as data.
-- **Folders:** each module folder has one writer, listed in `LANES.md`. Never edit another lane's folder.
-- **Test first:** every safety rail is proven on a test repo and test product before it touches a real product.
+- **One writer:** the ORCHESTRATE lead owns this folder ([`AGENTS.md`](../AGENTS.md), "Who changes what"). The per-folder lanes in `LANES.md`, and proving each safety rail on a test product first, were the parked engine's way of working and are history.
 - **Secrets:** never read a secrets file or print a key.
-- **Audits:** every change to a check is Tier 1. Each milestone ends with a fresh audit, by a session that did none of the work, repeated until 0 Material.
-- **Merging:** branch, pull request, CI green, then merge. Bob's `main` takes no direct pushes.
+- **Audits:** a change to code on the path to a merge is Tier 1 (Rule 30 (a)): its pull request carries the `tier-1` label and is audited by a session that did none of the work, repeated until 0 Material.
+- **Merging:** branch, pull request, green checks and the fresh review, then `merge-pr.mjs` (Rule 34). Bob's `main` takes no direct pushes, so the one change that lands without a review, a roadmap-only row or tick from the row tools, goes through its own pull request on green checks.

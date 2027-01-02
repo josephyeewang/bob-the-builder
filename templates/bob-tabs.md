@@ -10,7 +10,7 @@ Helpers and swarms the front door runs inside its own tab are never listed here:
 
 A long-lived tab is only for work the owner steers separately over days (Bob Rule 35, "Shape the work"; it is case 2
 of the six in Bob's `orchestrate/front-door.md`, section 3): the
-front door (one), one lead per active product, or a thinking room while the owner is in it. Anything else runs as
+front door (one), a lead for each piece of work the owner steers separately, or a thinking room while the owner is in it. Anything else runs as
 helpers inside the front door's tab. When the front door opens a tab, it fills **Why its own tab** with which of those
 holds; a tab with no such reason is closed and its work goes back to helpers.
 

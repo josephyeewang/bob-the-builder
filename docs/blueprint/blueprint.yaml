@@ -1,8 +1,8 @@
 # Bob's shared data file: the product name, the summary's judgment fields, the loop's steps, milestones, modules,
-# capabilities, competitors, research, chapter paths and the as-of date. Changed by the daily roadmap change.
+# capabilities, competitors, research, chapter paths and the as-of date. Changed by an ordinary pull request; the row tools change only the row files.
 # Dates are written once, here or in a row file; hand-written text links to them instead of re-typing them.
 product: Bob
-as_of: "2027-01-01"
+as_of: "2027-01-02"
 summary:
   risk: "Bob's effect on other people's projects is unmeasured: it has no telemetry, and the owner is the only verified user."
   read: "ORCHESTRATE, the part of Bob that coordinates the AI's work for the owner, is on by default in every tab, with a review before every merge; each of the six things it does (one front door, one live Blueprint, keeps going, minimizer, learning, any AI) now has a weekly measure, and the first readings show where to work next: too many very long conversations, and tabs still asking the owner to run things."
@@ -47,7 +47,7 @@ modules:
   - id: SK
     name: Skill and helpers
     plane: Method
-    role: "The /bob skill every session loads, the always-on coordination of Rules 34 and 35 and the helper each card runs on"
+    role: "The /bob skill every session loads, the always-on coordination of Rules 34 and 35, the helper each card runs on and the front door's start tools"
     parts:
       - name: Skill entry
         light: green
@@ -55,6 +55,9 @@ modules:
       - name: Helper definition
         light: green
         line: "agents/bob-helper.md points at the one worker-rules file"
+      - name: Ready, restart and test turn
+        light: green
+        line: "orchestrate/native/next/: what can start now, what was in flight after a restart, and the turn for a full test run"
     stage:
       usable_on:
       green_on:
@@ -103,7 +106,7 @@ modules:
       reads_from: []
       done_test: "yes"
   - id: BP
-    name: Blueprint and Roadmap (M8)
+    name: Blueprint and Roadmap
     plane: ORCHESTRATE
     role: "One home for each short fact and the one status page, built from fact files"
     parts:
@@ -115,7 +118,7 @@ modules:
         line: "same input, byte-identical output"
       - name: Wired into every project
         light: amber
-        line: "Bob's own Blueprint is the first; new and upgraded projects not yet"
+        line: "Bob's own is live; setup and /bob UPGRADE copy it into a project; the owner's other projects' fill-ins wait in their own repos (R-BP-4)"
     stage:
       usable_on:
       green_on:
@@ -173,9 +176,9 @@ modules:
       reads_from: [RG]
       done_test: "yes"
   - id: LS
-    name: Lessons list
+    name: Lessons and scorecard
     plane: ORCHESTRATE
-    role: "A weekly list of repeated problems, each with a proposed check"
+    role: "A weekly list of repeated problems, each with a proposed check, and the scorecard that measures the six things ORCHESTRATE does"
     parts:
       - name: Weekly list
         light: green
@@ -183,6 +186,9 @@ modules:
       - name: Scheduled job
         light: amber
         line: "installed: runs weekly on the owner's Mac; green after its first clean run since #789"
+      - name: Scorecard
+        light: green
+        line: "orchestrate/native/measures/: weekly and monthly counts for one front door, keeps going, minimizer and learning"
       - name: Default watch
         light: amber
         line: "one row per Bob capability; proposes an edit, merge or drop when the AI tools catch up; Claude Code only so far, and most rows are judged by reading, not by a probe (D-071)"

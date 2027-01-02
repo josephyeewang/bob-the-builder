@@ -2,7 +2,7 @@
 
 **Parked history, with one part still in force.** This file set out who built which folder of the earlier engine (`modules/`, `setup/`, `wiring/`) and of the AO layer (`ao/`). That engine and layer are parked: kept, not run. What runs today is `native/`, plus the pieces it reuses: the helper rules (`ao/rules/`), the reviewer (`ao/review/`), the roadmap-row writer (`ao/blueprint/`) and single files it imports from `ao/gate/`, `modules/` and `shared/`. Still in force: a folder has one writer at a time, and the ORCHESTRATE lead owns all of `orchestrate/` (`AGENTS.md`, "Who changes what"). What ORCHESTRATE is and where each part lives: [`README.md`](README.md).
 
-**20 Nov 2026: the lanes' targets change; the folder owners do not.** Until now every lane worked on milestones of the safety-rails phase (0b), so building in parallel sped up safety, not what the owner uses. From now on the lanes build four tracks, on the plain test product first:
+**20 Nov 2026: the lanes' targets changed; the folder owners did not.** Until then every lane had worked on milestones of the safety-rails phase (0b), so building in parallel sped up safety, not what the owner uses. From then until the engine was parked, the lanes built four tracks, on the plain test product first:
 
 | Track | What it delivers | Modules |
 |---|---|---|
@@ -11,9 +11,9 @@
 | C | Lessons become checks; usage bands; a generic live re-check of shown numbers | M14, M11, M13, M7 |
 | D | Any AI: an existing multi-AI runner under our gate, or a second-AI runner of our own | M4, M11, M12 |
 
-0b rows that no track needs are parked (built only when a logged failure earns them), not deleted. Each lane takes the next row of a track that touches its folders; the lead re-tags the rows. The milestone column below is history.
+0b rows that no track needed were parked (to be built only when a logged failure earned them), not deleted. Each lane took the next row of a track that touched its folders; the lead re-tagged the rows. The milestone column below is history.
 
-Set 29 Oct 2026 for the parallel build. One writer per folder. A lane that needs a change in another lane's folder asks that lane, or the lead; it never edits the folder itself.
+Set 29 Oct 2026 for the parallel build. One writer per folder. A lane that needed a change in another lane's folder asked that lane, or the lead; it never edited the folder itself.
 
 | Lane | Folders | Milestones of the safety-rails phase (0b), in order |
 |---|---|---|
