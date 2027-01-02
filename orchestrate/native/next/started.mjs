@@ -1,14 +1,20 @@
 #!/usr/bin/env node
-// Says a helper was just started on a roadmap row, so ready.mjs does not offer the row again before the helper's first
-// change. The front door runs it when it starts a helper on a row that add-row-native.mjs --land did not just add
-// (that tool stamps the row itself): a row offered again after its helper died, or one added on another Mac.
+// Says a helper was started on a roadmap row, so ready.mjs does not offer the row again while that helper works.
+// A stamp means "a helper was started on this row", never "the row was added". Two callers:
 //
-//   node orchestrate/native/next/started.mjs <repo-path> <row-id> [--worktree <the helper's folder>]
+//   node orchestrate/native/next/started.mjs <repo-path> <row-id>
+//     The front door, when it starts a helper on the row (orchestrate/front-door.md section 5). The helper's folder
+//     is not known yet, so this holds the row for 30 minutes only: the time until the helper's own stamp.
+//   node orchestrate/native/next/started.mjs <repo-path> <row-id> --worktree <the helper's own folder>
+//     The helper, as its first act (the helper rules, "How you work"). From then the row is held for as long as that
+//     folder exists, with no clock, and ready.mjs reads that folder's changes as the row's. <repo-path> may be the
+//     helper's folder itself: only its origin remote is read.
 //
-// It writes one stamp in ~/.bob/next/started.json (common.mjs stampStarted) and nothing else. The stamp can't hold the
-// row forever: with --worktree it holds while that folder exists, so a helper that died and whose copy was removed is
-// offered again; without it, for 30 minutes, by when a live helper has changed a file and ready.mjs sees it by its
-// worktree. Exit 0 stamped · 1 the repository is not known · 2 usage error.
+// It writes one stamp in ~/.bob/next/started.json (common.mjs stampStarted, where the 30 minutes are explained) and
+// nothing else. What the row holds while stamped is its own `files:` list, read by ready.mjs from the row's file at
+// each look (one source: nothing is copied into the stamp), so a stamped row with a files list never empties the
+// start list; one with no files list counts as running work whose files are unknown, as any does.
+// Exit 0 stamped · 1 the repository is not known · 2 usage error.
 
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -41,10 +47,10 @@ export async function main(argv, { io, file = startedFile(homedir()), print = (l
   if (o.error) { print(o.error); return 2; }
   const repo = await githubRepo(io ?? realIo(GH_GIT), o.root);
   if (!repo) { print(`started: ${o.root} has no GitHub origin remote, so the row's repository is not known; nothing was stamped.`); return 1; }
-  stamp({ file, repo, row: o.row, at: now(), worktree: o.worktree });
-  print(o.worktree
-    ? `${o.row} of ${repo} is marked as started: ready.mjs will not offer it again while ${o.worktree} exists.`
-    : `${o.row} of ${repo} is marked as started: ready.mjs will not offer it again for ${START_GRACE_MS / 60_000} minutes, or once its helper's change or pull request shows.`);
+  const s = stamp({ file, repo, row: o.row, at: now(), worktree: o.worktree });
+  print(s.worktree
+    ? `${o.row} of ${repo} is marked as being built in ${s.worktree}: ready.mjs will not offer it again while that folder exists.`
+    : `${o.row} of ${repo} is marked as started: ready.mjs will not offer it again for ${START_GRACE_MS / 60_000} minutes, the time its helper has to say where it works (started.mjs --worktree).`);
   return 0;
 }
 

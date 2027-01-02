@@ -2,7 +2,8 @@
 // Every record is a fixture in a temp folder; no real chat record, GitHub or launchd is touched.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
@@ -254,6 +255,19 @@ test('scorecard: the weekly light run covers the week just ended (Monday to Sund
   assert.equal(k.measures.findingRepeats, 1);
   assert.equal(k.measures.touches.messages, 10);
   assert.equal(await scorecard({ argv: ['--dir', dir, '--repo', 'o/r', '--light', '--month', '2026-11'], io: fakeGh().io, now: new Date(2026, 11, 14), home, ...capture() }), 2);
+});
+
+// The day an earlier page was saved is printed as the Mac's local day. CI runs in UTC, where the local day and the UTC
+// day are the same, so the test above can't catch the UTC day coming back there. This runs it again in a child process
+// set to a zone east of UTC, where a page saved at 08:30 on Monday has a UTC time on Sunday.
+test('scorecard: the day an earlier page was saved is the local day, also east of UTC (run in a child process set to Asia/Tokyo)', { skip: process.env.BOB_KEEP_TZ_CHILD === '1' }, () => {
+  // The child is its own test run (not a part of this one), with a reporter whose totals can be read.
+  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
+  const r = spawnSync(process.execPath, ['--test', '--test-reporter=tap', '--test-name-pattern', '^scorecard: (the weekly light run covers the week just ended|on a Monday the 1st)', fileURLToPath(import.meta.url)], { encoding: 'utf8', env: { ...env, TZ: 'Asia/Tokyo', BOB_KEEP_TZ_CHILD: '1' } });
+  const out = `${r.stdout}\n${r.stderr}`;
+  assert.equal(r.status, 0, out.slice(-3000));
+  assert.match(out, /^# pass 2$/m, 'both tests ran there');
+  assert.match(out, /^# fail 0$/m);
 });
 
 test('scorecard: a window the findings file does not cover with its 30-day look-back is counted from the audit ledger, and says so', async () => {

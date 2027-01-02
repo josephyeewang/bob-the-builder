@@ -163,18 +163,8 @@ test('--land: the row is added on a fresh copy of main and pushed there in one c
   assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT-deck.html', 'docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-2.yaml']);
   assert.equal(await sh(['-C', bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: add a building row to module M1');
   assert.match((await addRowLanded({ ...ROW, repo: 'nope', io, land: landRoadmap, now: NOW })).text, /names no repository/);
-  // A building row that landed is stamped as just started (its helper starts next), so ready.mjs does not offer it
-  // again before that helper's first change; a planned row is not, and a stamp that fails never undoes the row.
-  const stamps = [];
-  const go = await addRowLanded({ ...ROW, repo: 'acme/app', base: 'main', io, land: landRoadmap, gitUrl: join(t, 'remotes', '{repo}'), now: NOW, started: (s) => stamps.push(s) });
-  assert.equal(go.ok, true, go.text);
-  assert.deepEqual(stamps.map((s) => [s.repo, s.row, s.at.toISOString()]), [['acme/app', go.id, NOW]]);
-  const proposed = await addRowLanded({ ...ROW, status: 'planned', repo: 'acme/app', base: 'main', io, land: landRoadmap, gitUrl: join(t, 'remotes', '{repo}'), now: NOW, started: (s) => stamps.push(s) });
-  assert.equal(proposed.ok, true, proposed.text);
-  assert.equal(stamps.length, 1, 'nobody starts a planned row');
-  const unstamped = await addRowLanded({ ...ROW, repo: 'acme/app', base: 'main', io, land: landRoadmap, gitUrl: join(t, 'remotes', '{repo}'), now: NOW, started: () => { throw new Error('disk full'); } });
-  assert.equal(unstamped.ok, true);
-  assert.match(unstamped.text, /It could not be marked as just started, disk full: ready\.mjs may offer it again/);
+  // Adding a row starts nothing: the tool takes no part in saying a helper was started (next/started.mjs does).
+  assert.doesNotMatch(r.text, /started\b.*ready\.mjs will not offer/);
 });
 
 test('arguments: a repo path or --land, and the title, pass test and module', () => {

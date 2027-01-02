@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { FILES, stale, workerRules, plannerRules, HELPER_JOB, PARKED_NOTE, WORKER_SOURCE, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS, WORKER_TURN, WORKER_START, WORKER_TRUTH, HELPER_COMMITS } from './generate.mjs';
+import { FILES, stale, workerRules, plannerRules, HELPER_JOB, PARKED_NOTE, WORKER_SOURCE, WORKER_STARTED, WORKER_LIMITS, PLANNER_LIMITS, WORKER_TESTS, WORKER_TURN, WORKER_START, WORKER_TRUTH, HELPER_COMMITS } from './generate.mjs';
 import { WORKER_JOB, WORKER_RULES, WORKER_REPORT } from '../../modules/M5-review-audit/worker-prompt.mjs';
 import { LEAD_WORDING, PLAN_FORMAT, HANDOFF_WORDING } from '../../modules/M3-lead/lead-wording.mjs';
 
@@ -68,6 +68,18 @@ test('worker rules: "the blueprint" is the one file .bob/truth.json names (D-059
   assert.match(WORKER_TRUTH, /\.bob\/truth\.json/);
   assert.match(WORKER_TRUTH, /never generate or open another Blueprint/);
   assert.match(WORKER_TRUTH, /never from a build manifest or a handoff note/);
+});
+
+test('worker rules: a helper with a row says it has started, naming its own folder; the item is last, so no cited number moves', () => {
+  const t = workerRules();
+  assert.ok(t.includes(WORKER_STARTED));
+  assert.match(WORKER_STARTED, /node <bob>\/orchestrate\/native\/next\/started\.mjs <your working folder> <the row id> --worktree <your working folder>/);
+  assert.match(WORKER_STARTED, /^Before your first change, when your brief has a `Row: R-…` line/);
+  assert.match(WORKER_STARTED, /If the command fails, go on with the card/);
+  assert.match(t, /^9\. Before your first change/m);
+  assert.match(t, /^7\. When you run a project's full test suite/m, 'the test turn is still item 7');
+  assert.match(t, /^8\. "The blueprint" in your brief/m);
+  assert.ok(existsSync(new URL('../../native/next/started.mjs', import.meta.url)));
 });
 
 test('agents/bob-helper.md is only a pointer: every helper requirement is in the worker rules', () => {

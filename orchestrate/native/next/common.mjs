@@ -2,7 +2,7 @@
 // their descriptions, and the outside world they read (gh and git through ao/review/io.mjs, the files through node).
 // Neither script starts, merges or pushes anything: they read and report, and the front door acts (Rule 35). The one
 // write is ready.mjs's top-card record line (topRecordFile). The started stamps (startedFile) are written by
-// add-row-native.mjs --land and by started.mjs, and only read by ready.mjs.
+// started.mjs only, and only read by ready.mjs.
 //
 //   parseArgs(argv, { values }) → { root, json, values } | { error }
 //   githubRepo(io, root)        → 'owner/repo' | null   from the checkout's origin remote
@@ -10,7 +10,7 @@
 //   localDay(date)              → YYYY-MM-DD in the Mac's own time zone
 //   topRecordFile(home)         → ~/.bob/next/ready-top.jsonl, where ready.mjs adds one dated line each time it prints
 //                                 its list (the one thing it writes: what topped READY TO START, for the scorecard)
-//   startedFile(home)           → ~/.bob/next/started.json: which rows a helper was just started on (below)
+//   startedFile(home)           → ~/.bob/next/started.json: which rows a helper was started on (below)
 //   realFs                      → { exists, read, list, isDir, real }
 //   isBuildingPr(pr)            → does this open pull request count as editing work in flight (all but a roadmap tick)
 
@@ -80,16 +80,21 @@ export const topRecordFile = (home) => join(home, '.bob', 'next', 'ready-top.jso
 /** Set to 1 in ready.mjs's environment and it writes no top-card line (merge-pr's after-merge run, review/ready-next.mjs). */
 export const NO_RECORD_ENV = 'BOB_READY_NO_RECORD';
 
-// ── started stamps: a row whose helper was just started ──────────────────────────────────────────────────────────────
-// A row made on the owner's go is `building` at once, and ready.mjs sees a helper only once it has changed a file or
-// opened a pull request. In between, the row would be offered again and the front door could start the same card
-// twice. So the start is stamped, on this Mac: add-row-native.mjs --land stamps the row it adds (the helper is started
-// right after), and started.mjs stamps a row by hand, with the helper's worktree when it is known.
-// A stamp can't hold a row forever. One that names the helper's worktree holds while that folder exists: once the
-// folder is gone (the helper died and its copy was cleaned up) the row is offered again. One that names none holds for
-// START_GRACE_MS: by then a live helper has changed a file, so ready.mjs sees it by its worktree, and a dead one has
-// not, so the row is offered again. A stamp is only ever read for a row that is still ready to start; a row in a pull
-// request, in a worktree with changes, or done never reaches it.
+// ── started stamps: a helper was started on this row ─────────────────────────────────────────────────────────────────
+// A row made on the owner's go is `building` at once, and nothing in a helper's worktree says which row it builds
+// until its pull request names it. Without a record of the start, the row would be offered again while its helper
+// works, and the same card started twice. A stamp is that record. It means "a helper was started on this row", never
+// "the row was added": a row added on a go and not yet started has no stamp, is ready to start, and counts as idle.
+// Two writers, both through started.mjs, on this Mac:
+//   - the front door, when it starts a helper on a row: a stamp with no worktree (the helper's folder is not known
+//     yet). It holds for START_GRACE_MS only.
+//   - the helper, as its first act: a stamp naming its own worktree. It holds for as long as that folder exists, with
+//     no clock, however long the build takes; ready.mjs reads that worktree's changes as the row's.
+// Why START_GRACE_MS is 30 minutes: it bounds only the gap between the front door starting a helper and that helper's
+// first act, which is stamping itself. It is not a limit on build time. A helper that has not stamped itself in 30
+// minutes never started (dead on arrival), so the row is offered again. A helper's own stamp can't hold forever
+// either: once its worktree is gone (it died and its copy was cleaned up, or it finished) the row is offered again.
+// A stamp is only ever read for a row that is still open and in no pull request.
 export const startedFile = (home) => join(home, '.bob', 'next', 'started.json');
 export const START_GRACE_MS = 30 * 60_000;
 const repoKey = (repo) => String(repo ?? '').toLowerCase();
@@ -127,6 +132,9 @@ export function stampStarted({ file, repo, row, at, worktree = null, exists = ex
     for (const [id, s] of Object.entries(rows && typeof rows === 'object' ? rows : {})) if (startedHold(s, { now: at, exists })) (kept[r] ??= {})[id] = s;
   }
   const stamp = { at: at.toISOString(), worktree: worktree ? resolve(worktree) : null };
+  // A front-door stamp (no worktree) never replaces a helper's own stamp that still holds: that one knows more.
+  const had = kept[repoKey(repo)]?.[String(row)];
+  if (!stamp.worktree && had?.worktree) return had;
   (kept[repoKey(repo)] ??= {})[String(row)] = stamp;
   write(file, `${JSON.stringify(kept, null, 2)}\n`);
   return stamp;

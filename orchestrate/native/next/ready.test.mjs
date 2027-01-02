@@ -14,6 +14,7 @@ import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-help
 import { nativeGh } from '../review/fake-native.test-helper.mjs';
 import { runScript } from '../../ao/blueprint/rows.mjs';
 import { KINDS } from '../review/stuck.mjs';
+import { idleReady } from '../measures/maximizer.mjs';
 // main reads ~/.bob/review/stuck.json by default; the tests never do.
 const NO_STUCK = '/nonexistent/.bob/review/stuck.json';
 
@@ -190,52 +191,96 @@ test('ready: rows and pull requests sorted into the three lists by merge-pr\'s o
   assert.match(text, /merge #6 deletes a file: needs your yes first/);
 });
 
-// A row made on the owner's go is `building` at once, and a helper shows only once it has changed a file: in between
-// the row was offered again, and the same card could be started twice.
-test('a row whose helper was just started, with nothing changed yet, is in progress and not offered; once the stamp stops holding it is offered again', async () => {
-  const { root, io } = world();
-  const home = tempCheckout();
-  const file = join(home, '.bob', 'next', 'started.json');
-  const at = io.now();
-  // No stamp: R-A is ready to start (the fault, when its helper is alive and has changed nothing).
-  assert.deepEqual(ids((await ready({ root, io, startedFile: file })).start), ['R-A']);
+// A row made on the owner's go is `building` at once, and nothing in a helper's worktree names its row until the pull
+// request. A started stamp is the record of the start: the front door's holds 30 minutes, the helper's own holds
+// while its worktree exists.
+const SAMPLE = 'sample-org/sample-repo';
+const startedWorld = (opts = {}) => {
+  const w = runningWorld({ 'R-A': ['src/a.mjs'], 'R-B': ['src/b.mjs'], 'R-N': null }, opts);
+  const file = join(tempCheckout(), '.bob', 'next', 'started.json');
+  const at = w.io.now();
+  const after = (ms) => ({ ...w.io, now: () => new Date(at.getTime() + ms) });
+  return { ...w, file, at, after, wt: (n) => join(w.root, '.claude', 'worktrees', n) };
+};
+const MIN = 60_000;
 
-  // Just started, no worktree known (add-row-native --land's stamp): held, and named with when it is offered again.
-  stampStarted({ file, repo: REPO, row: 'R-A', at: new Date(at.getTime() - 4 * 60_000) });
+test('started: a row merely added is ready and idle; stamped by the front door it is not offered, and the row beside it still starts', async () => {
+  const { root, io, file, at } = startedWorld();
+  // Added on a go, nobody started: ready to start, on the start list, and not recorded as in progress.
+  const added = await ready({ root, io, startedFile: file });
+  assert.deepEqual([ids(added.start), added.plan.start, added.justStarted], [['R-A', 'R-B', 'R-N'], ['R-A', 'R-B'], []]);
+  assert.deepEqual(JSON.parse(topRecordLine(added, at)).inProgress, []);
+  // The scorecard counts it idle (maximizer.mjs idleReady): two rows listed to start, neither started, two idle row-days.
+  const line = { ...JSON.parse(topRecordLine(added, at)), at: at.getTime() };
+  const nextDay = new Date(at.getTime() + 24 * 60 * MIN);
+  const idle = idleReady([line], [], { repo: SAMPLE, from: new Date(at.getTime() - 60 * MIN), to: nextDay });
+  assert.deepEqual([idle.days[0].idle, idle.idleRowDays], [['R-A', 'R-B'], 2]);
+
+  // The front door starts a helper on R-A and stamps it (no worktree yet).
+  stampStarted({ file, repo: SAMPLE, row: 'R-A', at: new Date(at.getTime() - 4 * MIN) });
   const held = await ready({ root, io, startedFile: file });
-  assert.deepEqual(ids(held.start), []);
+  assert.deepEqual(ids(held.start), ['R-B', 'R-N']);
   assert.deepEqual(held.justStarted.map((x) => [x.id, x.worktree]), [['R-A', null]]);
-  assert.equal(held.running.count, held.running.prs.length + held.running.worktrees.length + 1, 'it counts as running work');
-  assert.deepEqual(held.plan.start, []);
-  assert.match(render(held).join('\n'), /^ {2}in progress: R-A \(helper started 4 min ago, nothing changed yet; offered again 26 min from now if no change or pull request shows\)$/m);
-  assert.deepEqual(JSON.parse(topRecordLine(held, at)).inProgress, ['R-A'], 'the scorecard reads it as started, not idle');
+  assert.equal(held.running.count, 1, 'it counts as running work');
+  // It holds only its own files: R-B, which shares none, still starts (a stamp never empties the start list).
+  assert.deepEqual([held.plan.start, held.plan.unknown], [['R-B'], []]);
+  assert.match(render(held).join('\n'), /^ {2}in progress: R-A \(helper started 4 min ago and has not said where it works yet; offered again 26 min from now if it still has not\)$/m);
+  // Recorded as started, so that row is not idle; R-B, listed and not started, still is: one idle row-day, not two.
+  const heldLine = { ...JSON.parse(topRecordLine(held, at)), at: at.getTime() };
+  assert.deepEqual([heldLine.inProgress, heldLine.start], [['R-A'], ['R-B']]);
+  const idle2 = idleReady([heldLine], [], { repo: SAMPLE, from: new Date(at.getTime() - 60 * MIN), to: nextDay });
+  assert.deepEqual([idle2.days[0].idle, idle2.idleRowDays], [['R-B'], 1]);
   // The repository's letter case does not matter, and another repository's stamp is not this one's.
-  assert.equal(startedRows(file, REPO.toUpperCase(), { now: at }).size, 1);
+  assert.equal(startedRows(file, SAMPLE.toUpperCase(), { now: at }).size, 1);
   assert.equal(startedRows(file, 'someone/else', { now: at }).size, 0);
-
-  // The helper died without a change: after the 30 minutes the stamp holds nothing and the row is offered again.
-  const later = { ...io, now: () => new Date(at.getTime() + START_GRACE_MS) };
-  const again = await ready({ root, io: later, startedFile: file });
-  assert.deepEqual(ids(again.start), ['R-A']);
-  assert.deepEqual(again.justStarted, []);
-
-  // A stamp naming the helper's worktree holds while that folder exists, however long; gone, the row is offered again.
-  const wt = tempDir('orch-next-helper-');
-  stampStarted({ file, repo: REPO, row: 'R-A', at, worktree: wt });
-  const day = { ...io, now: () => new Date(at.getTime() + 24 * 60 * 60_000) };
-  const clean = await ready({ root, io: day, startedFile: file });
-  assert.deepEqual([ids(clean.start), clean.justStarted.map((x) => x.worktree)], [[], [wt]], 'just started and clean: not offered');
-  assert.match(render(clean).join('\n'), new RegExp(`in progress: R-A \\(helper started 1440 min ago, nothing changed yet; offered again once its worktree ${wt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is gone\\)`));
-  rmSync(wt, { recursive: true });
-  const died = await ready({ root, io: day, startedFile: file });
-  assert.deepEqual([ids(died.start), died.justStarted], [['R-A'], []], 'the helper died and its worktree is gone: offered again');
-
-  // A stamp is read only for a row still ready to start: one in a pull request stays there.
-  stampStarted({ file, repo: REPO, row: 'R-B', at });
-  const inPr = await ready({ root, io, startedFile: file });
-  assert.deepEqual([inPr.inPr.map((x) => x.id), inPr.justStarted.map((x) => x.id)], [['R-B'], []]);
   // No stamps file given (every other caller and test): nothing is held.
-  assert.deepEqual(ids((await ready({ root, io })).start), ['R-A']);
+  assert.deepEqual(ids((await ready({ root, io })).start), ['R-A', 'R-B', 'R-N']);
+});
+
+test('started: a front-door stamp alone holds 30 minutes: a helper that never says where it works is dead on arrival, and the row is offered again', async () => {
+  const { root, file, at, after } = startedWorld();
+  stampStarted({ file, repo: SAMPLE, row: 'R-A', at });
+  assert.deepEqual(ids((await ready({ root, io: after(29 * MIN), startedFile: file })).start), ['R-B', 'R-N']);
+  const late = await ready({ root, io: after(31 * MIN), startedFile: file });
+  assert.deepEqual([ids(late.start), late.justStarted], [['R-A', 'R-B', 'R-N'], []]);
+  assert.equal(START_GRACE_MS, 30 * MIN);
+});
+
+test('started: a helper that stamped its own worktree holds its row for as long as that folder exists, with no clock; gone, the row is offered again', async () => {
+  // The helper's worktree has no branch name or commit line naming its row: only the stamp links them.
+  const { root, file, at, after, wt } = startedWorld({ worktrees: ['agent-1'] });
+  stampStarted({ file, repo: SAMPLE, row: 'R-A', at });                          // the front door
+  stampStarted({ file, repo: SAMPLE, row: 'R-A', at: new Date(at.getTime() + MIN), worktree: wt('agent-1') }); // the helper
+  // A later front-door stamp never replaces the helper's own while it holds.
+  assert.equal(stampStarted({ file, repo: SAMPLE, row: 'R-A', at: new Date(at.getTime() + 2 * MIN) }).worktree, wt('agent-1'));
+
+  // Two hours later, still clean, no pull request: not offered (with the 30-minute clock alone it came back).
+  const clean = await ready({ root, io: after(120 * MIN), startedFile: file });
+  assert.deepEqual([ids(clean.start), clean.justStarted.map((x) => x.worktree)], [['R-B', 'R-N'], [wt('agent-1')]]);
+  assert.match(render(clean).join('\n'), /in progress: R-A \(its helper is in worktree .*agent-1, started 119 min ago, nothing changed yet; offered again once that folder is gone\)/);
+  assert.deepEqual(clean.plan.start, ['R-B']);
+  rmSync(wt('agent-1'), { recursive: true });
+  const died = await ready({ root, io: after(120 * MIN), startedFile: file });
+  assert.deepEqual([ids(died.start), died.justStarted], [['R-A', 'R-B', 'R-N'], []], 'the helper died and its worktree is gone: offered again');
+});
+
+test('started: two hours in, with changes and no pull request, the helper\'s worktree is read as its row\'s by the stamp, and the row is not offered', async () => {
+  const w = startedWorld({ worktrees: ['agent-2'], states: { 'agent-2': { status: ' M src/a.mjs\n', ahead: 1 } }, diffs: { 'agent-2': ['src/extra.mjs'] } });
+  // Without the helper's stamp the worktree names no row, so R-A is offered while its helper builds it (the fault).
+  const unlinked = await ready({ root: w.root, io: w.after(120 * MIN), startedFile: w.file });
+  assert.ok(ids(unlinked.start).includes('R-A'));
+  stampStarted({ file: w.file, repo: SAMPLE, row: 'R-A', at: w.at, worktree: w.wt('agent-2') });
+  const r = await ready({ root: w.root, io: w.after(120 * MIN), startedFile: w.file });
+  assert.deepEqual(ids(r.start), ['R-B', 'R-N']);
+  assert.deepEqual(r.inWorktree.map((x) => [x.id, x.branch]), [['R-A', 'agent-2']]);
+  assert.deepEqual(r.running.worktrees.map((x) => [x.rows, x.changed]), [[['R-A'], ['src/extra.mjs', 'src/a.mjs']]]);
+  assert.deepEqual(r.justStarted, [], 'seen by its worktree, so it is not listed twice');
+  assert.equal(r.running.count, 1);
+  assert.deepEqual(JSON.parse(topRecordLine(r, w.at)).inProgress, ['R-A']);
+  // A stamped row with no files list counts as running work whose files are unknown, as any does.
+  stampStarted({ file: w.file, repo: SAMPLE, row: 'R-N', at: w.at });
+  const unknown = await ready({ root: w.root, io: w.io, startedFile: w.file });
+  assert.match(unknown.plan.unknown.join(' '), /started helper \(R-N\): its row lists no files and it has changed nothing yet/);
 });
 
 test('started stamps: a stamp that no longer holds is dropped on the next write, a bad file is no stamps, and started.mjs writes one', async () => {
@@ -254,10 +299,10 @@ test('started stamps: a stamp that no longer holds is dropped on the next write,
   const io = fakeIo({ remote: 'git@github.com:o/r.git' });
   const out = [];
   assert.equal(await startedMain(['/x/app', 'R-M1-2', '--worktree', home], { io, file, print: (l) => out.push(l), now: () => t0 }), 0);
-  assert.match(out[0], /^R-M1-2 of o\/r is marked as started: ready\.mjs will not offer it again while .* exists\.$/);
+  assert.match(out[0], /^R-M1-2 of o\/r is marked as being built in .*: ready\.mjs will not offer it again while that folder exists\.$/);
   assert.equal(startedRows(file, 'o/r', { now: new Date(t0.getTime() + 10 * START_GRACE_MS) }).get('R-M1-2').worktree, home);
   assert.equal(await startedMain(['/x/app', 'R-M1-3'], { io, file, print: (l) => out.push(l), now: () => t0 }), 0);
-  assert.match(out[1], /for 30 minutes, or once its helper's change or pull request shows\.$/);
+  assert.match(out[1], /for 30 minutes, the time its helper has to say where it works \(started\.mjs --worktree\)\.$/);
   assert.equal(await startedMain(['/x/app', 'R-M1-2'], { io: fakeIo({ remote: null }), file, print: (l) => out.push(l) }), 1);
   assert.match(parseStarted(['/x/app']).error, /^usage:/);
   assert.match(parseStarted(['/x/app', 'nope']).error, /is not a row id/);

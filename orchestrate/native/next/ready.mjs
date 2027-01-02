@@ -39,11 +39,12 @@
 // add a files list to run it side by side"), and never holds back the rows behind it that list theirs; when it is the
 // top row and waits for that reason alone, its line tells the front door to write its files: list now; a row a helper
 // worktree is already building (its unpushed commits' Row: line, or its branch name) is moved to "in progress", never
-// offered. So is a row whose helper was just started and has changed nothing yet (a started stamp, common.mjs:
-// add-row-native.mjs --land writes one for the row it adds, started.mjs writes one by hand): without it the row made
-// on a go, `building` at once, would be offered again before its helper's first change and the same card started
-// twice. The stamp stops holding after 30 minutes, or, when it names the helper's worktree, once that folder is gone,
-// so a helper that died is offered again; the row counts as running work meanwhile (its files: list, or unknown). The other tests of orchestrate/front-door.md section 3, case 4 (Rule 34's split test; no shared or
+// offered. So is a row a helper was started on (a started stamp, common.mjs, written by started.mjs): the front door
+// stamps the row when it starts the helper, which holds it for 30 minutes, and the helper's first act is to stamp it
+// again with its own worktree, which holds it for as long as that folder exists, however long the build takes. That
+// worktree's changes are then read as the row's. A row with a stamp counts as running work (its files: list plus what
+// its worktree has changed; with neither known, unknown). A row added on a go and not yet started has no stamp: it is
+// ready to start, which is true. The other tests of orchestrate/front-door.md section 3, case 4 (Rule 34's split test; no shared or
 // single-owner file; each reviewable alone) stay the front door's call.
 // And, when the review timer has written ~/.bob/review/stuck.json (review/stuck.mjs), a fourth:
 //   STUCK            pull requests in any watched repository waiting on checks or review too long, or reviewed and green
@@ -242,8 +243,8 @@ export function runPlan({ start, byId, work, load = null }) {
   };
   for (const p of work?.prs ?? []) note(`#${p.number}`, p);
   for (const w of work?.worktrees ?? []) note(`worktree ${w.branch ?? w.path}`, w);
-  // A helper just started (a started stamp): it has changed nothing yet, so only its row's files: list is known.
-  for (const s of work?.started ?? []) note('just-started helper', { rows: [s.id], changed: [] });
+  // A helper started on a row (a started stamp) that shows no change yet: only its row's files: list is known.
+  for (const s of work?.started ?? []) note('started helper', { rows: [s.id], changed: [] });
   if (work?.why) out.unknown.push('helper worktrees (they could not be read)');
   let top = true;
   for (const x of start) {
@@ -348,7 +349,8 @@ export async function worktreeFiles(io, path, base) {
  * Helpers editing now: every open pull request but a roadmap tick (common.mjs isBuildingPr), with the rows its
  * description names, plus each worktree under <root>/.claude/worktrees with uncommitted or unpushed work whose
  * branch no open pull request has (restart.mjs riskyWorktrees), named by its branch, with the row its unpushed
- * commits' `Row:` lines name, or else its branch name carries (ids: the Blueprint's row ids). Each carries `changed`:
+ * commits' `Row:` lines name, or else its branch name carries (ids: the Blueprint's row ids), and the row its helper
+ * stamped it with (stamped: Map worktree folder → row id, from the started stamps). Each carries `changed`:
  * the files it has changed so far (prChanged, worktreeFiles; base: the default branch), or null when they could not
  * be read (a worktree then carries `uncommitted`, its uncommitted paths, when git status was read and only its commits
  * were not); a worktree git could not read at all is marked `unreadable`. A helper that has changed nothing yet, or
@@ -361,7 +363,7 @@ export async function worktreeFiles(io, path, base) {
  * → { count, prs: [{ number, rows, changed }], worktrees: [{ branch, path, rows, reason, changed, uncommitted?, unreadable? }],
  *     leftover: [{ branch, number }], why: null | text }
  */
-export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), repo = null, base = null) {
+export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), repo = null, base = null, stamped = new Map()) {
   const out = { count: 0, prs: [], worktrees: [], leftover: [], why: null };
   for (const p of prs.filter(isBuildingPr)) out.prs.push({ number: p.number, rows: rowsNamed(p.body), changed: repo ? await prChanged(io, repo, p.number) : null });
   const branches = new Set(prs.map((p) => str(p.branch)).filter(Boolean));
@@ -376,7 +378,10 @@ export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), r
         const log = x.why ? { code: 1 } : await io.git(['-C', x.path, 'log', '--format=%B', 'HEAD', '--not', '--remotes']);
         const fromLog = log.code === 0 ? rowsNamed(str(log.stdout)).filter((id) => ids.has(id)) : [];
         const fromBranch = rowFromBranch(x.branch, ids);
-        return fromLog.length ? fromLog : fromBranch ? [fromBranch] : [];
+        // stamped: Map worktree folder → row id, from the helpers' own started stamps: the helper said which row it builds.
+        const fromStamp = stamped.get(x.path) ?? (fs.real ? stamped.get(safeReal(fs, x.path)) : undefined);
+        const named = fromLog.length ? fromLog : fromBranch ? [fromBranch] : [];
+        return fromStamp && ids.has(fromStamp) && !named.includes(fromStamp) ? [...named, fromStamp] : named;
       };
       if (x.why) { out.worktrees.push({ branch: x.branch, path: x.path, rows: await rowsOf(), reason: 'git could not read it', changed: null, unreadable: true }); continue; }
       const landed = await landedCheck(io, repo, x);
@@ -388,6 +393,8 @@ export async function runningWork(io, root, prs, fs = realFs, ids = new Set(), r
   out.count = out.prs.length + out.worktrees.length;
   return out;
 }
+
+const safeReal = (fs, p) => { try { return fs.real(p); } catch { return p; } };
 
 /**
  * Is this worktree's work provably landed? Asks GitHub for its branch's pull requests (per branch, --head, so an old
@@ -513,7 +520,12 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
   Object.assign(report, sortRows(rows, { named, today }));
   report.prsKnown = named !== null;
   const byId = new Map(rows.map((r) => [str(r.id), r]));
-  const work = prs ? await runningWork(io, root, prs, fs, new Set(byId.keys()), report.repo, base) : null;
+  // The started stamps that hold now: Map row id → { at, worktree, until }. A helper's own stamp names its worktree,
+  // which links that worktree's changes to the row.
+  const stamps = startedRows(startedFile, report.repo, { now: io.now(), exists: (p) => fs.exists(p) });
+  const stamped = new Map();
+  for (const [id, h] of stamps) if (h.worktree) { stamped.set(h.worktree, id); stamped.set(safeReal(fs, h.worktree), id); }
+  const work = prs ? await runningWork(io, root, prs, fs, new Set(byId.keys()), report.repo, base, stamped) : null;
   report.running = work;
   // A row a helper worktree is already building is in progress, never ready to start (it has no pull request yet).
   report.inWorktree = [];
@@ -521,14 +533,14 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
     const at = report.start.findIndex((x) => x.id === id);
     if (at >= 0) report.inWorktree.push({ ...report.start.splice(at, 1)[0], branch: w.branch ?? w.path });
   }
-  // A row whose helper was just started, with nothing changed yet, is in progress too (a started stamp that still
-  // holds). It is running work: its files: list is held, and with none it is unknown, as any running work is.
+  // A row a helper was started on, whose worktree shows no change yet (or whose helper has not stamped itself yet), is
+  // in progress too: a started stamp that still holds. It is running work: its files: list is held, and with none it
+  // is unknown, as any running work is.
   report.justStarted = [];
-  const stamps = startedRows(startedFile, report.repo, { now: io.now(), exists: (p) => fs.exists(p) });
+  const nowMs = io.now().getTime();
   for (const [id, h] of stamps) {
     const at = report.start.findIndex((x) => x.id === id);
-    // agoMin: minutes since the helper was started; leftMin: minutes until a stamp with no worktree stops holding.
-    const nowMs = io.now().getTime();
+    // agoMin: minutes since the start was stamped; leftMin: minutes a front-door stamp still holds (null: a helper's).
     if (at >= 0) report.justStarted.push({ ...report.start.splice(at, 1)[0], agoMin: Math.max(0, Math.round((nowMs - h.at) / 60_000)), worktree: h.worktree, leftMin: h.until === null ? null : Math.max(1, Math.round((h.until - nowMs) / 60_000)) });
   }
   if (work && report.justStarted.length) {
@@ -580,7 +592,7 @@ export const topWaitsForFiles = (p) => (p?.topAlone && !(p.start.length === 1 &&
  * never changes what starts.
  */
 export function planLines(p, running = null, finish = null) {
-  const names = [...(running?.prs ?? []).map((x) => `#${x.number}`), ...(running?.worktrees ?? []).map((w) => `worktree ${w.branch ?? w.path}${w.reason ? ` (${w.reason})` : ''}`), ...(running?.started ?? []).map((s) => `${s.id} just started`)];
+  const names = [...(running?.prs ?? []).map((x) => `#${x.number}`), ...(running?.worktrees ?? []).map((w) => `worktree ${w.branch ?? w.path}${w.reason ? ` (${w.reason})` : ''}`), ...(running?.started ?? []).map((s) => `${s.id} started`)];
   const run = p.running === null ? 'running: not known (open pull requests not read)' : `running: ${p.running}${names.length ? ` (${names.join(', ')})` : ''}`;
   const soloStart = p.start.length === 1 && p.start[0] === p.alone[0];
   const go = p.running === null ? 'start: nothing until the open pull requests can be read'
@@ -627,8 +639,9 @@ export function render(r) {
   for (const x of r.inWorktree ?? []) L.push(`  in progress: ${x.id} (worktree ${x.branch}, no pull request yet)`);
   if (r.justMerged?.length) L.push(`  left out: ${r.justMerged.join(', ')} (just merged; ${r.justMerged.length === 1 ? 'its tick is' : 'their ticks are'} not in this checkout yet, so ${r.justMerged.length === 1 ? 'it counts' : 'they count'} as done here)`);
   for (const x of r.justStarted ?? []) {
-    const ends = x.worktree ? `offered again once its worktree ${x.worktree} is gone` : `offered again ${x.leftMin} min from now if no change or pull request shows`;
-    L.push(`  in progress: ${x.id} (helper started ${x.agoMin} min ago, nothing changed yet; ${ends})`);
+    L.push(x.worktree
+      ? `  in progress: ${x.id} (its helper is in worktree ${x.worktree}, started ${x.agoMin} min ago, nothing changed yet; offered again once that folder is gone)`
+      : `  in progress: ${x.id} (helper started ${x.agoMin} min ago and has not said where it works yet; offered again ${x.leftMin} min from now if it still has not)`);
   }
   if (r.running?.leftover?.length) L.push(`  leftover copies (landed, nothing unsaved): ${r.running.leftover.map((x) => `${x.branch} (#${x.number} merged)`).join(', ')}`);
   L.push('');

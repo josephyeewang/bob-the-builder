@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { tempDir } from '../../shared/test-tmp.mjs';
 import { runCmd } from '../../ao/review/io.mjs';
 import * as maximizer from './maximizer.mjs';
+import { rowFields } from '../lessons/propose.mjs';
 import { APPROVAL_MARK, OVER_MS, duplicateBuilds, excuseOf, goDay, goToLive, idleReady, mergeWaitFromReady, openSpans, readTopRecords, readyAt, tickingMerge } from './maximizer.mjs';
 import { renderKeepsGoing, run as scorecard } from './scorecard.mjs';
 import { topRecordLine } from '../next/ready.mjs';
@@ -112,6 +113,12 @@ test('go to live: the trigger\'s go date to the merge its last receipt names, in
   assert.equal(goDay('the owner said go on 2026-12-18'), '2026-12-18');
   assert.equal(goDay('asked Dec 3, 2026, then again on 9 Dec 2026'), '2026-12-03');
   assert.equal(goDay('a product shows numbers people act on'), null);
+  // A row nobody has approved yet names no go, whatever date its trigger holds: lessons/propose.mjs's real trigger
+  // names the lesson's day, which is not a go.
+  assert.equal(goDay(rowFields({ lesson: '2026-12-07#1', class: 'missing-test', group: { proposal: 'a check', problem: 'p' } }, { isPublic: true }).trigger), null);
+  assert.equal(goDay('needs your go: proposed from lesson 2026-12-07#1'), null);
+  assert.equal(goDay('Needs your go'), null);
+  assert.equal(goDay('the owner said go on 2026-12-18, after it needs your go'), '2026-12-18', 'only a trigger that starts with it');
   assert.equal(goDay('on 31 Feb 2026'), null);
   assert.equal(tickingMerge({ receipts: ['merged o/r#4 at aaa', 'merged o/r#9 at bbb', 'merged other/x#12 at c'] }, 'o/r'), 9);
   const rows = [
