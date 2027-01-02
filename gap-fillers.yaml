@@ -8,7 +8,7 @@
 #   default_signal  what we would see if the AI did it unasked
 #   probe           a probe in scripts/probes/, or "none" with judged_on and recheck_by (at most 90 days later)
 #   checked         the tool versions the row was last checked against (empty = not since the baseline below)
-#                   (codex there is the Codex version installed at that check; its release notes are not read yet)
+#                   (codex stays empty: Codex's release notes are not read yet, so no row is checked against it)
 #   probe_results   each real run of the row's probe, newest last
 #   last_verdict    keep | edit | merge | drop | none
 #   backstop        yes = a hook or script enforces it, so the most that can ever go is the wording, never the check

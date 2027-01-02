@@ -123,7 +123,11 @@ export function write({ header = '', baseline = emptyChecked(), rows = [] }) {
 // ── Versions and dates ───────────────────────────────────────────────────────────────────────────────────────────
 /** The first a.b.c in a tool's --version output ("2.1.358 (Claude Code)", "codex-cli 0.179.0"), or ''. */
 export const versionIn = (text) => /\d+\.\d+\.\d+/.exec(str(text))?.[0] ?? '';
-/** <0 when a is older than b, 0 when equal, >0 when newer. A value that is not a version sorts as oldest. */
+/**
+ * <0 when a is older than b, 0 when equal, >0 when newer. A value that is not a version sorts as oldest.
+ * Its own small copy on purpose: the other version comparers in this repo live in the parked engine
+ * (orchestrate/modules/), which live scripts do not import from.
+ */
 export function compareVersions(a, b) {
   const p = (v) => (versionIn(v) || '0.0.0').split('.').map(Number);
   const [x, y] = [p(a), p(b)];

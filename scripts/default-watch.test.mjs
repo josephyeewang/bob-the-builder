@@ -13,7 +13,7 @@ import { FILE, load, write } from './lib/gap-fillers.mjs';
 import { SELF, dropProven, freeName, markChecked, notesBetween, outDir, outsideRepo, overdue, parseNotes, partlyEnforced, promptFor, proposal, readNotes, run,
   statusLine as realStatusLine, validate, watched } from './default-watch.mjs';
 
-const RUN = 'Run the default watch review: node "/bob/scripts/default-watch.mjs" --review --with-model';
+const RUN = 'Run the default watch review: node "/bob/scripts/default-watch.mjs" --review --with-model (its list ends with the command that records the check)';
 const statusLine = (o) => realStatusLine({ script: '/bob/scripts/default-watch.mjs', ...o });
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -87,14 +87,12 @@ test('release notes that cannot be read are "unreadable", never "nothing new"', 
 test('--status: nothing when current; one line when a tool moved, counting the gap rows behind it', () => {
   const r = record();
   assert.equal(statusLine({ record: r, versions: { claude_code: '3.2.9', codex: '0.5.0' }, today: '2027-01-10' }), '');
-  assert.equal(statusLine({ record: r, versions: { claude_code: '3.2.12', codex: '0.5.0' }, today: '2027-01-10' }),
+  assert.equal(statusLine({ record: r, versions: { claude_code: '3.2.12', codex: '' }, today: '2027-01-10' }),
     'Claude Code moved 3.2.9 → 3.2.12; 5 gap rows not yet checked against it. ' + RUN);
   // Rows checked since the baseline are counted against their own version; the oldest one is the "moved from".
   const some = record(ROWS().map((x) => (['rule-02', 'rule-03'].includes(x.id) ? { ...x, checked: { ...x.checked, claude_code: '3.2.12' } } : x.id === 'rule-04' ? { ...x, checked: { ...x.checked, claude_code: '3.2.10' } } : x)));
   assert.equal(statusLine({ record: some, versions: { claude_code: '3.2.12', codex: '' }, today: '2027-01-10' }),
     'Claude Code moved 3.2.9 → 3.2.12; 3 gap rows not yet checked against it. ' + RUN);
-  assert.match(statusLine({ record: r, versions: { claude_code: '3.2.9', codex: '0.6.1' }, today: '2027-01-10' }),
-    /^Codex moved 0\.5\.0 → 0\.6\.1; 5 gap rows not yet checked against it \(Codex's release notes are not read yet\)\. Run/);
   assert.match(statusLine({ record: record(ROWS(), {}), versions: { claude_code: '3.2.12', codex: '' }, today: '2027-01-10' }), /^Claude Code is at 3\.2\.12; 5 gap rows not yet checked against it\./, 'no baseline at all');
 });
 
@@ -226,7 +224,7 @@ test('--review writes a dated tick list under the home folder, in the lessons li
     assert.ok(!ticks.some((l) => l.includes('`rule-03`')));
     assert.ok(!text.includes('## Past their re-check date') && !text.includes('plumbing-note'), 'the re-check is due on the 20th; the list is of the 10th');
     assert.match(text, /## Sources\n\n- Claude Code release notes \(the tool's own local copy\): read, 3 versions after 3\.2\.9 up to 3\.2\.12, 5 lines/);
-    assert.match(text, /- Codex release notes: not read yet \(Codex 0\.6\.1 is installed; the rows were last checked when it was 0\.5\.0\)\. Nothing on this list says anything about Codex\./);
+    assert.match(text, /- Codex release notes: not read yet \(Codex 0\.6\.1 is installed; it was 0\.5\.0 when the rows were first judged\)\. Codex is not covered by this watch: nothing on this list says anything about it, and no row is ever recorded as checked against a Codex version\./);
     assert.match(text, /## Left out by the code check\n\n- `rule-03`: none of its quotes is in the release notes that were read/);
     assert.equal(hash(join(w.root, FILE)), before, 'the record is not touched');
     assert.deepEqual(readdirSync(w.root), [FILE], 'nothing is written into the repo');
@@ -355,9 +353,10 @@ test('--mark-checked stamps only `checked`, only on the rows that review covered
       const { checked: wasChecked, ...wasRest } = was;
       assert.deepEqual(rest, wasRest, `${r.id}: nothing but checked changes`);
       if (['rule-01', 'plumbing-plain', 'old-rule'].includes(r.id)) assert.deepEqual(checked, wasChecked, `${r.id} was not in the review`);
-      else assert.deepEqual(checked, { claude_code: '3.2.12', model: '', codex: '0.6.1', date: '2027-01-10' });
+      else assert.deepEqual(checked, { claude_code: '3.2.12', model: '', codex: '', date: '2027-01-10' }, 'no Codex version is recorded: its notes were never read');
     }
-    assert.equal(statusLine({ record: after, versions: { claude_code: '3.2.12', codex: '0.6.1' }, today: '2027-01-10' }), '', 'the session-start line goes quiet');
+    assert.equal(statusLine({ record: after, versions: { claude_code: '3.2.12', codex: '' }, today: '2027-01-10' }), '', 'the session-start line goes quiet about Claude Code');
+    assert.ok(after.rows.every((r) => r.checked.codex === ''), 'marking a Claude-only review never stamps a Codex version');
     assert.throws(() => markChecked(before, { day: '2027-01-10', notes: { status: 'partial' }, versions: { claude_code: '3.2.12' }, rowIds: [] }), /could not read the release notes in full/);
     const none = capture();
     assert.equal(await run({ argv: ['--mark-checked', '2027-02-02', '--root', w.root], home: w.home, ...none }), 2);
@@ -373,7 +372,7 @@ test('no mode given: usage, exit 2', async () => {
 
 test('the session-start line names this script by its full path, with the option that does the matching', () => {
   const line = realStatusLine({ record: record(), versions: { claude_code: '3.2.12', codex: '' }, today: '2027-01-10' });
-  assert.ok(line.endsWith(`Run the default watch review: node "${SELF}" --review --with-model`), line);
+  assert.ok(line.endsWith(`Run the default watch review: node "${SELF}" --review --with-model (its list ends with the command that records the check)`), line);
   assert.ok(SELF.startsWith('/') && SELF.endsWith('/scripts/default-watch.mjs'));
   assert.ok(!/node scripts\//.test(line), 'a path that only works from Bob\'s own folder');
 });
@@ -476,4 +475,71 @@ test('a second --review on the same day never replaces the first list: the owner
     const bad = capture();
     assert.equal(await run({ argv: ['--mark-checked', '../2027-01-10', '--root', w.root], home: w.home, ...bad }), 2);
   } finally { w.done(); }
+});
+
+// Codex's release notes are not read, so the watch never claims Codex was checked and never asks for an action on
+// Codex's account that nothing could clear.
+test('Codex is said plainly to be not covered, alongside a line that prints for another reason; never recorded as checked', () => {
+  const r = record();
+  assert.equal(statusLine({ record: r, versions: { claude_code: '3.2.12', codex: '0.6.1' }, today: '2027-01-10' }),
+    'Claude Code moved 3.2.9 → 3.2.12; 5 gap rows not yet checked against it. Codex 0.6.1 is not covered by this watch yet (its release notes are not read). ' + RUN);
+  assert.match(statusLine({ record: r, versions: { claude_code: '3.2.9', codex: '0.6.1' }, today: '2027-01-21' }), /^1 row is past its re-check date\. Codex 0\.6\.1 is not covered by this watch yet/);
+  // A row that (wrongly, from the earlier version of this tool) carries a Codex version is not read as a Codex check.
+  const stamped = record(ROWS().map((x) => ({ ...x, checked: { ...x.checked, claude_code: '3.2.12', codex: '0.6.1' } })));
+  assert.equal(statusLine({ record: stamped, versions: { claude_code: '3.2.12', codex: '0.9.0' }, today: '2027-01-10' }), '');
+  assert.ok(!/Codex moved|checked against it \(Codex/.test(statusLine({ record: r, versions: { claude_code: '3.2.12', codex: '0.6.1' }, today: '2027-01-10' })));
+});
+
+test('only Codex moved: the line asks for nothing (no action could clear it), the review says Codex is not covered, and marking stamps no Codex version', async () => {
+  const w = world();
+  try {
+    // Claude Code is where the rows were judged (3.2.9); Codex went from 0.5.0 to 0.6.1.
+    const s = capture();
+    assert.equal(await run({ argv: ['--status', '--root', w.root], home: w.home, now: NOW, tool: tools('3.2.9', '0.6.1'), ...s }), 0);
+    assert.deepEqual([s.out, s.err], [[], []], 'the session-start line never asks for an action that cannot clear it');
+    const c = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--with-model'], home: w.home, now: NOW, tool: tools('3.2.9', '0.6.1'), claude: () => { throw new Error('nothing to match'); }, ...c }), 0);
+    const text = readFileSync(c.out[0], 'utf8');
+    assert.match(text, /No newer Claude Code version to compare/);
+    assert.match(text, /- Codex release notes: not read yet \(Codex 0\.6\.1 is installed; it was 0\.5\.0 when the rows were first judged\)\. Codex is not covered by this watch/);
+    const before = hash(join(w.root, FILE));
+    const m = capture();
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10', '--root', w.root], home: w.home, ...m }), 0);
+    assert.match(m.out[0], /^default-watch: 0 rows stamped/);
+    assert.equal(hash(join(w.root, FILE)), before, 'nothing is recorded: no row is checked against Codex');
+    const again = capture();
+    assert.equal(await run({ argv: ['--status', '--root', w.root], home: w.home, now: NOW, tool: tools('3.2.9', '0.6.1'), ...again }), 0);
+    assert.deepEqual(again.out, []);
+  } finally { w.done(); }
+});
+
+test('the list ends with the exact command that records the check, or says plainly why it cannot be recorded', async () => {
+  const w = world();
+  try {
+    const dir = join(w.home, '.bob', 'default-watch');
+    const tail = (file) => readFileSync(file, 'utf8').split('## When you have read this\n\n')[1];
+    const matched = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', REPLY], home: w.home, now: NOW, tool: tools('3.2.12', '0.6.1'), ...matched }), 0);
+    assert.ok(tail(matched.out[0]).includes(`\n    node "${SELF}" --mark-checked 2027-01-10\n`), tail(matched.out[0]));
+    assert.match(tail(matched.out[0]), /It changes gap-fillers\.yaml only\. It does nothing about Codex, and nothing about rows past their re-check date\./);
+    const plain = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...plain }), 0);
+    assert.deepEqual(plain.out, [join(dir, '2027-01-10-2.md')]);
+    assert.match(tail(plain.out[0]), /^This list cannot be recorded as a check: no release note was compared with any row\./);
+    assert.ok(!tail(plain.out[0]).includes('--mark-checked'));
+    const second = capture();
+    assert.equal(await run({ argv: ['--review', '--root', w.root, '--reply', REPLY], home: w.home, now: NOW, tool: tools('3.2.12', ''), ...second }), 0);
+    assert.ok(tail(second.out[0]).includes(`node "${SELF}" --mark-checked 2027-01-10-3\n`), 'a second list of the day names itself');
+    // The command it names is accepted as written.
+    const m = capture();
+    assert.equal(await run({ argv: ['--mark-checked', '2027-01-10-3', '--root', w.root], home: w.home, ...m }), 0, m.err.join('\n'));
+  } finally { w.done(); }
+  const bad = world({ notes: null });
+  try {
+    const c = capture();
+    assert.equal(await run({ argv: ['--review', '--root', bad.root], home: bad.home, now: NOW, tool: tools('3.2.12', ''), ...c }), 1);
+    const text = readFileSync(c.out[0], 'utf8');
+    assert.match(text, /This list cannot be recorded as a check: the release notes were not read in full\./);
+    assert.ok(!text.includes('--mark-checked'));
+  } finally { bad.done(); }
 });

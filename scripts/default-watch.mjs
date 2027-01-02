@@ -24,8 +24,11 @@
 //      nothing merges without the owner's go.
 //
 // MODES
-//   --status        One line for session start. Compares the installed Claude Code (`claude --version`) and Codex
-//                   (`codex --version`, if installed) with the versions the rows were last checked against, and says
+//   --status        One line for session start. Compares the installed Claude Code (`claude --version`) with the
+//                   versions the rows were last checked against (Codex is NOT covered: nothing reads its release
+//                   notes yet, so no row is ever recorded as checked against a Codex version, and the line never asks
+//                   for an action on Codex's account, since none could clear it; when the line prints for another
+//                   reason and Codex is installed, it says plainly that Codex is not covered), and says
 //                   how many gap rows are behind and how many re-check dates have passed. Prints nothing when all is
 //                   current. Never blocks: it always exits 0, and a missing tool is passed over quietly.
 //   --review        Notes-only, in this first version. Reads Claude Code's release notes between the last checked
@@ -178,26 +181,29 @@ function realTool(cmd) {
 export const installed = (tool = realTool) => ({ claude_code: tool('claude'), codex: tool('codex') });
 
 // ── --status ─────────────────────────────────────────────────────────────────────────────────────────────────────
-const NAMES = { claude_code: 'Claude Code', codex: 'Codex' };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** The one line for session start; '' when the record is current and no re-check is due. */
+/**
+ * The one line for session start; '' when the record is current and no re-check is due.
+ * Every reason it prints is one the named command can clear: a Claude Code move (review with matching, then the
+ * --mark-checked command its list ends with), or a passed re-check date (the list asks for the row's fresh look).
+ * Codex alone never makes it print: nothing reads Codex's notes yet, so nothing could clear it.
+ */
 export function statusLine({ record, versions, today, script = SELF }) {
   const parts = [];
-  const gaps = gapRows(record.rows);
-  for (const tool of ['claude_code', 'codex']) {
-    const now = versions[tool];
-    if (!now) continue; // not installed, or its version could not be read: said nowhere, by design
-    const behind = gaps.filter((r) => compareVersions(lastChecked(r, record.baseline, tool), now) < 0);
-    if (!behind.length) continue;
-    const olds = behind.map((r) => lastChecked(r, record.baseline, tool)).filter(Boolean).sort(compareVersions);
-    const moved = olds.length ? `${NAMES[tool]} moved ${olds[0]} → ${now}` : `${NAMES[tool]} is at ${now}`;
-    const count = `${plural(behind.length, 'gap row')} not yet checked against it`;
-    parts.push(tool === 'codex' ? `${moved}; ${count} (Codex's release notes are not read yet)` : `${moved}; ${count}`);
+  const now = versions.claude_code;
+  if (now) { // not installed, or its version could not be read: said nowhere, by design
+    const behind = gapRows(record.rows).filter((r) => compareVersions(lastChecked(r, record.baseline, 'claude_code'), now) < 0);
+    if (behind.length) {
+      const olds = behind.map((r) => lastChecked(r, record.baseline, 'claude_code')).filter(Boolean).sort(compareVersions);
+      parts.push(`${olds.length ? `Claude Code moved ${olds[0]} → ${now}` : `Claude Code is at ${now}`}; ${plural(behind.length, 'gap row')} not yet checked against it`);
+    }
   }
   const late = overdue(record.rows, today);
   if (late.length) parts.push(`${plural(late.length, 'row is', 'rows are')} past ${late.length === 1 ? 'its' : 'their'} re-check date`);
-  return parts.length ? `${parts.join('. ')}. Run the default watch review: node "${script}" --review --with-model` : '';
+  if (!parts.length) return '';
+  const codex = versions.codex ? ` Codex ${versions.codex} is not covered by this watch yet (its release notes are not read).` : '';
+  return `${parts.join('. ')}.${codex} Run the default watch review: node "${script}" --review --with-model (its list ends with the command that records the check)`;
 }
 
 // ── --review ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -247,7 +253,7 @@ export function validate(reply, { entries, rows, allRows, partly = new Set() }) 
 }
 
 /** The list the owner reads. Same shape as the weekly lessons list: a title, how to tick, numbered [ ] lines, Sources. */
-export function render({ day, versions, from, notes, rows, result, matching, late, codexFrom, bundleFiles }) {
+export function render({ day, name = day, versions, from, notes, rows, result, matching, late, codexFrom, bundleFiles, script = SELF }) {
   const range = notes.entries.length ? `Claude Code ${notes.entries[0].version} to ${notes.entries.at(-1).version}` : `Claude Code ${versions.claude_code || '(version not read)'}`;
   const out = [`# Default watch, ${range} (${day})`, '',
     'Tick the lines you want (change [ ] to [x]). A tick asks for a proposed change (a pull request); nothing is edited, merged or dropped without your go.', '',
@@ -268,7 +274,7 @@ export function render({ day, versions, from, notes, rows, result, matching, lat
   }
   if (result.candidates.length) out.push('');
   if (late.length) {
-    out.push('## Past their re-check date', '', 'These were judged by reading, with a date to look again. That date has passed. A tick asks for a fresh look (and a probe, where one can be written).', '');
+    out.push('## Past their re-check date', '', 'These were judged by reading, with a date to look again. That date has passed. A tick asks for a fresh look (and a probe, where one can be written). A row stays here, and on the session-start line, until that fresh look moves its recheck_by date in gap-fillers.yaml.', '');
     for (const r of late) { n += 1; out.push(`${n}. [ ] ${r.title || r.id} (${r.where}) — its re-check was due ${r.recheck_by}${r.class === 'gap' ? ` — the gap as last judged: ${r.gap}` : ''} \`${r.id}\``); }
     out.push('');
   }
@@ -276,7 +282,7 @@ export function render({ day, versions, from, notes, rows, result, matching, lat
   const noteWords = { read: 'read', partial: 'read in part', unreadable: 'COULD NOT BE READ', 'nothing-new': 'nothing newer to read' }[notes.status];
   const count = notes.entries.reduce((a, e) => a + e.lines.length, 0);
   out.push(`- Claude Code release notes (the tool's own local copy): ${noteWords}${notes.entries.length ? `, ${plural(notes.entries.length, 'version')} after ${from || 'the start of the file'} up to ${notes.entries.at(-1).version}, ${plural(count, 'line')}` : ''}${notes.detail && notes.status !== 'read' ? ` (${notes.detail})` : ''}`);
-  out.push(`- Codex release notes: not read yet${versions.codex ? ` (Codex ${versions.codex} is installed${codexFrom && compareVersions(codexFrom, versions.codex) < 0 ? `; the rows were last checked when it was ${codexFrom}` : ''})` : ' (Codex is not installed here)'}. Nothing on this list says anything about Codex.`);
+  out.push(`- Codex release notes: not read yet${versions.codex ? ` (Codex ${versions.codex} is installed${codexFrom && compareVersions(codexFrom, versions.codex) < 0 ? `; it was ${codexFrom} when the rows were first judged` : ''})` : ' (Codex is not installed here)'}. Codex is not covered by this watch: nothing on this list says anything about it, and no row is ever recorded as checked against a Codex version.`);
   out.push(`- Rows compared: ${rows.length} (gap fillers, and notes that Bob relies on how a tool behaves). The owner's choices, and Bob's own machinery with no re-check date, are not compared and never proposed for change.`);
   out.push(`- Matching: ${{ 'not-run': 'not run', failed: `FAILED (${matching.detail})`, model: `a fresh model session with no tools (${matching.detail})`, reply: `a saved answer (${matching.detail})`, skipped: 'not needed (no notes to compare)' }[matching.state]}`);
   if (bundleFiles.prompt) out.push(`- The notes and rows that were compared: ${bundleFiles.bundle}; the matcher's instructions: ${bundleFiles.prompt}`);
@@ -284,6 +290,12 @@ export function render({ day, versions, from, notes, rows, result, matching, lat
     out.push('', '## Left out by the code check', '');
     for (const d of result.dropped) out.push(`- \`${d.id}\`: ${d.why}`);
   }
+  // The step that makes the session-start line go quiet, named exactly, or the plain reason it is not offered.
+  out.push('', '## When you have read this', '');
+  const matched = ['model', 'reply'].includes(matching.state) || !notes.entries.length;
+  if (!['read', 'nothing-new'].includes(notes.status)) out.push('This list cannot be recorded as a check: the release notes were not read in full. Run the review again once they can be read.');
+  else if (!matched) out.push('This list cannot be recorded as a check: no release note was compared with any row. Run the review again with --with-model (or --reply) and use the command at the end of that list.');
+  else out.push('To record that these rows were compared with the release notes up to this version (which is what quiets the session-start line about Claude Code), run this on a branch of Bob and open a pull request for it:', '', `    node "${script}" --mark-checked ${name}`, '', 'It changes gap-fillers.yaml only. It does nothing about Codex, and nothing about rows past their re-check date.');
   return `${out.join('\n')}\n`;
 }
 
@@ -351,7 +363,7 @@ async function review({ root, home, argv, now, tool, claude, print, warn }) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     save(bundleFiles.bundle, `${JSON.stringify({ day, name, versions, from, notes: { status: notes.status, detail: notes.detail, entries: notes.entries }, rowIds: rows.map((r) => r.id), matching, result }, null, 1)}\n`);
     if (prompt) save(bundleFiles.prompt, prompt); else bundleFiles.prompt = '';
-    save(file, render({ day, versions, from, notes, rows, result, matching, late, codexFrom: record.baseline.codex, bundleFiles }));
+    save(file, render({ day, name, versions, from, notes, rows, result, matching, late, codexFrom: record.baseline.codex, bundleFiles }));
   } catch (e) { warn(`default-watch: could not save the list: ${e.message}`); return 2; }
   print(file);
   if (notes.status === 'unreadable' || notes.status === 'partial') warn(`default-watch: could not read the release notes${notes.status === 'partial' ? ' in full' : ''}: ${notes.detail}`);
@@ -389,9 +401,9 @@ export function markChecked(record, bundle) {
     if (last && compareVersions(last, to) >= 0) return r;
     if (from && (!last || compareVersions(last, from) < 0)) { skipped.push(r.id); return r; }
     n += 1;
-    // codex: the version installed at that review. Its release notes are not read yet, so this records what was
-    // installed, not a check of Codex.
-    return { ...r, checked: { claude_code: to, model: r.checked?.model ?? '', codex: bundle.versions.codex || r.checked?.codex || '', date: bundle.day } };
+    // codex is left exactly as it was: Codex's release notes are not read, so no Codex version is ever recorded as
+    // checked here. (Recording the installed one made "Codex moved" go quiet with nothing compared.)
+    return { ...r, checked: { claude_code: to, model: r.checked?.model ?? '', codex: r.checked?.codex ?? '', date: bundle.day } };
   });
   return { record: { ...record, rows }, stamped: n, skipped };
 }
