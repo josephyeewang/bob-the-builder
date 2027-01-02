@@ -195,8 +195,16 @@ export function decisionTriggers(root) {
   const out = [];
   const parts = rd(root, 'decision-log.md').split(/^### (D-\d+): (.*)$/m);
   for (let i = 1; i < parts.length; i += 3) {
-    const line = parts[i + 2].split('\n').find((l) => /^(?:- )?\*\*(?:Revisit trigger|What would change it):\*\*/.test(l.trim()));
-    if (line && AI_TOOL.test(line)) out.push({ id: parts[i], title: plain(parts[i + 1]), trigger: line.replace(/^(?:- )?\*\*[^*]+\*\*\s*/, '').trim() });
+    // The trigger is the line that holds the label, plus the indented bullets under it (some decisions list their
+    // triggers one per bullet, with nothing on the label's own line).
+    const lines = parts[i + 2].split('\n');
+    const at = lines.findIndex((l) => /^(?:- )?\*\*(?:Revisit trigger|What would change it):\*\*/.test(l.trim()));
+    if (at < 0) continue;
+    const own = lines[at].trim().replace(/^(?:- )?\*\*[^*]+\*\*\s*/, '').trim();
+    const under = [];
+    for (let j = at + 1; j < lines.length && /^\s+\S/.test(lines[j]); j += 1) under.push(lines[j].trim().replace(/^[-*]\s+/, ''));
+    const trigger = [own, ...under].filter(Boolean).join(' ');
+    if (AI_TOOL.test(trigger)) out.push({ id: parts[i], title: plain(parts[i + 1]), trigger });
   }
   return out;
 }

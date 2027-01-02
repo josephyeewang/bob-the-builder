@@ -42,6 +42,13 @@ The two guard rails, kept light (D-051):
 | The helper | [`agents/bob-helper.md`](../agents/bob-helper.md), a pointer to the helper rules |
 | Parked: kept, not run | the earlier engine (`modules/`, `setup/`, `wiring/`) and the rest of the AO layer (`ao/`). `native/` and the `ao/` pieces above still import single files from `modules/` and `shared/` (the reviewer's checklist and verdict format among them); nothing starts the engine itself. `LANES.md` is that engine's history. |
 
+**How Bob learns: five loops (D-071).** Each changes Bob in a different direction, and each ends in a proposal the owner decides on; none edits a rule by itself.
+- **Weekly lessons** (`native/lessons/`): a mistake that repeated across corrections, review findings and fix commits becomes a proposed check. It adds.
+- **Rules 31 and 32** ([`rules.md`](../rules.md)): a kind of defect that came back after a fix, or an incident from a live product, must climb to a stronger kind of fix. They strengthen.
+- **Lens retros** ([`audit-lenses/_lens-retro.md`](../audit-lenses/_lens-retro.md)): a lens that finds little, or finds noise, is rewritten. They sharpen.
+- **The stale-rule lister** (`native/measures/prune-rules.mjs`): text that is superseded, duplicated or unused is listed for removal. It removes.
+- **The default watch** ([`scripts/default-watch.mjs`](../scripts/default-watch.mjs), with [`gap-fillers.yaml`](../gap-fillers.yaml)): the AI tools themselves moved, so a capability is edited, merged or removed, or restored if a tool goes backwards. It is the only loop that looks outward; the other four learn from Bob's own work.
+
 **How it is built (D-041):** on the AI tools' own features (helpers, worktrees, background runs, tab-to-tab messages), adding only what they lack.
 
 ## Rules for this folder

@@ -77,6 +77,10 @@ jobs:
         run: bash scripts/blueprint/selftest-blueprint.sh
       - name: Status lives on the Blueprint only; other files point to it (R-BP-3)
         run: node scripts/blueprint/status-twice-check.mjs . --strict --also build-protocol.md --also build-protocol-core.md --also rules.md --also modes --also orchestrate/README.md --also orchestrate/front-door.md
+      - name: Every Bob capability has a row, and every gap row says how we would notice (D-071)
+        run: node scripts/gap-record-check.mjs
+      - name: The default watch, its record and its probes (D-071)
+        run: node --test scripts/gap-record.test.mjs scripts/default-watch.test.mjs scripts/probes/probes.test.mjs
       - name: A temp folder only this job's user can write (L257 (A), audit #144 M1)
         # /tmp is world-writable, and $RUNNER_TEMP sits under /home, which has an access list (ACL) on GitHub's runner:
         # the job-config reader rightly refuses both. A folder at the root, made with sudo on the CI runner only (never

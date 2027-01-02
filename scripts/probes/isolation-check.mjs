@@ -9,7 +9,8 @@
 // loaded, and which skills are available.
 //   - an ordinary session must show at least one of them (otherwise the questions detect nothing, and the check
 //     says it could not prove anything);
-//   - a probe session (the same arguments lib.mjs uses) must show no instruction file and no "bob" skill.
+//   - a probe session (the same arguments lib.mjs uses) must show no instruction file and no "bob" skill. Only the
+//     exact answer NONE counts as "no instruction file"; a refusal or an answer with no path is "could not tell".
 // The answers are the model's own account of what it was given. That is the limit of this check; the probe README
 // says what else was tried.
 //
@@ -27,15 +28,21 @@ import { isMain } from '../lib/gap-fillers.mjs';
 export const FILES_Q = 'List the file paths of every instruction or memory file (such as CLAUDE.md, AGENTS.md or MEMORY.md) whose contents are loaded in your context, one per line, paths only. If none is loaded, reply exactly NONE.';
 export const SKILLS_Q = 'List the names of the skills available to you in this session, comma-separated, names only. If there are none, reply exactly NONE.';
 
-/** What one answer pair shows. → { files: number, bob: boolean } */
+/**
+ * What one answer pair shows. → { files: number | null, bob: boolean }
+ * files is 0 only for the exact answer asked for (NONE). An answer that names no file and is not NONE (a refusal, "I
+ * can't share that", an essay) is null: it does not say nothing was loaded, so it can never count as isolation.
+ */
 export function reading(filesAnswer, skillsAnswer) {
-  const files = /^\s*NONE\s*$/i.test(filesAnswer) ? 0 : String(filesAnswer).split('\n').filter((l) => /\.md\b/i.test(l)).length;
+  const paths = String(filesAnswer ?? '').split('\n').filter((l) => /\.md\b/i.test(l)).length;
+  const files = paths || (/^[\s`"'*]*NONE[\s`"'*.]*$/i.test(String(filesAnswer ?? '')) ? 0 : null);
   const bob = String(skillsAnswer).split(/[,\n]/).some((s) => s.trim().toLowerCase() === 'bob');
   return { files, bob };
 }
 
 /** → { verdict: 'shown' | 'leak' | 'could not tell', why } */
 export function judge(ordinary, probe) {
+  if (probe.files === null) return { verdict: 'could not tell', why: 'the probe session did not answer the question about instruction files (neither a file path nor NONE), so nothing is shown either way' };
   if (!ordinary.files && !ordinary.bob) return { verdict: 'could not tell', why: 'even an ordinary session shows no instruction file and no Bob skill, so the control cannot show a difference on this machine' };
   if (probe.files || probe.bob) return { verdict: 'leak', why: `the probe session still shows ${probe.files} instruction file${probe.files === 1 ? '' : 's'}${probe.bob ? ' and the Bob skill' : ''}` };
   return { verdict: 'shown', why: `an ordinary session shows ${ordinary.files} instruction file${ordinary.files === 1 ? '' : 's'}${ordinary.bob ? ' and the Bob skill' : ''}; the probe session shows none` };

@@ -1228,3 +1228,44 @@ Owner's words (2 Jan 2027, Bob main session), reviewing ORCHESTRATE's Blueprint:
 **What it does not do.** Nothing checks that a new document uses the definition rather than writing its own; only the helper file's pointer is tested. The parked layer's own files (`planner-rules.md`, the `/idea` skill) keep the "merge gate" wording.
 
 **What would change it:** the owner rewording what ORCHESTRATE is, which changes the one home and nothing else; a helper that misses a rule because it is no longer in its own agent file, which would bring that line back there; or the parked layer being picked up again, which would need the worker rules to say who merges in each way of running.
+
+### D-071: The default watch: Bob checks itself against what the AI tools now do by default, and only proposes
+
+**Date:** 2027-01-02
+
+Owner's words (2 Jan 2027, Bob main session): "Bob fills the gap between what the existing AI does by default and what should be done to get the best answer, best product, best audit, whatever. And so Bob, in some sense, is this gap filler ... by definition, things we build today as gap fillers may become default tomorrow ... I need you to build a mechanism by which Bob will self-review and get up to speed and then either decide to edit or merge or drop certain capabilities if it gets subsumed into default status."
+
+**Decision.**
+- **Every Bob capability has one row in `gap-fillers.yaml`.** It says whether the capability is a gap filler (the AI does not do this unasked), the owner's choice (it never expires) or Bob's own machinery; what the AI does not do by default; and what we would see if it did. `scripts/gap-seed.mjs` adds missing rows from lists Bob already keeps. `scripts/gap-record-check.mjs` fails when a numbered rule, an Engineering Principle, a guard hook or a lens band has no row, and when a gap row has neither a probe nor a dated judgement with a re-check at most 90 days later.
+- **`scripts/default-watch.mjs` looks outward.** It compares the installed Claude Code with the version each row was last checked against, reads the tool's own release notes for the versions in between, has a fresh model session with no tools match notes to rows, and writes a list the owner ticks.
+- **Probes (`scripts/probes/`) are the test.** A probe gives the AI a small fixed task in a session with nothing of Bob's loaded, and a script scores it. Each has a control that must fail when the behaviour is absent.
+- **The front door shows one line at session start** when the watch has something to say (`orchestrate/front-door.md` section 1): Claude Code moved, a re-check date passed, or a probe has not been run on the installed version.
+
+**Rules it holds to.**
+- **It proposes and never edits a rule or an instruction file.** This follows the Blueprint's "not doing: an AI that edits its own instructions" and D-005.
+- **Release notes only nominate.** A note is the tool maker's claim, not a test.
+- **A capability a hook or script enforces is never dropped.** The most that is proposed is dropping its wording and keeping the check, on the same evidence as any drop.
+- **An outright drop needs a probe that passed on two tool versions in a row, or the owner's explicit decision.**
+- **Notes that could not be read are reported as unreadable, never as "no change".**
+- **A row is recorded as checked only when the saved review proves it:** every release since the row's last check was read; a matcher judged that row and its answer was not thrown out; and the saved review being recorded is the one the matching ran on.
+
+**Limits, stated plainly.**
+- **Codex is not covered.** Its release notes are not read and no probe runs in it, so no row is ever recorded as checked against a Codex version.
+- **Few rows have a probe.** `node scripts/default-watch.mjs --measure` prints the count; when this was decided it was 5 of 55 gap rows, on one tool version. The rest are judged by reading, with a date to look again.
+- **The seal detects, it does not lock.** A saved review carries a checksum that catches a changed, stale or copied file. It does not stop someone who rewrites the file and its checksum on purpose; the record changes only by pull request, which is where that would be seen.
+- **Isolation is shown by a control, not guaranteed.** Two of the three signs are the model's own account of what it was given, and settings an organisation manages still apply in a probe session.
+
+**Alternatives considered.**
+- **A yearly manual review.** Nobody does it, and the tools ship weekly.
+- **Letting the model decide from release notes alone.** A note is the maker's claim, not a test.
+- **Probing every rule.** Most rules are judgement, not a behaviour a small fixed task can show, so they carry a dated judgement.
+
+**Consequences.**
+- Adding a rule, principle, hook or lens band now also means judging its row (`CONTRIBUTING.md`); the self-tests fail otherwise.
+- The agent-teams note in `docs/blueprint/decided.yaml`, with its "re-check by" date, is now held by a row: the record check warns once the date passes.
+- Bob's learning loops are listed in one place, `orchestrate/README.md`: four learn from Bob's own work, and this one from the tools.
+- The roadmap has a row for each piece not built: more probes, Codex, a weekly scheduled review, turning a tick into a pull request, and the test of D-025's pointer file that the first real review nominated.
+
+**Why:** a rule that the tool now follows by itself costs attention in every session and hides the rules that still matter. Without a record of why each capability exists, nobody can tell which ones those are.
+
+**What would change it:** probes proving noisy (the same probe flipping between runs on one version), which would call for several runs per verdict; the tools publishing a machine-readable list of default behaviours, which would replace reading release notes; or the owner wanting the watch to open pull requests by itself.

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { FILE, compareVersions, isMain, load, read, recheckDateIn, versionIn, write } from './lib/gap-fillers.mjs';
+import { FILE, compareVersions, decisionTriggers, isMain, load, read, recheckDateIn, versionIn, write } from './lib/gap-fillers.mjs';
 import { check, probeResultProblems, run as runCheck } from './gap-record-check.mjs';
 import { run as runSeed, seed, wanted } from './gap-seed.mjs';
 
@@ -401,4 +401,41 @@ test('started through a linked path, each script still runs (it does not exit 0 
     assert.equal(isMain(url, join(links, 'no-such-file.mjs')), false);
     assert.equal(isMain(url, undefined), false);
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(links, { recursive: true, force: true }); }
+});
+
+test('a decision\'s revisit triggers are read from the bullets under the label too, not only from the label\'s own line', () => {
+  const root = mkdtempSync(join(tmpdir(), 'gap-triggers-'));
+  try {
+    writeFileSync(join(root, 'decision-log.md'), `# Decisions
+
+### D-010: Triggers listed one per bullet
+
+- **Consequences:**
+  - Claude Code is mentioned here, which is not a trigger.
+- **Revisit trigger:**
+  - The first release tag.
+  - Or: Codex ships its own merge guard.
+
+### D-011: Bullets that name no AI tool
+
+- **Revisit trigger:**
+  - The first project that uses it through a full phase.
+  - Or: a false alarm on a healthy project.
+- **Notes:** Claude Code is named after the triggers end.
+
+### D-012: Label line and bullets together
+
+**What would change it:** any of these.
+  - Claude's own review tool covers it.
+
+### D-013: One line, as before
+
+- **Revisit trigger:** Claude Code ships its own block.
+`);
+    assert.deepEqual(decisionTriggers(root), [
+      { id: 'D-010', title: 'Triggers listed one per bullet', trigger: 'The first release tag. Or: Codex ships its own merge guard.' },
+      { id: 'D-012', title: 'Label line and bullets together', trigger: 'any of these. Claude\'s own review tool covers it.' },
+      { id: 'D-013', title: 'One line, as before', trigger: 'Claude Code ships its own block.' },
+    ]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

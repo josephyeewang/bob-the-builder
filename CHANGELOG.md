@@ -6,6 +6,14 @@ Until 2026-10-29 the history sat in four places that disagreed (the core's foote
 
 ## 1. v2.28 onward (v2.28 – v2.40 moved from the footer of `build-protocol-core.md`)
 
+v2.108 — 2027-01-02 — The default watch: Bob checks itself against what the AI tools now do by default, and only proposes (D-071):
+- **Every Bob capability has one row in `gap-fillers.yaml`:** whether it is a gap filler (the AI does not do this unasked), the owner's choice or Bob's own machinery, and how we would notice the gap closing. `scripts/gap-seed.mjs` adds missing rows; `scripts/gap-record-check.mjs` fails when a rule, principle, hook or lens band has no row, or a gap row has neither a probe nor a dated judgement.
+- **`scripts/default-watch.mjs`** compares the installed Claude Code with the version the rows were last checked against, reads its release notes, and writes a list the owner ticks. Release notes only nominate a row; a capability a check enforces is never proposed as "drop"; an outright drop needs a probe that passed on two tool versions in a row, or the owner's decision. It never edits a rule.
+- **Probes (`scripts/probes/`)** test one behaviour in a session with nothing of Bob's loaded: three so far, each with a control that must fail when the behaviour is absent.
+- **A row is recorded as checked only when the saved review proves it:** every release since the row's last check was read, a matcher judged the row and its answer was not thrown out, and the saved review is the one the matching ran on.
+- **At session start** the front door shows the watch's one line when it has something to say: Claude Code moved, a re-check date passed, or a probe is due on the installed version (`orchestrate/front-door.md` section 1). The self-tests run the record check and the three test files.
+- **Not covered yet:** Codex; most gap rows are judged by reading, with a date to look again. The roadmap has a row for each missing piece.
+
 v2.107 — 2027-01-02 — One definition of ORCHESTRATE, and the helper's rules in one file (D-070; the second half of v2.106's change):
 - **ORCHESTRATE has one definition, in `orchestrate/README.md`:** the part of Bob that coordinates the AI's work on a project for an owner who does not write code. It does not run the product, and it is not a mode. Below it: the six things it does inside two guard rails, each with an example, and a table of where each part lives. `README.md`, `AGENTS.md`, `orchestrate/native/README.md` and Bob's Blueprint use the short form or point there.
 - **The helper's rules are one file.** `agents/bob-helper.md` is only a pointer to `orchestrate/ao/rules/worker-rules.md`. Four things only the helper file said moved into the worker rules (main means the default branch; `gh pr create`; the merge ticks the row from the `Row:` line; "the blueprint" is the file `.bob/truth.json` names), and they now say the front door merges, not "the merge gate". No requirement was dropped.
