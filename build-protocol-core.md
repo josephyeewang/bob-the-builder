@@ -279,7 +279,7 @@ If anything in the last two columns was skipped during build → MUST run at har
 
 ## SESSION START PROTOCOL
 
-*The one list of what EVERY tab does at session start: the front door, a lead, a thinking room, a helper. The front door's extra steps are `orchestrate/front-door.md` section 1. `build-protocol.md` Appendix C adds the first-time and resuming narration and points here for the steps.*
+*The one list of what every tab the owner may talk to does at session start: the front door, a lead, a thinking room. A helper follows its brief and the worker rules instead. The front door's extra steps are `orchestrate/front-door.md` section 1. `build-protocol.md` Appendix C adds the first-time and resuming narration and points here for the steps.*
 
 1. Read CLAUDE.md silently, and `rules.md` group 1 ("Every session, every step"), as the RULES section above requires.
 2. Check whether this is a returning project (a returning project has `.bob/truth.json` with a filled Blueprint (its `as_of` no longer the template placeholder, or a real row in `docs/blueprint/rows/`: one whose `what` is filled in, not the template's sample row), or a `docs/build-manifest.md`):
@@ -287,7 +287,7 @@ If anything in the last two columns was skipped during build → MUST run at har
    - **YES → returning user.** Take the current phase and status from the Blueprint (step 3), never from the manifest, which keeps build notes only. Read relevant project memory. State a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." The bar is the line `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, counted from the Blueprint's rows. In a project with `.bob/streams.md`, the front door shows Rule 35's board in place of the Pulse Report.
 3. **One truth (Rule 35, D-059):** read `.bob/truth.json` first and open THE Blueprint it names, never another; status comes from it (D-043). The rule is Rule 35's; how to follow it, and what to do when the pointer is missing, is `orchestrate/front-door.md` section 8.
 4. **Grants (Rule 35):** read the project's `.bob/grants.md` if it exists: the owner's standing permissions and instructions, and any one-off row naming this tab. A tab working in a worktree reads a one-off row in the main checkout's copy.
-5. **Which tab is this?** A tab whose start line, brief or `.bob/tabs.md` entry gives it another role (helper, lead, thinking room) is not the front door: it stops at this list and follows Rules 34 and 35 as another tab. The front door goes on to `orchestrate/front-door.md` section 1 (its tabs and streams files, the ready, restart and default watch lines).
+5. **Which tab is this?** A tab whose start line, brief or `.bob/tabs.md` entry gives it another role (helper, lead, thinking room) is not the front door: it finishes this list and goes no further, and follows Rules 34 and 35 as another tab. The front door goes on to `orchestrate/front-door.md` section 1 (its tabs and streams files, the ready, restart and default watch lines).
 6. If resuming a build phase: re-read the relevant domain spec.
 7. If you keep handoff notes across sessions/machines (e.g., a synced folder pattern), check for one and surface any open questions first. A handoff note carries open questions, never status (step 3).
 
