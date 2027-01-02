@@ -25,7 +25,9 @@
 //     after-merge-check.yml TICK_PATHS).
 //   node orchestrate/native/review/add-row-native.mjs --land <owner/repo> --title ... (same flags, no repo path)
 //     Adds the row on a fresh copy of the default branch and pushes it there as you (ao/blueprint/land-roadmap.mjs),
-//     so the row is on main before the helper branches off it. Pull main afterwards to see it.
+//     so the row is on main before the helper branches off it. Pull main afterwards to see it. A building row added
+//     this way is stamped as just started on this Mac (~/.bob/next/started.json), so ready.mjs does not offer it again
+//     before its helper's first change; the stamp stops holding after 30 minutes (next/common.mjs).
 //   Exit: 0 added · 1 refused · 2 usage error
 //
 // The plan in plain words has no field of its own in a row: it is kept in `what`, after the title ("<title>: <plan>").
@@ -62,8 +64,9 @@ export const NEW_ROW_STATUS = Object.freeze([GO_STATUS, 'planned']);
  */
 export function rowFor({ id, title, plan, pass, module, owner, milestone = null, serves = [], status = GO_STATUS, now }) {
   const what = plan && String(plan).trim() ? `${String(title).trim()}: ${String(plan).trim()}` : String(title ?? '').trim();
-  const day = now.slice(0, 10);
-  const trigger = status === GO_STATUS ? `the owner said go on ${day}` : `needs your go: added on ${day}`;
+  // A planned row's trigger names no date: the scorecard reads the first date in a done row's trigger as the day of
+  // the go (measures/maximizer.mjs goDay), and the day a row was proposed is not one.
+  const trigger = status === GO_STATUS ? `the owner said go on ${now.slice(0, 10)}` : 'needs your go';
   return { id, what, module, milestone: milestone || null, capability: null, owner, date: null, trigger, done_when: String(pass ?? '').trim(), serves: servesList(serves), status, receipts: [] };
 }
 
@@ -101,8 +104,13 @@ export function addRowNative({ root, title, plan = '', pass, module, owner, mile
   return { ok: true, id, status, changed, notes: checked.notes, text: [`Row ${id} added (${status}): ${row.what}. ${next}`, ...checked.notes].join('\n') };
 }
 
-/** The same, on a fresh copy of the base branch, pushed there as the owner (land-roadmap.mjs). `land` is its landRoadmap. */
-export async function addRowLanded({ repo, base = null, io, land, gitUrl, now, ...row }) {
+/**
+ * The same, on a fresh copy of the base branch, pushed there as the owner (land-roadmap.mjs). `land` is its landRoadmap.
+ * started({ repo, row, at }): called once a `building` row has landed, to stamp it as just started (next/common.mjs
+ * stampStarted): the front door starts its helper next, and until that helper changes a file ready.mjs could not tell
+ * the row from one nobody is building. A stamp that can't be written never undoes the row; the text says so.
+ */
+export async function addRowLanded({ repo, base = null, io, land, gitUrl, now, started = null, ...row }) {
   if (!REPO_NAME.test(String(repo ?? ''))) return refuse(`"${String(repo).slice(0, 80)}" names no repository (write it owner/name)`);
   if (!MODULE.test(String(row.module ?? ''))) return refuse('a row needs the module it belongs to (--module, an id such as M1)');
   const status = row.status ?? GO_STATUS;
@@ -118,7 +126,11 @@ export async function addRowLanded({ repo, base = null, io, land, gitUrl, now, .
   if (!into) return refuse(`the default branch of ${repo} can't be read`);
   const l = await land({ repo, base: into, files, message: `Roadmap: add a ${status} row to module ${row.module}`, io, ...(gitUrl ? { gitUrl } : {}) });
   if (!l.ok) return refuse(l.reason);
-  return { ok: true, id: added.id, commit: l.commit, text: `${added.text.split('\n')[0]} It is on ${into} (commit ${String(l.commit).slice(0, 7)}); pull ${into} to see it.` };
+  let note = '';
+  if (started && status === GO_STATUS) {
+    try { started({ repo, row: added.id, at: new Date(now) }); } catch (e) { note = ` (It could not be marked as just started, ${String(e?.message ?? e).slice(0, 120)}: ready.mjs may offer it again before its helper's first change.)`; }
+  }
+  return { ok: true, id: added.id, commit: l.commit, text: `${added.text.split('\n')[0]} It is on ${into} (commit ${String(l.commit).slice(0, 7)}); pull ${into} to see it.${note}` };
 }
 
 async function defaultBranchOf(io, repo) {
@@ -150,8 +162,8 @@ async function main() {
   const row = { title: o.title, plan: o.plan, pass: o.pass, module: o.module, owner: o.owner, milestone: o.milestone, serves: servesList(o.serves), ...(o.status ? { status: o.status } : {}) };
   let r;
   if (o.land) {
-    const [{ realIo }, { nativeConfig }, { landRoadmap }] = await Promise.all([import('../../ao/review/io.mjs'), import('./config.mjs'), import('../../ao/blueprint/land-roadmap.mjs')]);
-    r = await addRowLanded({ ...row, repo: o.land, base: o.base ?? null, io: realIo(nativeConfig()), land: landRoadmap, now });
+    const [{ realIo }, { nativeConfig }, { landRoadmap }, { stampStarted, startedFile }, { homedir }] = await Promise.all([import('../../ao/review/io.mjs'), import('./config.mjs'), import('../../ao/blueprint/land-roadmap.mjs'), import('../next/common.mjs'), import('node:os')]);
+    r = await addRowLanded({ ...row, repo: o.land, base: o.base ?? null, io: realIo(nativeConfig()), land: landRoadmap, now, started: (s) => stampStarted({ ...s, file: startedFile(homedir()) }) });
   } else r = addRowNative({ ...row, root: path.resolve(o.root), now });
   console.log(o.json ? JSON.stringify(r) : r.text);
   process.exit(r.ok ? 0 : 1);

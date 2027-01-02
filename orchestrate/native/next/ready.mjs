@@ -39,7 +39,11 @@
 // add a files list to run it side by side"), and never holds back the rows behind it that list theirs; when it is the
 // top row and waits for that reason alone, its line tells the front door to write its files: list now; a row a helper
 // worktree is already building (its unpushed commits' Row: line, or its branch name) is moved to "in progress", never
-// offered. The other tests of orchestrate/front-door.md section 3, case 4 (Rule 34's split test; no shared or
+// offered. So is a row whose helper was just started and has changed nothing yet (a started stamp, common.mjs:
+// add-row-native.mjs --land writes one for the row it adds, started.mjs writes one by hand): without it the row made
+// on a go, `building` at once, would be offered again before its helper's first change and the same card started
+// twice. The stamp stops holding after 30 minutes, or, when it names the helper's worktree, once that folder is gone,
+// so a helper that died is offered again; the row counts as running work meanwhile (its files: list, or unknown). The other tests of orchestrate/front-door.md section 3, case 4 (Rule 34's split test; no shared or
 // single-owner file; each reviewable alone) stay the front door's call.
 // And, when the review timer has written ~/.bob/review/stuck.json (review/stuck.mjs), a fourth:
 //   STUCK            pull requests in any watched repository waiting on checks or review too long, or reviewed and green
@@ -71,7 +75,7 @@ import { ownerLogin, defaultBranch } from '../review/pr.mjs';
 import { decideMerge, rowsNamed } from '../review/merge-pr.mjs';
 import { readStuck, describe as describeStuck } from '../review/stuck.mjs';
 import { stuckFile as stuckFileOf } from '../review/config.mjs';
-import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, NO_RECORD_ENV, topRecordFile, isBuildingPr } from './common.mjs';
+import { parseArgs, githubRepo, openPrsWithBodies, localDay, reason, realFs, GH_GIT, NO_REMOTE, NO_RECORD_ENV, topRecordFile, isBuildingPr, startedFile as startedFileOf, startedRows } from './common.mjs';
 
 const USAGE = 'usage: node orchestrate/native/next/ready.mjs <repo-path> [--json] [--allow-no-checks] [--merged <row ids, comma-separated>]';
 const str = (v) => (v === null || v === undefined ? '' : String(v));
@@ -238,6 +242,8 @@ export function runPlan({ start, byId, work, load = null }) {
   };
   for (const p of work?.prs ?? []) note(`#${p.number}`, p);
   for (const w of work?.worktrees ?? []) note(`worktree ${w.branch ?? w.path}`, w);
+  // A helper just started (a started stamp): it has changed nothing yet, so only its row's files: list is known.
+  for (const s of work?.started ?? []) note('just-started helper', { rows: [s.id], changed: [] });
   if (work?.why) out.unknown.push('helper worktrees (they could not be read)');
   let top = true;
   for (const x of start) {
@@ -476,12 +482,12 @@ export async function judgePrs(io, repo, prs, { login, base, allowNoChecks = fal
  * this checkout has not pulled (--merged): each still open here counts as done and is named in report.justMerged.
  * → report object (render() words it).
  */
-export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuckFile = null, load = null, merged = [] }) {
+export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuckFile = null, load = null, merged = [], startedFile = null }) {
   const today = localDay(io.now());
   const loaded = loadRows(root, fs);
   const { problems, blueprint } = loaded;
   const { rows, justMerged } = withMerged(loaded.rows, merged);
-  const report = { justMerged, repo: null, today, blueprint, rowProblems: problems, github: { reachable: false, why: null, cut: false }, start: [], waiting: [], stuck: [], inPr: [], needsGo: [], merge: [], yes: [], notYet: [] };
+  const report = { justMerged, nowAt: io.now().toISOString(), repo: null, today, blueprint, rowProblems: problems, github: { reachable: false, why: null, cut: false }, start: [], waiting: [], stuck: [], inPr: [], needsGo: [], merge: [], yes: [], notYet: [] };
 
   let prs = null;
   let base = null;
@@ -514,6 +520,18 @@ export async function ready({ root, io, fs = realFs, allowNoChecks = false, stuc
   for (const w of work?.worktrees ?? []) for (const id of w.rows) {
     const at = report.start.findIndex((x) => x.id === id);
     if (at >= 0) report.inWorktree.push({ ...report.start.splice(at, 1)[0], branch: w.branch ?? w.path });
+  }
+  // A row whose helper was just started, with nothing changed yet, is in progress too (a started stamp that still
+  // holds). It is running work: its files: list is held, and with none it is unknown, as any running work is.
+  report.justStarted = [];
+  const stamps = startedRows(startedFile, report.repo, { now: io.now(), exists: (p) => fs.exists(p) });
+  for (const [id, h] of stamps) {
+    const at = report.start.findIndex((x) => x.id === id);
+    if (at >= 0) report.justStarted.push({ ...report.start.splice(at, 1)[0], startedAt: new Date(h.at).toISOString(), worktree: h.worktree, until: h.until === null ? null : new Date(h.until).toISOString() });
+  }
+  if (work && report.justStarted.length) {
+    work.started = report.justStarted.map((x) => ({ id: x.id, worktree: x.worktree }));
+    work.count += work.started.length;
   }
   report.plan = runPlan({ start: report.start, byId, work, load });
   // Finish first: what is ready to merge, and what waits only for a review. A line, never a block on the start list.
@@ -560,7 +578,7 @@ export const topWaitsForFiles = (p) => (p?.topAlone && !(p.start.length === 1 &&
  * never changes what starts.
  */
 export function planLines(p, running = null, finish = null) {
-  const names = [...(running?.prs ?? []).map((x) => `#${x.number}`), ...(running?.worktrees ?? []).map((w) => `worktree ${w.branch ?? w.path}${w.reason ? ` (${w.reason})` : ''}`)];
+  const names = [...(running?.prs ?? []).map((x) => `#${x.number}`), ...(running?.worktrees ?? []).map((w) => `worktree ${w.branch ?? w.path}${w.reason ? ` (${w.reason})` : ''}`), ...(running?.started ?? []).map((s) => `${s.id} just started`)];
   const run = p.running === null ? 'running: not known (open pull requests not read)' : `running: ${p.running}${names.length ? ` (${names.join(', ')})` : ''}`;
   const soloStart = p.start.length === 1 && p.start[0] === p.alone[0];
   const go = p.running === null ? 'start: nothing until the open pull requests can be read'
@@ -605,7 +623,12 @@ export function render(r) {
   for (const x of r.waiting) L.push(`  waiting: ${x.id} waits on ${x.waitsOn.join(', ')}`);
   for (const x of r.inPr) L.push(`  in progress: ${x.id} (pull request ${x.prs.map((n) => `#${n}`).join(', ')})`);
   for (const x of r.inWorktree ?? []) L.push(`  in progress: ${x.id} (worktree ${x.branch}, no pull request yet)`);
-  if (r.justMerged?.length) L.push(`  left out: ${r.justMerged.join(', ')} (just merged; this checkout has not pulled ${r.justMerged.length === 1 ? 'its' : 'their'} tick yet, so ${r.justMerged.length === 1 ? 'it counts' : 'they count'} as done here)`);
+  if (r.justMerged?.length) L.push(`  left out: ${r.justMerged.join(', ')} (just merged; ${r.justMerged.length === 1 ? 'its tick is' : 'their ticks are'} not in this checkout yet, so ${r.justMerged.length === 1 ? 'it counts' : 'they count'} as done here)`);
+  for (const x of r.justStarted ?? []) {
+    const mins = Math.max(0, Math.round((Date.parse(r.nowAt ?? x.startedAt) - Date.parse(x.startedAt)) / 60_000));
+    const ends = x.worktree ? `offered again once its worktree ${x.worktree} is gone` : `offered again ${Math.max(1, Math.round((Date.parse(x.until) - Date.parse(r.nowAt ?? x.startedAt)) / 60_000))} min from now if no change or pull request shows`;
+    L.push(`  in progress: ${x.id} (helper started ${mins} min ago, nothing changed yet; ${ends})`);
+  }
   if (r.running?.leftover?.length) L.push(`  leftover copies (landed, nothing unsaved): ${r.running.leftover.map((x) => `${x.branch} (#${x.number} merged)`).join(', ')}`);
   L.push('');
 
@@ -638,7 +661,7 @@ export function render(r) {
  */
 export function topRecordLine(report, now) {
   if (!report.repo) return null;
-  const inProgress = [...new Set([...(report.inWorktree ?? []).map((x) => x.id), ...(report.running?.worktrees ?? []).flatMap((w) => w.rows ?? [])])];
+  const inProgress = [...new Set([...(report.inWorktree ?? []).map((x) => x.id), ...(report.justStarted ?? []).map((x) => x.id), ...(report.running?.worktrees ?? []).flatMap((w) => w.rows ?? [])])];
   return JSON.stringify({ at: now.toISOString(), repo: report.repo, top: report.start[0]?.id ?? null, start: report.plan?.start ?? [], inProgress, prsKnown: report.prsKnown === true });
 }
 
@@ -650,12 +673,12 @@ export const appendLine = (file, line) => { mkdirSync(dirname(file), { recursive
  * none, so nothing is written). os: node's os module, read for the machine's load (the command line passes it; tests
  * and other callers pass none or their own, so a busy test machine prints no warning).
  */
-export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l), warn = (l) => console.error(l), stuckFile = stuckFileOf(homedir()), recordFile = null, append = appendLine, os = null } = {}) {
+export async function main(argv = process.argv.slice(2), { io, fs = realFs, print = (l) => console.log(l), warn = (l) => console.error(l), stuckFile = stuckFileOf(homedir()), recordFile = null, append = appendLine, os = null, startedFile = null } = {}) {
   const o = parseArgs(argv, USAGE, { switches: ['--allow-no-checks'], values: ['--merged'] });
   if (o.error) { print(o.error); return 1; }
   if (!fs.isDir(o.root)) { print(`ready: ${o.root} is not a folder\n${USAGE}`); return 1; }
   if (!io) io = realIo(GH_GIT);
-  const report = await ready({ root: o.root, io, fs, allowNoChecks: o.switches['--allow-no-checks'] === true, stuckFile, load: os ? machineLoad(os) : null, merged: mergedIds(o.values['--merged']) });
+  const report = await ready({ root: o.root, io, fs, allowNoChecks: o.switches['--allow-no-checks'] === true, stuckFile, load: os ? machineLoad(os) : null, merged: mergedIds(o.values['--merged']), startedFile });
   if (o.json) print(JSON.stringify(report, null, 2));
   else render(report).forEach((l) => print(l));
   const line = recordFile ? topRecordLine(report, io.now()) : null;
@@ -664,5 +687,5 @@ export async function main(argv = process.argv.slice(2), { io, fs = realFs, prin
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  main(process.argv.slice(2), { recordFile: process.env[NO_RECORD_ENV] === '1' ? null : topRecordFile(homedir()), os: nodeOs }).then((code) => { process.exitCode = code; }, (e) => { console.error(`ready: ${e.message}`); process.exitCode = 1; });
+  main(process.argv.slice(2), { recordFile: process.env[NO_RECORD_ENV] === '1' ? null : topRecordFile(homedir()), os: nodeOs, startedFile: startedFileOf(homedir()) }).then((code) => { process.exitCode = code; }, (e) => { console.error(`ready: ${e.message}`); process.exitCode = 1; });
 }

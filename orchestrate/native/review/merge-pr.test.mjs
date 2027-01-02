@@ -807,6 +807,14 @@ test('Ready next leaves out the rows the merge just ticked, says so, and offers 
   const next = { exists: () => true, here: () => '/x/app', run: async (checkoutDir, o) => { runs.push([checkoutDir, o]); return { code: 0, stdout: 'x', stderr: '' }; } };
   assert.equal(await mergeOne({ io: w.io, repo: REPO, n: 1, print: w.print, tick: w.tick, next }), 0, w.out.join('\n'));
   assert.deepEqual(runs, [['/x/app', { merged: ['R-M1-1'] }]]);
+  // A row whose tick does not land (here the Blueprint check fails with it ticked) is handed over too: its work
+  // merged, so it must not be offered for a fresh start. Only the ids that ticked were handed over before.
+  const b = await tickWorld({ body: 'Row: R-M1-1\n' });
+  const bruns = [];
+  const failing = (name) => (name === 'render-blueprint.mjs' ? { status: 1, stdout: '', stderr: 'schema-check: no' } : { status: 0, stdout: '', stderr: '' });
+  assert.equal(await mergeOne({ io: b.io, repo: REPO, n: 1, print: b.print, tick: { ...b.tick, run: failing }, next: { ...next, run: async (d, o) => { bruns.push(o); return { code: 0, stdout: 'x', stderr: '' }; } } }), 0, b.out.join('\n'));
+  assert.match(b.out.join('\n'), /Row R-M1-1 not ticked/);
+  assert.deepEqual(bruns, [{ merged: ['R-M1-1'] }]);
   // A pull request on no row hands none.
   const none = world();
   const seen = [];
@@ -833,7 +841,7 @@ test('Ready next leaves out the rows the merge just ticked, says so, and offers 
   const text = await look(['R-SM-1']);
   assert.match(text, /READY TO START\n {2}1\. R-SM-2 {2}work R-SM-2/, text);
   assert.doesNotMatch(text, /\d\. R-SM-1 /, text);
-  assert.match(text, /^ {2}left out: R-SM-1 \(just merged; this checkout has not pulled its tick yet, so it counts as done here\)$/m, text);
+  assert.match(text, /^ {2}left out: R-SM-1 \(just merged; its tick is not in this checkout yet, so it counts as done here\)$/m, text);
   assert.doesNotMatch(text, /waiting: R-SM-2/);
 });
 

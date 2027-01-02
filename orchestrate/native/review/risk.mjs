@@ -43,11 +43,13 @@ const COMMENT = /^\s*(\/\/|#|\*|\/\*|--|<!--)/;
 // protocol and mode steps Bob's skill loads, the helpers' agent files, and the code the worker and lead rules are
 // generated from (generate.mjs writes worker-rules.md from worker-prompt.mjs; lead-wording.mjs is the lead's wording).
 // It holds orchestrate/front-door.md (D-069): Rules 34 and 35 say that file is part of them.
+// It holds orchestrate/policy.yaml: Bob has no such file, but this list is applied to every product's repository, and a
+// product set up for the parked engine may hold that rules file.
 // It holds this file too (D-056): the list is defined here, so a change that shrank it would otherwise need no yes.
 export const RULE_PATTERNS = Object.freeze(['**/AGENTS.md', '**/CLAUDE.md', '**/CLAUDE.local.md', '**/GEMINI.md', '**/rules.md', '**/*-rules.md',
   '**/build-protocol-core.md', '**/build-protocol.md', 'modes/*.md', 'agents/*.md', '**/SKILL.md', '**/.claude/**', '**/.codex/**',
   '**/.cursor/**', '**/.cursorrules', '**/.mcp.json', '**/.github/copilot-instructions.md', '**/.husky/**', '**/.githooks/**',
-  'scripts/hooks/**', '**/.pre-commit-config.yaml', '**/lefthook.{yml,yaml}', 'orchestrate/front-door.md',
+  'scripts/hooks/**', '**/.pre-commit-config.yaml', '**/lefthook.{yml,yaml}', 'orchestrate/policy.yaml', 'orchestrate/front-door.md',
   'orchestrate/ao/rules/generate.mjs', 'orchestrate/modules/M5-review-audit/worker-prompt.mjs', 'orchestrate/modules/M3-lead/lead-wording.mjs',
   'orchestrate/native/review/risk.mjs']);
 export const RULES = compileList(RULE_PATTERNS);

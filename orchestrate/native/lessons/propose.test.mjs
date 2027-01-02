@@ -63,7 +63,7 @@ function fakeWorld({ visibility = 'PUBLIC', fail = null, ghThrows = false, onAsk
   const addRow = ({ root: wt, title, pass, module, now, status = 'building' }) => {
     rows.push({ wt, title, pass, module, now, status });
     const id = 'R-LS-1';
-    const row = { id, what: title, module, milestone: null, capability: null, owner: 'owner', date: null, trigger: status === 'building' ? 'the owner said go on 2026-12-14' : 'needs your go: added on 2026-12-14', done_when: pass, status, receipts: [] };
+    const row = { id, what: title, module, milestone: null, capability: null, owner: 'owner', date: null, trigger: status === 'building' ? 'the owner said go on 2026-12-14' : 'needs your go', done_when: pass, status, receipts: [] };
     mkdirSync(join(wt, 'docs', 'blueprint', 'rows'), { recursive: true });
     writeFileSync(rowPath(wt, id), rowYaml(row));
     return { ok: true, id, changed: [rowPath(wt, id), join(wt, 'docs', 'blueprint', 'BLUEPRINT.md')] };

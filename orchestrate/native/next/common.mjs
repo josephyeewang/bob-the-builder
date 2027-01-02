@@ -1,7 +1,8 @@
 // What ready.mjs and restart.mjs share: their arguments, the repository's GitHub name, the open pull requests with
 // their descriptions, and the outside world they read (gh and git through ao/review/io.mjs, the files through node).
 // Neither script starts, merges or pushes anything: they read and report, and the front door acts (Rule 35). The one
-// write is ready.mjs's top-card record line (topRecordFile).
+// write is ready.mjs's top-card record line (topRecordFile). The started stamps (startedFile) are written by
+// add-row-native.mjs --land and by started.mjs, and only read by ready.mjs.
 //
 //   parseArgs(argv, { values }) → { root, json, values } | { error }
 //   githubRepo(io, root)        → 'owner/repo' | null   from the checkout's origin remote
@@ -9,11 +10,12 @@
 //   localDay(date)              → YYYY-MM-DD in the Mac's own time zone
 //   topRecordFile(home)         → ~/.bob/next/ready-top.jsonl, where ready.mjs adds one dated line each time it prints
 //                                 its list (the one thing it writes: what topped READY TO START, for the scorecard)
+//   startedFile(home)           → ~/.bob/next/started.json: which rows a helper was just started on (below)
 //   realFs                      → { exists, read, list, isDir, real }
 //   isBuildingPr(pr)            → does this open pull request count as editing work in flight (all but a roadmap tick)
 
-import { existsSync, readFileSync, readdirSync, statSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { openPrs, json } from '../../ao/gate/github.mjs';
 import { repoFromUrl } from '../review/config.mjs';
 import { TICK_BRANCH_PREFIX } from '../review/after-merge-check.mjs';
@@ -76,6 +78,68 @@ export async function openPrsWithBodies(io, repo) {
 export const topRecordFile = (home) => join(home, '.bob', 'next', 'ready-top.jsonl');
 /** Set to 1 in ready.mjs's environment and it writes no top-card line (merge-pr's after-merge run, review/ready-next.mjs). */
 export const NO_RECORD_ENV = 'BOB_READY_NO_RECORD';
+
+// ── started stamps: a row whose helper was just started ──────────────────────────────────────────────────────────────
+// A row made on the owner's go is `building` at once, and ready.mjs sees a helper only once it has changed a file or
+// opened a pull request. In between, the row would be offered again and the front door could start the same card
+// twice. So the start is stamped, on this Mac: add-row-native.mjs --land stamps the row it adds (the helper is started
+// right after), and started.mjs stamps a row by hand, with the helper's worktree when it is known.
+// A stamp can't hold a row forever. One that names the helper's worktree holds while that folder exists: once the
+// folder is gone (the helper died and its copy was cleaned up) the row is offered again. One that names none holds for
+// START_GRACE_MS: by then a live helper has changed a file, so ready.mjs sees it by its worktree, and a dead one has
+// not, so the row is offered again. A stamp is only ever read for a row that is still ready to start; a row in a pull
+// request, in a worktree with changes, or done never reaches it.
+export const startedFile = (home) => join(home, '.bob', 'next', 'started.json');
+export const START_GRACE_MS = 30 * 60_000;
+const repoKey = (repo) => String(repo ?? '').toLowerCase();
+
+/** The stamps file → { 'owner/repo': { 'R-X': { at, worktree } } }; a missing or unreadable file is no stamps. */
+export function readStarted(file, read = (f) => readFileSync(f, 'utf8')) {
+  try {
+    const v = JSON.parse(read(file));
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch { return {}; }
+}
+
+/**
+ * Does this stamp still hold its row? stamp: { at (ISO), worktree (path | null) }. → null (it does not) |
+ * { at (ms), worktree, until (ms | null) }: until is when a stamp with no worktree stops holding.
+ */
+export function startedHold(stamp, { now, exists = existsSync }) {
+  const at = Date.parse(String(stamp?.at ?? ''));
+  if (!Number.isFinite(at)) return null;
+  const worktree = typeof stamp.worktree === 'string' && stamp.worktree ? stamp.worktree : null;
+  if (worktree) return exists(worktree) ? { at, worktree, until: null } : null;
+  const age = now.getTime() - at;
+  return age >= 0 && age < START_GRACE_MS ? { at, worktree: null, until: at + START_GRACE_MS } : null;
+}
+
+/**
+ * Stamps a row as started, and drops every stamp that no longer holds, so the file never grows. → the stamp written.
+ * repo: 'owner/name'; row: its id; at: Date; worktree: the helper's folder, when known.
+ */
+export function stampStarted({ file, repo, row, at, worktree = null, exists = existsSync, read, write = (f, t) => { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, t); } }) {
+  const all = readStarted(file, read);
+  const kept = {};
+  for (const [r, rows] of Object.entries(all)) {
+    for (const [id, s] of Object.entries(rows && typeof rows === 'object' ? rows : {})) if (startedHold(s, { now: at, exists })) (kept[r] ??= {})[id] = s;
+  }
+  const stamp = { at: at.toISOString(), worktree: worktree ? resolve(worktree) : null };
+  (kept[repoKey(repo)] ??= {})[String(row)] = stamp;
+  write(file, `${JSON.stringify(kept, null, 2)}\n`);
+  return stamp;
+}
+
+/** The stamps that hold now for one repository → Map rowId → startedHold's answer. */
+export function startedRows(file, repo, { now, exists = existsSync, read } = {}) {
+  const out = new Map();
+  if (!file || !repo) return out;
+  for (const [id, s] of Object.entries(readStarted(file, read)[repoKey(repo)] ?? {})) {
+    const h = startedHold(s, { now, exists });
+    if (h) out.set(id, h);
+  }
+  return out;
+}
 
 const pad = (n) => String(n).padStart(2, '0');
 export const localDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

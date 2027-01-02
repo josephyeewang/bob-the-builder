@@ -6,6 +6,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterCheck, rankRows, sortRows, loadRows, ready, render, main, runPlan, planLines, sharesFile, rowFromBranch, knownFilesOf, runningClaimOf, machineLoad, statusPaths, topRecordLine, withMerged, mergedIds } from './ready.mjs';
 import { fakeIo, tempCheckout, row } from './fake.test-helper.mjs';
+import { stampStarted, startedHold, startedRows, readStarted, START_GRACE_MS } from './common.mjs';
+import { main as startedMain, parseStarted } from './started.mjs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { FakeGitHub, REPO, sha, green } from '../../ao/gate/fake-world.test-helper.mjs';
 import { nativeGh } from '../review/fake-native.test-helper.mjs';
 import { runScript } from '../../ao/blueprint/rows.mjs';
@@ -67,7 +70,7 @@ test('withMerged: a row a merge just finished counts as done here, and is named;
   assert.deepEqual(mergedIds(' R-A, ,R-B '), ['R-A', 'R-B']);
   assert.deepEqual(mergedIds(undefined), []);
   const line = render({ repo: 'o/r', today: TODAY, blueprint: true, rowProblems: [], github: { reachable: true }, start: [], waiting: [], inPr: [], justMerged: ['R-A', 'R-C'], merge: [], notYet: [], needsGo: [], yes: [], stuck: [] }).find((l) => /left out/.test(l));
-  assert.equal(line, '  left out: R-A, R-C (just merged; this checkout has not pulled their tick yet, so they count as done here)');
+  assert.equal(line, '  left out: R-A, R-C (just merged; their ticks are not in this checkout yet, so they count as done here)');
 });
 
 test('afterCheck: an open row is a wait, a dropped one or a loop goes to the owner, done rows pass', () => {
@@ -184,6 +187,81 @@ test('ready: rows and pull requests sorted into the three lists by merge-pr\'s o
   assert.match(text, /READY TO MERGE\n {2}1\. #1 passed and routine/);
   assert.match(text, /NEEDS YOUR GO\n {2}1\. R-C/);
   assert.match(text, /merge #6 deletes a file: needs your yes first/);
+});
+
+// A row made on the owner's go is `building` at once, and a helper shows only once it has changed a file: in between
+// the row was offered again, and the same card could be started twice.
+test('a row whose helper was just started, with nothing changed yet, is in progress and not offered; once the stamp stops holding it is offered again', async () => {
+  const { root, io } = world();
+  const home = tempCheckout();
+  const file = join(home, '.bob', 'next', 'started.json');
+  const at = io.now();
+  // No stamp: R-A is ready to start (the fault, when its helper is alive and has changed nothing).
+  assert.deepEqual(ids((await ready({ root, io, startedFile: file })).start), ['R-A']);
+
+  // Just started, no worktree known (add-row-native --land's stamp): held, and named with when it is offered again.
+  stampStarted({ file, repo: REPO, row: 'R-A', at: new Date(at.getTime() - 4 * 60_000) });
+  const held = await ready({ root, io, startedFile: file });
+  assert.deepEqual(ids(held.start), []);
+  assert.deepEqual(held.justStarted.map((x) => [x.id, x.worktree]), [['R-A', null]]);
+  assert.equal(held.running.count, held.running.prs.length + held.running.worktrees.length + 1, 'it counts as running work');
+  assert.deepEqual(held.plan.start, []);
+  assert.match(render(held).join('\n'), /^ {2}in progress: R-A \(helper started 4 min ago, nothing changed yet; offered again 26 min from now if no change or pull request shows\)$/m);
+  assert.deepEqual(JSON.parse(topRecordLine(held, at)).inProgress, ['R-A'], 'the scorecard reads it as started, not idle');
+  // The repository's letter case does not matter, and another repository's stamp is not this one's.
+  assert.equal(startedRows(file, REPO.toUpperCase(), { now: at }).size, 1);
+  assert.equal(startedRows(file, 'someone/else', { now: at }).size, 0);
+
+  // The helper died without a change: after the 30 minutes the stamp holds nothing and the row is offered again.
+  const later = { ...io, now: () => new Date(at.getTime() + START_GRACE_MS) };
+  const again = await ready({ root, io: later, startedFile: file });
+  assert.deepEqual(ids(again.start), ['R-A']);
+  assert.deepEqual(again.justStarted, []);
+
+  // A stamp naming the helper's worktree holds while that folder exists, however long; gone, the row is offered again.
+  const wt = mkdtempSync(join(home, 'helper-'));
+  stampStarted({ file, repo: REPO, row: 'R-A', at, worktree: wt });
+  const day = { ...io, now: () => new Date(at.getTime() + 24 * 60 * 60_000) };
+  const clean = await ready({ root, io: day, startedFile: file });
+  assert.deepEqual([ids(clean.start), clean.justStarted.map((x) => x.worktree)], [[], [wt]], 'just started and clean: not offered');
+  assert.match(render(clean).join('\n'), new RegExp(`in progress: R-A \\(helper started 1440 min ago, nothing changed yet; offered again once its worktree ${wt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} is gone\\)`));
+  rmSync(wt, { recursive: true });
+  const died = await ready({ root, io: day, startedFile: file });
+  assert.deepEqual([ids(died.start), died.justStarted], [['R-A'], []], 'the helper died and its worktree is gone: offered again');
+
+  // A stamp is read only for a row still ready to start: one in a pull request stays there.
+  stampStarted({ file, repo: REPO, row: 'R-B', at });
+  const inPr = await ready({ root, io, startedFile: file });
+  assert.deepEqual([inPr.inPr.map((x) => x.id), inPr.justStarted.map((x) => x.id)], [['R-B'], []]);
+  // No stamps file given (every other caller and test): nothing is held.
+  assert.deepEqual(ids((await ready({ root, io })).start), ['R-A']);
+});
+
+test('started stamps: a stamp that no longer holds is dropped on the next write, a bad file is no stamps, and started.mjs writes one', async () => {
+  const home = tempCheckout();
+  const file = join(home, '.bob', 'next', 'started.json');
+  const t0 = new Date(2026, 11, 16, 12);
+  assert.deepEqual(readStarted(file), {});
+  stampStarted({ file, repo: 'O/R', row: 'R-OLD', at: new Date(t0.getTime() - START_GRACE_MS - 1) });
+  stampStarted({ file, repo: 'o/r', row: 'R-GONE', at: t0, worktree: join(home, 'no-such-folder') });
+  stampStarted({ file, repo: 'o/r', row: 'R-NEW', at: t0 });
+  assert.deepEqual(Object.keys(readStarted(file)['o/r']), ['R-NEW'], 'the expired one and the one whose worktree is gone are dropped');
+  assert.equal(startedHold({ at: 'not a time' }, { now: t0 }), null);
+  assert.equal(startedHold({ at: new Date(t0.getTime() + 60_000).toISOString() }, { now: t0 }), null, 'a stamp from the future holds nothing');
+  assert.equal(readStarted(file, () => 'not json').constructor, Object);
+  // started.mjs, the hand command: the repository comes from the checkout's origin remote.
+  const io = fakeIo({ remote: 'git@github.com:o/r.git' });
+  const out = [];
+  assert.equal(await startedMain(['/x/app', 'R-M1-2', '--worktree', home], { io, file, print: (l) => out.push(l), now: () => t0 }), 0);
+  assert.match(out[0], /^R-M1-2 of o\/r is marked as started: ready\.mjs will not offer it again while .* exists\.$/);
+  assert.equal(startedRows(file, 'o/r', { now: new Date(t0.getTime() + 10 * START_GRACE_MS) }).get('R-M1-2').worktree, home);
+  assert.equal(await startedMain(['/x/app', 'R-M1-3'], { io, file, print: (l) => out.push(l), now: () => t0 }), 0);
+  assert.match(out[1], /for 30 minutes, or once its helper's change or pull request shows\.$/);
+  assert.equal(await startedMain(['/x/app', 'R-M1-2'], { io: fakeIo({ remote: null }), file, print: (l) => out.push(l) }), 1);
+  assert.match(parseStarted(['/x/app']).error, /^usage:/);
+  assert.match(parseStarted(['/x/app', 'nope']).error, /is not a row id/);
+  assert.match(parseStarted(['/x/app', 'R-A-1', '--worktree']).error, /--worktree needs a folder/);
+  assert.ok(existsSync(file));
 });
 
 test('ready: --allow-no-checks is passed to merge-pr\'s decision as merge-pr takes it', async () => {

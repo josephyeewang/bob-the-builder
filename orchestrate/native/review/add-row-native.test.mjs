@@ -14,6 +14,7 @@ import { FakeGitHub, fakeIo } from '../../ao/gate/fake-world.test-helper.mjs';
 import { sh } from '../../ao/blueprint/land-scenarios.test-helper.mjs';
 import { addRowLanded, addRowNative, nextRowId, parseArgs } from './add-row-native.mjs';
 import { loadRows, sortRows } from '../next/ready.mjs';
+import { goDay } from '../measures/maximizer.mjs';
 import { copyBlueprintTemplate } from '../../shared/blueprint-template.test-helper.mjs';
 
 const BOB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -72,7 +73,12 @@ test('a row nobody has said go to is asked for as planned: it needs the owner\'s
   assert.equal(r.ok, true, r.text);
   assert.match(r.text, /^Row R-M1-2 added \(planned\): .* It needs the owner's go before anyone builds it\.$/m);
   const { row } = readRow(root, r.id, nodeFs);
-  assert.deepEqual([row.status, row.trigger], ['planned', 'needs your go: added on 2026-12-07'], 'the trigger claims no go');
+  assert.deepEqual([row.status, row.trigger], ['planned', 'needs your go'], 'the trigger claims no go');
+  // It names no date either: the scorecard takes the first date in a trigger as the day of the go.
+  assert.equal(goDay(row.trigger), null);
+  assert.equal(goDay(readRow(root, 'R-M1-1', nodeFs).row.trigger ?? ''), null);
+  const onGo = addRowNative({ ...ROW, root, now: NOW });
+  assert.equal(goDay(readRow(root, onGo.id, nodeFs).row.trigger), '2026-12-07', 'a row made on the go names its go day');
   const sorted = sortRows(loadRows(root).rows, { named: new Map(), today: '2026-12-07' });
   assert.ok(sorted.needsGo.some((x) => x.id === r.id));
   assert.equal(sorted.start.some((x) => x.id === r.id), false);
@@ -157,6 +163,18 @@ test('--land: the row is added on a fresh copy of main and pushed there in one c
   assert.deepEqual(changed, ['docs/blueprint/BLUEPRINT-deck.html', 'docs/blueprint/BLUEPRINT.md', 'docs/blueprint/rows/R-M1-2.yaml']);
   assert.equal(await sh(['-C', bare, 'log', '-1', '--format=%s', 'main']), 'Roadmap: add a building row to module M1');
   assert.match((await addRowLanded({ ...ROW, repo: 'nope', io, land: landRoadmap, now: NOW })).text, /names no repository/);
+  // A building row that landed is stamped as just started (its helper starts next), so ready.mjs does not offer it
+  // again before that helper's first change; a planned row is not, and a stamp that fails never undoes the row.
+  const stamps = [];
+  const go = await addRowLanded({ ...ROW, repo: 'acme/app', base: 'main', io, land: landRoadmap, gitUrl: join(t, 'remotes', '{repo}'), now: NOW, started: (s) => stamps.push(s) });
+  assert.equal(go.ok, true, go.text);
+  assert.deepEqual(stamps.map((s) => [s.repo, s.row, s.at.toISOString()]), [['acme/app', go.id, NOW]]);
+  const proposed = await addRowLanded({ ...ROW, status: 'planned', repo: 'acme/app', base: 'main', io, land: landRoadmap, gitUrl: join(t, 'remotes', '{repo}'), now: NOW, started: (s) => stamps.push(s) });
+  assert.equal(proposed.ok, true, proposed.text);
+  assert.equal(stamps.length, 1, 'nobody starts a planned row');
+  const unstamped = await addRowLanded({ ...ROW, repo: 'acme/app', base: 'main', io, land: landRoadmap, gitUrl: join(t, 'remotes', '{repo}'), now: NOW, started: () => { throw new Error('disk full'); } });
+  assert.equal(unstamped.ok, true);
+  assert.match(unstamped.text, /It could not be marked as just started, disk full: ready\.mjs may offer it again/);
 });
 
 test('arguments: a repo path or --land, and the title, pass test and module', () => {

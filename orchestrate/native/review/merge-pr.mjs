@@ -284,10 +284,11 @@ const byHand = (repo, n, id, sha) => `node orchestrate/native/review/tick-row-na
  * tick: { land, gitUrl, now, run, fs, merge, sleep, clock, waitMs, pollMs, allowNoChecks } for tests and the merge.
  * → { ticked: bool, id?, ids?, pr?, why? }
  */
-export async function tickAfterMerge({ io, repo, n, into, print, tick = {} }) {
+export async function tickAfterMerge({ io, repo, n, into, print, tick = {}, body: given = null }) {
   const { land = landRoadmap, gitUrl, now = () => new Date().toISOString(), run = runScript, fs = nodeFs, merge = null, ...wait } = tick;
   let body;
-  try { body = await prBody(io, repo, n); } catch (e) {
+  // given: the description afterMerge already read (it reads it once, for the tick and for "Ready next").
+  try { body = given ?? await prBody(io, repo, n); } catch (e) {
     print(`No roadmap row ticked: ${e.message}. If it names a row, tick it by hand: ${byHand(repo, n, '<row id>')}`);
     return { ticked: false, why: 'unread' };
   }
@@ -442,11 +443,14 @@ export async function mergeOne({ io, repo, n, allowNoChecks = false, base = null
 
 /** The steps after a merge, in order: tick its roadmap rows, then say what is ready next. Neither can undo the merge. */
 async function afterMerge({ io, repo, n, into, print, tick, allowNoChecks, path, next }) {
-  const t = await tickAfterMerge({ io, repo, n, into, print, tick: { merge: mergeOne, allowNoChecks, ...tick } });
-  // The rows this merge finished are left out of "Ready next": the checkout has not pulled their tick yet. tickAfterMerge
-  // names the rows it ticked, or, when the tick did not land, the rows the pull request names: their work merged
-  // either way, so none is offered for a fresh start.
-  const merged = Array.isArray(t?.ids) ? t.ids : [];
+  // The description is read once, for the tick and for "Ready next". Unread: the tick says so and reads it itself.
+  let body = null;
+  try { body = await prBody(io, repo, n); } catch { body = null; }
+  await tickAfterMerge({ io, repo, n, into, print, tick: { merge: mergeOne, allowNoChecks, ...tick }, body });
+  // Every row the merged pull request names is left out of "Ready next", whether or not its tick landed: the checkout
+  // has not pulled the tick yet, and a row whose tick failed (a Blueprint check it broke, a push refused) still had
+  // its work merged, so it is never offered for a fresh start.
+  const merged = body === null ? [] : rowsNamed(body);
   try { await readyNext({ repo, path, merged, print, ...next }); } catch (e) { print(`Ready next: not read (${e.message}).`); }
 }
 
