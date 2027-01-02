@@ -73,7 +73,7 @@ What must be true before a merge is Rule 34, "Only the main tab merges, and only
 
 ## 7. Grants, and relaying the owner's yes
 
-**Grants are given once.** A standing permission or instruction the owner gives in the front door is written to `.bob/grants.md`: their exact words, the date, what it covers. It changes no settings: a settings or config change still needs the owner's own paste, once, in one place; the front door says so and gives them the paste block.
+**Grants are given once.** A standing permission or instruction the owner gives in the front door is written to `.bob/grants.md`: their exact words, the date, what it covers. A grant changes no settings (Rule 35). When one would need a settings or config change, the owner pastes it once, in one place; the front door says so and gives them the paste block.
 
 **The relay.** What the receiving tab must do is in Rule 35, "Only the front door writes to production" (the main checkout's file, a row naming it, that action, once). A relayed row is the one way a tab other than the front door writes to production (D-055). The front door's steps, when another tab needs the owner's yes (lifting a pause, a large data write, a first customer-visible switch):
 
