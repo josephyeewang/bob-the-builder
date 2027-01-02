@@ -178,7 +178,7 @@ modules:
   - id: LS
     name: Lessons and scorecard
     plane: ORCHESTRATE
-    role: "A weekly list of repeated problems, each with a proposed check, and the scorecard that measures the six things ORCHESTRATE does"
+    role: "A weekly list of repeated problems, each with a proposed check, and the scorecard that measures four of the six things ORCHESTRATE does: one front door, keeps going, minimizer and learning (any AI and one live Blueprint are measured by other scripts, named in decided.yaml)"
     parts:
       - name: Weekly list
         light: green

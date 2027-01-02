@@ -18,7 +18,7 @@
 
 <!-- Rule 2 -->
 
-2. **Stop at every human gate (marked `→ HG`).** Present your work, wait for explicit approval. Do not proceed without it. A tab that is not the front door sends its work and its question to the front door, which asks the owner; it never asks the owner itself (Rule 35).
+2. **Stop at every human gate (marked `→ HG`).** Present your work, wait for explicit approval. Do not proceed without it. A tab that is not the front door, and that the owner is not steering themselves, sends its work and its question to the front door, which asks the owner (Rule 35).
 
 <!-- Rule 3 -->
 
@@ -32,7 +32,7 @@
 
 <!-- Rule 12 -->
 
-12. **Flag divergences immediately.** If you discover something that contradicts a spec, STOP and flag it — don't silently pick one interpretation. Present the conflict, propose 2-3 resolution options, and wait for approval (asked through the front door, as Rule 2 says).
+12. **Flag divergences immediately.** If you discover something that contradicts a spec, STOP and flag it — don't silently pick one interpretation. Present the conflict, propose 2-3 resolution options, and wait for approval (asked through the front door where Rule 2 says so).
 
 <!-- Rule 13 -->
 
@@ -53,14 +53,14 @@
 - A dependency from a previous phase is missing or broken
 - A referenced module/file does not exist
 
-When stopping: clearly state the gap, propose the exact spec patch needed (which file, which section, what to add), provide 2-3 resolution options if applicable, and wait for approval (asked through the front door, as Rule 2 says).
+When stopping: clearly state the gap, propose the exact spec patch needed (which file, which section, what to add), provide 2-3 resolution options if applicable, and wait for approval (asked through the front door where Rule 2 says so).
 
 <!-- Rule 34 -->
 
 34. `PROSE` — **Coordinate on the native tools: Bob is on by default, and splits, reviews and merges work without a command (D-041).** Bob applies to every build, fix or change request in a project, whether or not the owner names Bob or a mode. It adds coordination on top of what Claude Code and Codex already do; it never rebuilds it.
     - **Size it, then act.** Sort the ask with EVOLVE's E1 sizing. *Small:* just do it. *Medium or larger:* read the plan back in plain words, as cards (goal, files it may touch, "done when"), and wait for the owner's go.
     - **Split only what is independent.** When cards don't share files, give each to a helper in its own worktree. Helpers follow `orchestrate/ao/rules/worker-rules.md`: build the card, open one pull request, stop. Where no auto-fix watches its pull request, the helper itself re-runs the checks and answers review comments. Cards whose files overlap run one after another.
-    - **Only the front door merges, and only a reviewed version.** Before each merge: all checks green, and a fresh reviewer (read-only, on a clean copy of that exact version) found 0 Material against the fixed checklist. `merge-pr.mjs` is the only merge. The one exception is a change to roadmap rows and their pages alone (a row added on the owner's go, its tick after a merge), which the row tools land unreviewed. Tier 1 work still needs Rule 30's audit.
+    - **Only the front door merges, and only a reviewed version.** Before each merge: all checks green, and a fresh reviewer (read-only, on a clean copy of that exact version) found 0 Material against the fixed checklist. `merge-pr.mjs` is the only merge. The one exception is a change to roadmap rows and their pages alone, which the row tools land unreviewed: a row added on the owner's go, where the default branch takes a direct push, and the tick after a merge. Tier 1 work still needs Rule 30's audit.
     - **The owner's ask-first list.** Public pages, production data or settings, deletes, messages to people and first customer launches wait for the owner's yes; so does merging a change to rules or instruction files, or one the merge tool could not read. The yes is passed on only in the owner's own words, verbatim (D-045).
     - **Several tabs on one project** agree who owns which files before editing shared ones (the project's ownership table, or a message to the other tab), and pull before touching a shared file.
     - **How:** `orchestrate/front-door.md` (sections 2, 3, 5 and 6) holds the steps, the commands and the detail of each line above; it is part of this rule (D-069). Bob's files named here and in Rule 35 are in Bob's folder (`realpath ~/.claude/skills/bob/..`); `review-pr.mjs` and `merge-pr.mjs` are in its `orchestrate/native/review/`.

@@ -10,7 +10,7 @@ The promise, target and measure of each are objectives O6 to O11 in [`docs/bluep
 
 1. **One front door (O7).** The owner talks to one tab per project and pastes nothing between tabs.
    - The owner says "add an export button and fix the slow page"; the front door reads back a two-card plan, waits for the go, and starts a helper for each card.
-   - A helper that needs a decision tells the front door, which asks the owner once; helpers and other tabs do not ask the owner for approvals themselves.
+   - A helper that needs a decision tells the front door, which asks the owner once; helpers and other tabs do not ask the owner for approvals themselves (a tab the owner steers themselves talks with them about its own work: Rule 35).
 2. **One live Blueprint (O8).** One page per project says what is being built, where it stands and what is next, and it updates itself.
    - On the owner's go the front door adds a roadmap row; when the change merges, the row is marked done with a receipt and the page is rebuilt, with no hand step.
 3. **Keeps going (O9).** Ready work starts without the owner saying "next", side by side where that is safe, and nothing waits silently.
@@ -57,4 +57,4 @@ The two guard rails, kept light (D-051):
 - **One writer:** the ORCHESTRATE lead owns this folder ([`AGENTS.md`](../AGENTS.md), "Who changes what"). The per-folder lanes in `LANES.md`, and proving each safety rail on a test product first, were the parked engine's way of working and are history.
 - **Secrets:** never read a secrets file or print a key.
 - **Audits:** a change to code on the path to a merge is Tier 1 (Rule 30 (a)): its pull request carries the `tier-1` label and is audited by a session that did none of the work, repeated until 0 Material.
-- **Merging:** branch, pull request, green checks and the fresh review, then `merge-pr.mjs` (Rule 34). Bob's `main` takes no direct pushes, so the one change that lands without a review, a roadmap-only row or tick from the row tools, goes through its own pull request on green checks.
+- **Merging:** branch, pull request, green checks and the fresh review, then `merge-pr.mjs` (Rule 34). Bob's `main` takes no direct pushes, so here the only change that lands without a review is the roadmap tick, through its own `bob/tick-…` pull request on green checks; a new row goes in by an ordinary reviewed pull request, because the row tool's direct push is refused (`front-door.md` sections 2 and 6).

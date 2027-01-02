@@ -1840,7 +1840,7 @@ Before starting Step 1 (Product Spec):
 
 ## APPENDIX C: SESSION START PROTOCOL
 
-*The first-time and resuming paths, spelled out. The steps every tab takes at session start are one list, `build-protocol-core.md` §"SESSION START PROTOCOL" (it includes reading `.bob/truth.json` and `.bob/grants.md`, and says which tab is the front door); the front door's extra steps are `orchestrate/front-door.md` section 1. This appendix restates neither.*
+*The first-time and resuming paths, spelled out. The steps every tab takes at session start are one list, `build-protocol-core.md` §"SESSION START PROTOCOL" (it includes reading `.bob/truth.json` and `.bob/grants.md`, and says which tab is the front door); the front door's extra steps are `orchestrate/front-door.md` section 1. Where the resuming path below repeats a step of the core list, the core list governs.*
 
 **Step 0 — First-time vs. resuming check:**
 
@@ -1862,7 +1862,7 @@ Before starting Step 1 (Product Spec):
 1. The Blueprint `.bob/truth.json` names (core list, step 3) is the "where are we" page; the build manifest keeps build notes only
 2. Read relevant project memory
 3. Check for a handoff note from a prior session (if you use one — common pattern: a synced folder like `~/sync/handoffs/<project>.md` shared across your machines). Surface any open questions FIRST. A handoff note never holds status (step 1).
-4. The front door does its extra steps (`orchestrate/front-door.md` section 1). In a project with `.bob/streams.md`, it shows the board (Rule 35; its format is section 9 of that file) and skip the rest of this step. Otherwise state as a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." The bar is the line `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, counted from the Blueprint's rows.
+4. The front door does its extra steps (`orchestrate/front-door.md` section 1). In a project with `.bob/streams.md`, it shows the board (Rule 35; its format is section 9 of that file) and skips the rest of this step. Otherwise state as a Pulse Report: "We're at Step [X]. Last session completed [Y]. Next up is [Z]. Progress: [bar]." The bar is the line `node <bob>/scripts/blueprint/progress.mjs <repo>` prints, counted from the Blueprint's rows.
 5. If resuming a build phase: re-read the relevant domain spec before proposing work
 6. If the human has a different intent (e.g., they want to EVOLVE, not continue building): switch modes — and use the Preamble Template (§11.2) when entering the new mode.
 7. Use **condensed narration** per §11.6 — skip the Journey Map and jargon primers, keep progress bar + preamble + checkpoint summaries.

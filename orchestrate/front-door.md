@@ -26,7 +26,7 @@ With a streams file, the status shown at session start and any answer to "where 
 
 ## 2. Size the ask and read the plan back
 
-Rule 34, "Size it, then act", says when a plan is read back and that it waits for the owner's go. The go is a feature, not friction. On the go, the front door adds one roadmap row per card (`node <bob>/orchestrate/native/review/add-row-native.mjs --land <owner/repo> --title … --done-when … --module …`) and puts its `Row: R-…` line in that card's helper brief; the helper copies the line into its pull request's description. A project with no `docs/blueprint/` gets `/bob UPGRADE` first.
+Rule 34, "Size it, then act", says when a plan is read back and that it waits for the owner's go. The go is a feature, not friction. On the go, the front door adds one roadmap row per card (`node <bob>/orchestrate/native/review/add-row-native.mjs --land <owner/repo> --title … --done-when … --module …`) and puts its `Row: R-…` line in that card's helper brief; the helper copies the line into its pull request's description. The tool pushes the row straight to the default branch, with no review (Rule 34's exception). Where that branch refuses direct pushes, it refuses and adds nothing, and it opens no pull request: the row then goes in by an ordinary reviewed pull request. A project with no `docs/blueprint/` gets `/bob UPGRADE` first.
 
 ## 3. Shape the work: six cases, asked in order, the first yes wins (D-061)
 
@@ -71,7 +71,7 @@ What must be true before a merge is Rule 34, "Only the front door merges, and on
 
 **Number work: the `tier-1` label.** A pull request that changes a displayed number, a score, money or a data pipeline carries the `tier-1` label. `review-pr.mjs` then audits it in place of the ordinary review (the auditor counts every Material finding), and `merge-pr.mjs` refuses a labelled pull request that only the reviewer passed; a label added after a reviewer's pass means running `review-pr.mjs` again. The ordinary reviewer marks an unlabelled change of that kind Material. How this relates to Rule 30: the auditor's pass is the fresh-context audit of Rule 30 (b), done on the pull request. It does not cover the rest of Rule 30, which no merge tool checks: the builder's own checks first, the failing-test receipt and the audit ledger entry.
 
-**After each merge,** `merge-pr.mjs` ticks the row the pull request's `Row:` line names. It refuses, before it looks at checks or the review, a pull request whose description has neither a `Row: R-…` line nor a `No row: <why>` line with a reason of at least 10 characters (Rule 35: every card carries one); record anything learned where Rule 31 says. Then pull the default branch and run `ready.mjs` again (section 1).
+**After each merge,** `merge-pr.mjs` ticks the row the pull request's `Row:` line names: one roadmap-only commit pushed straight to the branch it merged into, with no review. Where that branch refuses direct pushes, the same change goes through a `bob/tick-…` pull request that `merge-pr.mjs --tick` merges on green checks with no review; `--tick` takes only such a branch changing only the tick's files. It refuses, before it looks at checks or the review, a pull request whose description has neither a `Row: R-…` line nor a `No row: <why>` line with a reason of at least 10 characters (Rule 35: every card carries one); record anything learned where Rule 31 says. Then pull the default branch and run `ready.mjs` again (section 1).
 
 ## 7. Grants, and relaying the owner's yes
 
